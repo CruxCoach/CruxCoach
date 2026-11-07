@@ -8,6 +8,7 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import com.cruxcoach.android.BuildConfig
+import com.cruxcoach.android.data.SqlCipherKeyManager
 import com.cruxcoach.android.nostr.NostrSigner
 import com.cruxcoach.android.payment.NostrProfileManager
 import com.cruxcoach.android.payment.PublishedProfileLookup
@@ -124,6 +125,7 @@ class CommunityClientHolder @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val nostrSigner: NostrSigner,
     private val profileManager: NostrProfileManager,
+    private val keyManager: SqlCipherKeyManager,
     @param:Named("nostr") private val okHttpClient: OkHttpClient,
 ) {
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -218,6 +220,7 @@ class CommunityClientHolder @Inject constructor(
     private var client: CommunityClient? = null
     private var media: CommunityMediaStore? = null
     private var clientScope: CoroutineScope? = null
+    private var clientCache: SqlCommunityCache? = null
     private var clientKey: Pair<CommunityEndpoint, String>? = null
 
     /**
@@ -391,8 +394,9 @@ class CommunityClientHolder @Inject constructor(
         wipeMedia()
         // And its notifications.
         notices.clear(notifyTarget(fresh = true))
+        val pubkey = runCatching { accounts.currentPubkey() }.getOrNull()
         prefs.edit().remove(KEY_HOST).remove(KEY_SECURE).remove(KEY_JOINED_PUBKEY).remove(KEY_ASK_NAME_PUBKEY).apply()
-        closeClient()
+        closeClient(deleteCacheOf = pubkey)
         _setup.value = readSetup()
     }
 
@@ -470,6 +474,9 @@ class CommunityClientHolder @Inject constructor(
             // Media go through a client of their own, never the app's: see CommunityMediaStore.
             val store = CommunityMediaStore.create(context, endpoint, communitySigner, clock, needsUser = { usesAmber }, scope = ownScope)
             media = store
+            // The encrypted file opens on first use, on the IO dispatcher.
+            val cache = SqlCommunityCache(context, keyManager, key.second)
+            clientCache = cache
             client = CommunityClient(
                 endpoint = endpoint,
                 socketFactory = sockets,
@@ -485,6 +492,7 @@ class CommunityClientHolder @Inject constructor(
                 ownerSignatures = QuartzSchnorrVerifier,
                 // Uploads go through their own client too, to this community's /upload only.
                 uploader = CommunityMediaUpload(endpoint, communitySigner, clock, store.outgoing),
+                cache = cache,
             ).also { started ->
                 started.start()
                 // Signed in means let in as a member (the relay refuses others): the own key stays from now on.
@@ -572,17 +580,33 @@ class CommunityClientHolder @Inject constructor(
     }
 
     @Synchronized
-    private fun closeClient() {
+    private fun closeClient(deleteCacheOf: String? = null) {
         media?.close()
         media = null
         client?.stop()
         // Give the session a moment to close its socket, then end whatever the client still runs.
         val closing = clientScope
-        closing?.launch { delay(CLOSE_GRACE_MS); closing.cancel() }
+        val closingCache = clientCache
+        closing?.launch {
+            delay(CLOSE_GRACE_MS)
+            closing.cancel()
+            runCatching { closingCache?.close() }
+            if (deleteCacheOf != null) deleteCacheUnlessReopened(deleteCacheOf)
+        }
+        if (closing == null && deleteCacheOf != null) {
+            scope.launch { deleteCacheUnlessReopened(deleteCacheOf) }
+        }
         client = null
         clientScope = null
+        clientCache = null
         clientKey = null
         _running.value = null
+    }
+
+    /** Deletes a forgotten cache file, unless a new client for the same key opened it meanwhile. */
+    @Synchronized
+    private fun deleteCacheUnlessReopened(pubkey: String) {
+        if (clientKey?.second != pubkey) context.deleteDatabase(SqlCommunityCache.fileName(pubkey))
     }
 
     private fun readSetup(): CommunitySetup {
