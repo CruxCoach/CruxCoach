@@ -139,4 +139,5 @@
     <string name="community_client_report_illegal">Illegale Inhalte</string>
     <string name="community_client_report_malware">Schadsoftware oder ein Betrugslink</string>
     <string name="community_client_report_other">Etwas anderes</string>
+    <string name="community_client_older_replies">Frühere Antworten anzeigen</string>
 </resources>
