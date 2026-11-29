@@ -74,6 +74,50 @@ class QuantumLayerUiPolicyTest {
         )
     }
 
+    @Test fun `next climb replaces this phone's own on-board climb it overlaps`() {
+        // Lighting "personal stretch" after "Espresso": they share hold 10, and
+        // Espresso is this phone's own confirmed layer, so it is replaced.
+        val espresso = onBoard(slot = 0, holds = listOf(BoardHold(10, 1), BoardHold(11, 1)))
+        val state = BoardLayerState(brand = BoardBrand.QUANTUM, layers = listOf(espresso))
+
+        val result = QuantumLayerUiPolicy.summarize(
+            state, currentClimbUuid = "candidate", currentPlacements = setOf(10, 30),
+        )
+
+        assertEquals(0, result.suggestedSlot)
+        assertEquals(espresso.color, result.suggestedColor)
+        assertTrue(result.suggestionReplacesOwnLayer)
+        assertFalse(result.suggestionUsesExistingSlot)
+        assertNull(result.suggestionBlock)
+    }
+
+    @Test fun `own replacement is refused when another app's route also overlaps`() {
+        val espresso = onBoard(slot = 0, holds = listOf(BoardHold(10, 1)))
+        val state = BoardLayerState(
+            brand = BoardBrand.QUANTUM,
+            layers = listOf(espresso),
+            externalLayers = listOf(foreign(holds = listOf(BoardHold(30, 1)))),
+        )
+
+        val result = QuantumLayerUiPolicy.summarize(
+            state, currentClimbUuid = "candidate", currentPlacements = setOf(10, 30),
+        )
+
+        assertNull(result.suggestedSlot)
+        assertFalse(result.suggestionReplacesOwnLayer)
+        assertEquals(QuantumLayerSuggestionBlock.HOLD_CONFLICT, result.suggestionBlock)
+    }
+
+    @Test fun `own replacement needs exactly one overlapping layer`() {
+        val first = onBoard(slot = 0, holds = listOf(BoardHold(10, 1)))
+        val second = onBoard(slot = 1, holds = listOf(BoardHold(30, 1)))
+        val state = BoardLayerState(brand = BoardBrand.QUANTUM, layers = listOf(first, second))
+
+        assertNull(QuantumLayerUiPolicy.ownReplacementSlot(state, setOf(10, 30)))
+        assertEquals(0, QuantumLayerUiPolicy.ownReplacementSlot(state, setOf(10, 40)))
+        assertNull(QuantumLayerUiPolicy.ownReplacementSlot(state, emptySet()))
+    }
+
     @Test fun `unknown foreign route fails closed instead of suggesting a layer`() {
         val state = BoardLayerState(
             brand = BoardBrand.QUANTUM,
@@ -278,6 +322,14 @@ class QuantumLayerUiPolicyTest {
         color = BoardLayerManager.LAYER_COLORS[slot],
         holds = listOf(BoardHold(20 + slot, 1)),
         status = BoardLayerStatus.PREVIEW,
+    )
+
+    private fun onBoard(slot: Int, holds: List<BoardHold>) = layer(slot).copy(
+        holds = holds,
+        status = BoardLayerStatus.CONFIRMED,
+        confirmedRouteUuid = "route-$slot",
+        confirmedColor = BoardLayerManager.LAYER_COLORS[slot],
+        confirmedHolds = holds,
     )
 
     private fun foreign(holds: List<BoardHold>?) = ExternalBoardLayer(

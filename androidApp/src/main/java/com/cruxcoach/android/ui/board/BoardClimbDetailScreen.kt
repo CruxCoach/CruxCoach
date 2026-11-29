@@ -1433,6 +1433,8 @@ private fun BoardLayerRack(
                                 stringResource(
                                     if (summary.suggestionUsesExistingSlot) {
                                         R.string.quantum_layer_suggestion_existing_reason
+                                    } else if (summary.suggestionReplacesOwnLayer) {
+                                        R.string.quantum_layer_suggestion_replace_reason
                                     } else {
                                         R.string.quantum_layer_suggestion_reason
                                     },

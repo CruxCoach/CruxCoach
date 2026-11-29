@@ -135,6 +135,9 @@ A fix release for 0.2.5. It also changes how logs at different angles count.
 - Shiny Wall: a wall that keeps advertising while connected (so another phone can take it over)
   no longer counts as shared by several apps. Climbs light automatically again when opened or
   swiped, and "Automatisch trennen" works, instead of waiting for the Light button.
+- Quantum: lighting the next climb replaces your own previous climb when the two share holds,
+  like Play in the board's own app, instead of refusing until you removed it by hand. A conflict
+  the app detects itself no longer claims that the board reported it.
 - Editor: the hints for a missing start or top hold no longer name a colour, which did not match
   the colours on screen for most boards.
 - Shiny Wall: after switching to it from another board, the angle sheet offered no angles until the

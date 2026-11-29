@@ -93,6 +93,9 @@ internal data class QuantumLayerUiSummary(
     val suggestedSlot: Int?,
     val suggestedColor: Int?,
     val suggestionUsesExistingSlot: Boolean,
+    /** The suggestion replaces this phone's own climb on that layer, because the
+     *  current climb shares holds with it and with nothing else. */
+    val suggestionReplacesOwnLayer: Boolean = false,
     val suggestionBlock: QuantumLayerSuggestionBlock?,
     /** Conservative preflight for every currently staged local layer. */
     val sendAllBlock: QuantumLayerSuggestionBlock?,
@@ -104,9 +107,11 @@ internal data class QuantumLayerUiSummary(
  * Presentation-only Quantum rack policy.
  *
  * It keeps controller truth separate from a local plan and derives a stable,
- * non-destructive suggestion: an existing slot for this climb first, otherwise
- * the first genuinely free local identity when capacity, colour and known local
- * hold overlap permit it. Foreign users consume capacity and colour and occupy
+ * non-destructive suggestion: an existing slot for this climb first, then this
+ * phone's own on-board climb when the current one shares holds with it and with
+ * nothing else (lighting the next climb replaces the previous one, like eWalls'
+ * Play), otherwise the first genuinely free local identity when capacity, colour
+ * and known local hold overlap permit it. Foreign users consume capacity and colour and occupy
  * the matching visual palette slot, but remain read-only because only their
  * originating app owns the controller user UUID.
  */
@@ -149,8 +154,9 @@ internal object QuantumLayerUiPolicy {
             )
         }
         val existing = slots.firstOrNull { it.currentClimb }?.slot
+        val ownReplacement = if (existing == null) ownReplacementSlot(state, currentPlacements) else null
         val freeSlot = slots.firstOrNull { it.layer == null && it.externalLayer == null }?.slot
-        val candidateSlot = existing ?: freeSlot
+        val candidateSlot = existing ?: ownReplacement ?: freeSlot
         val hasCapacity = candidateSlot != null &&
             (bySlot[candidateSlot]?.confirmedRouteUuid != null || state.occupiedCount < maxLayers)
         val freeColor = candidateSlot?.let { slot ->
@@ -197,6 +203,7 @@ internal object QuantumLayerUiPolicy {
             suggestedSlot = candidateSlot.takeIf { block == null },
             suggestedColor = freeColor.takeIf { block == null },
             suggestionUsesExistingSlot = existing != null && block == null,
+            suggestionReplacesOwnLayer = ownReplacement != null && block == null,
             suggestionBlock = block,
             sendAllBlock = state.layers.takeIf { it.isNotEmpty() }?.let { layers ->
                 planBlock(state, layers.map(BoardClimbLayer::slot), maxLayers)
@@ -281,6 +288,26 @@ internal object QuantumLayerUiPolicy {
         return candidate.count { it in occupied }
     }
 
+    /**
+     * The slot of this installation's one on-board climb that [candidate] shares
+     * holds with, when nothing else (another local layer, a staged preview or
+     * another app's route) overlaps. A staged plan is never replaced silently.
+     */
+    internal fun ownReplacementSlot(state: BoardLayerState, candidate: Set<Int>): Int? {
+        if (candidate.isEmpty()) return null
+        val overlapping = state.layers.filter { layer ->
+            layer.holds.any { it.placementId in candidate } ||
+                layer.confirmedHolds?.any { it.placementId in candidate } == true
+        }
+        val own = overlapping.singleOrNull() ?: return null
+        if (!own.ownedByThisInstallation || own.status != BoardLayerStatus.CONFIRMED ||
+            own.confirmedRouteUuid == null
+        ) return null
+        return own.slot.takeIf {
+            knownSharedHoldCount(state, candidate, replacingSlot = it) == 0
+        }
+    }
+
     private fun visualState(layer: BoardClimbLayer?): QuantumLayerVisualState = when {
         layer == null -> QuantumLayerVisualState.FREE
         layer.status == BoardLayerStatus.SENDING -> QuantumLayerVisualState.SENDING
@@ -306,7 +333,7 @@ internal fun quantumLayerSuggestionBlockResource(block: QuantumLayerSuggestionBl
     QuantumLayerSuggestionBlock.MULTI_FRAME_UNVERIFIED ->
         R.string.board_layer_error_multi_frame_unverified
     QuantumLayerSuggestionBlock.UNKNOWN_LAYER -> R.string.board_layer_error_external_unknown
-    QuantumLayerSuggestionBlock.HOLD_CONFLICT -> R.string.board_layer_error_shared_hold
+    QuantumLayerSuggestionBlock.HOLD_CONFLICT -> R.string.board_layer_error_shared_hold_local
     QuantumLayerSuggestionBlock.BOARD_FULL -> R.string.board_layer_error_board_full
     QuantumLayerSuggestionBlock.NO_COLOR -> R.string.board_layer_error_color_taken
     QuantumLayerSuggestionBlock.NO_SLOT -> R.string.board_layer_error_all_assigned
