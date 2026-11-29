@@ -424,6 +424,10 @@
     <string name="settings_ble_auto_disconnect_desc_retained">Disconnects Bluetooth from the board after the idle time so someone else can connect. Each sent climb restarts the timer.\n\nRequirement\nThe board allows one connection and its LEDs stay lit after disconnecting. Excludes MoonBoard and connections still needed by features such as CruxRelay.</string>
     <string name="settings_ble_auto_disconnect_moonboard">MoonBoard LEDs stay on only while at least one app is connected, so timed auto-disconnect is disabled.</string>
     <string name="settings_ble_auto_disconnect_enable">Disconnect automatically</string>
+    <string name="settings_ble_auto_disconnect_decrease_minute">Decrease the wait before disconnecting by one minute</string>
+    <string name="settings_ble_auto_disconnect_increase_minute">Increase the wait before disconnecting by one minute</string>
+    <string name="settings_ble_auto_disconnect_decrease_second">Decrease the wait before disconnecting by one second</string>
+    <string name="settings_ble_auto_disconnect_increase_second">Increase the wait before disconnecting by one second</string>
     <string name="settings_ble_auto_disconnect_off_hint">The app does not disconnect from the board after an idle timeout. You can disconnect yourself in the Bluetooth menu.</string>
     <string name="settings_ble_auto_disconnect_multi_mode">This timer does not disconnect while multiple apps are supported or a shared connection is in use. Your chosen duration stays saved.</string>
     <string name="settings_duration_minutes_label">Minutes</string>

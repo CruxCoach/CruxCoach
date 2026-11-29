@@ -425,6 +425,10 @@
     <string name="settings_ble_auto_disconnect_desc_retained">Trennt nach der Wartezeit die Bluetooth-Verbindung zum Board, damit sich jemand anderes verbinden kann. Jeder gesendete Boulder startet die Zeit neu.\n\nVoraussetzung\nDas Board erlaubt nur eine Verbindung und seine LEDs leuchten nach dem Trennen weiter. Ausgenommen sind MoonBoard und Verbindungen, die etwa CruxRelay noch braucht.</string>
     <string name="settings_ble_auto_disconnect_moonboard">Beim MoonBoard bleiben die LEDs nur an, solange mindestens eine App verbunden ist. Deshalb kein automatisches Trennen.</string>
     <string name="settings_ble_auto_disconnect_enable">Automatisch trennen</string>
+    <string name="settings_ble_auto_disconnect_decrease_minute">Wartezeit bis zum Trennen um eine Minute verringern</string>
+    <string name="settings_ble_auto_disconnect_increase_minute">Wartezeit bis zum Trennen um eine Minute erhöhen</string>
+    <string name="settings_ble_auto_disconnect_decrease_second">Wartezeit bis zum Trennen um eine Sekunde verringern</string>
+    <string name="settings_ble_auto_disconnect_increase_second">Wartezeit bis zum Trennen um eine Sekunde erhöhen</string>
     <string name="settings_ble_auto_disconnect_off_hint">Die App trennt die Board-Verbindung nicht automatisch nach einer Wartezeit. Du kannst sie selbst im Bluetooth-Menü trennen.</string>
     <string name="settings_ble_auto_disconnect_multi_mode">Solange mehrere Apps zugelassen sind oder eine gemeinsame Verbindung genutzt wird, trennt dieser Timer nicht. Deine eingestellte Dauer bleibt gespeichert.</string>
     <string name="settings_duration_minutes_label">Minuten</string>
