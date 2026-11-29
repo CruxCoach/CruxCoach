@@ -2975,6 +2975,7 @@
     <string name="board_layer_overlap_warning">Dieser Climb teilt %1$d Holds mit einem anderen Layer. Quantum kann derselben Diode nicht zwei Farben zuweisen; wähle oder ersetze einen anderen Layer.</string>
     <string name="board_layer_error_route_in_use">Dieser Climb ist bereits für eine andere Person aktiv.</string>
     <string name="board_layer_error_shared_hold">Das Board meldet einen Hold-Konflikt mit einem anderen aktiven Climb.</string>
+    <string name="board_layer_error_shared_hold_local">Dieser Climb teilt Griffe mit einem anderen Climb, der an der Wand leuchtet. Entferne diesen Layer zuerst in der Layer-Leiste.</string>
     <string name="board_layer_error_external_unknown">Eine aktive Route fehlt im lokalen Quantum-Katalog. Ihre Holds können deshalb nicht sicher geprüft werden. Aktualisiere den Katalog, bevor du einen Layer hinzufügst.</string>
     <string name="board_layer_error_state_unavailable">Die aktuellen Board-Layer konnten nicht verifiziert werden. Verbinde dich neu und versuche es erneut; kein Layer wurde verändert.</string>
     <string name="board_layer_error_color_taken">Diese Farbe wird am Board bereits verwendet. Wähle eine andere.</string>
@@ -3033,6 +3034,7 @@
     <string name="quantum_layer_suggestion">Empfohlen: Layer %1$d · %2$s</string>
     <string name="quantum_layer_suggestion_reason">Frei und ohne bekannte Überschneidung. Die Lampe kann ihn direkt verwenden.</string>
     <string name="quantum_layer_suggestion_existing_reason">Dieser Climb nutzt diesen Layer bereits. Farbe und bekannte Holds können sicher wiederverwendet werden.</string>
+    <string name="quantum_layer_suggestion_replace_reason">Ersetzt deinen vorigen Climb auf diesem Layer, weil beide dieselben Griffe nutzen.</string>
     <string name="quantum_layer_select_suggestion">Empfehlung auswählen</string>
     <string name="quantum_layer_foreign_title">Andere Apps an dieser Wand</string>
     <string name="quantum_layer_foreign_route">Route %1$s · nur lesbar</string>

@@ -23,6 +23,8 @@ count them.
   wall showed starts as hands, hands as tops, and no feet or tops.
 - **Shiny Wall pictures in Shiny Wall's colours.** Start red, hand cyan, foot magenta, top yellow,
   as in Shiny Wall's own app.
+- **Quantum: the next climb replaces your previous one.** If they share holds, Light now swaps
+  your own previous climb out instead of refusing.
 - Shiny Wall shows its angles right after you switch boards; before, they appeared only after a
   restart, and an angle above 60° left the list empty.
 - Swiping from the logbook opens each climb at the angle it was logged at.

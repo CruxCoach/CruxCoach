@@ -2978,6 +2978,7 @@
     <string name="board_layer_overlap_warning">This climb shares %1$d holds with another layer. Quantum cannot assign two colours to the same diode; choose or replace a different layer.</string>
     <string name="board_layer_error_route_in_use">This climb is already active for another climber.</string>
     <string name="board_layer_error_shared_hold">The board reports a hold conflict with another active climb.</string>
+    <string name="board_layer_error_shared_hold_local">This climb shares holds with another climb that is lit on the wall. Remove that layer in the layer rack first.</string>
     <string name="board_layer_error_external_unknown">Another active route is not in the local Quantum catalogue, so its holds cannot be checked. Refresh the catalogue before adding a layer.</string>
     <string name="board_layer_error_state_unavailable">The current board layers could not be verified. Reconnect and try again; no layer was changed.</string>
     <string name="board_layer_error_color_taken">This colour is already in use on the board. Choose another one.</string>
@@ -3036,6 +3037,7 @@
     <string name="quantum_layer_suggestion">Recommended: layer %1$d · %2$s</string>
     <string name="quantum_layer_suggestion_reason">Available and clear of known overlaps. The lamp can use it immediately.</string>
     <string name="quantum_layer_suggestion_existing_reason">This climb already uses this layer. Its colour and known holds are clear to reuse.</string>
+    <string name="quantum_layer_suggestion_replace_reason">Replaces your previous climb on this layer, because they share holds.</string>
     <string name="quantum_layer_select_suggestion">Select recommendation</string>
     <string name="quantum_layer_foreign_title">Other apps on this wall</string>
     <string name="quantum_layer_foreign_route">Route %1$s · read-only</string>

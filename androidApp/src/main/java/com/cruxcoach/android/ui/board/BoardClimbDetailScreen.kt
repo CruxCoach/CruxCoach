@@ -1433,6 +1433,8 @@ private fun BoardLayerRack(
                                 stringResource(
                                     if (summary.suggestionUsesExistingSlot) {
                                         R.string.quantum_layer_suggestion_existing_reason
+                                    } else if (summary.suggestionReplacesOwnLayer) {
+                                        R.string.quantum_layer_suggestion_replace_reason
                                     } else {
                                         R.string.quantum_layer_suggestion_reason
                                     },
@@ -2079,6 +2081,10 @@ private fun ClimbDetailPageContent(
                             } else null,
                             projectionLayers = if (climb.brand == BoardBrand.QUANTUM) {
                                 state.boardLayers.layers
+                            } else emptyList(),
+                            // Other apps' routes are part of what the wall shows too.
+                            externalProjectionLayers = if (climb.brand == BoardBrand.QUANTUM) {
+                                state.boardLayers.externalLayers
                             } else emptyList(),
                             modifier = Modifier
                                 .testTag("boarddetail_visualization")
