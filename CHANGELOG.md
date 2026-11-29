@@ -132,6 +132,9 @@ A fix release for 0.2.5. It also changes how logs at different angles count.
   size still needs choosing; the variant the controller's name suggests is already preselected.
 - Shiny Wall editor: a climb may have up to four start holds, because Shiny Wall routes mark start
   feet as starts too (other boards keep two).
+- Shiny Wall: a wall that keeps advertising while connected (so another phone can take it over)
+  no longer counts as shared by several apps. Climbs light automatically again when opened or
+  swiped, and "Automatisch trennen" works, instead of waiting for the Light button.
 - Editor: the hints for a missing start or top hold no longer name a colour, which did not match
   the colours on screen for most boards.
 - Shiny Wall: after switching to it from another board, the angle sheet offered no angles until the
