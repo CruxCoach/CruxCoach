@@ -794,9 +794,10 @@ private fun BoardMismatchExplanation(mismatch: BoardConfigurationMismatch) {
                 fontWeight = FontWeight.Bold,
             )
             Text(mismatchText, style = MaterialTheme.typography.bodySmall)
-            // A Shiny Wall variant hint already says what was detected and preselected;
-            // the generic "unknown model, layout or size" line would contradict it.
-            if (!mismatch.isShinyWallVariantSuggestion) Text(
+            // A Shiny Wall variant hint or a Quantum model read over BLE is already
+            // preselected; the generic "unknown model, layout or size" line would
+            // contradict it.
+            if (mismatch.kind != BoardMismatchKind.CONNECTED_MODEL) Text(
                 stringResource(
                     when (mismatch.prefill.source) {
                         BoardPickerPrefillSource.CONNECTED_CONTROLLER -> R.string.board_mismatch_detected_controller
