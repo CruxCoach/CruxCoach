@@ -42,6 +42,8 @@ data class PlaylistPlaybackState(
     val awaitingExplicitSend: Boolean = false,
     /** The board refused the current climb: more LEDs than it lights at once. */
     val currentClimbTooBig: Boolean = false,
+    /** Why the Quantum board's layers refused the current climb's lamp, if they did. */
+    @androidx.annotation.StringRes val currentClimbQuantumRefusal: Int? = null,
     /**
      * A board is connected right now.
      *
@@ -178,6 +180,7 @@ class PlaylistPlaybackCoordinator(
         visibilityRequested = queue.visibilityRequested,
         awaitingExplicitSend = queue.awaitingExplicitSend,
         currentClimbTooBig = queue.currentClimbTooBig,
+        currentClimbQuantumRefusal = queue.currentClimbQuantumRefusal,
         boardConnected = connection == ConnectionState.CONNECTED,
         queue = queue.queue,
         currentIndex = queue.currentIndex,

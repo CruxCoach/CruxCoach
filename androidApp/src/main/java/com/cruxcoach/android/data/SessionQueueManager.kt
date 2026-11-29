@@ -19,8 +19,10 @@ import com.cruxcoach.android.ble.hasConfirmableQuantumDiodeCount
 import com.cruxcoach.android.ble.matchesQuantumPlayers
 import com.cruxcoach.android.ble.removePaintBoxLayers
 import com.cruxcoach.android.ble.planKey
+import com.cruxcoach.android.R
 import com.cruxcoach.android.ui.board.BoardSendModePolicy
 import com.cruxcoach.android.ui.board.QueueDeliveryPolicy
+import com.cruxcoach.android.ui.board.QuantumLayerUiPolicy
 import com.cruxcoach.android.ui.settings.BoardConfigurationMismatch
 import com.cruxcoach.android.ui.settings.BoardSendIdentity
 import com.cruxcoach.android.ui.settings.boardSizeMismatch
@@ -56,6 +58,13 @@ enum class SessionRole { NONE, HOST, PARTICIPANT }
 enum class SessionVisibility { LOCAL_ONLY, JOINABLE }
 
 data class SessionParticipant(val deviceAddress: String, val displayName: String)
+
+/** Why the Quantum board's layers could not take a playlist climb; the wall kept what it showed. */
+data class QuantumPlaylistRefusal(
+    val climbUuid: String,
+    val angle: Int,
+    @androidx.annotation.StringRes val message: Int,
+)
 
 data class SessionQueueState(
     val role: SessionRole = SessionRole.NONE,
@@ -110,6 +119,8 @@ data class SessionQueueState(
     val boardMismatch: BoardConfigurationMismatch? = null,
     /** The last climb the board refused for more LEDs than it lights at once; the wall kept what it showed. */
     val tooBigForBoard: QueueItem? = null,
+    /** The last climb the Quantum layers refused, with the reason the player shows. */
+    val quantumRefusal: QuantumPlaylistRefusal? = null,
 ) {
     val isActive: Boolean get() = role != SessionRole.NONE
     val currentClimb: QueueItem? get() = queue.getOrNull(currentIndex)
@@ -119,6 +130,13 @@ data class SessionQueueState(
         get() = tooBigForBoard != null && currentClimb?.let {
             it.climbUuid == tooBigForBoard.climbUuid && it.angle == tooBigForBoard.angle
         } == true
+    /** The reason the current climb is not on the Quantum board, when its lamp was refused
+     *  (the same climb and angle). */
+    @get:androidx.annotation.StringRes
+    val currentClimbQuantumRefusal: Int?
+        get() = quantumRefusal?.takeIf { refusal ->
+            currentClimb?.let { it.climbUuid == refusal.climbUuid && it.angle == refusal.angle } == true
+        }?.message
     /** What is physically projected, including an identified external write. */
     val projectedClimb: QueueItem?
         get() = if (externalBoardOverride) externalBoardClimb else currentClimb
@@ -986,6 +1004,14 @@ class SessionQueueManager(
      * A full/unknown/conflicting rack requires an explicit choice on detail and
      * never evicts or overwrites another controller user.
      */
+    /** Record why the lamp could not put [item] on the Quantum board, for the player. */
+    private fun refuseQuantum(item: QueueItem, @androidx.annotation.StringRes message: Int): Boolean {
+        _state.update {
+            it.copy(quantumRefusal = QuantumPlaylistRefusal(item.climbUuid, item.angle, message))
+        }
+        return false
+    }
+
     private suspend fun sendQuantumPlaylistLayer(
         climb: com.cruxcoach.data.repository.ClimbWithStats,
         item: QueueItem,
@@ -1016,18 +1042,37 @@ class SessionQueueManager(
         ) return false
 
         val existing = layers.layerForClimb(climb.uuid)
-        val slot = existing?.slot ?: layers.nextAvailableSlot(BoardBrand.QUANTUM) ?: return false
+        // Like the lamp on climb detail: the next climb replaces this phone's
+        // own on-board climb when it overlaps only that one.
+        val replacement = if (existing == null) {
+            QuantumLayerUiPolicy.ownReplacementSlot(
+                layers.state.value, holds.mapTo(HashSet()) { it.placementId },
+            )
+        } else null
+        val slot = existing?.slot ?: replacement ?: layers.nextAvailableSlot(BoardBrand.QUANTUM)
+            ?: return refuseQuantum(item, R.string.board_layer_error_board_full)
         val expectedCurrent = layers.state.value.layers.firstOrNull { it.slot == slot }?.planKey()
-        if (!layers.hasControllerCapacityFor(slot)) return false
+        if (!layers.hasControllerCapacityFor(slot)) {
+            return refuseQuantum(item, R.string.board_layer_error_board_full)
+        }
         val assessment = BoardLayerConflictPolicy.assess(
             candidate = holds,
             activeLayers = layers.state.value.layers,
             externalLayers = layers.state.value.externalLayers,
             replacingSlot = slot,
         )
-        if (!assessment.canProveConflictFree) return false
+        if (!assessment.canProveConflictFree) {
+            return refuseQuantum(
+                item,
+                if (assessment.unknownLayerCount > 0) R.string.board_layer_error_external_unknown
+                else R.string.board_layer_error_shared_hold_local,
+            )
+        }
 
-        val color = existing?.color ?: layers.availableColors().firstOrNull() ?: return false
+        val color = existing?.color
+            ?: replacement?.let { s -> layers.state.value.layers.firstOrNull { it.slot == s }?.color }
+            ?: layers.availableColors().firstOrNull()
+            ?: return refuseQuantum(item, R.string.board_layer_error_color_taken)
         val routeUuid = boardRepository.getQuantumExternalRouteUuid(climb.uuid) ?: climb.uuid
         val layer = BoardClimbLayer(
             slot = slot,
@@ -1083,6 +1128,7 @@ class SessionQueueManager(
         )
         if (sent) {
             layers.confirmProjection(expectedPlan, bleConnection.quantumUnlistedUntil(routeUuid, layer.userUuid, color))
+            _state.update { it.copy(quantumRefusal = null) }
         } else {
             layers.failProjection(expectedPlan)
         }

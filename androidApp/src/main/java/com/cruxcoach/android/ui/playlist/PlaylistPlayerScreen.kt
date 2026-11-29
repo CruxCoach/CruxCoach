@@ -375,6 +375,21 @@ fun PlaylistPlayerScreen(
                         )
                     }
                 }
+                // The Quantum layers refused this climb's lamp; say why instead of doing nothing.
+                playback.currentClimbQuantumRefusal?.let { message ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        modifier = Modifier.fillMaxWidth().testTag("player_quantum_refused"),
+                    ) {
+                        Text(
+                            stringResource(message),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        )
+                    }
+                }
                 RestTimerBannerSlot()
             }
         },
@@ -597,6 +612,10 @@ private fun ClimbingContent(
                                     render.climb.brand,
                                     boardLayers,
                                 ),
+                                // Other apps' routes are lit on the wall too, as on climb detail.
+                                externalProjectionLayers = if (render.climb.brand == BoardBrand.QUANTUM) {
+                                    boardLayers.externalLayers
+                                } else emptyList(),
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
