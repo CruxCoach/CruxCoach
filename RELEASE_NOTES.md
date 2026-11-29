@@ -21,6 +21,8 @@ count them.
 ## Fixes
 - **Shiny Wall routes light in the right colors.** 0.2.5 sent the wrong role codes, so a real
   wall showed starts as hands, hands as tops, and no feet or tops.
+- **Shiny Wall pictures in Shiny Wall's colours.** Start red, hand cyan, foot magenta, top yellow,
+  as in Shiny Wall's own app.
 - Shiny Wall shows its angles right after you switch boards; before, they appeared only after a
   restart, and an angle above 60° left the list empty.
 - Swiping from the logbook opens each climb at the angle it was logged at.
