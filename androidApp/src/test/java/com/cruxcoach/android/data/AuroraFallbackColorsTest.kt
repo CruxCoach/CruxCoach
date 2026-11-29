@@ -34,6 +34,15 @@ class AuroraFallbackColorsTest {
     }
 
     @Test
+    fun shinyWallDrawsItsOwnAppsColours() {
+        // Start red, hand cyan, foot magenta, top yellow, as Shiny Wall's own app shows a route.
+        val colors = LedHoldColors.standardFor(BoardBrand.SHINYWALL)
+        assertEquals(LedHoldColors(start = 0xE0, hand = 0x17, finish = 0xF8, foot = 0xE7), colors)
+        // Shiny Wall frames carry the shared role ids 12 start, 13 hand, 14 top, 15 foot.
+        assertEquals(listOf(0xE0, 0x17, 0xF8, 0xE7), listOf(12, 13, 14, 15).map(colors::colorForRole))
+    }
+
+    @Test
     fun sendFallback_resolvesAuroraHoldsToColour_notWhite() {
         // Models BoardBleConnection.sendClimb resolution with placement_roles absent.
         val fallback = LedHoldColors.standardFor(BoardBrand.TENSION).toRoleColorMap()

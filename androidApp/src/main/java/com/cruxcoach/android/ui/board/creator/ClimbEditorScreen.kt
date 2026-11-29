@@ -428,7 +428,7 @@ fun ClimbEditorScreen(
                     selectedHolds = state.editor.selectedHolds.keys,
                     onHoldTapped = viewModel::toggleHold,
                     onHoldMoved = viewModel::moveHold,
-                    ledColors = state.ledColors,
+                    ledColors = state.displayColors(),
                     solidHoldFill = true,
                     allowZoom = true,
                     modifier = Modifier.fillMaxWidth(),
@@ -438,7 +438,7 @@ fun ClimbEditorScreen(
             HoldCountStatus(
                 holds = state.editor.selectedHolds,
                 activeBrush = state.editor.activeBrush,
-                ledColors = state.ledColors,
+                ledColors = state.displayColors(),
                 boardBrand = state.editor.boardBrand,
                 onBrushTap = viewModel::toggleBrush,
             )

@@ -227,6 +227,12 @@ data class LedHoldColors(
         const val SOILL_FINISH: Int = 0xFF   // White (FFFFFF)
         const val SOILL_FOOT: Int = 0x1F     // Cyan (00FFFF)
 
+        // Shiny Wall's own on-screen palette in RGB332 (see [standardFor]).
+        const val SHINY_START: Int = 0xE0    // Red (FF0000)
+        const val SHINY_HAND: Int = 0x17     // Cyan (00B6FF)
+        const val SHINY_TOP: Int = 0xF8      // Yellow (FFDA00)
+        const val SHINY_FOOT: Int = 0xE7     // Magenta (FF24FF)
+
         /**
          * The conventional LED colours for a board family (FEAT-031): each
          * board lights in its own usual scheme rather than Kilter's. Kilter
@@ -247,6 +253,12 @@ data class LedHoldColors(
             // red top); no distinct foot role, so feet reuse the hand colour.
             BoardBrand.MOONBOARD ->
                 LedHoldColors(start = 0x1C, hand = 0x03, finish = 0xE0, foot = 0x03)
+            // Shiny Wall's own app (1.1.7) draws start red (#F20000), hand cyan
+            // (#00BEDA), foot magenta (#F53BFF) and top yellow (#FFD400); measured
+            // on its route view, 29 Nov 2026. The wall only receives roles, so this
+            // is the picture only, in the colours Shiny Wall climbers know.
+            BoardBrand.SHINYWALL ->
+                LedHoldColors(start = SHINY_START, hand = SHINY_HAND, finish = SHINY_TOP, foot = SHINY_FOOT)
             else -> LedHoldColors()
         }
 

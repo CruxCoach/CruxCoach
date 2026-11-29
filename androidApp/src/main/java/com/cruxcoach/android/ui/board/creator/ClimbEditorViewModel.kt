@@ -1377,3 +1377,10 @@ internal fun <T> MutableStateFlow<T>.consumePending(isPending: (T) -> Boolean, c
     }
     return taken
 }
+
+/** Colours the editor draws: Shiny Wall in Shiny Wall's own palette, like its climb
+ *  detail; every other board in the user's configured palette, as before. */
+internal fun ClimbEditorUiState.displayColors(): LedHoldColors =
+    if (BoardBrand.fromWire(editor.boardBrand) == BoardBrand.SHINYWALL) {
+        LedHoldColors.standardFor(BoardBrand.SHINYWALL)
+    } else ledColors
