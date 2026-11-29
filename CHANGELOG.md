@@ -130,6 +130,10 @@ A fix release for 0.2.5. It also changes how logs at different angles count.
   top yellow) instead of CruxCoach's, where red meant foot and green meant top.
 - Shiny Wall: the variant question after connecting no longer adds that an unknown model, layout or
   size still needs choosing; the variant the controller's name suggests is already preselected.
+- Shiny Wall editor: a climb may have up to four start holds, because Shiny Wall routes mark start
+  feet as starts too (other boards keep two).
+- Editor: the hints for a missing start or top hold no longer name a colour, which did not match
+  the colours on screen for most boards.
 - Shiny Wall: after switching to it from another board, the angle sheet offered no angles until the
   app was restarted. Coming from an angle above 60°, the list stayed empty with no way out. The angles
   now appear as soon as the catalogue has arrived, and the angle moves to the nearest one the wall has.

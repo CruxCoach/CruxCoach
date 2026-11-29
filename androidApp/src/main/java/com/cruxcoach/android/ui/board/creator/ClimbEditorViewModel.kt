@@ -383,6 +383,7 @@ class ClimbEditorViewModel @Inject constructor(
                 validationIssues = ClimbValidation.validate(
                     current.selectedHolds, current.name, current.description, current.angle,
                     current.setterGradeId,
+                    brand = BoardBrand.fromWire(current.boardBrand),
                 ),
             )
         }
@@ -451,6 +452,7 @@ class ClimbEditorViewModel @Inject constructor(
         val issues = ClimbValidation.validate(
             seeded.selectedHolds, seeded.name, seeded.description, seeded.angle,
             seeded.setterGradeId,
+            brand = BoardBrand.fromWire(seeded.boardBrand),
         )
         _state.update {
             it.copy(
@@ -645,6 +647,7 @@ class ClimbEditorViewModel @Inject constructor(
         val issues = ClimbValidation.validate(
             current.selectedHolds, current.name, current.description, current.angle,
             current.setterGradeId,
+            brand = BoardBrand.fromWire(current.boardBrand),
         )
         if (issues.isNotEmpty()) {
             _state.update { it.copy(validationIssues = issues) }
@@ -703,6 +706,7 @@ class ClimbEditorViewModel @Inject constructor(
         val issues = ClimbValidation.validate(
             current.selectedHolds, current.name, current.description, current.angle,
             current.setterGradeId,
+            brand = BoardBrand.fromWire(current.boardBrand),
         )
         if (issues.isNotEmpty()) {
             _state.update { it.copy(validationIssues = issues) }
@@ -1070,6 +1074,7 @@ class ClimbEditorViewModel @Inject constructor(
                 val issues = ClimbValidation.validate(
                     seeded.selectedHolds, seeded.name, seeded.description, seeded.angle,
                     seeded.setterGradeId,
+                    brand = BoardBrand.fromWire(seeded.boardBrand),
                 )
                 _state.update {
                     it.copy(
@@ -1210,6 +1215,7 @@ class ClimbEditorViewModel @Inject constructor(
             description = next.description,
             angle = next.angle,
             setterGradeId = next.setterGradeId,
+            brand = BoardBrand.fromWire(next.boardBrand),
         )
         _state.update {
             it.copy(
