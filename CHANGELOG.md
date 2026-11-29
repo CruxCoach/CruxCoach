@@ -138,6 +138,8 @@ A fix release for 0.2.5. It also changes how logs at different angles count.
 - Quantum: lighting the next climb replaces your own previous climb when the two share holds,
   like Play in the board's own app, instead of refusing until you removed it by hand. A conflict
   the app detects itself no longer claims that the board reported it.
+- Quantum: the board picture in a climb's detail also shows other apps' lit routes whose holds are
+  known, in their layer colour, not only CruxCoach's own layers.
 - Editor: the hints for a missing start or top hold no longer name a colour, which did not match
   the colours on screen for most boards.
 - Shiny Wall: after switching to it from another board, the angle sheet offered no angles until the

@@ -61,6 +61,7 @@ import com.cruxcoach.domain.board.BoardZone
 import com.cruxcoach.domain.board.BoardZoneFilter
 import com.cruxcoach.domain.board.QuantumBoardModel
 import com.cruxcoach.android.ble.BoardClimbLayer
+import com.cruxcoach.android.ble.ExternalBoardLayer
 import kotlinx.coroutines.withTimeoutOrNull
 import com.cruxcoach.android.ui.paintbox.detectPaintGestures
 
@@ -164,6 +165,8 @@ internal fun KilterBoardVisualization(
     /** Independent physical-board projections. Quantum renders shared holds
      * as adjacent colour segments instead of blending them. */
     projectionLayers: List<BoardClimbLayer> = emptyList(),
+    /** Other apps' Quantum routes whose holds are known, drawn in their layer colour. */
+    externalProjectionLayers: List<ExternalBoardLayer> = emptyList(),
     // Heatmap support
     heatmapData: Map<Int, Float>? = null,
     // Interactive hold selection
@@ -209,10 +212,18 @@ internal fun KilterBoardVisualization(
     val activeHoldMap = remember(holds) {
         holds.associateBy { it.placementId }
     }
-    val layerColorsByPlacement = remember(projectionLayers) {
+    val layerColorsByPlacement = remember(projectionLayers, externalProjectionLayers) {
         buildMap<Int, List<Color>> {
             projectionLayers.forEach { layer ->
                 layer.holds.forEach { hold ->
+                    put(
+                        hold.placementId,
+                        get(hold.placementId).orEmpty() + Color(layer.color),
+                    )
+                }
+            }
+            externalProjectionLayers.forEach { layer ->
+                layer.holds.orEmpty().forEach { hold ->
                     put(
                         hold.placementId,
                         get(hold.placementId).orEmpty() + Color(layer.color),

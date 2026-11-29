@@ -2082,6 +2082,10 @@ private fun ClimbDetailPageContent(
                             projectionLayers = if (climb.brand == BoardBrand.QUANTUM) {
                                 state.boardLayers.layers
                             } else emptyList(),
+                            // Other apps' routes are part of what the wall shows too.
+                            externalProjectionLayers = if (climb.brand == BoardBrand.QUANTUM) {
+                                state.boardLayers.externalLayers
+                            } else emptyList(),
                             modifier = Modifier
                                 .testTag("boarddetail_visualization")
                         )
