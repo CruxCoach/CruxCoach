@@ -123,6 +123,9 @@ A fix release for 0.2.5. It also changes how logs at different angles count.
   delete it with undo.
 
 ### Fixed
+- Shiny Wall: CruxCoach sent the holds of a route with the wrong role codes (2/4/6/8 instead of
+  1/2/3/4), so a real wall lit starts as hands and hands as tops, and feet and tops not at all.
+  The codes now match what Shiny Wall's own app sends, checked hold by hold against it.
 - Shiny Wall: after switching to it from another board, the angle sheet offered no angles until the
   app was restarted. Coming from an angle above 60°, the list stayed empty with no way out. The angles
   now appear as soon as the catalogue has arrived, and the angle moves to the nearest one the wall has.
