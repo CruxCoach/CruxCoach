@@ -1,8 +1,10 @@
 package com.cruxcoach.domain.community
 
+import com.cruxcoach.domain.board.BoardBrand
 import com.cruxcoach.domain.board.HoldRole
 import com.cruxcoach.domain.board.KilterGradeMapper
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class ClimbValidationTest {
@@ -84,6 +86,30 @@ class ClimbValidationTest {
         )
         val issues = ClimbValidation.validate(holds, "n", "")
         assertTrue(issues.any { it is ClimbValidation.Issue.TooManyStarts })
+    }
+
+    @Test
+    fun shiny_wall_allows_start_feet_up_to_four_starts() {
+        // Shiny Wall routes mark start feet as starts: "Lliga Gat 7" has four.
+        val four = mapOf(
+            1100 to HoldRole.START, 1101 to HoldRole.START, 1102 to HoldRole.START, 1103 to HoldRole.START,
+            1232 to HoldRole.HAND,
+            1392 to HoldRole.FINISH,
+        )
+        val shiny = ClimbValidation.validate(four, "n", "", brand = BoardBrand.SHINYWALL)
+        assertTrue(shiny.none { it is ClimbValidation.Issue.TooManyStarts })
+        // Other boards keep two.
+        assertEquals(
+            ClimbValidation.Issue.TooManyStarts(4, 2),
+            ClimbValidation.validate(four, "n", "", brand = BoardBrand.KILTER)
+                .single { it is ClimbValidation.Issue.TooManyStarts },
+        )
+        val five = four + (1104 to HoldRole.START)
+        assertEquals(
+            ClimbValidation.Issue.TooManyStarts(5, 4),
+            ClimbValidation.validate(five, "n", "", brand = BoardBrand.SHINYWALL)
+                .single { it is ClimbValidation.Issue.TooManyStarts },
+        )
     }
 
     @Test

@@ -22,11 +22,11 @@
     <string name="climb_creator_count_foot" formatted="false">Tritt: %d</string>
     <string name="climb_creator_brush_hint_delete_mode">Kein Chip aktiv — Tippen löscht Griffe. Chip wählen, um zu setzen.</string>
     <string name="climb_creator_valid">Alles gesetzt — bereit zum Veröffentlichen.</string>
-    <string name="climb_creator_issue_no_start">Mindestens einen Start-Griff (grün) setzen.</string>
-    <string name="climb_creator_issue_no_finish">Mindestens einen Top-Griff (magenta) setzen.</string>
+    <string name="climb_creator_issue_no_start">Mindestens einen Start-Griff setzen.</string>
+    <string name="climb_creator_issue_no_finish">Mindestens einen Top-Griff setzen.</string>
     <string name="climb_creator_issue_too_few_holds" formatted="false">Mindestens %d Griffe nötig (Start + Top + min. ein Griff dazwischen).</string>
     <string name="climb_creator_issue_too_many_holds" formatted="false">Zu viele Griffe: max. %d.</string>
-    <string name="climb_creator_issue_too_many_starts" formatted="false">Zu viele Start-Griffe: %d (max. 2).</string>
+    <string name="climb_creator_issue_too_many_starts" formatted="false">Zu viele Start-Griffe: %1$d (max. %2$d).</string>
     <string name="climb_creator_issue_too_many_finishes" formatted="false">Zu viele Top-Griffe: %d (max. 2).</string>
     <string name="climb_creator_issue_name_missing">Name ist erforderlich.</string>
     <string name="climb_creator_issue_name_too_long" formatted="false">Name zu lang (max. %d Zeichen).</string>
