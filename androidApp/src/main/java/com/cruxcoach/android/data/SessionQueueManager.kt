@@ -24,6 +24,7 @@ import com.cruxcoach.android.R
 import com.cruxcoach.android.ui.board.BoardSendModePolicy
 import com.cruxcoach.android.ui.board.QueueDeliveryPolicy
 import com.cruxcoach.android.ui.board.QuantumLayerUiPolicy
+import com.cruxcoach.android.ui.board.sharedHoldMessage
 import com.cruxcoach.android.ui.settings.BoardConfigurationMismatch
 import com.cruxcoach.android.ui.settings.BoardSendIdentity
 import com.cruxcoach.android.ui.settings.boardSizeMismatch
@@ -1067,7 +1068,7 @@ class SessionQueueManager(
             return refuseQuantum(
                 item,
                 if (assessment.unknownLayerCount > 0) R.string.board_layer_error_external_unknown
-                else R.string.board_layer_error_shared_hold_local,
+                else assessment.sharedHoldMessage(),
             )
         }
 

@@ -81,6 +81,8 @@ internal enum class QuantumLayerSuggestionBlock {
     MULTI_FRAME_UNVERIFIED,
     UNKNOWN_LAYER,
     HOLD_CONFLICT,
+    /** Shares a hold with a route another app lit: not removable from here. */
+    HOLD_CONFLICT_OTHER_APP,
     BOARD_FULL,
     NO_COLOR,
     NO_SLOT,
@@ -191,8 +193,7 @@ internal object QuantumLayerUiPolicy {
             candidateSlot == null -> QuantumLayerSuggestionBlock.NO_SLOT
             !hasCapacity -> QuantumLayerSuggestionBlock.BOARD_FULL
             assessment?.unknownLayerCount != 0 -> QuantumLayerSuggestionBlock.UNKNOWN_LAYER
-            knownSharedHoldCount != 0 ->
-                QuantumLayerSuggestionBlock.HOLD_CONFLICT
+            knownSharedHoldCount != 0 -> holdConflictBlock(assessment)
             freeColor == null -> QuantumLayerSuggestionBlock.NO_COLOR
             else -> null
         }
@@ -256,7 +257,7 @@ internal object QuantumLayerUiPolicy {
                 return QuantumLayerSuggestionBlock.UNKNOWN_LAYER
             }
             if (assessment.sharedHoldCount > 0) {
-                return QuantumLayerSuggestionBlock.HOLD_CONFLICT
+                return holdConflictBlock(assessment)
             }
             if (target.color in state.reservedLayerColors(target.slot)) {
                 return QuantumLayerSuggestionBlock.NO_COLOR
@@ -288,6 +289,13 @@ internal object QuantumLayerUiPolicy {
         }
         return candidate.count { it in occupied }
     }
+
+    private fun holdConflictBlock(assessment: BoardLayerConflictPolicy.Assessment?) =
+        if (assessment?.sharedWithOtherApp == true) {
+            QuantumLayerSuggestionBlock.HOLD_CONFLICT_OTHER_APP
+        } else {
+            QuantumLayerSuggestionBlock.HOLD_CONFLICT
+        }
 
     /**
      * True when the controller stopped showing [climbUuid] between two live
@@ -353,6 +361,12 @@ internal object QuantumLayerUiPolicy {
     }
 }
 
+/** The refusal text for shared holds: only an own layer can be removed in the rack. */
+@StringRes
+internal fun BoardLayerConflictPolicy.Assessment.sharedHoldMessage(): Int =
+    if (sharedWithOtherApp) R.string.board_layer_error_shared_hold_other_app
+    else R.string.board_layer_error_shared_hold_local
+
 @StringRes
 internal fun quantumLayerSuggestionBlockResource(block: QuantumLayerSuggestionBlock): Int = when (block) {
     QuantumLayerSuggestionBlock.NO_HOLDS -> R.string.board_send_error_no_led_data
@@ -360,6 +374,7 @@ internal fun quantumLayerSuggestionBlockResource(block: QuantumLayerSuggestionBl
         R.string.board_layer_error_multi_frame_unverified
     QuantumLayerSuggestionBlock.UNKNOWN_LAYER -> R.string.board_layer_error_external_unknown
     QuantumLayerSuggestionBlock.HOLD_CONFLICT -> R.string.board_layer_error_shared_hold_local
+    QuantumLayerSuggestionBlock.HOLD_CONFLICT_OTHER_APP -> R.string.board_layer_error_shared_hold_other_app
     QuantumLayerSuggestionBlock.BOARD_FULL -> R.string.board_layer_error_board_full
     QuantumLayerSuggestionBlock.NO_COLOR -> R.string.board_layer_error_color_taken
     QuantumLayerSuggestionBlock.NO_SLOT -> R.string.board_layer_error_all_assigned

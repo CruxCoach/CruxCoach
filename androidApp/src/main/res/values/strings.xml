@@ -2983,6 +2983,7 @@
     <string name="board_layer_error_route_in_use">This climb is already active for another climber.</string>
     <string name="board_layer_error_shared_hold">The board reports a hold conflict with another active climb.</string>
     <string name="board_layer_error_shared_hold_local">This climb shares holds with another climb that is lit on the wall. Remove that layer in the layer rack first.</string>
+    <string name="board_layer_error_shared_hold_other_app">This climb shares holds with a route another app has lit on the wall. That route can only be turned off in that app, or it goes out when its time is up.</string>
     <string name="board_layer_error_external_unknown">Another active route is not in the local Quantum catalogue, so its holds cannot be checked. Refresh the catalogue before adding a layer.</string>
     <string name="board_layer_error_state_unavailable">The current board layers could not be verified. Reconnect and try again; no layer was changed.</string>
     <string name="board_layer_error_color_taken">This colour is already in use on the board. Choose another one.</string>

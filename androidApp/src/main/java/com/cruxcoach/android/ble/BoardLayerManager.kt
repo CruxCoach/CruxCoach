@@ -616,7 +616,13 @@ fun BoardLayerState.reservedLayerColors(replacingSlot: Int? = null): Set<Int> = 
 }
 
 object BoardLayerConflictPolicy {
-    data class Assessment(val sharedHoldCount: Int, val unknownLayerCount: Int) {
+    data class Assessment(
+        val sharedHoldCount: Int,
+        val unknownLayerCount: Int,
+        /** At least one shared hold belongs to a route another app lit. That
+         * route cannot be removed from this phone, so the advice differs. */
+        val sharedWithOtherApp: Boolean = false,
+    ) {
         val canProveConflictFree: Boolean get() = sharedHoldCount == 0 && unknownLayerCount == 0
     }
 
@@ -630,13 +636,15 @@ object BoardLayerConflictPolicy {
             .filter { it.confirmedRouteUuid != null }
         val occupied = own.mapNotNull(BoardClimbLayer::confirmedHolds)
             .flatten().mapTo(mutableSetOf(), BoardHold::placementId)
-        externalLayers.mapNotNull(ExternalBoardLayer::holds)
-            .flatten().mapTo(occupied, BoardHold::placementId)
+        val otherApps = externalLayers.mapNotNull(ExternalBoardLayer::holds)
+            .flatten().mapTo(mutableSetOf(), BoardHold::placementId)
+        occupied += otherApps
         val unknown = own.count { !it.controllerDetailsKnown || it.confirmedHolds == null } +
             externalLayers.count { it.holds == null }
         return Assessment(
             sharedHoldCount = candidate.count { it.placementId in occupied },
             unknownLayerCount = unknown,
+            sharedWithOtherApp = candidate.any { it.placementId in otherApps },
         )
     }
 
@@ -650,13 +658,15 @@ object BoardLayerConflictPolicy {
             .filter { it.confirmedRouteUuid != null }
         val occupied = own.mapNotNull(BoardClimbLayer::confirmedHolds)
             .flatten().mapTo(mutableSetOf(), BoardHold::placementId)
-        externalLayers.mapNotNull(ExternalBoardLayer::holds)
-            .flatten().mapTo(occupied, BoardHold::placementId)
+        val otherApps = externalLayers.mapNotNull(ExternalBoardLayer::holds)
+            .flatten().mapTo(mutableSetOf(), BoardHold::placementId)
+        occupied += otherApps
         return Assessment(
             sharedHoldCount = candidate.count { it in occupied },
             unknownLayerCount = own.count {
                 !it.controllerDetailsKnown || it.confirmedHolds == null
             } + externalLayers.count { it.holds == null },
+            sharedWithOtherApp = candidate.any { it in otherApps },
         )
     }
 
