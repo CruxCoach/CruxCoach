@@ -616,6 +616,13 @@ class BoardBleConnection(
     @Volatile
     private var lastQuantumPlay: QuantumPlay? = null
 
+    /** This phone's route that may carry start/finish hold types (see
+     * QuantumHoldTypes.kt), so it can be repainted before the board stops
+     * being this one route. Known only while the app runs; read and written
+     * under [writeMutex]. */
+    @Volatile
+    private var quantumMarkedRoute: QuantumMarkedRoute? = null
+
     /** Last value read from fff4, to tell a new answer from the one before. */
     private var lastQuantumFff4: ByteArray? = null
 
@@ -2041,6 +2048,11 @@ class BoardBleConnection(
      * Uses mutex to prevent concurrent sends and callback-based flow control.
      * [climbUuid] names the climb in [litFrame]; senders that light no single
      * climb leave it out.
+     *
+     * [quantumHoldTypes]: the caller's rack knows of nothing else lit on the
+     * board (see [quantumHoldTypesAllowed]). The climb's start and finish
+     * holds then light white and red when the route list after the play also
+     * names this route alone, as in eWalls 2.6.5's single mode.
      */
     suspend fun sendClimb(
         holds: List<BoardHold>,
@@ -2053,6 +2065,7 @@ class BoardBleConnection(
         expectedQuantumBoard: BoardLayerBoardIdentity? = null,
         expectedBrand: BoardBrand? = null,
         climbUuid: String? = null,
+        quantumHoldTypes: Boolean = false,
     ): Boolean = writeMutex.withLock {
         if (cleaningState.value.active) return false
         val cleaningTicket = cleaning.ticket()
@@ -2141,6 +2154,30 @@ class BoardBleConnection(
             }
             if (_connectedBoardBrand.value == BoardBrand.QUANTUM) {
                 val mapped = holds.mapNotNull { placementToLed[it.placementId] }
+                // Leaving single mode: a route of another identity must not
+                // join this phone's route while that one shows start/finish
+                // hold types. Repaint it first in its own colour, as eWalls
+                // does with its own route.
+                when (QuantumHoldTypePolicy.beforePlay(
+                    quantumMarkedRoute,
+                    expectedQuantumBoard,
+                    quantumUserId,
+                    _quantumControllerState.value.players,
+                )) {
+                    QuantumHoldTypeStep.KEEP -> Unit
+                    QuantumHoldTypeStep.FORGET -> quantumMarkedRoute = null
+                    QuantumHoldTypeStep.REPAINT -> {
+                        val marked = quantumMarkedRoute ?: return false
+                        if (!repaintQuantumMarkedRouteLocked(marked)) return false
+                        quantumMarkedRoute = null
+                        // The repaint is a write of its own: fence the new
+                        // route against a fresh list again.
+                        if (!requestQuantumRouteListLocked(expectedQuantumBoard, answering = QuantumCommand.BOARD_SWIPE) ||
+                            quantumRefusalOf(QuantumCommand.BOARD_SWIPE) != null ||
+                            !quantumPlayersMatch(quantumPlayersBefore, _quantumControllerState.value.players)
+                        ) return false
+                    }
+                }
                 // A player's route is one BOARD_SWIPE in one colour that stays
                 // lit for the controller's own auto-off time. It needs no
                 // TURN_OFF_USER first: a new route for the same user takes the
@@ -2161,6 +2198,13 @@ class BoardBleConnection(
                 // The board's answer comes before anything else is sent, so a
                 // refusal (colour or hold taken, board full) reaches the user.
                 if (readQuantumAnswerLocked(QuantumCommand.BOARD_SWIPE) != null) return false
+                // The same identity's new route took the marked route's place,
+                // and with it (simulator model) its hold types.
+                quantumMarkedRoute?.let { marked ->
+                    if (marked.board == expectedQuantumBoard && marked.userId.equals(quantumUserId, ignoreCase = true)) {
+                        quantumMarkedRoute = null
+                    }
+                }
                 // Acknowledged and not refused: the route is sent. The route
                 // list only adds whether the controller names it.
                 val listAnswered = requestQuantumRouteListLocked(expectedQuantumBoard, answering = QuantumCommand.BOARD_SWIPE)
@@ -2175,6 +2219,16 @@ class BoardBleConnection(
                 lastQuantumPlay = play.copy(
                     listed = listAnswered && _quantumControllerState.value.players.any { play.matches(it) },
                 )
+                if (quantumHoldTypes && listAnswered && expectedQuantumBoard != null &&
+                    QuantumHoldTypePolicy.isSingleMode(
+                        _quantumControllerState.value.players, play.routeId, play.userId, play.color,
+                    )
+                ) {
+                    sendQuantumHoldTypesLocked(
+                        QuantumMarkedRoute(expectedQuantumBoard, play.routeId, play.userId, play.color, mapped),
+                        QuantumHoldTypePolicy.diodes(holds, placementToLed),
+                    )
+                }
                 return true
             }
             // Resolve each hold's colour by canonical role CLASS, not raw
@@ -2251,6 +2305,90 @@ class BoardBleConnection(
             if (index != frames.lastIndex) delay(100)
         }
         return true
+    }
+
+    /**
+     * eWalls 2.6.5's single mode, after [route] was played and the route list
+     * names it alone: SET_START_HOLDS in white (eWalls: green), then
+     * SET_FINISH_HOLDS in red.
+     * The board sends no known answer to them, so none is awaited. The route
+     * is sent already; a failed hold-type write does not change that.
+     */
+    private suspend fun sendQuantumHoldTypesLocked(
+        route: QuantumMarkedRoute,
+        holdTypes: QuantumHoldTypeDiodes,
+    ) {
+        if (holdTypes.isEmpty) return
+        // Marked before the write: hold types the board took although the
+        // write was not acknowledged still need the repaint later.
+        quantumMarkedRoute = route
+        if (!writeQuantumFrames(holdTypes.frames(), route.board)) {
+            Log.w(TAG, "Quantum hold-type write failed")
+        }
+    }
+
+    /**
+     * Paint [marked] again with its own play frame: same route, identity,
+     * colour and diodes, which also restarts its play time. Per BoardSimulator's
+     * model (an assumption, no hardware evidence) a fresh paint of a route
+     * takes its diodes back from the hold types, as eWalls' solid repaint
+     * relies on. True when acknowledged and not refused.
+     */
+    private suspend fun repaintQuantumMarkedRouteLocked(marked: QuantumMarkedRoute): Boolean {
+        if (!quantumBoardWriteFenceMatches(currentBoard, _connectedQuantumModel.value, marked.board) ||
+            !isScopedQuantumUserId(marked.userId, ownsQuantumUserId) ||
+            marked.diodes.isEmpty() ||
+            marked.diodes.size > QuantumBoardPacketEncoder.ACTIVATE_CHUNK_LIMIT
+        ) return false
+        val frame = QuantumBoardPacketEncoder.play(
+            routeId = marked.routeId,
+            userId = marked.userId,
+            diodes = marked.diodes,
+            color = marked.color,
+            minutes = quantumPlayMinutes,
+        )
+        _quantumControllerState.value = _quantumControllerState.value.copy(lastFailure = null)
+        quantumNotificationAccumulator.reset()
+        if (!writeQuantumFrames(listOf(frame), marked.board)) return false
+        return readQuantumAnswerLocked(QuantumCommand.BOARD_SWIPE) == null
+    }
+
+    /**
+     * After an authoritative route list: when it newly shows another player
+     * next to this phone's marked route, repaint that route once, as eWalls
+     * 2.6.5 does when its roster shows another user. A marked route the list
+     * no longer names is forgotten without a write. False only when the list
+     * after a repaint did not come.
+     */
+    private suspend fun leaveQuantumSingleModeLocked(): Boolean {
+        val marked = quantumMarkedRoute ?: return true
+        val step = QuantumHoldTypePolicy.afterRoster(
+            marked,
+            _quantumControllerState.value.players,
+            connectedToMarkedBoard = quantumBoardWriteFenceMatches(
+                currentBoard,
+                _connectedQuantumModel.value,
+                marked.board,
+            ),
+        )
+        when (step) {
+            QuantumHoldTypeStep.KEEP -> return true
+            QuantumHoldTypeStep.FORGET -> {
+                quantumMarkedRoute = null
+                return true
+            }
+            QuantumHoldTypeStep.REPAINT -> Unit
+        }
+        // Cleaning owns the wall; the next list after it decides again.
+        if (cleaningState.value.active) return true
+        // Once: whatever its outcome, a later list does not repeat it.
+        quantumMarkedRoute = null
+        if (!repaintQuantumMarkedRouteLocked(marked)) {
+            Log.w(TAG, "Quantum repaint after another player appeared was not accepted")
+        }
+        // A write like any other: the rack reads the list after it, which
+        // also leaves no stale refusal of the repaint in the state.
+        return requestQuantumRouteListLocked(marked.board)
     }
 
     /** One fff4 read, or null when fff4 is unusable on this link. A read
@@ -2422,7 +2560,9 @@ class BoardBleConnection(
         return requestQuantumRouteListLocked()
     }
 
-    /** Pull the controller's authoritative active-player list. */
+    /** Pull the controller's authoritative active-player list. When it shows
+     * another player next to this phone's route with start/finish hold types,
+     * that route is repainted once ([leaveQuantumSingleModeLocked]). */
     suspend fun refreshQuantumState(): Boolean {
         val operationGatt = gatt
         val refreshed = quantumGattOperationSucceeded {
@@ -2430,7 +2570,7 @@ class BoardBleConnection(
                 if (_connectionState.value != ConnectionState.CONNECTED ||
                     _connectedBoardBrand.value != BoardBrand.QUANTUM
                 ) return@withLock false
-                refreshQuantumStateLocked()
+                refreshQuantumStateLocked() && leaveQuantumSingleModeLocked()
             }
         }
         if (!refreshed && quantumRefreshFailureRequiresDisconnect(
@@ -2535,6 +2675,17 @@ class BoardBleConnection(
                     lastFailure = refusal,
                     lastFailedCommand = QuantumCommand.TURN_OFF_BY_USER,
                 )
+            }
+            // A route with start/finish hold types needs nothing beyond this
+            // TURN_OFF_USER. eWalls 2.6.5 turns its own marked route off the
+            // same way (0x43, or 0x44 in black) and sends nothing for the hold
+            // types; in the simulator the board was empty afterwards, and its
+            // model clears them with the route. That is an assumption: no real
+            // board has shown how it clears them.
+            quantumMarkedRoute?.let { marked ->
+                if (off && marked.board == expectedQuantumBoard && marked.userId.equals(userId, ignoreCase = true)) {
+                    quantumMarkedRoute = null
+                }
             }
             return off
         } finally {
@@ -2979,6 +3130,8 @@ class BoardBleConnection(
                 ) {
                     return false
                 }
+                // TURN_OFF_ALL clears the hold types too (eWalls 2.6.5: turn off all).
+                if (quantumMarkedRoute?.board == expectedQuantumBoard) quantumMarkedRoute = null
                 if (!requestQuantumRouteListLocked(expectedQuantumBoard)) return false
                 return _quantumControllerState.value.players.isEmpty()
             }

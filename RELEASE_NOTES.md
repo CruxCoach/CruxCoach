@@ -1,4 +1,4 @@
-# CruxCoach 0.2.6 — 2026-11-29
+# CruxCoach 0.2.6 — 2026-11-30
 
 A fix release for 0.2.5. It also makes logs at different angles count the way the board makers' apps
 count them.
@@ -16,6 +16,10 @@ count them.
   under Nutrition → ⋮ and in the training settings.
 - **All body readings.** "All entries" on the body page lists every reading by month, to correct or
   delete.
+- **Quantum: start and finish holds in colour.** Start holds light white and finish holds red on the
+  board when only your climb is lit, as in the board's own app, which lights starts green. White
+  stands out against the green of the first layer and matches the climb picture. Experimental, not
+  yet tried on a real board.
 - **Strength comparison from published data.** Finger strength and weighted pull-ups are compared with
   data from Power Company Climbing and Lattice Training, for men and women separately. Instead of one
   "typical" grade the app shows the range of grades where a value is common, and how much strength

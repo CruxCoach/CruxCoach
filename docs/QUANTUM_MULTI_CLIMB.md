@@ -167,6 +167,73 @@ GATT attempt; a delayed disconnect from an older retry may close only that
 retired object and cannot cancel setup for the current attempt. Exceptions
 thrown by vendor GATT setup calls take the ordinary failed/disconnected path.
 
+### Start and finish holds (single mode)
+
+Since 0.2.6 a climb that is alone on the board shows its start holds white
+and its finish holds red. eWalls 2.6.5 does the same with green starts.
+
+Evidence. A capture of eWalls 2.6.5 against BoardSimulator (29 Nov 2026,
+Quantum XL, route "Vector 1") shows the sequence: `BOARD_SWIPE` with all 12
+diodes in the player colour, then `016500ff0003e80407da0bc43cc0`
+(`0x65` SET_START_HOLDS: RGB `00ff00`, speed 1000, diodes `07da` `0bc4`) and
+`0167ff000003e80217f3217f` (`0x67` SET_FINISH_HOLDS: `ff0000`, diode `17f3`);
+stopping sent `TURN_OFF_USER`. Static analysis of 2.6.5 (`setHoldTypeHolds`)
+gives the layout `01`, command, RGB, speed u16 BE, 2N, diodes u16 BE,
+big-endian CRC: 10+2N bytes, chunked at 92 diodes, with no route or user, so a
+hold-type frame applies to the whole board. eWalls sends them only in its single
+mode, when the roster names no other player, and repaints its own route in one
+colour once the roster shows another user. `0x66` (middle holds) is declared
+but sent by neither app. No answer to `0x65`–`0x67` is known; CruxCoach awaits
+none, and the parser reads only a refusal (`0xe5`, `0xe7`) of them.
+
+Colours. CruxCoach sends the start holds in white `ffffff`, not in eWalls'
+green `00ff00`: the first layer's default colour is green, so green starts
+would not stand out on the most common lamp, and the Quantum climb picture
+shows starts white and finishes red. The finish holds stay red `ff0000`, as in
+eWalls. The frame layout is unchanged; only the RGB bytes of `0x65` differ from
+the capture.
+
+Rule. After a lamp's `BOARD_SWIPE` is acknowledged and not refused,
+CruxCoach sends `0x65` with the climb's start-role diodes in white and then
+`0x67` with its finish-role diodes in red (role classes as on the board
+picture; an empty type is left out) only when all of these hold:
+
+- the route list read after the play names exactly one player, and it is this
+  route, identity and colour;
+- the rack knows of nothing else lit: no other own layer (also none the board
+  accepted without listing), no other app's route and no PaintBox colour;
+- the lamp lights one layer (send-all with several layers sends none).
+
+Detail and playlist lamps share this step in `BoardBleConnection.sendClimb`.
+A failed hold-type write does not fail the send: the route is lit already.
+
+Leaving single mode. The marked route is remembered per physical board, in
+memory only:
+
+- Before a route of another identity is played on that board while the
+  precondition list still names the marked route, the marked route is first
+  repainted with its own play frame (same route, identity, colour and diodes;
+  this restarts its play time). Its answer is read, the route list is read
+  again and must still match the caller's preflight, and only then is the new
+  route sent. A refused repaint fails the new route.
+- When a route list read by the refresh shows another player next to the
+  marked route, the route is repainted once in the same way.
+- The same identity's next route, removing the marked identity with
+  `TURN_OFF_USER` and the explicit `TURN_OFF_ALL` send nothing extra. A list
+  that no longer names the marked route forgets it; it is never lit again.
+
+Every repaint goes through the existing physical-board/model fence and the
+owned-identity check, so it cannot reach another board or another user.
+
+Assumptions (BoardSimulator's model, not hardware evidence): hold types
+belong to the route painted just before them; a fresh paint of that route, the
+same user's next route, `TURN_OFF_USER`, `TURN_OFF_ALL` and a black
+`BOARD_SWIPE` clear them; another app's route leaves them, except on the diodes
+it paints. Not known from a real board: whether it answers the hold-type
+commands, whether `TURN_OFF_USER` clears them, and the timing between the
+frames. After an app restart the marked route is unknown, so its hold types can
+stay next to a second route until it goes off.
+
 ## Catalogue identity and offline migration
 
 Quantum's app climb UUID is not the controller route UUID. The local catalogue
@@ -297,8 +364,8 @@ limits describes the earlier `ACTIVATE_WALL` evidence.
 
 Known limits:
 - An S Fitness is handled like the other models (four layers, one colour per
-  route). Single-player play with the start, middle and finish holds in their
-  own colours is not implemented.
+  route). Start and finish holds get their own colours only when one climb is
+  alone on the board (see "Start and finish holds"); middle holds never do.
 - Routes the controller does not list, and the PaintBox colours this phone lit,
   are known only while the app runs. After a restart such a route cannot be
   turned off from the app; it goes off at the controller's auto-off time.

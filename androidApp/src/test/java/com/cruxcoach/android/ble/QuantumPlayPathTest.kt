@@ -82,6 +82,10 @@ class QuantumPlayPathTest {
         var ignoresTurnOff = false
         /** TURN_OFF_USER for a user without a route is refused (code 3). */
         var refusesTurnOffWithoutRoute = false
+        /** Hold types as BoardSimulator models them: one diode set per type
+         * (0x65-0x67), and a route paint or turn-off takes its diodes back. */
+        val holdTypes = mutableMapOf<Int, Set<Int>>()
+        private val routeDiodes = mutableMapOf<String, List<Int>>()
         private var fff4 = byteArrayOf(1, 0x47, 0, 0)
 
         private val gatt = mockk<BluetoothGatt>(relaxed = true)
@@ -134,6 +138,10 @@ class QuantumPlayPathTest {
                 0x47 -> routeList(0x47)
                 0x44 -> refusePlayWithCode?.let { byteArrayOf(1, 0xc4.toByte(), it.toByte()) } ?: run {
                     val user = uuid(frame, 18)
+                    val painted = diodes(frame, 41)
+                    routeDiodes.remove(user)?.let { old -> holdTypes.replaceAll { _, set -> set - old.toSet() } }
+                    holdTypes.replaceAll { _, set -> set - painted.toSet() }
+                    routeDiodes[user] = painted
                     players.removeAll { it.userId == user }
                     val color = ((frame[34].toInt() and 0xff) shl 16) or ((frame[35].toInt() and 0xff) shl 8) or (frame[36].toInt() and 0xff)
                     val minutes = ((frame[37].toInt() and 0xff) shl 8) or (frame[38].toInt() and 0xff)
@@ -148,8 +156,14 @@ class QuantumPlayPathTest {
                     if (!ignoresTurnOff) {
                         players.removeAll { it.userId == user }
                         unlisted -= user
+                        routeDiodes.remove(user)?.let { old -> holdTypes.replaceAll { _, set -> set - old.toSet() } }
                     }
                     frame.copyOf(21)
+                }
+                // Like the simulator: no fff1 answer, fff4 holds a fresh route list.
+                0x65, 0x66, 0x67 -> {
+                    holdTypes[command] = diodes(frame, 8).toSet()
+                    routeList(0x47)
                 }
                 else -> byteArrayOf(1, (0x80 or command).toByte(), 1)
             }
@@ -164,6 +178,11 @@ class QuantumPlayPathTest {
             }
         }
 
+        /** u16 diodes from [offset] up to the CRC. */
+        private fun diodes(frame: ByteArray, offset: Int): List<Int> = (offset until frame.size - 2 step 2).map {
+            ((frame[it].toInt() and 0xff) shl 8) or (frame[it + 1].toInt() and 0xff)
+        }
+
         private fun uuid(bytes: ByteArray, offset: Int): String {
             val hex = (offset until offset + 16).joinToString("") { "%02x".format(bytes[it].toInt() and 0xff) }
             return "${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}"
@@ -171,9 +190,16 @@ class QuantumPlayPathTest {
 
         fun commands(): List<Int> = writes.map { it[1].toInt() and 0xff }
 
-        suspend fun play(slot: Int, route: String, color: Int = 0x00ff00, diodes: List<Int> = listOf(2010, 3012, 1046)): Boolean =
+        suspend fun play(
+            slot: Int,
+            route: String,
+            color: Int = 0x00ff00,
+            diodes: List<Int> = listOf(2010, 3012, 1046),
+            roles: Map<Int, Int> = emptyMap(),
+            holdTypes: Boolean = false,
+        ): Boolean =
             connection.sendClimb(
-                holds = diodes.map { BoardHold(it, HoldRole.HAND) },
+                holds = diodes.map { BoardHold(it, roles[it] ?: HoldRole.HAND) },
                 placementToLed = diodes.associateWith { it },
                 routeId = route,
                 quantumUserId = layers.identityForSlot(slot),
@@ -181,6 +207,7 @@ class QuantumPlayPathTest {
                 expectedQuantumPlayers = connection.quantumControllerState.value.players,
                 expectedQuantumBoard = identity,
                 expectedBrand = BoardBrand.QUANTUM,
+                quantumHoldTypes = holdTypes,
             )
 
         private fun set(name: String, value: Any) {
@@ -377,5 +404,140 @@ class QuantumPlayPathTest {
         assertEquals(1, board.connection.removePaintBoxLayers(board.layers, board.identity))
         assertTrue(board.players.isEmpty())
         assertTrue(board.layers.state.value.litPaintUsers.isEmpty())
+    }
+
+    // Start/finish hold types (eWalls 2.6.5 single mode). "Vector 1" on the XL:
+    // start 2010/3012, finish 6131, as in the capture of 29 Nov 2026.
+    private val vector1 = listOf(2010, 3012, 1046, 1048, 2039, 2045, 3023, 3033, 6110, 6122, 3052, 6131)
+    private val vector1Roles = mapOf(2010 to HoldRole.START, 3012 to HoldRole.START, 6131 to HoldRole.FINISH)
+    private val foreign = QuantumActivePlayer(
+        "99999999-8888-4777-8666-555555555555", "12345678-1234-4234-8234-123456789abc", 600, 0xff00ff,
+    )
+
+    private fun hex(text: String): ByteArray = text.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+
+    private suspend fun FakeController.playVector1(slot: Int = 0, holdTypes: Boolean = true, color: Int = 0x00ffff) =
+        play(slot = slot, route = route, color = color, diodes = vector1, roles = vector1Roles, holdTypes = holdTypes)
+
+    @Test fun `a climb alone on the board gets white start and red finish holds`() = runTest {
+        val board = FakeController(context)
+        assertTrue(board.playVector1())
+        assertEquals(listOf(0x47, 0x44, 0x47, 0x65, 0x67), board.commands())
+        // eWalls' frames, but the starts white (ffffff) instead of eWalls' green.
+        assertArrayEquals(hex("0165ffffff03e80407da0bc4cbba"), board.writes[3])
+        assertArrayEquals(hex("0167ff000003e80217f3217f"), board.writes[4])
+        assertEquals(setOf(2010, 3012), board.holdTypes[0x65])
+        assertEquals(setOf(6131), board.holdTypes[0x67])
+    }
+
+    @Test fun `no hold types unless the caller's rack is empty`() = runTest {
+        val board = FakeController(context)
+        assertTrue(board.playVector1(holdTypes = false))
+        assertEquals(listOf(0x47, 0x44, 0x47), board.commands())
+    }
+
+    @Test fun `no hold types while another app's route is on the board`() = runTest {
+        val board = FakeController(context)
+        board.players += foreign
+        assertTrue(board.connection.refreshQuantumState())
+        assertTrue(board.playVector1())
+        assertFalse(0x65 in board.commands() || 0x67 in board.commands())
+    }
+
+    @Test fun `no hold types for a route the board does not list`() = runTest {
+        val board = FakeController(context).apply { listsPlayedRoutes = false }
+        assertTrue(board.playVector1())
+        assertEquals(listOf(0x47, 0x44, 0x47), board.commands())
+    }
+
+    @Test fun `a second own layer first repaints the marked route in its own colour`() = runTest {
+        val board = FakeController(context)
+        assertTrue(board.playVector1())
+        val firstPlay = board.writes[1]
+        board.writes.clear()
+
+        assertTrue(board.play(slot = 1, route = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", color = 0xff00ff, diodes = listOf(4013, 4031)))
+        // List, repaint of the first route, list again (the fence), the new route, its list.
+        assertEquals(listOf(0x47, 0x44, 0x47, 0x44, 0x47), board.commands())
+        assertArrayEquals("the same frame as the first play", firstPlay, board.writes[1])
+        assertTrue("no hold types next to a second route", board.holdTypes.values.all { it.isEmpty() })
+        assertEquals(2, board.players.size)
+    }
+
+    @Test fun `the same layer's next climb needs no repaint`() = runTest {
+        val board = FakeController(context)
+        assertTrue(board.playVector1())
+        board.writes.clear()
+        assertTrue(board.play(slot = 0, route = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", diodes = listOf(4013, 4031),
+            roles = mapOf(4013 to HoldRole.START, 4031 to HoldRole.FINISH), holdTypes = true))
+        assertEquals(listOf(0x47, 0x44, 0x47, 0x65, 0x67), board.commands())
+        assertEquals(setOf(4013), board.holdTypes[0x65])
+        assertEquals(setOf(4031), board.holdTypes[0x67])
+    }
+
+    @Test fun `another app joining makes the marked route repaint once`() = runTest {
+        val board = FakeController(context)
+        assertTrue(board.playVector1())
+        val firstPlay = board.writes[1]
+        board.writes.clear()
+        board.players += foreign
+
+        assertTrue(board.connection.refreshQuantumState())
+        assertEquals(listOf(0x47, 0x44, 0x47), board.commands())
+        assertArrayEquals(firstPlay, board.writes[1])
+        assertTrue(board.holdTypes.values.all { it.isEmpty() })
+
+        board.writes.clear()
+        assertTrue(board.connection.refreshQuantumState())
+        assertEquals("once", listOf(0x47), board.commands())
+    }
+
+    @Test fun `a repaint the board refuses after another app joined is not retried`() = runTest {
+        val board = FakeController(context)
+        assertTrue(board.playVector1())
+        board.refusePlayWithCode = 7
+        board.writes.clear()
+        board.players += foreign
+        assertTrue(board.connection.refreshQuantumState())
+        assertEquals(listOf(0x47, 0x44, 0x47), board.commands())
+        assertEquals("the list after it leaves no stale refusal", null, board.connection.quantumControllerState.value.lastFailure)
+        board.writes.clear()
+        assertTrue(board.connection.refreshQuantumState())
+        assertEquals(listOf(0x47), board.commands())
+    }
+
+    @Test fun `a marked route that went off is never lit again`() = runTest {
+        val board = FakeController(context)
+        assertTrue(board.playVector1())
+        board.players.clear() // its play time is over
+        board.writes.clear()
+        assertTrue(board.connection.refreshQuantumState())
+        board.players += foreign
+        assertTrue(board.connection.refreshQuantumState())
+        assertTrue(board.play(slot = 1, route = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", diodes = listOf(4013, 4031)))
+        assertEquals(1, board.writes.count { (it[1].toInt() and 0xff) == 0x44 })
+    }
+
+    @Test fun `removing the marked route is TURN_OFF_USER alone`() = runTest {
+        val board = FakeController(context)
+        val user = board.layers.identityForSlot(0)
+        assertTrue(board.playVector1())
+        board.writes.clear()
+        assertTrue(board.connection.removeQuantumLayer(user, board.identity))
+        assertEquals(listOf(0x43, 0x47), board.commands())
+        assertTrue("the model clears them with the route", board.holdTypes.values.all { it.isEmpty() })
+
+        board.players += foreign
+        assertTrue(board.connection.refreshQuantumState())
+        assertFalse(0x44 in board.commands())
+    }
+
+    @Test fun `a repaint the board refuses stops the second layer`() = runTest {
+        val board = FakeController(context)
+        assertTrue(board.playVector1())
+        board.refusePlayWithCode = 7
+        board.writes.clear()
+        assertFalse(board.play(slot = 1, route = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", diodes = listOf(4013, 4031)))
+        assertEquals("only the repaint was written", listOf(0x47, 0x44), board.commands())
     }
 }

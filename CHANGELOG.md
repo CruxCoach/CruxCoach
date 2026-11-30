@@ -90,7 +90,7 @@ Built, but switched off since 0.2.5: spray walls and the wall games (Knot among 
   gets both feet, a drawn field never lights more holds than the board takes,
   and the number of players stays adjustable when no field fits.
 
-## [0.2.6] - 2026-11-29
+## [0.2.6] - 2026-11-30
 
 A fix release for 0.2.5. It also changes how logs at different angles count.
 
@@ -127,6 +127,12 @@ A fix release for 0.2.5. It also changes how logs at different angles count.
 - All body readings on one page: "All entries" on the body page and "All weights" under the weight
   chart, by month, filtered by weight, composition or circumferences. Tap a reading to correct it, or
   delete it with undo.
+- Quantum: start holds light white and finish holds red on the board when only your climb is lit,
+  as the board's own app (eWalls 2.6.5) marks them. eWalls lights starts green; CruxCoach uses
+  white, because its first layer is green by default and the climb picture shows starts white.
+  Before a second climb joins, yours or another app's, your climb is lit again in its own colour.
+  Like all Quantum support this is experimental: the frames follow a capture of eWalls, but they
+  are not yet tried on a real board.
 
 ### Fixed
 - Shiny Wall: CruxCoach sent the holds of a route with the wrong role codes (2/4/6/8 instead of
@@ -154,6 +160,9 @@ A fix release for 0.2.5. It also changes how logs at different angles count.
 - Quantum: the board picture draws a climb's roles in colours no layer uses: start white, hand blue,
   top red (as the board's own app lights a top) and foot orange. Before, start magenta and top green
   looked like layers 3 and 1. The board itself still lights each climb in its layer colour.
+- Quantum: once the board turns your route off by itself (after its play time, 31 minutes unless
+  the gym changed it), the climb's page no longer says "Sent to board". The layer was already shown
+  as free.
 - Board picture: every hold ring has a thin dark edge, so light rings (such as Quantum's white start)
   stay visible on light board pictures like the Quantum S Fitness and Belay Board.
 - After switching to another board, the "on the board" banner in the browser and on a climb's page
