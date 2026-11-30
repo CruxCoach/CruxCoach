@@ -259,7 +259,7 @@ class QuantumBoardPacketEncoderTest {
             hex("0167ff000003e80217f3217f"),
             QuantumBoardPacketEncoder.holdTypes(
                 com.cruxcoach.domain.board.QuantumCommand.SET_FINISH_HOLDS,
-                QuantumBoardPacketEncoder.FINISH_HOLD_RGB,
+                0xff0000,
                 listOf(0x17f3),
                 speed = 1000,
             ).single(),

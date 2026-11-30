@@ -17,6 +17,11 @@ import com.cruxcoach.domain.board.QuantumCommand
  * later shows another player, eWalls repaints its own route in one colour so its
  * hold types do not linger.
  *
+ * CruxCoach's choice: start holds white, not eWalls' green. The first layer's
+ * default colour is green, so green starts would not stand out on the most
+ * common lamp, and the Quantum climb picture shows starts white. Finish stays
+ * red, as in eWalls.
+ *
  * Assumption, not hardware evidence (BoardSimulator's model): hold types belong
  * to the route painted just before them; repainting that route, the same user's
  * next route, TURN_OFF_USER and TURN_OFF_ALL clear them.
@@ -26,13 +31,13 @@ import com.cruxcoach.domain.board.QuantumCommand
 internal data class QuantumHoldTypeDiodes(val start: List<Int>, val finish: List<Int>) {
     val isEmpty: Boolean get() = start.isEmpty() && finish.isEmpty()
 
-    /** SET_START_HOLDS in green, then SET_FINISH_HOLDS in red; an empty type is left out. */
+    /** SET_START_HOLDS in white, then SET_FINISH_HOLDS in red; an empty type is left out. */
     fun frames(): List<ByteArray> = buildList {
         if (start.isNotEmpty()) {
-            addAll(QuantumBoardPacketEncoder.holdTypes(QuantumCommand.SET_START_HOLDS, QuantumBoardPacketEncoder.START_HOLD_RGB, start))
+            addAll(QuantumBoardPacketEncoder.holdTypes(QuantumCommand.SET_START_HOLDS, QuantumHoldTypePolicy.START_RGB, start))
         }
         if (finish.isNotEmpty()) {
-            addAll(QuantumBoardPacketEncoder.holdTypes(QuantumCommand.SET_FINISH_HOLDS, QuantumBoardPacketEncoder.FINISH_HOLD_RGB, finish))
+            addAll(QuantumBoardPacketEncoder.holdTypes(QuantumCommand.SET_FINISH_HOLDS, QuantumHoldTypePolicy.FINISH_RGB, finish))
         }
     }
 }
@@ -58,6 +63,13 @@ internal enum class QuantumHoldTypeStep {
 }
 
 internal object QuantumHoldTypePolicy {
+
+    /** Start holds: white. eWalls 2.6.5 sends green 00ff00, which is also the
+     * first layer's default colour; white matches the climb picture. */
+    const val START_RGB = 0xffffff
+
+    /** Finish holds: red, as in eWalls 2.6.5. */
+    const val FINISH_RGB = 0xff0000
 
     /** Start and finish diodes by role class, the classification the board
      * picture uses. Holds without a diode are left out. */

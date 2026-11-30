@@ -169,8 +169,8 @@ thrown by vendor GATT setup calls take the ordinary failed/disconnected path.
 
 ### Start and finish holds (single mode)
 
-Since 0.2.6 a climb that is alone on the board shows its start holds green
-and its finish holds red, as eWalls 2.6.5 does.
+Since 0.2.6 a climb that is alone on the board shows its start holds white
+and its finish holds red. eWalls 2.6.5 does the same with green starts.
 
 Evidence. A capture of eWalls 2.6.5 against BoardSimulator (29 Nov 2026,
 Quantum XL, route "Vector 1") shows the sequence: `BOARD_SWIPE` with all 12
@@ -186,10 +186,17 @@ colour once the roster shows another user. `0x66` (middle holds) is declared
 but sent by neither app. No answer to `0x65`–`0x67` is known; CruxCoach awaits
 none, and the parser reads only a refusal (`0xe5`, `0xe7`) of them.
 
+Colours. CruxCoach sends the start holds in white `ffffff`, not in eWalls'
+green `00ff00`: the first layer's default colour is green, so green starts
+would not stand out on the most common lamp, and the Quantum climb picture
+shows starts white and finishes red. The finish holds stay red `ff0000`, as in
+eWalls. The frame layout is unchanged; only the RGB bytes of `0x65` differ from
+the capture.
+
 Rule. After a lamp's `BOARD_SWIPE` is acknowledged and not refused,
-CruxCoach sends `0x65` with the climb's start-role diodes and then `0x67` with
-its finish-role diodes (role classes as on the board picture; an empty type is
-left out) only when all of these hold:
+CruxCoach sends `0x65` with the climb's start-role diodes in white and then
+`0x67` with its finish-role diodes in red (role classes as on the board
+picture; an empty type is left out) only when all of these hold:
 
 - the route list read after the play names exactly one player, and it is this
   route, identity and colour;
@@ -226,10 +233,6 @@ it paints. Not known from a real board: whether it answers the hold-type
 commands, whether `TURN_OFF_USER` clears them, and the timing between the
 frames. After an app restart the marked route is unknown, so its hold types can
 stay next to a second route until it goes off.
-
-The first layer's default colour is green `00ff00`, the start-hold colour, so
-on that layer the start holds look like the other holds; eWalls plays its
-single-mode route in cyan.
 
 ## Catalogue identity and offline migration
 
