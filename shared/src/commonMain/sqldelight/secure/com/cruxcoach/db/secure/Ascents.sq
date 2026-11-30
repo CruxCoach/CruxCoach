@@ -193,6 +193,8 @@ DELETE FROM ascents;
 deleteAscentsForBrand:
 DELETE FROM ascents WHERE board_brand = ?;
 
+-- Every (climb, angle) a send exists for: the denormalization refresh, and the
+-- browser's "sent at another angle" row badge (getUserSentClimbAngles, #120).
 getAllAscentClimbKeys:
 SELECT DISTINCT climb_uuid, angle FROM ascents;
 

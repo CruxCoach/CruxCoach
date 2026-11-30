@@ -29,6 +29,8 @@ import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.CellTower
 import androidx.compose.material.icons.filled.BluetoothConnected
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -2529,6 +2531,7 @@ private fun CompactClimbOverview(
                     CompactAngleMenu(
                         currentAngle = state.angle,
                         availableAngles = state.availableAngles,
+                        ownLog = state.ownLogByAngle,
                         onAngleSelected = onAngleSelected,
                     )
                     Text(
@@ -2596,6 +2599,7 @@ private fun CompactClimbOverview(
                         )
                     }
                 }
+                OtherAngleLogLine(ownLog = state.ownLogByAngle, currentAngle = state.angle)
             }
             if (state.betaLinks.isNotEmpty()) {
                 Spacer(Modifier.width(6.dp))
@@ -2605,10 +2609,57 @@ private fun CompactClimbOverview(
     }
 }
 
+/**
+ * One short line under the climb header when the climber logged this climb at other angles than the one on
+ * screen (#120): "Sent at 40°, 45° · tried at 30°". The angle on screen is left out: the Try and Top buttons
+ * count it. Nothing at all when there are no such logs.
+ */
+@Composable
+private fun OtherAngleLogLine(ownLog: Map<Int, OwnAngleLog>, currentAngle: Int) {
+    val summary = remember(ownLog, currentAngle) { otherAngleLogSummary(ownLog, currentAngle) } ?: return
+    val sent = formatLogAngles(summary.sent)
+    val tried = formatLogAngles(summary.tried)
+    val text = when {
+        summary.sent.isNotEmpty() && summary.tried.isNotEmpty() ->
+            stringResource(R.string.board_detail_other_angles_both, sent, tried)
+        summary.sent.isNotEmpty() -> stringResource(R.string.board_detail_other_angles_sent, sent)
+        else -> stringResource(R.string.board_detail_other_angles_tried, tried)
+    }
+    Text(
+        text = text,
+        modifier = Modifier.testTag("boarddetail_other_angles"),
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+/** The climber's own log at one angle in an angle picker (#120): a check where they sent the climb, a dot where
+ *  they only tried it, each with its word for screen readers. Nothing where they have not logged it. */
+@Composable
+private fun OwnAngleLogMark(log: OwnAngleLog) {
+    when (log) {
+        OwnAngleLog.SENT -> Icon(
+            Icons.Default.CheckCircle,
+            contentDescription = stringResource(R.string.climb_log_status_sent),
+            tint = SuccessGreen,
+            modifier = Modifier.size(16.dp),
+        )
+        OwnAngleLog.TRIED -> Icon(
+            Icons.Default.FiberManualRecord,
+            contentDescription = stringResource(R.string.climb_log_status_tried),
+            tint = OrangeAccent,
+            modifier = Modifier.size(12.dp),
+        )
+    }
+}
+
 @Composable
 private fun CompactAngleMenu(
     currentAngle: Int,
     availableAngles: List<AngleOption>,
+    ownLog: Map<Int, OwnAngleLog>,
     onAngleSelected: (Int) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -2634,8 +2685,12 @@ private fun CompactAngleMenu(
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             availableAngles.forEach { option ->
+                val mark = ownLog[option.angle]
                 DropdownMenuItem(
                     text = { Text("${option.angle}°") },
+                    trailingIcon = if (mark != null) {
+                        { OwnAngleLogMark(mark) }
+                    } else null,
                     onClick = {
                         expanded = false
                         onAngleSelected(option.angle)
@@ -2683,6 +2738,7 @@ private fun ClimbDetailInfoSheet(
                 AngleDropdownStatItem(
                     currentAngle = state.angle,
                     availableAngles = state.availableAngles,
+                    ownLog = state.ownLogByAngle,
                     gradeScale = state.gradeScale,
                     zones = state.zones,
                     onAngleSelected = onAngleSelected,
@@ -2821,6 +2877,7 @@ private fun ClimbDetailInfoSheet(
 private fun AngleDropdownStatItem(
     currentAngle: Int,
     availableAngles: List<AngleOption>,
+    ownLog: Map<Int, OwnAngleLog>,
     gradeScale: GradeScale,
     zones: IntensityZones?,
     onAngleSelected: (Int) -> Unit
@@ -2917,6 +2974,12 @@ private fun AngleDropdownStatItem(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            // The climber's own log at this angle (#120); a fixed slot keeps the columns aligned.
+                            if (ownLog.isNotEmpty()) {
+                                Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) {
+                                    ownLog[option.angle]?.let { OwnAngleLogMark(it) }
+                                }
+                            }
                         }
                     },
                     onClick = {

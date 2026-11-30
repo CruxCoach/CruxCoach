@@ -3092,7 +3092,7 @@
     <string name="whatsnew_025_body">• Training &amp; nutrition&#160;– a coach for today’s training, 200+ exercises and food targets.\n• Statistics&#160;– a logbook overview, tries until the send, your boards compared, session recaps.\n• Year in review&#160;– your climbing year as pages to share, in the statistics.\n• Shiny Wall&#160;– choose your Shiny Wall in the board picker, browse its climbs and light them over Bluetooth. Import your Shiny Wall logbook under Settings → Board accounts &amp; imports.\n• Community on Buzz&#160;– talk to the developers and test new builds first (Settings → Community).</string>
     <string name="whatsnew_025_hint">Also: LED effects for Kilter, PaintBox (Settings → Extras), a board size check, your own Bluetooth name back after sharing, and Quantum boards marked experimental.</string>
     <string name="whatsnew_026_title">New in 0.2.6</string>
-    <string name="whatsnew_026_body">• Per angle&#160;– tried and sent count for the angle you set, as in the board makers\' apps. The Try and Top buttons show “this angle · all angles”.\n• Waistline&#160;– the import now brings your food diary too, under Nutrition → ⋮.\n• Body&#160;– all your readings on one page, to correct or delete.\n• Strength comparison&#160;– based on published data, for men and women separately, as a range instead of one grade.</string>
+    <string name="whatsnew_026_body">• Per angle&#160;– tried and sent count for the angle you set, as in the board makers\' apps. The Try and Top buttons show “this angle · all angles”.\n• Your logs at a glance&#160;– the board browser marks what you sent or tried at the angle you set, and a climb names the other angles you logged it at.\n• Waistline&#160;– the import now brings your food diary too, under Nutrition → ⋮.\n• Body&#160;– all your readings on one page, to correct or delete.\n• Strength comparison&#160;– based on published data, for men and women separately, as a range instead of one grade.</string>
     <string name="whatsnew_026_hint">Also: Shiny Wall shows its angles right after you switch boards, and offline sharing brings Shiny Wall and every gym location along.</string>
     <string name="board_filter_status_hint">Select one or more statuses. All clears the selection.</string>
     <string name="board_filter_exclude_sent">Exclude sent problems</string>
@@ -3724,4 +3724,13 @@
     <string name="board_gym_share_rare">Rare in gyms: %1$s</string>
     <string name="board_gym_share_rare_hint">Few gyms have this board. Please check that it is really yours.</string>
     <string name="board_gym_share_rare_version_hint">Few gyms list this version, maybe because it is new. Check that it matches the holds on your board.</string>
+    <!-- Own log of a climb at the angle on screen and at other angles (#120) -->
+    <string name="climb_log_status_sent">Sent</string>
+    <string name="climb_log_status_tried">Tried</string>
+    <string name="cd_climb_log_status_sent">Sent at this angle</string>
+    <string name="cd_climb_log_status_tried">Tried at this angle, not sent yet</string>
+    <string name="cd_climb_log_status_sent_elsewhere">Sent at %1$s, not yet at this angle</string>
+    <string name="board_detail_other_angles_sent">Sent at %1$s</string>
+    <string name="board_detail_other_angles_tried">Tried at %1$s</string>
+    <string name="board_detail_other_angles_both">Sent at %1$s · tried at %2$s</string>
 </resources>

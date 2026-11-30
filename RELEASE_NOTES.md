@@ -8,6 +8,9 @@ count them.
   "sent" at 25° in the board browser's filter, the playlist generator and the statistics. The Try and
   Top buttons show the angle on screen and all angles, for example "Try (0 · 3)". MoonBoard is
   unchanged.
+- **Your logs in the list.** The board browser marks the climbs you sent or tried at the angle you set,
+  and shows the angles of climbs you sent only at other angles. A climb's page lists the other angles you
+  logged it at, and its angle picker marks them.
 - **Waistline food diary.** The Waistline import now brings your food diary too: from the database
   backup every food with its meal, amount and nutrition, and from the diary CSV the day totals. Find it
   under Nutrition → ⋮ and in the training settings.

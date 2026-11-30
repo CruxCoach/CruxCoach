@@ -60,4 +60,30 @@ class ClimbCardAccessibilityTest {
         compose.onNodeWithText(climb.name, useUnmergedTree = true).performTouchInput { click() }
         compose.runOnIdle { assertEquals(1, opened) }
     }
+
+    @Test fun `own log badge is read out in words and stays inside a narrow card with a large font`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val climb = ClimbWithStats(
+            uuid = "fixture", layoutId = 1, setterUsername = "A setter",
+            name = "Moon girl", frames = "", framesCount = 1,
+            difficultyAverage = 15.0, qualityAverage = 5.0,
+            ascensionistCount = 56569, storedMoveCount = 8,
+        )
+        // #120: sent only at other angles, more of them than the row shows.
+        val status = ClimbLogStatus.SentElsewhere(angles = listOf(20, 35, 45), shown = listOf(35, 45))
+        compose.setContent {
+            MaterialTheme {
+                CompositionLocalProvider(LocalDensity provides Density(1f, 1.5f)) {
+                    Box(Modifier.width(288.dp)) {
+                        ClimbCard(climb, onClimbClick = {}, logStatus = status)
+                    }
+                }
+            }
+        }
+        val description = app.getString(R.string.cd_climb_log_status_sent_elsewhere, "20°, 35°, 45°")
+        val badge = compose.onNodeWithContentDescription(description, useUnmergedTree = true)
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val card = compose.onNodeWithTag("board_climb_card").fetchSemanticsNode().boundsInRoot
+        assertTrue("The badge must stay within the card", badge.left >= card.left && badge.right <= card.right)
+    }
 }

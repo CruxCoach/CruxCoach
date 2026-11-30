@@ -489,6 +489,9 @@ data class BoardBrowserState(
     val ble: BrowserBleState = BrowserBleState(),
     val holdSearch: HoldSearchState = HoldSearchState(),
     val quantumLayers: BrowserQuantumLayerState = BrowserQuantumLayerState(),
+    /** The climber's own log for the rows' badges (#120), published together with [climbs] so both describe the
+     *  same angle. Loaded whether or not a status filter is set. */
+    val logLookup: ClimbLogLookup = ClimbLogLookup.EMPTY,
 )
 
 data class BrowserQuantumLayerState(
@@ -664,6 +667,13 @@ class BoardBrowserViewModel @Inject constructor(
     // drops them after a new log.
     @Volatile
     private var statusSets: StatusSets? = null
+    // Angles each climb was sent at, canonicalised (aliases merged), for the rows' "sent at another angle" badge
+    // (#120). Angle-independent; dropped together with statusSets after a new log.
+    @Volatile
+    private var sentAnglesByClimb: Map<String, Set<Int>>? = null
+    // The rows' own-log lookup built from the two caches above; reused while its angle is browsed.
+    @Volatile
+    private var logLookup: ClimbLogLookup? = null
     // Ignored climbs ("Quatsch" the user never wants suggested). Loaded once
     // like the status sets and applied as an always-on client-side filter to
     // every fetched page (the ignored UUIDs live in the encrypted SecureDB,
@@ -859,9 +869,9 @@ class BoardBrowserViewModel @Inject constructor(
                             refreshBoardData(force = true)
                         }
                 }
-                // Eagerly load status UUIDs in background (non-blocking)
+                // Eagerly load status UUIDs (and the rows' own-log lookup built on them) in background (non-blocking)
                 launch(Dispatchers.IO) {
-                    PerfLogger.traceSuspend("ensureStatusLoaded") { ensureStatusLoaded(_state.value.filter.angle) }
+                    PerfLogger.traceSuspend("ensureStatusLoaded") { logLookupOrNull(_state.value.filter.angle) }
                 }
                 // Live updates for grade scale changes
                 launch {
@@ -1050,7 +1060,10 @@ class BoardBrowserViewModel @Inject constructor(
         }
 
         // Invalidate caches so new ascents/bids + ignore-toggles are picked up
+        // (the rows' own-log badges read the same logs: #120)
         statusSets = null
+        sentAnglesByClimb = null
+        logLookup = null
         hiddenLoaded = false
         // Latest-wins: cancel any in-flight refresh so a rapid board switch
         // doesn't stack multiple full query sets on the single DB connection.
@@ -1474,6 +1487,30 @@ class BoardBrowserViewModel @Inject constructor(
         return StatusSets(angle, sent, attempted).also { statusSets = it }
     }
 
+    /** The rows' own-log lookup at [angle] (#120): the status sets of that angle, shared with the status filter,
+     *  plus the angles each climb was sent at. Cached like the sets and dropped with them after a log. */
+    private suspend fun ensureLogLookup(angle: Int): ClimbLogLookup {
+        logLookup?.takeIf { it.angle == angle }?.let { return it }
+        val status = ensureStatusLoaded(angle)
+        val sentAngles = sentAnglesByClimb ?: PerfLogger.traceQuery("getUserSentClimbAngles") {
+            sentAnglesByCanonicalClimb(
+                personalBoardRepo.getUserSentClimbAngles(),
+                boardRepository::canonicalizeClimbUuids,
+            )
+        }.also { sentAnglesByClimb = it }
+        return ClimbLogLookup(angle, status.sent, status.attempted, sentAngles).also { logLookup = it }
+    }
+
+    /** [ensureLogLookup], or null when the logbook cannot be read: a row badge must never cost the list. */
+    private suspend fun logLookupOrNull(angle: Int): ClimbLogLookup? = try {
+        ensureLogLookup(angle)
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "Own log status unavailable at $angle°", e)
+        null
+    }
+
     /** The status sets [f] filters by: those of its angle, read only when a
      *  status is selected (without one, every status filter is a no-op). */
     private suspend fun statusSetsFor(f: BrowserFilterState): StatusSets =
@@ -1609,13 +1646,16 @@ class BoardBrowserViewModel @Inject constructor(
             ) }
             try {
                 val filter = _state.value.filter
-                val (results, newDbOffset, dbExhausted) = withContext(Dispatchers.IO) {
-                    if (filter.statusFilter.isNotEmpty()) ensureStatusLoaded(filter.angle)
+                val (rowLog, page) = withContext(Dispatchers.IO) {
+                    // The rows show the climber's own log at this angle with or without a status
+                    // filter (#120); the filter reads the same cached status sets.
+                    val lookup = logLookupOrNull(filter.angle)
                     ensureHiddenLoaded()
-                    PerfLogger.traceQuery("searchClimbs.fetchFiltered") {
+                    lookup to PerfLogger.traceQuery("searchClimbs.fetchFiltered") {
                         refillBrowsePages(targetSize) { offset -> fetchFiltered(filter, dbOffset = offset) }
                     }
                 }
+                val (results, newDbOffset, dbExhausted) = page
                 if (!browseRequestGate.accepts(requestGeneration)) return@safeLaunch
                 // Show results IMMEDIATELY — don't block on count query
                 _state.update { it.copy(
@@ -1623,7 +1663,8 @@ class BoardBrowserViewModel @Inject constructor(
                     isLoadingMore = false,
                     climbs = results,
                     dbOffset = newDbOffset,
-                    canLoadMore = !dbExhausted
+                    canLoadMore = !dbExhausted,
+                    logLookup = rowLog ?: ClimbLogLookup.EMPTY,
                 ) }
                 // Signal first meaningful content
                 if (!firstContentReported && results.isNotEmpty()) {
