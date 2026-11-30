@@ -160,6 +160,9 @@ A fix release for 0.2.5. It also changes how logs at different angles count.
 - Quantum: the board picture draws a climb's roles in colours no layer uses: start white, hand blue,
   top red (as the board's own app lights a top) and foot orange. Before, start magenta and top green
   looked like layers 3 and 1. The board itself still lights each climb in its layer colour.
+- Quantum: once the board turns your route off by itself (after its play time, 31 minutes unless
+  the gym changed it), the climb's page no longer says "Sent to board". The layer was already shown
+  as free.
 - Board picture: every hold ring has a thin dark edge, so light rings (such as Quantum's white start)
   stay visible on light board pictures like the Quantum S Fitness and Belay Board.
 - After switching to another board, the "on the board" banner in the browser and on a climb's page
