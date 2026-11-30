@@ -5,6 +5,7 @@ import com.cruxcoach.android.ble.BoardLayerManager
 import com.cruxcoach.android.ble.BoardLayerState
 import com.cruxcoach.android.ble.BoardLayerStatus
 import com.cruxcoach.android.ble.ExternalBoardLayer
+import com.cruxcoach.android.ble.QuantumControllerSyncStatus
 import com.cruxcoach.domain.board.BoardBrand
 import com.cruxcoach.domain.board.BoardHold
 import org.junit.Assert.assertEquals
@@ -311,6 +312,59 @@ class QuantumLayerUiPolicyTest {
             QuantumLayerUiPolicy.summarize(state, null).sendAllBlock,
         )
     }
+
+    @Test fun `a route the controller turned off is no longer sent to the board`() {
+        val lit = live(onBoard(0, listOf(BoardHold(20, 1))))
+
+        assertTrue(QuantumLayerUiPolicy.controllerStoppedShowing(lit, live(), "climb-0"))
+        // Back as a plan only: the wall is dark all the same.
+        assertTrue(QuantumLayerUiPolicy.controllerStoppedShowing(lit, live(layer(0)), "climb-0"))
+    }
+
+    @Test fun `a route that is still lit, being sent or of unknown state stays sent`() {
+        val lit = live(onBoard(0, listOf(BoardHold(20, 1))))
+
+        assertFalse(QuantumLayerUiPolicy.controllerStoppedShowing(lit, lit, "climb-0"))
+        assertFalse(
+            QuantumLayerUiPolicy.controllerStoppedShowing(
+                lit, live(layer(0).copy(status = BoardLayerStatus.SENDING)), "climb-0",
+            ),
+        )
+        // Disconnected: the roster is last-known state and proves nothing.
+        assertFalse(
+            QuantumLayerUiPolicy.controllerStoppedShowing(
+                lit, BoardLayerState(brand = BoardBrand.QUANTUM), "climb-0",
+            ),
+        )
+        // Another climb left the wall, or this one never was on it.
+        assertFalse(QuantumLayerUiPolicy.controllerStoppedShowing(lit, live(), "climb-1"))
+        assertFalse(QuantumLayerUiPolicy.controllerStoppedShowing(live(layer(0)), live(), "climb-0"))
+        // Only Quantum reports what it is showing.
+        assertFalse(
+            QuantumLayerUiPolicy.controllerStoppedShowing(
+                lit.copy(brand = BoardBrand.KILTER), live().copy(brand = BoardBrand.KILTER), "climb-0",
+            ),
+        )
+    }
+
+    @Test fun `the replaced route counts by what the wall shows, not by the new plan`() {
+        // Slot 0 still shows climb-0 while climb-9 is staged over it.
+        val replacing = live(
+            onBoard(0, listOf(BoardHold(20, 1))).copy(
+                climbUuid = "climb-9",
+                confirmedClimbUuid = "climb-0",
+            ),
+        )
+
+        assertTrue(QuantumLayerUiPolicy.controllerStoppedShowing(replacing, live(), "climb-0"))
+        assertFalse(QuantumLayerUiPolicy.controllerStoppedShowing(replacing, live(), "climb-9"))
+    }
+
+    private fun live(vararg layers: BoardClimbLayer) = BoardLayerState(
+        brand = BoardBrand.QUANTUM,
+        layers = layers.toList(),
+        quantumSyncStatus = QuantumControllerSyncStatus.LIVE,
+    )
 
     private fun layer(slot: Int) = BoardClimbLayer(
         slot = slot,

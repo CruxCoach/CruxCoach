@@ -531,7 +531,20 @@ class BoardClimbDetailViewModel @Inject constructor(
         PerfLogger.navMilestone("BoardClimbDetailVM.init start")
         viewModelScope.launch {
             boardLayerManager.state.collect { layers ->
-                _state.update { current -> current.copy(boardLayers = layers) }
+                _state.update { current ->
+                    // The controller turned the route off by itself (its play
+                    // time is over) or it was removed: the wall no longer shows
+                    // what the green "sent" line claims.
+                    val gone = current.ble.success && QuantumLayerUiPolicy.controllerStoppedShowing(
+                        before = current.boardLayers,
+                        after = layers,
+                        climbUuid = current.climb?.uuid ?: currentClimbUuid,
+                    )
+                    current.copy(
+                        boardLayers = layers,
+                        ble = if (gone) current.ble.copy(success = false, warning = null) else current.ble,
+                    )
+                }
             }
         }
         // Attach the rack to the board it is for, before anything reconciles

@@ -42,6 +42,7 @@ import com.cruxcoach.android.ble.BoardLayerConflictPolicy
 import com.cruxcoach.android.ble.ExternalBoardLayer
 import com.cruxcoach.android.ble.QuantumControllerSyncStatus
 import com.cruxcoach.android.ble.reservedLayerColors
+import com.cruxcoach.domain.board.BoardBrand
 import com.cruxcoach.domain.board.BoardHold
 import com.cruxcoach.android.ui.theme.ErrorRed
 import com.cruxcoach.android.ui.theme.OrangeAccent
@@ -286,6 +287,31 @@ internal object QuantumLayerUiPolicy {
             }
         }
         return candidate.count { it in occupied }
+    }
+
+    /**
+     * True when the controller stopped showing [climbUuid] between two live
+     * rosters: it was a confirmed layer in [before], and [after] neither
+     * shows it nor has it on its way to the wall. A Quantum controller plays
+     * a route for a set time (31 min unless the gym changed it) and then
+     * turns it off by itself, so "sent to board" must not outlive that.
+     * A stale roster proves nothing: across a disconnect the layers are kept
+     * as last-known state.
+     */
+    internal fun controllerStoppedShowing(
+        before: BoardLayerState,
+        after: BoardLayerState,
+        climbUuid: String,
+    ): Boolean {
+        if (after.brand != BoardBrand.QUANTUM) return false
+        if (after.quantumSyncStatus != QuantumControllerSyncStatus.LIVE) return false
+        fun BoardClimbLayer.shows() =
+            confirmedRouteUuid != null && (confirmedClimbUuid ?: this.climbUuid) == climbUuid
+        if (before.layers.none { it.shows() }) return false
+        return after.layers.none { layer ->
+            layer.shows() ||
+                (layer.climbUuid == climbUuid && layer.status == BoardLayerStatus.SENDING)
+        }
     }
 
     /**
