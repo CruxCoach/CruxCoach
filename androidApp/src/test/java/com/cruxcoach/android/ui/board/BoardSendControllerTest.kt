@@ -478,7 +478,7 @@ class BoardSendControllerTest {
                 detailState.value.ble.error,
             )
             coVerify(exactly = 0) {
-                ble.sendClimb(any(), any(), any(), any(), any(), any(), any(), any())
+                ble.sendClimb(any(), any(), any(), any(), any(), any(), any(), any(), quantumHoldTypes = any())
             }
         }
 
@@ -535,7 +535,7 @@ class BoardSendControllerTest {
                     sendClimb(
                         holds, any(), any(), routeId, userId,
                         BoardLayerManager.LAYER_COLORS[1], any(), expectedBoard,
-                        BoardBrand.QUANTUM,
+                        BoardBrand.QUANTUM, quantumHoldTypes = any(),
                     )
                 } returns true
                 coEvery { refreshQuantumState() } returns true
@@ -584,6 +584,7 @@ class BoardSendControllerTest {
             advanceUntilIdle()
 
             assertTrue(state.value.nearby.debugInfo, state.value.ble.success)
+            // One lamp on an otherwise empty rack asks for start/finish hold types.
             coVerify(exactly = 1) {
                 ble.sendClimb(
                     holds,
@@ -595,6 +596,7 @@ class BoardSendControllerTest {
                     any(),
                     expectedBoard,
                     BoardBrand.QUANTUM,
+                    quantumHoldTypes = true,
                 )
             }
             coVerify(exactly = 2) { ble.refreshQuantumState() }
@@ -682,7 +684,7 @@ class BoardSendControllerTest {
                 sendClimb(
                     paintClimbHolds, any(), any(), paintClimbRoute, paintClimbUser,
                     BoardLayerManager.LAYER_COLORS[1], any(), paintBoard,
-                    BoardBrand.QUANTUM,
+                    BoardBrand.QUANTUM, quantumHoldTypes = any(),
                 )
             } returns true
             coEvery { refreshQuantumState() } returns true
@@ -752,11 +754,12 @@ class BoardSendControllerTest {
                     any(),
                     paintBoard,
                     BoardBrand.QUANTUM,
+                    quantumHoldTypes = any(),
                 )
             }
             coVerifyOrder {
                 ble.removeQuantumLayer(paintUser, paintBoard)
-                ble.sendClimb(paintClimbHolds, any(), any(), paintClimbRoute, paintClimbUser, BoardLayerManager.LAYER_COLORS[1], any(), paintBoard, BoardBrand.QUANTUM)
+                ble.sendClimb(paintClimbHolds, any(), any(), paintClimbRoute, paintClimbUser, BoardLayerManager.LAYER_COLORS[1], any(), paintBoard, BoardBrand.QUANTUM, quantumHoldTypes = any())
             }
             // Read again after the picture is gone, before the climb's own write.
             coVerify(exactly = 3) { ble.refreshQuantumState() }
@@ -792,7 +795,7 @@ class BoardSendControllerTest {
             assertTrue(run.state.value.ble.error != null)
             coVerify(exactly = 0) { run.ble.removeQuantumLayer(any(), any()) }
             coVerify(exactly = 0) {
-                run.ble.sendClimb(any(), any(), any(), any(), any(), any(), any(), any(), any())
+                run.ble.sendClimb(any(), any(), any(), any(), any(), any(), any(), any(), any(), quantumHoldTypes = any())
             }
         }
 
@@ -807,7 +810,7 @@ class BoardSendControllerTest {
             assertFalse(run.state.value.ble.success)
             coVerify(exactly = 0) { run.ble.removeQuantumLayer(any(), any()) }
             coVerify(exactly = 0) {
-                run.ble.sendClimb(any(), any(), any(), any(), any(), any(), any(), any(), any())
+                run.ble.sendClimb(any(), any(), any(), any(), any(), any(), any(), any(), any(), quantumHoldTypes = any())
             }
         }
 
@@ -894,7 +897,7 @@ class BoardSendControllerTest {
                 every { connectedQuantumModel } returns MutableStateFlow(QuantumBoardModel.XL)
                 coEvery { refreshQuantumState() } returns true
                 coEvery {
-                    sendClimb(any(), any(), any(), any(), any(), any(), any(), any(), BoardBrand.QUANTUM)
+                    sendClimb(any(), any(), any(), any(), any(), any(), any(), any(), BoardBrand.QUANTUM, quantumHoldTypes = any())
                 } throws IllegalStateException("encoder failed")
             }
             val preferences = mockk<UserPreferences>(relaxed = true) {

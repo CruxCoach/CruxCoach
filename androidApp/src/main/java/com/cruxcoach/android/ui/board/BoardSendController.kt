@@ -20,6 +20,7 @@ import com.cruxcoach.android.ble.reservedLayerColors
 import com.cruxcoach.android.ble.hasCompleteQuantumLedMapping
 import com.cruxcoach.android.ble.hasConfirmableQuantumDiodeCount
 import com.cruxcoach.android.ble.matchesQuantumPlayers
+import com.cruxcoach.android.ble.quantumHoldTypesAllowed
 import com.cruxcoach.android.ble.planKey
 import com.cruxcoach.android.ble.removePaintBoxLayers
 import com.cruxcoach.android.data.LedHoldColors
@@ -758,7 +759,10 @@ internal class BoardSendController(
             val layer = boardLayerManager.state.value.layers.firstOrNull {
                 it.planKey() == expectedPlan
             }
-            if (layer == null || !sendQuantumLayer(layer, expectedPlan, variant, expectedBoard)) {
+            // Start/finish hold types only for one lamp: in a send-all the
+            // next layer would at once have to repaint them away again.
+            val holdTypes = requestedPlans.size == 1
+            if (layer == null || !sendQuantumLayer(layer, expectedPlan, variant, expectedBoard, holdTypes)) {
                 success = false
                 break
             }
@@ -817,6 +821,7 @@ internal class BoardSendController(
         expectedPlan: BoardLayerPlanKey,
         variant: SendFence,
         expectedBoard: BoardLayerBoardIdentity,
+        holdTypes: Boolean = false,
     ): Boolean {
         val expectedPlayers = bleConnection.quantumControllerState.value.players
         if (!boardLayerManager.state.value.matchesQuantumPlayers(expectedPlayers)) {
@@ -890,6 +895,7 @@ internal class BoardSendController(
             expectedQuantumPlayers = expectedPlayers,
             expectedQuantumBoard = expectedBoard,
             expectedBrand = BoardBrand.QUANTUM,
+            quantumHoldTypes = holdTypes && boardLayerManager.state.value.quantumHoldTypesAllowed(layer.slot),
         )
         if (written) {
             boardLayerManager.confirmProjection(

@@ -8,6 +8,7 @@ import com.cruxcoach.domain.board.BoardBrand
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class QuantumBoardPacketEncoderTest {
@@ -239,6 +240,71 @@ class QuantumBoardPacketEncoderTest {
         )
         // An echo of our own route list request is no empty board.
         assertEquals(null, QuantumBoardBroadcastParser.parse(QuantumBoardPacketEncoder.requestRouteList()))
+    }
+
+    // eWalls 2.6.5 -> BoardSimulator, Quantum XL, "Vector 1", 29 Nov 2026.
+    @Test fun `start holds match the captured eWalls 265 frame`() {
+        assertContentEquals(
+            hex("016500ff0003e80407da0bc43cc0"),
+            QuantumBoardPacketEncoder.holdTypes(
+                com.cruxcoach.domain.board.QuantumCommand.SET_START_HOLDS,
+                0x00ff00,
+                listOf(0x07da, 0x0bc4),
+            ).single(),
+        )
+    }
+
+    @Test fun `finish holds match the captured eWalls 265 frame`() {
+        assertContentEquals(
+            hex("0167ff000003e80217f3217f"),
+            QuantumBoardPacketEncoder.holdTypes(
+                com.cruxcoach.domain.board.QuantumCommand.SET_FINISH_HOLDS,
+                QuantumBoardPacketEncoder.FINISH_HOLD_RGB,
+                listOf(0x17f3),
+                speed = 1000,
+            ).single(),
+        )
+    }
+
+    @Test fun `hold types chunk at 92 diodes and every frame has valid crc`() {
+        val frames = QuantumBoardPacketEncoder.holdTypes(
+            com.cruxcoach.domain.board.QuantumCommand.SET_MIDDLE_HOLDS,
+            0x00ffff,
+            List(93) { it + 1 },
+        )
+        assertEquals(listOf(10 + 2 * 92, 10 + 2), frames.map { it.size })
+        frames.forEach { frame ->
+            assertEquals(0x66, frame[1].toInt() and 0xff)
+            assertEquals(frame.size - 10, frame[7].toInt() and 0xff)
+            val crc = ((frame[frame.size - 2].toInt() and 0xff) shl 8) or (frame.last().toInt() and 0xff)
+            assertEquals(crc, QuantumBoardPacketEncoder.crc16Modbus(frame.copyOf(frame.size - 2)))
+        }
+        assertEquals(93, frames[1][9].toInt() and 0xff)
+    }
+
+    @Test fun `hold types refuse other commands, no diodes and bad addresses`() {
+        val start = com.cruxcoach.domain.board.QuantumCommand.SET_START_HOLDS
+        assertFailsWith<IllegalArgumentException> {
+            QuantumBoardPacketEncoder.holdTypes(com.cruxcoach.domain.board.QuantumCommand.BOARD_SWIPE, 0x00ff00, listOf(1))
+        }
+        assertFailsWith<IllegalArgumentException> { QuantumBoardPacketEncoder.holdTypes(start, 0x00ff00, emptyList()) }
+        assertFailsWith<IllegalArgumentException> { QuantumBoardPacketEncoder.holdTypes(start, 0x00ff00, listOf(0x10000)) }
+        assertFailsWith<IllegalArgumentException> { QuantumBoardPacketEncoder.holdTypes(start, 0x1000000, listOf(1)) }
+    }
+
+    @Test fun `the parser reads hold-type refusals and ignores hold-type frames`() {
+        assertEquals(
+            QuantumBroadcast.Exception(com.cruxcoach.domain.board.QuantumCommand.SET_START_HOLDS, 3),
+            QuantumBoardBroadcastParser.parse(byteArrayOf(1, 0xe5.toByte(), 3)),
+        )
+        assertEquals(
+            QuantumBroadcast.Exception(com.cruxcoach.domain.board.QuantumCommand.SET_FINISH_HOLDS, 3),
+            QuantumBoardBroadcastParser.parse(byteArrayOf(1, 0xe7.toByte(), 3)),
+        )
+        val echo = hex("016500ff0003e80407da0bc43cc0")
+        assertEquals(null, QuantumBoardBroadcastParser.expectedFrameSize(echo))
+        assertEquals(null, QuantumBoardBroadcastParser.parse(echo))
+        assertEquals(null, QuantumBoardBroadcastParser.parse(hex("0167ff000003e80217f3217f")))
     }
 
     @Test fun `only Quantum opts into four independent layers`() {
