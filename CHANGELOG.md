@@ -160,6 +160,14 @@ A fix release for 0.2.5. It also changes how logs at different angles count.
 - Quantum: the board picture draws a climb's roles in colours no layer uses: start white, hand blue,
   top red (as the board's own app lights a top) and foot orange. Before, start magenta and top green
   looked like layers 3 and 1. The board itself still lights each climb in its layer colour.
+- Quantum: the editor and the hold search took the nearest hold of any Quantum model, not only of
+  the model you are on. A boulder made on a Quantum M could contain holds of the S Fitness or the
+  Belay Board; it could not be lit ("no LED data") and would have been published with wrong holds.
+  Each model now offers only its own holds. Boulders already saved with foreign holds stay as they
+  are; make them again.
+- Quantum editor: roles are drawn in the same colours as on a climb's page (start white, hand blue,
+  top red, foot orange). Since the new picture colours, red meant the top on the page and the foot
+  in the editor.
 - Board browser: your own log badge (sent, tried, sent at another angle) has its own line under
   setter and moves. Next to the setter it cut the name short and pushed the move count against the
   catalogue total.
