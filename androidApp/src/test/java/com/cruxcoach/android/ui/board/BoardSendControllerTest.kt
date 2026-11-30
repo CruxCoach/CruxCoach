@@ -13,6 +13,7 @@ import com.cruxcoach.android.ble.ConnectionState
 import com.cruxcoach.android.ble.ExternalBoardLayer
 import com.cruxcoach.android.ble.QuantumControllerState
 import com.cruxcoach.android.ble.planKey
+import com.cruxcoach.android.data.ProjectedBoard
 import com.cruxcoach.android.data.SessionQueueManager
 import com.cruxcoach.android.data.SessionQueueState
 import com.cruxcoach.android.data.SessionRole
@@ -82,7 +83,7 @@ class BoardSendControllerTest {
             every { moonBoardLedMode } returns flowOf(MoonBoardLedMode.ABOVE)
         }
         val advertiser = mockk<ClimbBleAdvertiser>(relaxed = true) {
-            every { advertiseClimb(any(), any(), any(), any()) } returns "started"
+            every { advertiseClimb(any(), any(), any(), any(), any()) } returns "started"
         }
         val queueManager = mockk<SessionQueueManager>(relaxed = true)
         every { queueManager.state } returns MutableStateFlow(SessionQueueState())
@@ -115,6 +116,7 @@ class BoardSendControllerTest {
                 angle = 40,
                 sharingEnabled = true,
                 projectionSurvivesDisconnect = false,
+                board = ProjectedBoard(BoardBrand.MOONBOARD, MoonBoardVariant.MOONBOARD_2016.layoutId),
             )
         }
     }
@@ -209,7 +211,7 @@ class BoardSendControllerTest {
         controller.sendToBoard()
         advanceUntilIdle()
 
-        verify(exactly = 0) { advertiser.advertiseClimb(any(), any(), any(), any()) }
+        verify(exactly = 0) { advertiser.advertiseClimb(any(), any(), any(), any(), any()) }
     }
 
     @Test

@@ -23,6 +23,7 @@ import com.cruxcoach.android.ble.matchesQuantumPlayers
 import com.cruxcoach.android.ble.planKey
 import com.cruxcoach.android.ble.removePaintBoxLayers
 import com.cruxcoach.android.data.LedHoldColors
+import com.cruxcoach.android.data.ProjectedBoard
 import com.cruxcoach.android.data.SessionQueueState
 import com.cruxcoach.android.data.SessionQueueManager
 import com.cruxcoach.android.data.SessionRole
@@ -400,7 +401,12 @@ internal class BoardSendController(
                     !success -> "send failed"
                     climb == null -> "climb null"
                     else -> {
-                        val result = climbAdvertiser.advertiseClimb(climb.uuid, state.value.angle, sharingEnabled)
+                        val result = climbAdvertiser.advertiseClimb(
+                            climb.uuid,
+                            state.value.angle,
+                            sharingEnabled,
+                            board = ProjectedBoard(climb.brand, climb.layoutId),
+                        )
                         "adv: $result"
                     }
                 }
@@ -1133,6 +1139,7 @@ internal class BoardSendController(
                         sharingEnabled = isSharingEnabled(),
                         projectionSurvivesDisconnect =
                             BoardProjectionPolicy.projectionSurvivesDisconnect(climb.brand),
+                        board = ProjectedBoard(climb.brand, climb.layoutId),
                     )
                     updateForVariant(sendVariant) { it.copy(
                         nearby = it.nearby.copy(debugInfo = "adv: $result")

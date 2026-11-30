@@ -674,11 +674,25 @@ internal fun KilterBoardVisualization(
                             val radius = markerScale * 4f
                             val stroke = QUANTUM_DIODE_STROKE_DP.dp.toPx()
                             val sweep = 360f / colors.size
+                            val segment = sweep - if (colors.size > 1) 3f else 0f
+                            // The same dark halo as a role ring, per segment so
+                            // the gaps between layers stay open.
+                            colors.indices.forEach { index ->
+                                drawArc(
+                                    color = RingHaloColor,
+                                    startAngle = -90f + index * sweep,
+                                    sweepAngle = segment,
+                                    useCenter = false,
+                                    topLeft = Offset(px - radius, py - radius),
+                                    size = Size(radius * 2, radius * 2),
+                                    style = Stroke(width = stroke + RING_HALO_EXTRA_DP.dp.toPx()),
+                                )
+                            }
                             colors.forEachIndexed { index, color ->
                                 drawArc(
                                     color = color,
                                     startAngle = -90f + index * sweep,
-                                    sweepAngle = sweep - if (colors.size > 1) 3f else 0f,
+                                    sweepAngle = segment,
                                     useCenter = false,
                                     topLeft = Offset(px - radius, py - radius),
                                     size = Size(radius * 2, radius * 2),
@@ -788,6 +802,16 @@ private fun DrawScope.drawActiveHold(
 ) {
     val color = holdColorForRole(roleId, ledColors).copy(alpha = alpha)
     val radius = xScale * 4f
+    // Dark halo first, slightly wider than the ring at the same centre and
+    // radius: a white or light ring (Quantum's start) stays visible on the
+    // white S Fitness / Belay pictures, and every colour gains contrast on a
+    // busy photo. Drawing only, so tap areas and layout are untouched.
+    drawCircle(
+        color = RingHaloColor.copy(alpha = RingHaloColor.alpha * alpha),
+        radius = radius,
+        center = Offset(x, y),
+        style = Stroke(width = strokeWidth + RING_HALO_EXTRA_DP.dp.toPx()),
+    )
     drawCircle(
         color = color,
         radius = radius,
@@ -795,6 +819,10 @@ private fun DrawScope.drawActiveHold(
         style = Stroke(width = strokeWidth),
     )
 }
+
+/** Underlay of every hold ring: black at half opacity, [RING_HALO_EXTRA_DP] wider than the ring. */
+private val RingHaloColor = Color.Black.copy(alpha = 0.5f)
+private const val RING_HALO_EXTRA_DP = 1.75f
 
 /** Resolve hold color from user's LED settings via RGB332 palette. */
 private fun holdColorForRole(roleId: Int, ledColors: LedHoldColors): Color {

@@ -356,7 +356,7 @@ class SessionGattBridgeMigrationTest {
         bridge.stopSharing()
 
         verify(exactly = 0) {
-            mockBoardStateManager.setLastClimbQuick(any(), any(), any())
+            mockBoardStateManager.setLastClimbQuick(any(), any(), any(), any())
         }
     }
 
