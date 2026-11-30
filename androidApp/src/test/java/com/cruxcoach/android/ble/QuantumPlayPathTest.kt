@@ -419,11 +419,12 @@ class QuantumPlayPathTest {
     private suspend fun FakeController.playVector1(slot: Int = 0, holdTypes: Boolean = true, color: Int = 0x00ffff) =
         play(slot = slot, route = route, color = color, diodes = vector1, roles = vector1Roles, holdTypes = holdTypes)
 
-    @Test fun `a climb alone on the board gets green start and red finish holds, byte for byte as eWalls`() = runTest {
+    @Test fun `a climb alone on the board gets white start and red finish holds`() = runTest {
         val board = FakeController(context)
         assertTrue(board.playVector1())
         assertEquals(listOf(0x47, 0x44, 0x47, 0x65, 0x67), board.commands())
-        assertArrayEquals(hex("016500ff0003e80407da0bc43cc0"), board.writes[3])
+        // eWalls' frames, but the starts white (ffffff) instead of eWalls' green.
+        assertArrayEquals(hex("0165ffffff03e80407da0bc4cbba"), board.writes[3])
         assertArrayEquals(hex("0167ff000003e80217f3217f"), board.writes[4])
         assertEquals(setOf(2010, 3012), board.holdTypes[0x65])
         assertEquals(setOf(6131), board.holdTypes[0x67])

@@ -2051,7 +2051,7 @@ class BoardBleConnection(
      *
      * [quantumHoldTypes]: the caller's rack knows of nothing else lit on the
      * board (see [quantumHoldTypesAllowed]). The climb's start and finish
-     * holds then light green and red when the route list after the play also
+     * holds then light white and red when the route list after the play also
      * names this route alone, as in eWalls 2.6.5's single mode.
      */
     suspend fun sendClimb(
@@ -2309,7 +2309,8 @@ class BoardBleConnection(
 
     /**
      * eWalls 2.6.5's single mode, after [route] was played and the route list
-     * names it alone: SET_START_HOLDS in green, then SET_FINISH_HOLDS in red.
+     * names it alone: SET_START_HOLDS in white (eWalls: green), then
+     * SET_FINISH_HOLDS in red.
      * The board sends no known answer to them, so none is awaited. The route
      * is sent already; a failed hold-type write does not change that.
      */

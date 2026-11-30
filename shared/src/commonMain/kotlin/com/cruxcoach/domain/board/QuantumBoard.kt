@@ -242,9 +242,6 @@ object QuantumBoardPacketEncoder {
 
     /** Speed eWalls 2.6.5 sends with every hold-type frame. */
     const val HOLD_TYPE_SPEED = 1000
-    /** Colours eWalls 2.6.5 gives the start and finish holds. */
-    const val START_HOLD_RGB = 0x00ff00
-    const val FINISH_HOLD_RGB = 0xff0000
 
     /**
      * Hold-type frames as eWalls 2.6.5 builds them (`setHoldTypeHolds`):
