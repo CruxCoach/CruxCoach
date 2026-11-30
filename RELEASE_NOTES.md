@@ -1,4 +1,4 @@
-# CruxCoach 0.2.6 — 2026-11-29
+# CruxCoach 0.2.6 — 2026-11-30
 
 A fix release for 0.2.5. It also makes logs at different angles count the way the board makers' apps
 count them.

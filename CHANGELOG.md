@@ -90,7 +90,7 @@ Built, but switched off since 0.2.5: spray walls and the wall games (Knot among 
   gets both feet, a drawn field never lights more holds than the board takes,
   and the number of players stays adjustable when no field fits.
 
-## [0.2.6] - 2026-11-29
+## [0.2.6] - 2026-11-30
 
 A fix release for 0.2.5. It also changes how logs at different angles count.
 
