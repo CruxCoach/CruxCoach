@@ -3,6 +3,7 @@ package com.cruxcoach.android.ui.board
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -16,7 +17,7 @@ import com.cruxcoach.android.R
 import com.cruxcoach.android.ui.theme.OrangeAccent
 
 /**
- * Secondary line of a climb row: setter name, move/frame count.
+ * Secondary line of a climb row: optional badge, setter name, move/frame count.
  *
  * Layout contract — the reason this is a shared composable rather than an
  * inline Row at each call site: a Row measures its *unweighted* children
@@ -40,12 +41,14 @@ internal fun ClimbMetaLine(
     spacing: Dp = 12.dp,
     /** Non-null makes the setter name a link to that setter's profile. */
     onSetterClick: (() -> Unit)? = null,
+    leading: @Composable (RowScope.() -> Unit)? = null,
 ) {
     Row(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(spacing),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        leading?.invoke(this)
         setter?.takeIf { it.isNotBlank() }?.let { name ->
             Text(
                 stringResource(R.string.board_climb_by_setter, name),
