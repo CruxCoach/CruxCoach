@@ -145,6 +145,16 @@ A fix release for 0.2.5. It also changes how logs at different angles count.
   routes on the board picture.
 - Quantum: when the connected model differs from the climb's, the board question no longer adds that an
   unknown model still needs choosing; the model read from the board is already preselected.
+- Quantum: the board picture draws a climb's roles in colours no layer uses: start white, hand blue,
+  top red (as the board's own app lights a top) and foot orange. Before, start magenta and top green
+  looked like layers 3 and 1. The board itself still lights each climb in its layer colour.
+- Board picture: every hold ring has a thin dark edge, so light rings (such as Quantum's white start)
+  stay visible on light board pictures like the Quantum S Fitness and Belay Board.
+- After switching to another board, the "on the board" banner in the browser and on a climb's page
+  no longer names the climb you lit on the previous board (a Shiny Wall climb showed as "Noch
+  sichtbar" on a Quantum M, or "Dein Climb" while still connected). The last climb now remembers its
+  board (brand, and model or layout where known) and shows again when you switch back. A last climb
+  saved by an older version has no board and is shown as before.
 - Settings: screen readers call the auto-disconnect buttons by their purpose, not "rest duration".
 - Editor: the hints for a missing start or top hold no longer name a colour, which did not match
   the colours on screen for most boards.

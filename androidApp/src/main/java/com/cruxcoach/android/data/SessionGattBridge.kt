@@ -136,6 +136,20 @@ class SessionGattBridge(
             bleConnection.connectedBoardBrand.value
         )
 
+    /** The board the session's climbs are lit on, as far as this phone can
+     *  tell: the connected controller (with the verified Quantum model).
+     *  A participant without its own board connection cannot tell (null). */
+    private fun currentProjectedBoard(): ProjectedBoard? = runCatching {
+        bleConnection.connectedBoardBrand.value?.let { brand ->
+            val layoutId = if (brand == com.cruxcoach.domain.board.BoardBrand.QUANTUM) {
+                bleConnection.connectedQuantumModel.value?.layoutId
+            } else {
+                null
+            }
+            ProjectedBoard(brand, layoutId)
+        }
+    }.getOrNull()
+
     private fun currentBoardConnectionCapacity(): BoardConnectionCapacity =
         BoardControllerProfiles.forBoard(bleConnection.connectedBoard).connectionCapacity
 
@@ -271,6 +285,7 @@ class SessionGattBridge(
                     currentClimb.climbUuid,
                     currentClimb.angle,
                     projectionSurvivesCurrentBoardDisconnect(),
+                    currentProjectedBoard(),
                 )
             }
             // Update session advertisement scan response with new current climb
@@ -474,6 +489,8 @@ class SessionGattBridge(
         val sessionState = queueManager.state.value
         val lastQueueClimb = sessionState.projectedClimb
         val projectionSurvivesDisconnect = projectionSurvivesCurrentBoardDisconnect()
+        // Read before the board may be released below.
+        val projectedBoard = currentProjectedBoard()
         // A viable successor must have completed JOIN (counted by the queue)
         // and still have a live GATT link. Either signal on its own can be
         // stale while callbacks and commands cross during teardown.
@@ -489,6 +506,7 @@ class SessionGattBridge(
                 lastQueueClimb.climbUuid,
                 lastQueueClimb.angle,
                 projectionSurvivesDisconnect,
+                projectedBoard,
             )
         }
 
@@ -545,6 +563,7 @@ class SessionGattBridge(
                         lastQueueClimb.climbUuid,
                         lastQueueClimb.angle,
                         projectionSurvivesDisconnect,
+                        projectedBoard,
                     )
                     advertiser.advertiseLastClimb(
                         lastQueueClimb.climbUuid,
@@ -556,6 +575,7 @@ class SessionGattBridge(
                         lastQueueClimb.climbUuid,
                         lastQueueClimb.angle,
                         projectionSurvivesDisconnect = projectionSurvivesDisconnect,
+                        board = projectedBoard,
                     )
                 }
             } else {
@@ -957,12 +977,14 @@ class SessionGattBridge(
         val queueState = queueManager.state.value
         val lastItem = queueState.projectedClimb
         val projectionSurvivesDisconnect = projectionSurvivesCurrentBoardDisconnect()
+        val projectedBoard = currentProjectedBoard()
         // Update board state SYNCHRONOUSLY before endQueue() triggers combine flow
         if (lastItem != null) {
             boardStateManager.setLastClimbQuick(
                 lastItem.climbUuid,
                 lastItem.angle,
                 projectionSurvivesDisconnect,
+                projectedBoard,
             )
         }
         // End queue immediately so UI updates right away (banner reappears)
@@ -975,6 +997,7 @@ class SessionGattBridge(
                     lastItem.climbUuid,
                     lastItem.angle,
                     projectionSurvivesDisconnect,
+                    projectedBoard,
                 )
             }
         }
@@ -1385,6 +1408,7 @@ class SessionGattBridge(
             Log.d(TAG, "attemptHostMigration: queue is empty, ending queue instead of migrating")
             val lastQueueClimb = queueState.projectedClimb
             val projectionSurvivesDisconnect = projectionSurvivesCurrentBoardDisconnect()
+            val projectedBoard = currentProjectedBoard()
             advertiser.suppressClimbAdvertising = false
             restartClimbAdvertisingIfConnected()
             if (lastQueueClimb != null) {
@@ -1392,12 +1416,14 @@ class SessionGattBridge(
                     lastQueueClimb.climbUuid,
                     lastQueueClimb.angle,
                     projectionSurvivesDisconnect,
+                    projectedBoard,
                 )
                 scope.launch {
                     boardStateManager.setLastClimb(
                         lastQueueClimb.climbUuid,
                         lastQueueClimb.angle,
                         projectionSurvivesDisconnect,
+                        projectedBoard,
                     )
                 }
             }
@@ -1542,6 +1568,7 @@ class SessionGattBridge(
                 active.first,
                 active.second,
                 projectionSurvivesDisconnect = advertiser.activeProjectionSurvivesDisconnect(),
+                board = advertiser.activeBoard(),
             )
         } else {
             Log.d(TAG, "restartClimbAdvertising: resuming BoardConnected")

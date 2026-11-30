@@ -233,6 +233,12 @@ data class LedHoldColors(
         const val SHINY_TOP: Int = 0xF8      // Yellow (FFDA00)
         const val SHINY_FOOT: Int = 0xE7     // Magenta (FF24FF)
 
+        // Quantum's picture palette in RGB332 (see [standardFor]).
+        const val QUANTUM_START: Int = 0xFF  // White (FFFFFF)
+        const val QUANTUM_HAND: Int = 0x03   // Blue (0000FF)
+        const val QUANTUM_FINISH: Int = 0xE0 // Red (FF0000)
+        const val QUANTUM_FOOT: Int = 0xF0   // Orange (FF9200); not 0xF4, whose amber sits near the yellow layer
+
         /**
          * The conventional LED colours for a board family (FEAT-031): each
          * board lights in its own usual scheme rather than Kilter's. Kilter
@@ -259,6 +265,15 @@ data class LedHoldColors(
             // is the picture only, in the colours Shiny Wall climbers know.
             BoardBrand.SHINYWALL ->
                 LedHoldColors(start = SHINY_START, hand = SHINY_HAND, finish = SHINY_TOP, foot = SHINY_FOOT)
+            // Quantum frames carry one layer colour per climber, never role
+            // colours, so this is the picture only. The CruxCoach default it
+            // used to fall to drew start magenta and finish green, which read
+            // as layers L3 and L1 (BoardLayerManager.LAYER_COLORS: green, cyan,
+            // magenta, yellow). These four hues differ from every layer
+            // colour (foot is a clear orange, away from the yellow layer);
+            // finish red is what eWalls 2.6.5 lights for a top.
+            BoardBrand.QUANTUM ->
+                LedHoldColors(start = QUANTUM_START, hand = QUANTUM_HAND, finish = QUANTUM_FINISH, foot = QUANTUM_FOOT)
             else -> LedHoldColors()
         }
 
@@ -474,6 +489,10 @@ object PreferenceKeys {
     val LAST_CLIMB_TIMESTAMP = longPreferencesKey("last_climb_timestamp")
     val LAST_CLIMB_PROJECTION_SURVIVES_DISCONNECT =
         booleanPreferencesKey("last_climb_projection_survives_disconnect")
+    // The board the last climb was lit on (0.2.6). Records saved before have
+    // neither key and keep being shown on every board.
+    val LAST_CLIMB_BOARD_BRAND = stringPreferencesKey("last_climb_board_brand")
+    val LAST_CLIMB_BOARD_LAYOUT_ID = longPreferencesKey("last_climb_board_layout_id")
     val CRASH_REPORT_OPT_IN = booleanPreferencesKey("crash_report_opt_in")
     // "Already a member" on the community hint after a report: hides it for good. Stays on the phone.
     val COMMUNITY_REPORT_HINT_OFF = booleanPreferencesKey("community_report_hint_off")
@@ -1692,11 +1711,21 @@ class UserPreferences(
     val lastClimbProjectionSurvivesDisconnect: Flow<Boolean> = dataStore.data.map {
         it[PreferenceKeys.LAST_CLIMB_PROJECTION_SURVIVES_DISCONNECT] ?: true
     }
+    /** Wire name of the board brand the last climb was lit on; null = unknown (pre-0.2.6). */
+    val lastClimbBoardBrand: Flow<String?> = dataStore.data.map {
+        it[PreferenceKeys.LAST_CLIMB_BOARD_BRAND]
+    }
+    val lastClimbBoardLayoutId: Flow<Long?> = dataStore.data.map {
+        it[PreferenceKeys.LAST_CLIMB_BOARD_LAYOUT_ID]
+    }
 
+    /** [boardBrand]/[boardLayoutId] null = the board is unknown; any stored one is removed. */
     suspend fun setLastClimb(
         uuid: String,
         angle: Int,
         projectionSurvivesDisconnect: Boolean = true,
+        boardBrand: String?,
+        boardLayoutId: Long?,
     ) {
         dataStore.edit {
             it[PreferenceKeys.LAST_CLIMB_UUID] = uuid
@@ -1704,6 +1733,16 @@ class UserPreferences(
             it[PreferenceKeys.LAST_CLIMB_TIMESTAMP] = System.currentTimeMillis()
             it[PreferenceKeys.LAST_CLIMB_PROJECTION_SURVIVES_DISCONNECT] =
                 projectionSurvivesDisconnect
+            if (boardBrand != null) {
+                it[PreferenceKeys.LAST_CLIMB_BOARD_BRAND] = boardBrand
+            } else {
+                it.remove(PreferenceKeys.LAST_CLIMB_BOARD_BRAND)
+            }
+            if (boardBrand != null && boardLayoutId != null) {
+                it[PreferenceKeys.LAST_CLIMB_BOARD_LAYOUT_ID] = boardLayoutId
+            } else {
+                it.remove(PreferenceKeys.LAST_CLIMB_BOARD_LAYOUT_ID)
+            }
         }
     }
 
@@ -1713,6 +1752,8 @@ class UserPreferences(
             it.remove(PreferenceKeys.LAST_CLIMB_ANGLE)
             it.remove(PreferenceKeys.LAST_CLIMB_TIMESTAMP)
             it.remove(PreferenceKeys.LAST_CLIMB_PROJECTION_SURVIVES_DISCONNECT)
+            it.remove(PreferenceKeys.LAST_CLIMB_BOARD_BRAND)
+            it.remove(PreferenceKeys.LAST_CLIMB_BOARD_LAYOUT_ID)
         }
     }
 

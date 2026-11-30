@@ -808,7 +808,7 @@ class SessionQueueManagerTest {
         assertEquals(1, queueManager.state.value.currentIndex)
         coVerify(exactly = 2) { bleConnection.sendMoonBoardClimb(any(), any(), any()) }
         verify(exactly = 2) {
-            climbAdvertiser.advertiseClimb(any(), any(), true, any())
+            climbAdvertiser.advertiseClimb(any(), any(), true, any(), any())
         }
         assertFalse(queueManager.state.value.awaitingExplicitSend)
     }
@@ -833,7 +833,7 @@ class SessionQueueManagerTest {
         assertEquals(1, queueManager.state.value.currentIndex)
         coVerify(exactly = 1) { bleConnection.sendMoonBoardClimb(any(), any(), any()) }
         verify(exactly = 1) {
-            climbAdvertiser.advertiseClimb(any(), any(), true, any())
+            climbAdvertiser.advertiseClimb(any(), any(), true, any(), any())
         }
         assertTrue(queueManager.state.value.awaitingExplicitSend)
     }

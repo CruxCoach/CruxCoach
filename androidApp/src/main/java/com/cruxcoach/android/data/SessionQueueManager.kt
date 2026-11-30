@@ -994,6 +994,7 @@ class SessionQueueManager(
             sharingEnabled = enabled,
             projectionSurvivesDisconnect =
                 BoardProjectionPolicy.projectionSurvivesDisconnect(climb.brand),
+            board = ProjectedBoard(climb.brand, climb.layoutId),
         )
     }
 
