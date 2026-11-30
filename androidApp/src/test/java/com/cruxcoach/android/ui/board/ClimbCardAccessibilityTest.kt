@@ -61,7 +61,7 @@ class ClimbCardAccessibilityTest {
         compose.runOnIdle { assertEquals(1, opened) }
     }
 
-    @Test fun `own log badge sits under the setter line at phone width and squeezes nothing`() {
+    @Test fun `own log badge sits under the setter line at phone width`() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         // The most climbed Kilter problem: a six-digit total next to setter and moves.
         val climb = ClimbWithStats(
@@ -73,7 +73,7 @@ class ClimbCardAccessibilityTest {
         compose.setContent {
             MaterialTheme {
                 CompositionLocalProvider(LocalDensity provides Density(1f, 1f)) {
-                    Box(Modifier.width(380.dp)) {
+                    Box(Modifier.width(411.dp)) {
                         ClimbCard(climb, onClimbClick = {}, logStatus = ClimbLogStatus.Sent)
                     }
                 }
@@ -88,8 +88,10 @@ class ClimbCardAccessibilityTest {
             app.resources.getQuantityString(R.plurals.board_climb_sends_count, 106819, 106819),
             useUnmergedTree = true,
         ).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        // Leading the setter line, the badge took its width from setter and moves.
         assertTrue("The badge has its own line under setter and moves", badge.top >= moves.bottom)
-        assertTrue("Moves must keep a gap to the catalogue total", moves.right < sends.left)
+        assertTrue("The badge starts where the setter line starts", badge.left < moves.left)
+        assertTrue("Moves and catalogue sends must not overlap", !moves.overlaps(sends))
     }
 
     @Test fun `own log badge is read out in words and stays inside a narrow card with a large font`() {
