@@ -528,12 +528,14 @@ internal fun QuantumWallChips(
     onOpen: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
-    val first = routes.firstOrNull { !it.current } ?: routes.firstOrNull() ?: return
+    // The page's own climb is the lamp's to show: the chip names what else is lit.
+    val named = routes.filterNot { it.current }.ifEmpty { routes }
+    val first = named.firstOrNull() ?: return
     val unnamed = stringResource(R.string.quantum_wall_route_unnamed)
     val others = stringResource(R.string.cd_quantum_wall_other)
     val description = stringResource(R.string.quantum_wall_title_short) + ": " +
         routes.joinToString(", ") { (it.name ?: unnamed) + if (it.own) "" else " ($others)" }
-    val more = routes.size - 1
+    val more = named.size - 1
     val content: @Composable () -> Unit = {
         Row(
             modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
