@@ -125,7 +125,7 @@ class SessionQueueQuantumLayerTest {
             QuantumControllerState(authoritative = true, authoritativeRevision = 1)
         coEvery { ble.refreshQuantumState() } returns true
         coEvery {
-            ble.sendClimb(any(), any(), any(), any(), any(), any(), any(), any())
+            ble.sendClimb(any(), any(), any(), any(), any(), any(), any(), any(), quantumHoldTypes = any())
         } returns true
 
         queue.loadPlaylist("Local playlist", listOf(QueueItem(climbUuid, 30)))
@@ -153,6 +153,8 @@ class SessionQueueQuantumLayerTest {
                 quantumColor = projected.color,
                 expectedQuantumPlayers = any(),
                 expectedQuantumBoard = layers.state.value.board,
+                // Nothing else lit: start/finish hold types, as on detail.
+                quantumHoldTypes = true,
             )
         }
     }
@@ -188,7 +190,7 @@ class SessionQueueQuantumLayerTest {
         assertEquals(1, projected.externalLayers.size)
         assertTrue(projected.layers.isEmpty())
         coVerify(exactly = 0) {
-            ble.sendClimb(any(), any(), any(), any(), any(), any())
+            ble.sendClimb(any(), any(), any(), any(), any(), any(), quantumHoldTypes = any())
         }
     }
 
@@ -228,7 +230,7 @@ class SessionQueueQuantumLayerTest {
         }
         coVerify(exactly = 0) { ble.removeQuantumLayer(any(), any()) }
         coVerify(exactly = 0) {
-            ble.sendClimb(any(), any(), any(), any(), any(), any())
+            ble.sendClimb(any(), any(), any(), any(), any(), any(), quantumHoldTypes = any())
         }
     }
 
@@ -265,7 +267,7 @@ class SessionQueueQuantumLayerTest {
         assertEquals("Known foreign route", external.climbName)
         assertEquals(listOf(BoardHold(19_100_001, 12)), external.holds)
         coVerify(exactly = 0) {
-            ble.sendClimb(any(), any(), any(), any(), any(), any())
+            ble.sendClimb(any(), any(), any(), any(), any(), any(), quantumHoldTypes = any())
         }
     }
 
@@ -348,7 +350,7 @@ class SessionQueueQuantumLayerTest {
             projected.layers.single().confirmedHolds)
         assertNull(projected.externalLayers.single().holds)
         coVerify(exactly = 0) {
-            ble.sendClimb(any(), any(), any(), any(), any(), any())
+            ble.sendClimb(any(), any(), any(), any(), any(), any(), quantumHoldTypes = any())
         }
     }
 
