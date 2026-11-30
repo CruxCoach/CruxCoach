@@ -1,20 +1,50 @@
 package com.cruxcoach.android.data
 
 import android.util.Log
+import com.cruxcoach.domain.board.BoardBrand
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
+
+/**
+ * The board a climb was lit on: its brand, and its layout when the caller
+ * knows it (Kilter Original/Homewall, MoonBoard variant, Quantum model,
+ * Shiny Wall variant). Kept with [BoardStateManager.LastBoardClimb] so the
+ * "on the board" banner can tell a climb on this wall from one that was left
+ * on another board before the user switched.
+ */
+data class ProjectedBoard(
+    val brand: BoardBrand,
+    /** Null when only the brand is known; the brand alone then decides. */
+    val layoutId: Long? = null,
+) {
+    /**
+     * True while [active] is still this board: the same brand and, when both
+     * sides name a layout, the same layout.
+     */
+    fun matches(active: ProjectedBoard): Boolean =
+        brand == active.brand &&
+            (layoutId == null || active.layoutId == null || layoutId == active.layoutId)
+}
+
+/** The board selected in the app, in the form [ProjectedBoard] records it. */
+internal fun UserPreferences.activeProjectedBoard(): Flow<ProjectedBoard> =
+    combine(boardBrand, boardLayoutId) { brand, layoutId ->
+        ProjectedBoard(BoardBrand.fromWire(brand), layoutId.toLong())
+    }
 
 /**
  * Single source of truth for "what climb is currently on the physical board".
@@ -36,7 +66,17 @@ class BoardStateManager @Inject constructor(
         val timestamp: Long = System.currentTimeMillis(),
         /** Whether the physical controller retains this projection without GATT. */
         val projectionSurvivesDisconnect: Boolean = true,
-    )
+        /**
+         * The board the climb was lit on. Null for a record saved before 0.2.6
+         * or by a path that cannot tell (a nearby phone's climb, a session
+         * participant without its own board connection): such a climb is
+         * shown on every board, as it always was.
+         */
+        val board: ProjectedBoard? = null,
+    ) {
+        /** Whether this climb is on the [active] board and may be named there. */
+        fun isOn(active: ProjectedBoard): Boolean = board?.matches(active) ?: true
+    }
 
     private var staleJob: Job? = null
 
@@ -63,18 +103,24 @@ class BoardStateManager @Inject constructor(
 
     /**
      * Sets the last board climb with name resolution from DB.
-     * Deduplicates: if uuid + angle match current value, no update.
+     * Deduplicates: if uuid + angle (+ board) match current value, no update.
      * Persists to DataStore for app-restart survival.
+     *
+     * [board] is the board the climb was lit on. A caller that cannot tell
+     * passes null; the same climb then keeps the board it was recorded with.
      */
     suspend fun setLastClimb(
         uuid: String,
         angle: Int,
         projectionSurvivesDisconnect: Boolean = true,
+        board: ProjectedBoard?,
     ) {
         val current = _lastClimb.value
+        val recordedBoard = board ?: current?.board?.takeIf { current.uuid == uuid }
         if (current != null && current.uuid == uuid && current.angle == angle &&
             current.name != null &&
-            current.projectionSurvivesDisconnect == projectionSurvivesDisconnect
+            current.projectionSurvivesDisconnect == projectionSurvivesDisconnect &&
+            current.board == recordedBoard
         ) {
             Log.d(TAG, "SKIP dedup uuid=${uuid.take(8)} angle=$angle (unchanged)")
             return
@@ -90,11 +136,18 @@ class BoardStateManager @Inject constructor(
                 angle = angle,
                 name = name,
                 projectionSurvivesDisconnect = projectionSurvivesDisconnect,
+                board = recordedBoard,
             )
         }
-        userPreferences.setLastClimb(uuid, angle, projectionSurvivesDisconnect)
+        userPreferences.setLastClimb(
+            uuid,
+            angle,
+            projectionSurvivesDisconnect,
+            boardBrand = recordedBoard?.brand?.wireValue,
+            boardLayoutId = recordedBoard?.layoutId,
+        )
         scheduleStaleCleanup()
-        Log.d(TAG, "SET uuid=${uuid.take(8)} angle=$angle name=${name ?: "unknown"}")
+        Log.d(TAG, "SET uuid=${uuid.take(8)} angle=$angle name=${name ?: "unknown"} board=${recordedBoard.describe()}")
     }
 
     /**
@@ -114,7 +167,13 @@ class BoardStateManager @Inject constructor(
                 Log.d(TAG, "RESTORE skipped — stale (${age / 60_000}min old)")
                 return
             }
-            Log.d(TAG, "RESTORE uuid=${uuid.take(8)} angle=$angle")
+            // A record from before 0.2.6 has no board (and an unknown brand
+            // name reads as none): it restores without one and stays shown on
+            // every board, exactly as before.
+            val board = userPreferences.lastClimbBoardBrand.first()
+                ?.let(BoardBrand::fromWireOrNull)
+                ?.let { ProjectedBoard(it, userPreferences.lastClimbBoardLayoutId.first()) }
+            Log.d(TAG, "RESTORE uuid=${uuid.take(8)} angle=$angle board=${board.describe()}")
             // Keep the original time. Restoring through setLastClimb saved it
             // as new, so every app start inside the window began another 30
             // minutes and a climb could stay "on the board" indefinitely.
@@ -127,6 +186,7 @@ class BoardStateManager @Inject constructor(
                 name = name,
                 timestamp = persistedAt.takeIf { it > 0 } ?: System.currentTimeMillis(),
                 projectionSurvivesDisconnect = projectionSurvivesDisconnect,
+                board = board,
             )
             // A climb set while the name was resolving is newer; keep it.
             if (_lastClimb.compareAndSet(null, restored)) {
@@ -145,10 +205,13 @@ class BoardStateManager @Inject constructor(
         uuid: String,
         angle: Int,
         projectionSurvivesDisconnect: Boolean = true,
+        board: ProjectedBoard?,
     ) {
         val current = _lastClimb.value
+        val recordedBoard = board ?: current?.board?.takeIf { current.uuid == uuid }
         if (current != null && current.uuid == uuid && current.angle == angle &&
-            current.projectionSurvivesDisconnect == projectionSurvivesDisconnect
+            current.projectionSurvivesDisconnect == projectionSurvivesDisconnect &&
+            current.board == recordedBoard
         ) return
         // Keep existing name if same UUID (just angle changed), otherwise null
         val existingName = current?.name?.takeIf { current.uuid == uuid }
@@ -157,9 +220,10 @@ class BoardStateManager @Inject constructor(
             angle = angle,
             name = existingName,
             projectionSurvivesDisconnect = projectionSurvivesDisconnect,
+            board = recordedBoard,
         )
         scheduleStaleCleanup()
-        Log.d(TAG, "QUICK uuid=${uuid.take(8)} angle=$angle name=${existingName ?: "pending"}")
+        Log.d(TAG, "QUICK uuid=${uuid.take(8)} angle=$angle name=${existingName ?: "pending"} board=${recordedBoard.describe()}")
     }
 
     /** Clears state when the board was overwritten by a frame without a CruxCoach climb ID. */
@@ -183,6 +247,9 @@ class BoardStateManager @Inject constructor(
             _lastClimb.value = null
         }
     }
+
+    private fun ProjectedBoard?.describe(): String =
+        this?.let { "${it.brand.wireValue}/${it.layoutId ?: "-"}" } ?: "unknown"
 
     companion object {
         private const val TAG = "CruxBLE/BoardState"

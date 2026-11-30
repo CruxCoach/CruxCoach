@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -44,6 +45,10 @@ class BleShareManager @Inject constructor(
 
     private val _uiState = MutableStateFlow(BleShareUiState())
     val uiState: StateFlow<BleShareUiState> = _uiState.asStateFlow()
+
+    /** The board selected in the app. A climb this phone lit on another board
+     *  is not named while it is selected (see [buildUiState]). */
+    private val activeBoard = userPreferences.activeProjectedBoard()
 
     /** Session climb UUID at the time we last saw REMOTE_ACTIVE (external board overwrite).
      *  While the session hasn't advanced past this UUID, REMOTE_LAST wins over SESSION_REMOTE
@@ -91,7 +96,8 @@ class BleShareManager @Inject constructor(
                 nearbyClimbScanner.nearbySessions,
                 sharingConfig.sharingEnabled,
                 sessionQueueManager.state,
-                userPreferences.gradeScale
+                userPreferences.gradeScale,
+                activeBoard,
             ) { values ->
                 @Suppress("UNCHECKED_CAST")
                 val lastClimb = values[0] as BoardStateManager.LastBoardClimb?
@@ -101,6 +107,7 @@ class BleShareManager @Inject constructor(
                 val sharingEnabled = values[4] as Boolean
                 // values[5] = SessionQueueState — triggers re-emit on queue changes
                 val gradeScale = values[6] as GradeScale
+                val currentBoard = values[7] as ProjectedBoard
 
                 // Bridge remote climbs FIRST (side-effect: updates boardStateManager),
                 // then build UI state. No removeEntry() — filter locally instead.
@@ -114,7 +121,7 @@ class BleShareManager @Inject constructor(
                     }
                 }
 
-                buildUiState(lastClimb, nearbyClimbs, climbInfos, sessions, sharingEnabled, gradeScale)
+                buildUiState(lastClimb, nearbyClimbs, climbInfos, sessions, sharingEnabled, gradeScale, currentBoard)
             }.distinctUntilChanged { old, new ->
                 // Structural comparison ignoring RSSI fluctuations that don't affect the UI.
                 // data class equals includes rssi fields in OnBoardClimbEntry and NearbySessionEntry,
@@ -277,10 +284,14 @@ class BleShareManager @Inject constructor(
             // Either we don't have an active climb, or the remote UUID changed (new send
             // that overwrites our climb on the board).
             Log.d(TAG, "BRIDGE remote=ClimbData uuid=${remoteActive.climbUuid.take(8)} hasActive=${climbAdvertiser.hasActiveClimb()} newSend=$isNewRemoteSend → accept")
+            // A nearby phone does not say which board its climb is on. Null
+            // leaves such a record shown on every board, as before (and keeps
+            // the board of our own record when it is the same climb).
             boardStateManager.setLastClimb(
                 remoteActive.climbUuid,
                 remoteActive.angle,
                 remoteActive.projectionSurvivesDisconnect,
+                board = null,
             )
             climbAdvertiser.clearActiveClimb()
             return
@@ -307,6 +318,7 @@ class BleShareManager @Inject constructor(
                 remoteLast.climbUuid,
                 remoteLast.angle,
                 remoteLast.projectionSurvivesDisconnect,
+                board = null,
             )
         }
     }
@@ -317,10 +329,17 @@ class BleShareManager @Inject constructor(
         climbInfos: Map<String, ClimbDisplayInfo>,
         sessions: List<NearbySession>,
         sharingEnabled: Boolean,
-        gradeScale: GradeScale
+        gradeScale: GradeScale,
+        activeBoard: ProjectedBoard,
     ): BleShareUiState {
+        // A climb this phone lit on another board is not on this one: after
+        // switching the active board, its own record (LOCAL_ACTIVE and
+        // LOCAL_MANAGER) is not named. Remote, nearby and session entries come
+        // from other signals and are left as they are. A record without a
+        // board (saved before 0.2.6) is shown as before.
+        val localClimb = lastClimb?.takeIf { it.isOn(activeBoard) }
         // Determine on-board climb entry
-        val rawOnBoard = resolveOnBoardClimb(lastClimb, nearbyClimbs, climbInfos, sessions, gradeScale)
+        val rawOnBoard = resolveOnBoardClimb(localClimb, nearbyClimbs, climbInfos, sessions, gradeScale)
         // Suppress on-board when the session queue already shows the same information.
         // SESSION_REMOTE from our own queue is redundant with the queue banner — and because
         // currentClimbName resolves asynchronously in a separate collector, showing it in
@@ -635,7 +654,19 @@ class BleShareManager @Inject constructor(
     /** Immediately update the on-board climb after session ends.
      *  Called from handleStop before the delayed stopSharing() cleanup fires. */
     fun setLastClimbAfterSession(climbUuid: String, angle: Int) {
-        scope.launch { boardStateManager.setLastClimb(climbUuid, angle) }
+        scope.launch {
+            // A playlist sends only climbs of the selected board, so that is
+            // the board this one is on.
+            val board = try {
+                activeBoard.first()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "active board unreadable; last climb saved without it", e)
+                null
+            }
+            boardStateManager.setLastClimb(climbUuid, angle, board = board)
+        }
     }
 
     companion object {

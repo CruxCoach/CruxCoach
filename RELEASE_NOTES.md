@@ -28,6 +28,11 @@ count them.
   as in Shiny Wall's own app.
 - **Quantum: the next climb replaces your previous one.** If they share holds, Light now swaps
   your own previous climb out instead of refusing.
+- **Quantum picture colours.** Start white, hand blue, top red, foot orange: none of them is a layer
+  colour, so a climb's start no longer looks like layer 3. A thin dark edge keeps every hold ring
+  visible on light board pictures.
+- **The banner stays with its board.** After switching boards, it no longer shows the climb you lit
+  on the other board as still visible.
 - Shiny Wall shows its angles right after you switch boards; before, they appeared only after a
   restart, and an angle above 60° left the list empty.
 - Swiping from the logbook opens each climb at the angle it was logged at.
