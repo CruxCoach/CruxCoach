@@ -61,6 +61,39 @@ class ClimbCardAccessibilityTest {
         compose.runOnIdle { assertEquals(1, opened) }
     }
 
+    @Test fun `own log badge sits under the setter line at phone width`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        // The most climbed Kilter problem: a six-digit total next to setter and moves.
+        val climb = ClimbWithStats(
+            uuid = "fixture", layoutId = 1, setterUsername = "will_avelar",
+            name = "Floats Your Boat", frames = "", framesCount = 1,
+            difficultyAverage = 15.0, qualityAverage = 3.1,
+            ascensionistCount = 106819, storedMoveCount = 7,
+        )
+        compose.setContent {
+            MaterialTheme {
+                CompositionLocalProvider(LocalDensity provides Density(1f, 1f)) {
+                    Box(Modifier.width(411.dp)) {
+                        ClimbCard(climb, onClimbClick = {}, logStatus = ClimbLogStatus.Sent)
+                    }
+                }
+            }
+        }
+        val badge = compose.onNodeWithContentDescription(
+            app.getString(R.string.cd_climb_log_status_sent), useUnmergedTree = true,
+        ).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val moves = compose.onNodeWithText(app.getString(R.string.board_climb_moves, 7), useUnmergedTree = true)
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val sends = compose.onNodeWithText(
+            app.resources.getQuantityString(R.plurals.board_climb_sends_count, 106819, 106819),
+            useUnmergedTree = true,
+        ).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        // Leading the setter line, the badge took its width from setter and moves.
+        assertTrue("The badge has its own line under setter and moves", badge.top >= moves.bottom)
+        assertTrue("The badge starts where the setter line starts", badge.left < moves.left)
+        assertTrue("Moves and catalogue sends must not overlap", !moves.overlaps(sends))
+    }
+
     @Test fun `own log badge is read out in words and stays inside a narrow card with a large font`() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val climb = ClimbWithStats(

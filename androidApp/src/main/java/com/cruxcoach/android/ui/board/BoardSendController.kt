@@ -575,6 +575,8 @@ internal class BoardSendController(
                     R.string.board_layer_error_multi_frame_unverified
                 QuantumLayerSuggestionBlock.UNKNOWN_LAYER -> R.string.board_layer_error_external_unknown
                 QuantumLayerSuggestionBlock.HOLD_CONFLICT -> R.string.board_layer_error_shared_hold_local
+                QuantumLayerSuggestionBlock.HOLD_CONFLICT_OTHER_APP ->
+                    R.string.board_layer_error_shared_hold_other_app
                 QuantumLayerSuggestionBlock.BOARD_FULL -> R.string.board_layer_error_board_full
                 QuantumLayerSuggestionBlock.NO_COLOR -> R.string.board_layer_error_color_taken
                 QuantumLayerSuggestionBlock.NO_SLOT, null -> R.string.board_layer_error_all_assigned
@@ -859,7 +861,7 @@ internal class BoardSendController(
         }
         if (assessment.sharedHoldCount > 0) {
             boardLayerManager.failProjection(expectedPlan)
-            updateForVariant(variant) { it.copy(ble = it.ble.copy(error = R.string.board_layer_error_shared_hold_local)) }
+            updateForVariant(variant) { it.copy(ble = it.ble.copy(error = assessment.sharedHoldMessage())) }
             return false
         }
         val occupiedColors = controllerState.reservedLayerColors(layer.slot)

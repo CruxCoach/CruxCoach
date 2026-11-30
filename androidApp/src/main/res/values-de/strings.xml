@@ -2460,6 +2460,7 @@
     <string name="board_mismatch_active_layout">Das gewählte Layout oder die Generation passt nicht zum Climb oder Controller.</string>
     <string name="board_mismatch_active_size">Kein Griff dieses Climbs lässt sich der eingestellten Board-Größe zuordnen.</string>
     <string name="board_mismatch_detected_controller">Über BLE sicher erkannt und vorausgewählt: %1$s. Unbekanntes Modell, Layout oder Größe musst du noch wählen.</string>
+    <string name="board_mismatch_detected_controller_model">Über BLE sicher erkannt und vorausgewählt: %1$s samt Modell.</string>
     <string name="board_mismatch_detected_climb">Aus dem Climb sicher vorausgewählt: %1$s. Eine nicht eindeutig ableitbare Größe musst du noch wählen.</string>
     <string name="board_mismatch_detected_both">Über BLE wurde %1$s sicher erkannt; das Layout stammt aus dem Climb. Eine nicht eindeutig ableitbare Größe musst du noch wählen.</string>
     <string name="board_mismatch_confirmation_notice">Prüfe die übrigen Angaben. Erst Bestätigen ändert das aktive Board; Abbrechen ändert nichts.</string>
@@ -2980,6 +2981,7 @@
     <string name="board_layer_error_route_in_use">Dieser Climb ist bereits für eine andere Person aktiv.</string>
     <string name="board_layer_error_shared_hold">Das Board meldet einen Hold-Konflikt mit einem anderen aktiven Climb.</string>
     <string name="board_layer_error_shared_hold_local">Dieser Climb teilt Griffe mit einem anderen Climb, der an der Wand leuchtet. Entferne diesen Layer zuerst in der Layer-Leiste.</string>
+    <string name="board_layer_error_shared_hold_other_app">Dieser Climb teilt Griffe mit einer Route, die eine andere App an der Wand leuchten lässt. Sie lässt sich nur in dieser App ausschalten oder erlischt, wenn ihre Zeit abläuft.</string>
     <string name="board_layer_error_external_unknown">Eine aktive Route fehlt im lokalen Quantum-Katalog. Ihre Holds können deshalb nicht sicher geprüft werden. Aktualisiere den Katalog, bevor du einen Layer hinzufügst.</string>
     <string name="board_layer_error_state_unavailable">Die aktuellen Board-Layer konnten nicht verifiziert werden. Verbinde dich neu und versuche es erneut; kein Layer wurde verändert.</string>
     <string name="board_layer_error_color_taken">Diese Farbe wird am Board bereits verwendet. Wähle eine andere.</string>

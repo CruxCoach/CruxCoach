@@ -160,6 +160,14 @@ A fix release for 0.2.5. It also changes how logs at different angles count.
 - Quantum: the board picture draws a climb's roles in colours no layer uses: start white, hand blue,
   top red (as the board's own app lights a top) and foot orange. Before, start magenta and top green
   looked like layers 3 and 1. The board itself still lights each climb in its layer colour.
+- Board browser: your own log badge (sent, tried, sent at another angle) has its own line under
+  setter and moves. Next to the setter it cut the name short and pushed the move count against the
+  catalogue total.
+- Quantum: when the app is set to another board and connects to a Quantum board, the board question
+  no longer adds that an unknown model still needs choosing; the model read from the board is
+  preselected (the same correction as for a differing model).
+- Quantum: when a climb shares holds with a route another app has lit, the refusal says so and no
+  longer advises removing a layer in the rack, which only works for your own layers.
 - Quantum: once the board turns your route off by itself (after its play time, 31 minutes unless
   the gym changed it), the climb's page no longer says "Sent to board". The layer was already shown
   as free.

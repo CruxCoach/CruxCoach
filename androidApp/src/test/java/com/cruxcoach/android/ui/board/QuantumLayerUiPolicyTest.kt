@@ -47,7 +47,12 @@ class QuantumLayerUiPolicyTest {
 
         assertNull(result.suggestedSlot)
         assertNull(result.suggestedColor)
-        assertEquals(QuantumLayerSuggestionBlock.HOLD_CONFLICT, result.suggestionBlock)
+        // Another app's route cannot be removed in the rack: its own reason and text.
+        assertEquals(QuantumLayerSuggestionBlock.HOLD_CONFLICT_OTHER_APP, result.suggestionBlock)
+        assertEquals(
+            com.cruxcoach.android.R.string.board_layer_error_shared_hold_other_app,
+            quantumLayerSuggestionBlockResource(result.suggestionBlock!!),
+        )
     }
 
     @Test fun `staged local preview overlap blocks the one-answer suggestion`() {
@@ -106,7 +111,8 @@ class QuantumLayerUiPolicyTest {
 
         assertNull(result.suggestedSlot)
         assertFalse(result.suggestionReplacesOwnLayer)
-        assertEquals(QuantumLayerSuggestionBlock.HOLD_CONFLICT, result.suggestionBlock)
+        // Removing the own layer would not be enough: the other app's route decides.
+        assertEquals(QuantumLayerSuggestionBlock.HOLD_CONFLICT_OTHER_APP, result.suggestionBlock)
     }
 
     @Test fun `own replacement needs exactly one overlapping layer`() {
@@ -297,7 +303,7 @@ class QuantumLayerUiPolicyTest {
             currentPlacements = setOf(999),
         )
 
-        assertEquals(QuantumLayerSuggestionBlock.HOLD_CONFLICT, result.sendAllBlock)
+        assertEquals(QuantumLayerSuggestionBlock.HOLD_CONFLICT_OTHER_APP, result.sendAllBlock)
     }
 
     @Test fun `send all preflight fails closed for unknown foreign geometry`() {
@@ -310,6 +316,27 @@ class QuantumLayerUiPolicyTest {
         assertEquals(
             QuantumLayerSuggestionBlock.UNKNOWN_LAYER,
             QuantumLayerUiPolicy.summarize(state, null).sendAllBlock,
+        )
+    }
+
+    @Test fun `an own lit layer in the way keeps the advice to remove it in the rack`() {
+        // Two own layers overlap the candidate, so neither is replaced silently.
+        val state = BoardLayerState(
+            brand = BoardBrand.QUANTUM,
+            layers = listOf(
+                onBoard(slot = 0, holds = listOf(BoardHold(10, 1))),
+                onBoard(slot = 1, holds = listOf(BoardHold(11, 1))),
+            ),
+        )
+
+        val result = QuantumLayerUiPolicy.summarize(
+            state, currentClimbUuid = "candidate", currentPlacements = setOf(10, 11),
+        )
+
+        assertEquals(QuantumLayerSuggestionBlock.HOLD_CONFLICT, result.suggestionBlock)
+        assertEquals(
+            com.cruxcoach.android.R.string.board_layer_error_shared_hold_local,
+            quantumLayerSuggestionBlockResource(result.suggestionBlock!!),
         )
     }
 

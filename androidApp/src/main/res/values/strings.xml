@@ -2463,6 +2463,7 @@
     <string name="board_mismatch_active_layout">The selected layout or generation does not match this climb or the connected controller.</string>
     <string name="board_mismatch_active_size">None of this climb’s holds map to the configured board size.</string>
     <string name="board_mismatch_detected_controller">Safely detected and preselected from BLE: %1$s. Any unknown model, layout, or size still needs your choice.</string>
+    <string name="board_mismatch_detected_controller_model">Safely detected and preselected from BLE: %1$s, with its model.</string>
     <string name="board_mismatch_detected_climb">Safely preselected from the climb: %1$s. Any size the climb cannot prove still needs your choice.</string>
     <string name="board_mismatch_detected_both">BLE safely detected %1$s; the climb supplied its layout. Any size neither can prove still needs your choice.</string>
     <string name="board_mismatch_confirmation_notice">Review the remaining choices. Only Confirm changes the active board; Cancel changes nothing.</string>
@@ -2983,6 +2984,7 @@
     <string name="board_layer_error_route_in_use">This climb is already active for another climber.</string>
     <string name="board_layer_error_shared_hold">The board reports a hold conflict with another active climb.</string>
     <string name="board_layer_error_shared_hold_local">This climb shares holds with another climb that is lit on the wall. Remove that layer in the layer rack first.</string>
+    <string name="board_layer_error_shared_hold_other_app">This climb shares holds with a route another app has lit on the wall. That route can only be turned off in that app, or it goes out when its time is up.</string>
     <string name="board_layer_error_external_unknown">Another active route is not in the local Quantum catalogue, so its holds cannot be checked. Refresh the catalogue before adding a layer.</string>
     <string name="board_layer_error_state_unavailable">The current board layers could not be verified. Reconnect and try again; no layer was changed.</string>
     <string name="board_layer_error_color_taken">This colour is already in use on the board. Choose another one.</string>
