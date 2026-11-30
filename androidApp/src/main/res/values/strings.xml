@@ -2463,6 +2463,7 @@
     <string name="board_mismatch_active_layout">The selected layout or generation does not match this climb or the connected controller.</string>
     <string name="board_mismatch_active_size">None of this climb’s holds map to the configured board size.</string>
     <string name="board_mismatch_detected_controller">Safely detected and preselected from BLE: %1$s. Any unknown model, layout, or size still needs your choice.</string>
+    <string name="board_mismatch_detected_controller_model">Safely detected and preselected from BLE: %1$s, with its model.</string>
     <string name="board_mismatch_detected_climb">Safely preselected from the climb: %1$s. Any size the climb cannot prove still needs your choice.</string>
     <string name="board_mismatch_detected_both">BLE safely detected %1$s; the climb supplied its layout. Any size neither can prove still needs your choice.</string>
     <string name="board_mismatch_confirmation_notice">Review the remaining choices. Only Confirm changes the active board; Cancel changes nothing.</string>

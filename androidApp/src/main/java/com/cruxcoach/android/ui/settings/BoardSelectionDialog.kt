@@ -800,7 +800,12 @@ private fun BoardMismatchExplanation(mismatch: BoardConfigurationMismatch) {
             if (mismatch.kind != BoardMismatchKind.CONNECTED_MODEL) Text(
                 stringResource(
                     when (mismatch.prefill.source) {
-                        BoardPickerPrefillSource.CONNECTED_CONTROLLER -> R.string.board_mismatch_detected_controller
+                        BoardPickerPrefillSource.CONNECTED_CONTROLLER ->
+                            if (mismatch.prefill.controllerProvedModel) {
+                                R.string.board_mismatch_detected_controller_model
+                            } else {
+                                R.string.board_mismatch_detected_controller
+                            }
                         BoardPickerPrefillSource.CLIMB -> R.string.board_mismatch_detected_climb
                         BoardPickerPrefillSource.CONTROLLER_AND_CLIMB -> R.string.board_mismatch_detected_both
                     },

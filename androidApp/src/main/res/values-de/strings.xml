@@ -2460,6 +2460,7 @@
     <string name="board_mismatch_active_layout">Das gewählte Layout oder die Generation passt nicht zum Climb oder Controller.</string>
     <string name="board_mismatch_active_size">Kein Griff dieses Climbs lässt sich der eingestellten Board-Größe zuordnen.</string>
     <string name="board_mismatch_detected_controller">Über BLE sicher erkannt und vorausgewählt: %1$s. Unbekanntes Modell, Layout oder Größe musst du noch wählen.</string>
+    <string name="board_mismatch_detected_controller_model">Über BLE sicher erkannt und vorausgewählt: %1$s samt Modell.</string>
     <string name="board_mismatch_detected_climb">Aus dem Climb sicher vorausgewählt: %1$s. Eine nicht eindeutig ableitbare Größe musst du noch wählen.</string>
     <string name="board_mismatch_detected_both">Über BLE wurde %1$s sicher erkannt; das Layout stammt aus dem Climb. Eine nicht eindeutig ableitbare Größe musst du noch wählen.</string>
     <string name="board_mismatch_confirmation_notice">Prüfe die übrigen Angaben. Erst Bestätigen ändert das aktive Board; Abbrechen ändert nichts.</string>

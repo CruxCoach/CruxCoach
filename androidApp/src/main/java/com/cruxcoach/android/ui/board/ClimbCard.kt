@@ -89,12 +89,6 @@ internal fun ClimbCard(
             // Keep names and move counts clear of long catalogue totals at
             // narrow widths or large fonts; retain every action and value.
             val stackStats = maxWidth < 360.dp || LocalDensity.current.fontScale > 1.2f
-            // The own-log badge leads the setter line; when the stats stack (narrow or large font) it joins
-            // their wrapping row instead, so it never squeezes the name or the move count.
-            val metaLeading: (@Composable RowScope.() -> Unit)? =
-                if (logStatus != null && !stackStats) {
-                    { ClimbLogStatusBadge(logStatus) }
-                } else null
             Column(Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier.padding(12.dp),
@@ -185,8 +179,14 @@ internal fun ClimbCard(
                             framesCount = climb.framesCount,
                             moveCount = moveCount,
                             onSetterClick = onSetterClick,
-                            leading = metaLeading,
                         )
+                        // The own-log badge has its own line. Leading the setter line it cut the
+                        // setter down to a few letters and pushed the move count against the
+                        // catalogue totals at phone width; when the stats stack (narrow or large
+                        // font) it joins their wrapping row instead.
+                        if (logStatus != null && !stackStats) {
+                            ClimbLogStatusBadge(logStatus, Modifier.padding(top = 4.dp))
+                        }
                     }
 
                     if (onAddToBoardPlaylist != null) {
@@ -254,7 +254,7 @@ private fun ClimbCatalogueStats(
     qualityText: String?,
     stacked: Boolean = false,
     modifier: Modifier = Modifier,
-    /** Shown first, only in the [stacked] layout (the row form carries it in the setter line). */
+    /** Shown first, only in the [stacked] layout (the row form gives it a line under the setter). */
     logStatus: ClimbLogStatus? = null,
 ) {
     val content: @Composable () -> Unit = {
