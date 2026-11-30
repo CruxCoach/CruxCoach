@@ -17,6 +17,7 @@ import com.cruxcoach.android.ble.reservedLayerColors
 import com.cruxcoach.android.ble.hasCompleteQuantumLedMapping
 import com.cruxcoach.android.ble.hasConfirmableQuantumDiodeCount
 import com.cruxcoach.android.ble.matchesQuantumPlayers
+import com.cruxcoach.android.ble.quantumHoldTypesAllowed
 import com.cruxcoach.android.ble.removePaintBoxLayers
 import com.cruxcoach.android.ble.planKey
 import com.cruxcoach.android.R
@@ -1125,6 +1126,8 @@ class SessionQueueManager(
             quantumColor = color,
             expectedQuantumPlayers = expectedPlayers,
             expectedQuantumBoard = expectedBoard,
+            // Start/finish holds green/red when nothing else is lit, as on detail.
+            quantumHoldTypes = layers.state.value.quantumHoldTypesAllowed(slot),
         )
         if (sent) {
             layers.confirmProjection(expectedPlan, bleConnection.quantumUnlistedUntil(routeUuid, layer.userUuid, color))
