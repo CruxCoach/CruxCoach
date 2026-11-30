@@ -305,6 +305,21 @@ object QuantumBoardPacketEncoder {
 
     private fun id16(value: String): ByteArray = uuidBytes(value)
 
+    /**
+     * [value] as the controller's route list spells an id: lowercase, 8-4-4-4-12.
+     * A climb made in the app has an id without hyphens. Sent as its route id and
+     * compared as text with the list, it never matched its own route: the rack
+     * showed "replacement planned, previous climb still on the board" and no
+     * start/finish hold types were sent. Anything that is not 32 hexadecimal
+     * digits is returned unchanged.
+     */
+    fun canonicalUuid(value: String): String {
+        val hex = value.replace("-", "").lowercase()
+        if (hex.length != 32 || !hex.all { it.isDigit() || it in 'a'..'f' }) return value
+        return "${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-" +
+            "${hex.substring(16, 20)}-${hex.substring(20)}"
+    }
+
     fun uuidBytes(value: String): ByteArray {
         val hex = value.replace("-", "")
         require(hex.length == 32 && hex.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' }) {

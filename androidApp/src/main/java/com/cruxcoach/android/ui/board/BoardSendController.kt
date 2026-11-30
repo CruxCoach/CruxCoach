@@ -42,6 +42,7 @@ import com.cruxcoach.data.repository.PersonalBoardRepository
 import com.cruxcoach.data.repository.brand
 import com.cruxcoach.domain.board.BoardBrand
 import com.cruxcoach.domain.board.BoardHold
+import com.cruxcoach.domain.board.QuantumBoardPacketEncoder
 import com.cruxcoach.domain.board.BoardClimbParser
 import com.cruxcoach.domain.board.ShinyWallVariant
 import kotlinx.coroutines.CancellationException
@@ -635,9 +636,11 @@ internal class BoardSendController(
                 state.update { it.copy(ble = it.ble.copy(error = R.string.board_layer_error_color_taken)) }
                 return null
             }
+        // A catalogue climb plays under the vendor's route id; a climb made in the
+        // app under its own id, spelled the way the board reports it back.
         val routeUuid = withContext(ioDispatcher) {
             boardRepository.getQuantumExternalRouteUuid(climb.uuid)
-        } ?: climb.uuid
+        } ?: QuantumBoardPacketEncoder.canonicalUuid(climb.uuid)
         return BoardClimbLayer(
             slot = slot,
             climbUuid = climb.uuid,
