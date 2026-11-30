@@ -111,6 +111,12 @@ A fix release for 0.2.5. It also changes how logs at different angles count.
   benchmarks, the bottleneck view and the starting load for hangs too.
 
 ### Added
+- The board browser shows what you logged on each climb (#120): a filled check "Sent" or a dot "Tried" for
+  the angle you set, and a weaker outlined check with the angles where you sent it only at other angles
+  (up to two, then "+n"). On a climb's page the angle picker marks the angles you sent or tried it at, and
+  a short line under the name lists the other angles, for example "Sent at 40°, 45° · tried at 30°". The
+  status filter is unchanged. MoonBoard shows only the angle you set, because its angle is part of the
+  problem.
 - The Waistline import reads the food diary too.
   - From the database backup: every logged food with its meal, amount and nutrition, your Waistline
     foods for the food search, and each recipe as one entry. A second import of the same backup adds

@@ -288,7 +288,14 @@ data class ClimbDetailState(
     /** One-shot feedback from the most recent own-climb publish attempt.
      *  UI consumes via [BoardClimbDetailViewModel.consumeOwnPublishFeedback]. */
     val ownPublishFeedback: OwnPublishFeedback? = null,
-)
+) {
+    /** The climber's own log of this climb per angle (#120): sent there, or only tried. Derived from
+     *  [userAscents] (merged over the climb's aliases) once per state, so every path that updates the history
+     *  updates it too; marks the angle picker and feeds the line about other angles. Empty on MoonBoard. */
+    val ownLogByAngle: Map<Int, OwnAngleLog> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        ownLogPerAngle(userAscents, BoardBrand.fromWire(climb?.boardBrand))
+    }
+}
 
 /** Snackbar-mapped outcomes of the own-Kilter-climb community publish. */
 sealed interface OwnPublishFeedback {

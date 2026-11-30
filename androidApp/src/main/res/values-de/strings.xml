@@ -3089,7 +3089,7 @@
     <string name="whatsnew_025_body">• Training &amp; Ernährung&#160;– ein Coach fürs Training heute, über 200 Übungen und Ernährungsziele.\n• Statistiken&#160;– eine Logbuch-Übersicht, Versuche bis zur Begehung, deine Boards im Vergleich, Session-Rückblicke.\n• Jahresrückblick&#160;– dein Kletterjahr als Seiten zum Teilen, in den Statistiken.\n• Shiny Wall&#160;– wähle deine Shiny Wall in der Board-Auswahl, durchsuche ihre Boulder und lass sie per Bluetooth leuchten. Dein Shiny-Wall-Logbuch übernimmst du unter Einstellungen → Board-Konten &amp; Importe.\n• Community auf Buzz&#160;– sprich mit den Entwicklern und teste neue Versionen zuerst (Einstellungen → Community).</string>
     <string name="whatsnew_025_hint">Außerdem: LED-Effekte für Kilter, PaintBox (Einstellungen → Extras), eine Prüfung der Board-Größe, nach dem Teilen wieder dein eigener Bluetooth-Name und Quantum-Boards als experimentell gekennzeichnet.</string>
     <string name="whatsnew_026_title">Neu in 0.2.6</string>
-    <string name="whatsnew_026_body">• Pro Winkel&#160;– Versucht und Geschafft gelten für den eingestellten Winkel, wie in den Hersteller-Apps. Die Knöpfe Versuch und Top zeigen „an diesem Winkel · insgesamt“.\n• Waistline&#160;– der Import holt jetzt auch dein Ernährungstagebuch, zu finden unter Ernährung → ⋮.\n• Körper&#160;– alle Messwerte auf einer Seite, zum Korrigieren und Löschen.\n• Kraftvergleich&#160;– mit veröffentlichten Daten, getrennt nach Männern und Frauen, als Bereich statt als einzelner Grad.</string>
+    <string name="whatsnew_026_body">• Pro Winkel&#160;– Versucht und Geschafft gelten für den eingestellten Winkel, wie in den Hersteller-Apps. Die Knöpfe Versuch und Top zeigen „an diesem Winkel · insgesamt“.\n• Deine Einträge auf einen Blick&#160;– der Board Browser markiert, was du beim eingestellten Winkel geschafft oder versucht hast, und ein Boulder nennt die anderen Winkel, bei denen du ihn eingetragen hast.\n• Waistline&#160;– der Import holt jetzt auch dein Ernährungstagebuch, zu finden unter Ernährung → ⋮.\n• Körper&#160;– alle Messwerte auf einer Seite, zum Korrigieren und Löschen.\n• Kraftvergleich&#160;– mit veröffentlichten Daten, getrennt nach Männern und Frauen, als Bereich statt als einzelner Grad.</string>
     <string name="whatsnew_026_hint">Außerdem: Shiny Wall zeigt nach dem Board-Wechsel sofort seine Winkel, und Offline-Teilen bringt Shiny Wall und alle Hallen-Standorte mit.</string>
     <string name="board_filter_status_hint">Wähle einen oder mehrere Status. Alle hebt die Auswahl auf.</string>
     <string name="board_filter_exclude_sent">Geschaffte ausschließen</string>
@@ -3720,4 +3720,13 @@
     <string name="board_gym_share_rare">Selten in Hallen: %1$s</string>
     <string name="board_gym_share_rare_hint">Nur wenige Hallen haben dieses Board. Prüfe bitte, ob es wirklich deins ist.</string>
     <string name="board_gym_share_rare_version_hint">Nur wenige Hallen führen diese Version, vielleicht weil sie neu ist. Prüfe, ob sie zu den Griffen an deinem Board passt.</string>
+    <!-- Eigene Einträge zu einem Boulder beim eingestellten und bei anderen Winkeln (#120) -->
+    <string name="climb_log_status_sent">Geschafft</string>
+    <string name="climb_log_status_tried">Versucht</string>
+    <string name="cd_climb_log_status_sent">Bei diesem Winkel geschafft</string>
+    <string name="cd_climb_log_status_tried">Bei diesem Winkel versucht, noch nicht geschafft</string>
+    <string name="cd_climb_log_status_sent_elsewhere">Geschafft bei %1$s, bei diesem Winkel noch nicht</string>
+    <string name="board_detail_other_angles_sent">Geschafft bei %1$s</string>
+    <string name="board_detail_other_angles_tried">Versucht bei %1$s</string>
+    <string name="board_detail_other_angles_both">Geschafft bei %1$s · versucht bei %2$s</string>
 </resources>
