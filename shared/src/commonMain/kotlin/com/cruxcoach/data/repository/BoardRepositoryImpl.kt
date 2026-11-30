@@ -182,6 +182,12 @@ class BoardRepositoryImpl(
                 routeUuid = routeUuid,
                 layoutId = expectedModel.layoutId,
             ).executeAsOneOrNull()
+                // A climb made in the app is stored without hyphens; the board
+                // reports its route id as 8-4-4-4-12.
+                ?: q.getQuantumDirectAppUuidByExternalRoute(
+                    routeUuid = routeUuid.replace("-", ""),
+                    layoutId = expectedModel.layoutId,
+                ).executeAsOneOrNull()
         } else {
             null
         } ?: return null

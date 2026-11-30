@@ -39,6 +39,7 @@ import com.cruxcoach.data.repository.brand
 import com.cruxcoach.domain.board.BoardBrand
 import com.cruxcoach.domain.board.BoardClimbParser
 import com.cruxcoach.domain.board.QuantumBoardModel
+import com.cruxcoach.domain.board.QuantumBoardPacketEncoder
 import com.cruxcoach.data.repository.getClimbByUuidAnySpelling
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
@@ -1076,7 +1077,8 @@ class SessionQueueManager(
             ?: replacement?.let { s -> layers.state.value.layers.firstOrNull { it.slot == s }?.color }
             ?: layers.availableColors().firstOrNull()
             ?: return refuseQuantum(item, R.string.board_layer_error_color_taken)
-        val routeUuid = boardRepository.getQuantumExternalRouteUuid(climb.uuid) ?: climb.uuid
+        val routeUuid = boardRepository.getQuantumExternalRouteUuid(climb.uuid)
+            ?: QuantumBoardPacketEncoder.canonicalUuid(climb.uuid)
         val layer = BoardClimbLayer(
             slot = slot,
             climbUuid = climb.uuid,

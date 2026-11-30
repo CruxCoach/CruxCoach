@@ -171,6 +171,10 @@ A fix release for 0.2.5. It also changes how logs at different angles count.
   Belay Board; it could not be lit ("no LED data") and would have been published with wrong holds.
   Each model now offers only its own holds. Boulders already saved with foreign holds stay as they
   are; make them again.
+- Quantum: a boulder you made in the app is recognised as your own route once it is lit. Its id
+  has no hyphens, the board reports it with hyphens, and compared as text the two never matched:
+  the layer rack showed "replacement planned, previous climb still on the board" and the start
+  and top were not marked. Catalogue boulders were not affected.
 - Quantum editor: roles are drawn in the same colours as on a climb's page (start white, hand blue,
   top red, foot orange). Since the new picture colours, red meant the top on the page and the foot
   in the editor.
