@@ -200,11 +200,9 @@ LIMIT 1;
 -- publisher-controlled community data and must use the official bridge.
 -- Keep the remaining fallback narrow: connected model layout, Quantum brand,
 -- single frame and non-deleted must all agree.
--- Hyphens are ignored: the board reports 8-4-4-4-12, a climb made in the app
--- is stored without them.
 getQuantumDirectAppUuidByExternalRoute:
 SELECT uuid FROM climbs
-WHERE REPLACE(LOWER(uuid), '-', '') = REPLACE(LOWER(:routeUuid), '-', '')
+WHERE LOWER(uuid) = LOWER(:routeUuid)
   AND board_brand = 'quantum'
   AND layout_id = :layoutId
   AND frames_count = 1
