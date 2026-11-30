@@ -2743,7 +2743,7 @@
     <!-- FEAT-044 CruxRelay: Host-„Board teilen"-Fläche -->
     <string name="relay_share_description">Andere Handys senden ihre Boulder über dich ans Board.</string>
     <string name="relay_multi_connect_direct">Dieses Board erlaubt mehrere Apps gleichzeitig – CruxRelay ist nicht nötig.</string>
-    <string name="relay_unsupported_explanation">Quantum verwaltet mehrere Apps über eigene Layer. Verbinde weitere Apps direkt mit dem Board.</string>
+    <string name="relay_unsupported_explanation">Weitere Apps verbinden sich direkt mit dem Board.</string>
     <string name="relay_chip_text">Relay für %1$s · %2$d verbunden</string>
     <string name="relay_advertised_as">Für andere sichtbar als „%1$s“</string>
     <string name="settings_relay_manual_start">Board für andere Apps freigeben</string>

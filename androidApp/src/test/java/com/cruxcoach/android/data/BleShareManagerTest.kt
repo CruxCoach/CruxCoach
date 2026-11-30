@@ -90,6 +90,11 @@ class BleShareManagerTest {
         every { boardLayoutId } returns boardLayoutFlow
     }
 
+    private val rackFlow = MutableStateFlow(com.cruxcoach.android.ble.BoardLayerState())
+    private val boardLayerManager = mockk<com.cruxcoach.android.ble.BoardLayerManager>(relaxed = true) {
+        every { state } returns rackFlow
+    }
+
     private lateinit var manager: BleShareManager
 
     @Before
@@ -98,8 +103,57 @@ class BleShareManagerTest {
         manager = BleShareManager(
             boardStateManager, nearbyPresenceManager, nearbyClimbScanner,
             sharingConfig, climbAdvertiser, sessionQueueManager, boardSessionManager,
-            userPreferences
+            userPreferences, boardLayerManager,
         )
+    }
+
+    private fun litLayer(climbUuid: String) = com.cruxcoach.android.ble.BoardClimbLayer(
+        slot = 0,
+        climbUuid = climbUuid,
+        routeUuid = "route-$climbUuid",
+        climbName = "Lit",
+        angle = 40,
+        userUuid = "user-0",
+        color = com.cruxcoach.android.ble.BoardLayerManager.LAYER_COLORS[0],
+        holds = emptyList(),
+        status = com.cruxcoach.android.ble.BoardLayerStatus.CONFIRMED,
+        confirmedRouteUuid = "route-$climbUuid",
+        confirmedClimbUuid = climbUuid,
+    )
+
+    @Test
+    fun `a route turned off on a live layer board takes its still-visible record along`() = runTest(testDispatcher) {
+        val live = com.cruxcoach.android.ble.BoardLayerState(
+            brand = BoardBrand.QUANTUM,
+            layers = listOf(litLayer("climb-a")),
+            quantumSyncStatus = com.cruxcoach.android.ble.QuantumControllerSyncStatus.LIVE,
+        )
+        lastClimbFlow.value = BoardStateManager.LastBoardClimb("climb-a", 40, "A")
+        rackFlow.value = live
+
+        // The lamp, "Disconnect", "Clear wall" or the board's play time.
+        rackFlow.value = live.copy(layers = emptyList())
+
+        coVerify(exactly = 1) { boardStateManager.clearLastClimb() }
+    }
+
+    @Test
+    fun `a rack that only lost its link keeps the still-visible record`() = runTest(testDispatcher) {
+        val live = com.cruxcoach.android.ble.BoardLayerState(
+            brand = BoardBrand.QUANTUM,
+            layers = listOf(litLayer("climb-a")),
+            quantumSyncStatus = com.cruxcoach.android.ble.QuantumControllerSyncStatus.LIVE,
+        )
+        lastClimbFlow.value = BoardStateManager.LastBoardClimb("climb-a", 40, "A")
+        rackFlow.value = live
+
+        // Another board is bound: the rack starts empty and is not live yet.
+        rackFlow.value = com.cruxcoach.android.ble.BoardLayerState(brand = BoardBrand.QUANTUM)
+        // Another climb's route goes off: the record names a different one.
+        rackFlow.value = live.copy(layers = listOf(litLayer("climb-b")))
+        rackFlow.value = live.copy(layers = emptyList())
+
+        coVerify(exactly = 0) { boardStateManager.clearLastClimb() }
     }
 
     @After

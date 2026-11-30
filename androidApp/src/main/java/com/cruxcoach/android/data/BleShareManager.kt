@@ -39,9 +39,36 @@ class BleShareManager @Inject constructor(
     private val climbAdvertiser: ClimbBleAdvertiser,
     private val sessionQueueManager: SessionQueueManager,
     private val boardSessionManager: BoardSessionManager,
-    private val userPreferences: UserPreferences
+    private val userPreferences: UserPreferences,
+    private val boardLayerManager: com.cruxcoach.android.ble.BoardLayerManager,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    init {
+        // A board with several layers gets a route turned off while this phone
+        // is still on it: by the lamp, by "Disconnect", by clearing the wall,
+        // or by the controller's play time. The saved "last climb, still
+        // visible" must not outlive the route it names. Across a disconnect
+        // the rack is last-known state and proves nothing: only a live roster
+        // counts.
+        scope.launch {
+            var lit = emptySet<String>()
+            boardLayerManager.state.collect { rack ->
+                val now = rack.layers
+                    .filter { it.confirmedRouteUuid != null }
+                    .mapNotNullTo(HashSet()) { it.confirmedClimbUuid }
+                val gone = lit - now
+                lit = now
+                if (gone.isEmpty() ||
+                    rack.quantumSyncStatus != com.cruxcoach.android.ble.QuantumControllerSyncStatus.LIVE
+                ) return@collect
+                if (boardStateManager.lastClimb.value?.uuid in gone) {
+                    runCatching { boardStateManager.clearLastClimb() }
+                        .onFailure { Log.w(TAG, "last climb not cleared after its route went off", it) }
+                }
+            }
+        }
+    }
 
     private val _uiState = MutableStateFlow(BleShareUiState())
     val uiState: StateFlow<BleShareUiState> = _uiState.asStateFlow()

@@ -17,8 +17,8 @@ count them.
 - **All body readings.** "All entries" on the body page lists every reading by month, to correct or
   delete.
 - **Quantum: one route follows you.** The lamp lights your climb and turns it off again. Lighting
-  another climb replaces it, and swiping to the next climb takes the lit route along. Other routes on
-  the wall are named on the board picture; a tap lists them, with "Clear wall" for one somebody left
+  another climb replaces it, and swiping to the next climb takes the lit route along. Another route on
+  the wall is named at the top of the page; a tap lists them, with "Clear wall" for one somebody left
   behind. Disconnecting turns your route off. START and TOP are written at the holds.
 - **Connect and light in one tap.** "Connect" on a climb's page lights the climb once the board is
   connected.

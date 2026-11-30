@@ -83,7 +83,6 @@ import com.cruxcoach.android.ui.board.KilterBoardVisualization
 import com.cruxcoach.android.ui.board.MoonBoardAssetState
 import com.cruxcoach.android.ui.board.MoonBoardVisualization
 import com.cruxcoach.android.ui.board.QuantumLayerUiPolicy
-import com.cruxcoach.android.ui.board.QuantumWallChips
 import com.cruxcoach.android.ui.board.startFinishHoldLabels
 import com.cruxcoach.android.ui.board.SessionQueueSheet
 import com.cruxcoach.android.ui.board.SessionSummarySheet
@@ -546,10 +545,8 @@ private fun ClimbingContent(
                 modifier = Modifier.testTag("player_climb_name"),
             )
         }
-        // What else is lit on the wall is named on the picture, as on the climb's page.
-        val wallRoutes = if (render?.climb?.brand == BoardBrand.QUANTUM) {
-            QuantumLayerUiPolicy.wallRoutesToName(boardLayers, render.climb.uuid)
-        } else emptyList()
+        // Other routes on the wall are drawn held back in the picture; naming
+        // and managing them is the climb page's, one tap on the picture away.
         Spacer(Modifier.height(12.dp))
 
         // Board area flexes into whatever height remains — header, log
@@ -621,21 +618,6 @@ private fun ClimbingContent(
                                 holdLabels = if (render.climb.brand == BoardBrand.QUANTUM) {
                                     startFinishHoldLabels(render.holds)
                                 } else emptyMap(),
-                                // The controls for the wall live on the climb's page: a tap goes there.
-                                overlay = if (wallRoutes.isNotEmpty()) {
-                                    {
-                                        QuantumWallChips(
-                                            routes = wallRoutes,
-                                            onOpen = {
-                                                onClimbTapped(render.climb.uuid, playback.currentClimb?.angle ?: 40)
-                                            },
-                                            modifier = Modifier
-                                                .align(Alignment.TopStart)
-                                                .padding(8.dp)
-                                                .testTag("playlist_quantum_wall_chips"),
-                                        )
-                                    }
-                                } else null,
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }

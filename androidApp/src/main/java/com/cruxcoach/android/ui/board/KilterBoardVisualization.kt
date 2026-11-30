@@ -16,7 +16,6 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -222,8 +221,6 @@ internal fun KilterBoardVisualization(
      */
     zoneSelectMode: Boolean = false,
     onZoneSelected: ((BoardZone) -> Unit)? = null,
-    /** Drawn over the picture inside its card, e.g. a one-line legend in a corner. */
-    overlay: (@Composable BoxScope.() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -858,7 +855,6 @@ internal fun KilterBoardVisualization(
                     )
                 }
             }
-            overlay?.invoke(this)
         }
     }
 }
@@ -1012,11 +1008,16 @@ private fun DrawScope.drawHoldLabel(
     val tag = candidates.firstOrNull { onPicture(it) && free(it) }
         ?: candidates.firstOrNull(::onPicture)
         ?: candidates.first()
+    val corner = CornerRadius(3.dp.toPx())
+    drawRoundRect(color = background, topLeft = tag.topLeft, size = tag.size, cornerRadius = corner)
+    // The same dark edge as the rings: a white tag stays a tag on the white
+    // S Fitness and Belay pictures.
     drawRoundRect(
-        color = background,
+        color = RingHaloColor,
         topLeft = tag.topLeft,
         size = tag.size,
-        cornerRadius = CornerRadius(3.dp.toPx()),
+        cornerRadius = corner,
+        style = Stroke(width = 1.dp.toPx()),
     )
     drawText(layout, topLeft = tag.topLeft + Offset(padH, padV))
     return tag

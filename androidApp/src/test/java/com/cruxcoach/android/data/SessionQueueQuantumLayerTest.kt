@@ -376,7 +376,11 @@ class SessionQueueQuantumLayerTest {
         )
     }
 
-    /** Lights the first of two playlist climbs with the lamp and lets the board list it. */
+    /**
+     * Starts a playlist of two climbs, which lights the first, on a board that
+     * lists what it plays: every accepted send becomes the one route of its
+     * identity in the roster, as on the controller.
+     */
     private fun lightFirstOfTwo(explicit: SessionQueueManager): com.cruxcoach.android.ble.BoardClimbLayer {
         controllerState.value = QuantumControllerState(
             authoritative = true,
@@ -388,24 +392,28 @@ class SessionQueueQuantumLayerTest {
         coEvery { ble.refreshQuantumState() } returns true
         coEvery {
             ble.sendClimb(any(), any(), any(), any(), any(), any(), any(), any(), quantumHoldTypes = any())
-        } returns true
+        } answers {
+            val user = arg<String>(4)
+            controllerState.value = controllerState.value.copy(
+                players = controllerState.value.players.filterNot { it.userId == user } +
+                    QuantumActivePlayer(requireNotNull(arg<String?>(3)), user, 1_800, arg<Int>(5)),
+                authoritativeRevision = controllerState.value.authoritativeRevision + 1,
+            )
+            true
+        }
         explicit.loadPlaylist(
             "Local playlist",
             listOf(QueueItem(climbUuid, 30), QueueItem(nextClimbUuid, 30)),
         )
-        explicit.sendCurrentClimbToBoard(explicitRequest = true)
-        val lit = runBlocking {
+        // Lit, listed, and recorded as sent: the send path is through.
+        return runBlocking {
             withTimeout(2_000) {
+                while (!explicit.isCurrentClimbOnBoard()) kotlinx.coroutines.delay(10)
                 layers.state.first { state ->
                     state.layers.singleOrNull()?.status == BoardLayerStatus.CONFIRMED
                 }.layers.single()
             }
         }
-        controllerState.value = controllerState.value.copy(
-            players = listOf(QuantumActivePlayer(routeUuid, lit.userUuid, 1_800, lit.color)),
-            authoritativeRevision = 2,
-        )
-        return lit
     }
 
     @Test
@@ -440,6 +448,19 @@ class SessionQueueQuantumLayerTest {
                 quantumHoldTypes = any(),
             )
         }
+    }
+
+    @Test
+    fun `a route this phone turned off is no longer the playlist's climb on the board`() {
+        val explicit = explicitQueue()
+        val lit = lightFirstOfTwo(explicit)
+        assertTrue(explicit.isCurrentClimbOnBoard())
+
+        // The lamp, "Disconnect" or the board's play time took it off the wall.
+        layers.removeOwned(lit.planKey())
+
+        // Ending the playlist now must not leave "still visible" behind.
+        assertTrue(!explicit.isCurrentClimbOnBoard())
     }
 
     @Test

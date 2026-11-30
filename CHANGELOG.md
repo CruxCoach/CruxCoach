@@ -114,8 +114,8 @@ A fix release for 0.2.5. It also changes how logs at different angles count.
   turns it off again; it then has the colour the route has on the wall. Lighting another climb
   replaces your lit one instead of adding a second route, and swiping to the next climb, or Next in
   a playlist, takes the lit route along. A swipe never lights a dark wall.
-- Quantum: the page no longer shows the rack with its four layers. Other routes on the wall are named
-  by small chips on the board picture and drawn fainter than the climb on the page. A tap on them, or
+- Quantum: the page no longer shows the rack with its four layers. Another route on the wall is named
+  by a small chip in the page's title row and drawn fainter than the climb on the page. A tap on it, or
   "Routes on the wall" in the menu, opens the list of what is lit: an off switch for each of your
   routes, "Light as well" for a second route of your own, "All mine off", and "Clear wall", which
   also turns off other climbers' routes after a question. Planning the four layers by hand is under

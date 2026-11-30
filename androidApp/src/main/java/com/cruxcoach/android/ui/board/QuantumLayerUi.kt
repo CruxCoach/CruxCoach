@@ -2,10 +2,6 @@ package com.cruxcoach.android.ui.board
 
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.Icon
@@ -521,10 +517,10 @@ internal fun quantumLayerShortStatusResource(state: QuantumLayerVisualState): In
 }
 
 /**
- * The routes on the wall as small chips: a dot in the colour a route has on the
- * wall and in the picture, and its name. Another climber's route carries a
- * person. The chip of the climb on the page has a border in its colour. One
- * row, scrolling sideways when four names do not fit; a tap opens the wall sheet.
+ * What else is lit on the wall, in one chip: a dot in the colour the route has
+ * on the wall and in the picture, and its name; a person when it is another
+ * climber's; "+2" when more routes are lit. This phone's routes come first.
+ * A tap opens the wall sheet, which lists them all.
  */
 @Composable
 internal fun QuantumWallChips(
@@ -532,52 +528,54 @@ internal fun QuantumWallChips(
     onOpen: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
-    if (routes.isEmpty()) return
+    val first = routes.firstOrNull { !it.current } ?: routes.firstOrNull() ?: return
     val unnamed = stringResource(R.string.quantum_wall_route_unnamed)
     val others = stringResource(R.string.cd_quantum_wall_other)
     val description = stringResource(R.string.quantum_wall_title_short) + ": " +
         routes.joinToString(", ") { (it.name ?: unnamed) + if (it.own) "" else " ($others)" }
-    Row(
-        modifier = modifier
-            .horizontalScroll(rememberScrollState())
-            .then(if (onOpen != null) Modifier.clickable(onClick = onOpen) else Modifier)
-            .clearAndSetSemantics { contentDescription = description },
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        routes.forEach { route ->
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                border = BorderStroke(
-                    if (route.current) 1.5.dp else 1.dp,
-                    if (route.current) Color(route.color) else MaterialTheme.colorScheme.outlineVariant,
-                ),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Surface(Modifier.size(10.dp), CircleShape, color = Color(route.color)) {}
-                    Text(
-                        route.name ?: unnamed,
-                        modifier = Modifier.widthIn(max = 150.dp),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (route.current) FontWeight.Bold else FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (!route.own) {
-                        Icon(
-                            Icons.Default.Person,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
+    val more = routes.size - 1
+    val content: @Composable () -> Unit = {
+        Row(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Surface(Modifier.size(10.dp), CircleShape, color = Color(first.color)) {}
+            Text(
+                first.name ?: unnamed,
+                modifier = Modifier.weight(1f, fill = false),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!first.own) {
+                Icon(
+                    Icons.Default.Person,
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (more > 0) {
+                Text(
+                    "+$more",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
             }
         }
+    }
+    val chip = modifier.clearAndSetSemantics { contentDescription = description }
+    val shape = RoundedCornerShape(50)
+    val color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
+    val border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    if (onOpen != null) {
+        Surface(onClick = onOpen, modifier = chip, shape = shape, color = color, border = border) { content() }
+    } else {
+        Surface(modifier = chip, shape = shape, color = color, border = border) { content() }
     }
 }
 

@@ -628,7 +628,20 @@ fun BoardClimbDetailScreen(
         topBar = {
             Column {
                 TopAppBar(
-                    title = {},
+                    // What else is lit on a board with several layers: a dot in
+                    // the route's colour and its name. Up here it covers no hold
+                    // of any board picture, and the page below does not move
+                    // when it comes and goes while a swipe is on its way.
+                    title = {
+                        val wallRoutes = if (state.climb?.brand?.supportsIndependentClimbLayers == true) {
+                            QuantumLayerUiPolicy.wallRoutesToName(state.boardLayers, state.climb?.uuid)
+                        } else emptyList()
+                        QuantumWallChips(
+                            routes = wallRoutes,
+                            onOpen = { showLayers = true },
+                            modifier = Modifier.testTag("board_wall_chips"),
+                        )
+                    },
                     navigationIcon = {
                         IconButton(
                             onClick = onNavigateBack,
@@ -2232,9 +2245,6 @@ private fun ClimbDetailPageContent(
         }
         state.climb != null -> {
             val climb = state.climb!!
-            val wallRoutes = if (climb.brand.supportsIndependentClimbLayers) {
-                QuantumLayerUiPolicy.wallRoutesToName(state.boardLayers, climb.uuid)
-            } else emptyList()
             Column(
                 modifier = modifier
                     .fillMaxSize()
@@ -2308,23 +2318,6 @@ private fun ClimbDetailPageContent(
                             holdLabels = if (climb.brand == BoardBrand.QUANTUM) {
                                 startFinishHoldLabels(state.holds)
                             } else emptyMap(),
-                            // What else is lit on the wall, named in a corner of
-                            // the picture where its rings are: a dot in the
-                            // route's colour and its name. Inside the picture
-                            // rather than above it, so swiping on does not make
-                            // the wall jump while the next climb is on its way.
-                            overlay = if (wallRoutes.isNotEmpty()) {
-                                {
-                                    QuantumWallChips(
-                                        routes = wallRoutes,
-                                        onOpen = { onShowLayers(true) },
-                                        modifier = Modifier
-                                            .align(Alignment.TopStart)
-                                            .padding(8.dp)
-                                            .testTag("board_wall_chips"),
-                                    )
-                                }
-                            } else null,
                             modifier = Modifier
                                 .testTag("boarddetail_visualization")
                         )

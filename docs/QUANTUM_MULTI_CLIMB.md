@@ -64,16 +64,18 @@ who deliberately puts several routes on the wall.
   lit route as it is and says why, and the next swipe still follows. This
   holds under both send-mode preferences: the preference is about claiming a
   wall, and the climber did that with the lamp.
-- **The wall is named in the picture, not in a rack** (`wallRoutesToName`).
-  While the wall shows more than the climb on the page, every lit route is a
-  small chip in a corner of the board picture: a dot in its colour and its
-  name, a person for another climber's. Routes that are not the page's climb
-  are drawn held back in the picture. A tap opens the wall sheet: the lit
-  routes as a list with an off switch for this phone's, "Light as well" for a
-  second route of this phone next to the lit one, "All mine off" and "Clear
-  wall". The four numbered layers with colours and staged plans are behind
-  "Plan layers" there, and the sheet is also in the page's menu ("Routes on
-  the wall").
+- **The wall is named in one chip, not in a rack** (`wallRoutesToName`).
+  While the wall shows more than the climb on the page, the page's title row
+  carries one chip: a dot in the colour of a lit route and its name, a person
+  for another climber's, "+2" when more are lit. Up there it covers no hold of
+  any board picture and the page does not move when it comes and goes. Routes
+  that are not the page's climb are drawn held back in the picture. A tap
+  opens the wall sheet: the lit routes as a list with an off switch for this
+  phone's, "Light as well" for a second route of this phone next to the lit
+  one, "All mine off" and "Clear wall". The four numbered layers with colours
+  and staged plans are behind "Plan layers" there, and the sheet is also in
+  the page's menu ("Routes on the wall"). The playlist player shows no chip;
+  its picture opens the climb's page.
 - **Leaving takes the route along.** The climber's own Disconnect in the
   connection sheet first turns off every climb this phone has lit
   (`turnOffOwnQuantumClimbs`), as eWalls does, and the sheet says so before

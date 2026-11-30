@@ -803,8 +803,20 @@ class SessionQueueManager(
      *  connected board the queue moves on the phone alone. */
     fun isCurrentClimbOnBoard(): Boolean {
         val current = _state.value.currentClimb ?: return false
-        return lastSentClimbKey == "${current.climbUuid}:${current.angle}"
+        if (lastSentClimbKey != "${current.climbUuid}:${current.angle}") return false
+        // A board with several layers gets a route turned off again while the
+        // playlist runs: by the lamp, by "Disconnect", by its own play time.
+        // Its rack knows what this phone still has lit there.
+        if (lastSentOnLayerBoard) {
+            return boardLayerManager?.state?.value?.layers.orEmpty().any {
+                it.confirmedRouteUuid != null && it.confirmedClimbUuid == current.climbUuid
+            }
+        }
+        return true
     }
+
+    /** The climb behind [lastSentClimbKey] went to a board with several layers. */
+    private var lastSentOnLayerBoard = false
 
     /** Serializes BLE sends: rapid next/next/next queues callers up, but
      *  each one reads the LATEST current climb when it runs and the dedup
@@ -950,6 +962,7 @@ class SessionQueueManager(
                     }
                     val sent = bleConnection.sendMoonBoardClimb(climb.frames, variant, ledMode)
                     if (sent) {
+                        lastSentOnLayerBoard = false
                         advertisePrivatePlaylistProjection(climb, item)
                         markCurrentClimbProjected(key)
                         Log.d(TAG, "sendCurrentClimbToBoard: sent MoonBoard ${item.climbUuid.take(8)} angle=${item.angle}")
@@ -992,6 +1005,7 @@ class SessionQueueManager(
                     )
                 }
                 if (sent) {
+                    lastSentOnLayerBoard = climb.brand.supportsIndependentClimbLayers
                     advertisePrivatePlaylistProjection(climb, item)
                     markCurrentClimbProjected(key)
                     Log.d(TAG, "sendCurrentClimbToBoard: sent ${item.climbUuid.take(8)} angle=${item.angle}")

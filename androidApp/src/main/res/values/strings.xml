@@ -2746,7 +2746,7 @@
     <!-- FEAT-044 CruxRelay: host "share board" surface -->
     <string name="relay_share_description">Other phones send their climbs to the board through you.</string>
     <string name="relay_multi_connect_direct">This board accepts several apps at once — CruxRelay is not needed.</string>
-    <string name="relay_unsupported_explanation">Quantum manages several apps through its own layers. Connect other apps to the board directly.</string>
+    <string name="relay_unsupported_explanation">Other apps connect to the board directly.</string>
     <string name="relay_chip_text">Relay for %1$s · %2$d connected</string>
     <string name="relay_advertised_as">Visible to others as “%1$s”</string>
     <string name="settings_relay_manual_start">Share the board with other apps</string>
