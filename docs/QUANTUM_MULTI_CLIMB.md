@@ -15,9 +15,11 @@ one layer and keeps its existing wire format and send semantics.
 The rack has four local staging slots. Assigning the current climb only changes
 the preview; it performs no BLE write. Each slot has its own lamp button and a
 separate **send all** lamp transmits every staged slot sequentially. For Quantum,
-opening, swiping or reconnecting on a detail page never sends; the retained wall
-always starts at an explicit lamp action. Other board families keep their
-pre-0.2.2 automatic/explicit detail-send preference unchanged.
+opening, swiping or reconnecting on a detail page never claims a place on the
+wall; the retained wall always starts at an explicit lamp action. Swiping on
+from a climb this phone has lit moves that route (see "One climber, one
+route"). Other board families keep their pre-0.2.2 automatic/explicit
+detail-send preference unchanged.
 
 Removing an unsent preview is local-only. Removing a physically active layer
 always sends `TURN_OFF_USER` for that installation-owned UUID, also when the
@@ -30,9 +32,66 @@ refused; if it did not take effect, the route stays lit until the controller's
 auto-off time. Normal switching never sends
 `TURN_OFF_ALL` and therefore cannot erase another climber's projection. `TURN_OFF_ALL` remains confined to the separate, explicitly
 named clear-entire-wall API, whose global effect is intentionally not a rack
-management operation. Generic clear and Kilter animation cleanup refuse to run
+management operation; since 0.2.6 the rack sheet offers it as "Clear the
+wall…" behind a confirmation. Generic clear and Kilter animation cleanup refuse to run
 on Quantum; every animation frame and its final clear are also fenced to the
 board brand on which the animation began.
+
+## One climber, one route
+
+Most climbers light one climb at a time. Since 0.2.6 that is what the climb
+page and the playlist player do by default; the four layers are for a climber
+who deliberately puts several routes on the wall.
+
+- **The lamp replaces.** While this phone has exactly one climb on the board
+  and no other layer, lighting another climb takes its place under the same
+  identity and colour (`QuantumLayerUiPolicy.soleOwnLiveSlot`), as on every
+  single-projection board and with eWalls' Play. A second route of the same
+  phone is a deliberate choice of a free layer in the rack. With two layers in
+  use, or a plan staged in the rack, the lamp goes to the first free place as
+  before.
+- **The lamp turns off.** On the page of a climb that is this phone's confirmed
+  route on a live roster (`litLayerFor`), the lamp is drawn in the route's
+  colour and sends `TURN_OFF_USER` for that identity, without a question. The
+  rack's remove buttons keep their confirmation.
+- **The wall follows the swipe.** Swiping to the next page, and Next/Previous
+  in a playlist, while the page being left is this phone's lit route sends the
+  new climb to the same layer once the page has rested for 600 ms
+  (`followSlotAfterLeaving`). A swipe never claims a place: with nothing of
+  this phone lit, or after the lamp turned the route off, it sends nothing;
+  neither does opening a page or reconnecting. A climb that cannot be lit (a
+  hold shared with another climber's route, more than 92 diodes) leaves the
+  lit route as it is and says why, and the next swipe still follows. This
+  holds under both send-mode preferences: the preference is about claiming a
+  wall, and the climber did that with the lamp.
+- **The wall is named in the picture, not in a rack** (`wallRoutesToName`).
+  While the wall shows more than the climb on the page, every lit route is a
+  small chip in a corner of the board picture: a dot in its colour and its
+  name, a person for another climber's. Routes that are not the page's climb
+  are drawn held back in the picture. A tap opens the wall sheet: the lit
+  routes as a list with an off switch for this phone's, "Light as well" for a
+  second route of this phone next to the lit one, "All mine off" and "Clear
+  wall". The four numbered layers with colours and staged plans are behind
+  "Plan layers" there, and the sheet is also in the page's menu ("Routes on
+  the wall").
+- **Leaving takes the route along.** The climber's own Disconnect in the
+  connection sheet first turns off every climb this phone has lit
+  (`turnOffOwnQuantumClimbs`), as eWalls does, and the sheet says so before
+  the tap. A PaintBox picture stays, and so does everything when the link
+  drops by itself or the idle timer disconnects.
+- **Clearing the wall.** The rack sheet offers "Turn off my routes"
+  (`TURN_OFF_USER` per identity) and, while another climber's route is on the
+  wall, "Clear the wall…": `TURN_OFF_ALL` through
+  `clearQuantumBoardExplicitly`, after a dialog that says how many routes of
+  others go off. It is for a route somebody left behind, which otherwise
+  blocks its holds for the controller's whole play time. The same action is
+  offered under a refusal such a route causes.
+- **Words at the holds.** The board picture writes START and TOP at the start
+  and finish holds of the climb on the page. The wall shows a route in one
+  colour as soon as a second one is lit; the picture still tells them apart.
+
+All of it is covered by tests against fakes and by BoardSimulator, not by a
+real board.
 
 ## Identity and colour
 
@@ -300,7 +359,8 @@ that already owns another stable slot is blocked; a physically confirmed climb
 must be removed explicitly before it can move to another controller identity.
 
 For the current climb the rack offers exactly one conservative suggestion: its
-existing slot, otherwise the first free local slot and unused colour that pass
+existing slot, then the place of this phone's only lit climb (see "One climber,
+one route"), otherwise the first free local slot and unused colour that pass
 capacity, geometry, overlap, and one-frame verification. Choosing the
 recommendation only selects the slot/colour; assignment remains local and a
 lamp remains the explicit write. Send-all uses the same aggregate conservative

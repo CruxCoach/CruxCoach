@@ -61,6 +61,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -81,7 +82,9 @@ import com.cruxcoach.android.ui.board.ClimbRenderData
 import com.cruxcoach.android.ui.board.KilterBoardVisualization
 import com.cruxcoach.android.ui.board.MoonBoardAssetState
 import com.cruxcoach.android.ui.board.MoonBoardVisualization
-import com.cruxcoach.android.ui.board.QuantumLayerStatusStrip
+import com.cruxcoach.android.ui.board.QuantumLayerUiPolicy
+import com.cruxcoach.android.ui.board.QuantumWallChips
+import com.cruxcoach.android.ui.board.startFinishHoldLabels
 import com.cruxcoach.android.ui.board.SessionQueueSheet
 import com.cruxcoach.android.ui.board.SessionSummarySheet
 import com.cruxcoach.android.ui.board.rememberMoonBoardAsset
@@ -401,6 +404,10 @@ fun PlaylistPlayerScreen(
                 onPrevious = { viewModel.playback.previous() },
                 onNext = { viewModel.playback.next() },
                 onSendToBoard = { viewModel.playback.resendCurrentClimb() },
+                // Quantum: the lamp of the climb this phone has lit turns it off.
+                litColor = QuantumLayerUiPolicy.litLayerFor(boardLayers, playback.currentClimb?.climbUuid)
+                    ?.let { it.confirmedColor ?: it.color },
+                onTurnOff = viewModel::turnOffLitClimb,
                 onConnect = { showBleSheet = true },
                 onOpenQueue = { showQueueSheet = true },
                 onAddClimbs = onNavigateToBrowser,
@@ -539,24 +546,11 @@ private fun ClimbingContent(
                 modifier = Modifier.testTag("player_climb_name"),
             )
         }
-        if (render?.climb?.brand == BoardBrand.QUANTUM) {
-            Spacer(Modifier.height(8.dp))
-            QuantumLayerStatusStrip(
-                state = boardLayers,
-                currentClimbUuid = render.climb.uuid,
-                currentPlacements = render.holds.mapTo(HashSet()) { it.placementId },
-                // The complete assign/replace/remove controls live on the
-                // occurrence's detail page; the running list stays compact.
-                onOpen = {
-                    onClimbTapped(
-                        render.climb.uuid,
-                        playback.currentClimb?.angle ?: 40,
-                    )
-                },
-                testTag = "playlist_quantum_layer_rack",
-            )
-        }
-        Spacer(Modifier.height(if (render?.climb?.brand == BoardBrand.QUANTUM) 8.dp else 12.dp))
+        // What else is lit on the wall is named on the picture, as on the climb's page.
+        val wallRoutes = if (render?.climb?.brand == BoardBrand.QUANTUM) {
+            QuantumLayerUiPolicy.wallRoutesToName(boardLayers, render.climb.uuid)
+        } else emptyList()
+        Spacer(Modifier.height(12.dp))
 
         // Board area flexes into whatever height remains — header, log
         // buttons and transport NEVER require scrolling. The viz sizes by
@@ -623,6 +617,24 @@ private fun ClimbingContent(
                                 } else emptyList(),
                                 markedProjectionRouteUuid = if (render.climb.brand == BoardBrand.QUANTUM) {
                                     markedRouteUuid
+                                } else null,
+                                holdLabels = if (render.climb.brand == BoardBrand.QUANTUM) {
+                                    startFinishHoldLabels(render.holds)
+                                } else emptyMap(),
+                                // The controls for the wall live on the climb's page: a tap goes there.
+                                overlay = if (wallRoutes.isNotEmpty()) {
+                                    {
+                                        QuantumWallChips(
+                                            routes = wallRoutes,
+                                            onOpen = {
+                                                onClimbTapped(render.climb.uuid, playback.currentClimb?.angle ?: 40)
+                                            },
+                                            modifier = Modifier
+                                                .align(Alignment.TopStart)
+                                                .padding(8.dp)
+                                                .testTag("playlist_quantum_wall_chips"),
+                                        )
+                                    }
                                 } else null,
                                 modifier = Modifier.fillMaxWidth(),
                             )
@@ -790,6 +802,10 @@ private fun PlayerControls(
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     onSendToBoard: () -> Unit,
+    /** The colour the current climb is lit in as this phone's route on a board
+     *  with several layers; the lamp then turns it off. */
+    litColor: Int? = null,
+    onTurnOff: () -> Unit = {},
     onConnect: () -> Unit,
     onOpenQueue: () -> Unit,
     onAddClimbs: () -> Unit,
@@ -840,21 +856,37 @@ private fun PlayerControls(
                 modifier = Modifier.size(36.dp),
             )
         }
+        val lit = playback.boardConnected && litColor != null
         FilledIconButton(
-            onClick = withHaptic(if (playback.boardConnected) onSendToBoard else onConnect),
+            onClick = withHaptic(
+                when {
+                    lit -> onTurnOff
+                    playback.boardConnected -> onSendToBoard
+                    else -> onConnect
+                },
+            ),
             enabled = playback.currentClimb != null,
             colors = IconButtonDefaults.filledIconButtonColors(
-                containerColor = OrangeAccent,
-                contentColor = CruxCoachDesign.colors.onBrandAccent,
+                // Lit: the colour the route has on the wall, as on the climb's page.
+                containerColor = if (lit) Color(requireNotNull(litColor)) else OrangeAccent,
+                contentColor = if (lit) Color(0xFF10131A) else CruxCoachDesign.colors.onBrandAccent,
             ),
             modifier = Modifier.size(60.dp).testTag(
-                if (playback.boardConnected) "player_lamp" else "player_connect",
+                when {
+                    lit -> "player_lamp_off"
+                    playback.boardConnected -> "player_lamp"
+                    else -> "player_connect"
+                },
             ),
         ) {
             Icon(
                 if (playback.boardConnected) Icons.Default.Lightbulb else Icons.Default.Bluetooth,
                 contentDescription = stringResource(
-                    if (playback.boardConnected) R.string.playlist_send_to_board else R.string.cd_board_connect,
+                    when {
+                        lit -> R.string.cd_turn_off_climb_on_board
+                        playback.boardConnected -> R.string.playlist_send_to_board
+                        else -> R.string.cd_board_connect
+                    },
                 ),
                 modifier = Modifier.size(34.dp),
             )

@@ -2,6 +2,13 @@ package com.cruxcoach.android.ui.board
 
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material3.Icon
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -76,6 +83,19 @@ internal data class QuantumLayerSlotUi(
     val externalLayer: ExternalBoardLayer? = null,
 )
 
+/** One route that is lit on the wall, as the climb page names it. */
+internal data class QuantumWallRoute(
+    /** The climb's name; null when the controller's route is not in the catalogue. */
+    val name: String?,
+    @androidx.annotation.ColorInt val color: Int,
+    /** Lit by this phone (it can turn it off); otherwise another climber's. */
+    val own: Boolean,
+    /** It is the climb the page shows. */
+    val current: Boolean,
+    /** This phone's layer, for the off switch; null for another climber's route. */
+    val slot: Int? = null,
+)
+
 internal enum class QuantumLayerSuggestionBlock {
     NO_HOLDS,
     MULTI_FRAME_UNVERIFIED,
@@ -112,9 +132,12 @@ internal data class QuantumLayerUiSummary(
  * It keeps controller truth separate from a local plan and derives a stable,
  * non-destructive suggestion: an existing slot for this climb first, then this
  * phone's own on-board climb when the current one shares holds with it and with
- * nothing else (lighting the next climb replaces the previous one, like eWalls'
- * Play), otherwise the first genuinely free local identity when capacity, colour
- * and known local hold overlap permit it. Foreign users consume capacity and colour and occupy
+ * nothing else, then this phone's one climb on the board when it has no other
+ * layer (lighting the next climb replaces the previous one, like eWalls' Play
+ * and every single-projection board), otherwise the first genuinely free local
+ * identity when capacity, colour and known local hold overlap permit it. A second
+ * route of this phone is therefore a deliberate choice of a layer in the rack.
+ * Foreign users consume capacity and colour and occupy
  * the matching visual palette slot, but remain read-only because only their
  * originating app owns the controller user UUID.
  */
@@ -124,6 +147,8 @@ internal object QuantumLayerUiPolicy {
         currentClimbUuid: String?,
         currentPlacements: Set<Int> = emptySet(),
         maxLayers: Int = BoardLayerManager.MAX_LAYER_IDENTITIES,
+        /** The climber asked for this climb next to the lit one: a free place, never a replacement. */
+        additional: Boolean = false,
     ): QuantumLayerUiSummary {
         val bySlot = state.layers.associateBy { it.slot }
         val externalBySlot = mutableMapOf<Int, ExternalBoardLayer>()
@@ -157,7 +182,9 @@ internal object QuantumLayerUiPolicy {
             )
         }
         val existing = slots.firstOrNull { it.currentClimb }?.slot
-        val ownReplacement = if (existing == null) ownReplacementSlot(state, currentPlacements) else null
+        val ownReplacement = if (existing == null && !additional) {
+            ownReplacementSlot(state, currentPlacements) ?: soleOwnLiveSlot(state)
+        } else null
         val freeSlot = slots.firstOrNull { it.layer == null && it.externalLayer == null }?.slot
         val candidateSlot = existing ?: ownReplacement ?: freeSlot
         val hasCapacity = candidateSlot != null &&
@@ -342,6 +369,93 @@ internal object QuantumLayerUiPolicy {
         }
     }
 
+    /**
+     * The slot of this installation's one climb on the board, when that is the
+     * only layer this phone has: one climber, one route. Lighting another
+     * climb takes its place under the same identity and colour. A second
+     * layer, or a plan staged in the rack, means the climber is arranging
+     * several routes; nothing is replaced silently then.
+     */
+    internal fun soleOwnLiveSlot(state: BoardLayerState): Int? {
+        val own = state.layers.singleOrNull() ?: return null
+        if (!own.ownedByThisInstallation || own.confirmedRouteUuid == null) return null
+        // CONFIRMED is the lit route itself, FAILED a climb that did not replace it.
+        return own.slot.takeIf {
+            own.status == BoardLayerStatus.CONFIRMED || own.status == BoardLayerStatus.FAILED
+        }
+    }
+
+    /**
+     * The layer the next page's climb takes when the climber swipes on from
+     * [leavingClimbUuid]: the one that shows the climb being left, or the one
+     * an earlier swipe was following ([armedSlot]) while its route is still
+     * lit — a climb in between could not be lit, or the swipe went on before
+     * it was. Null when nothing of this phone is there to follow: a swipe
+     * never claims a place on the wall, it only moves a route the climber lit.
+     */
+    internal fun followSlotAfterLeaving(
+        state: BoardLayerState,
+        leavingClimbUuid: String?,
+        armedSlot: Int?,
+    ): Int? {
+        if (state.quantumSyncStatus != QuantumControllerSyncStatus.LIVE) return null
+        fun BoardClimbLayer.lit() = ownedByThisInstallation && confirmedRouteUuid != null
+        state.layers.firstOrNull { it.lit() && leavingClimbUuid != null && it.confirmedClimbUuid == leavingClimbUuid }
+            ?.let { return it.slot }
+        return armedSlot?.takeIf { slot -> state.layers.any { it.slot == slot && it.lit() } }
+    }
+
+    /**
+     * This phone's layer that shows [climbUuid] on the board right now, with
+     * nothing else planned for it. The lamp of that climb's page turns it off.
+     * Only a live roster counts: across a disconnect the layers are last-known
+     * state, and "off" for a route that has gone by itself would be a lie.
+     */
+    internal fun litLayerFor(state: BoardLayerState, climbUuid: String?): BoardClimbLayer? {
+        if (climbUuid == null || state.quantumSyncStatus != QuantumControllerSyncStatus.LIVE) return null
+        return state.layers.firstOrNull { layer ->
+            layer.climbUuid == climbUuid && layer.ownedByThisInstallation &&
+                visualState(layer).let {
+                    it == QuantumLayerVisualState.ON_BOARD || it == QuantumLayerVisualState.SENT
+                }
+        }
+    }
+
+    /**
+     * Every route that is lit on the wall: this phone's first, then other
+     * climbers'. A plan that was never sent is not on the wall and not here.
+     */
+    internal fun wallRoutes(state: BoardLayerState, currentClimbUuid: String?): List<QuantumWallRoute> =
+        state.layers.filter { it.ownedByThisInstallation && it.confirmedRouteUuid != null }.map { layer ->
+            QuantumWallRoute(
+                name = layer.confirmedClimbName?.takeIf {
+                    layer.confirmedClimbUuid != null || layer.controllerDetailsKnown
+                },
+                color = layer.confirmedColor ?: layer.color,
+                own = true,
+                current = currentClimbUuid != null && layer.confirmedClimbUuid == currentClimbUuid,
+                slot = layer.slot,
+            )
+        } + state.externalLayers.map { layer ->
+            QuantumWallRoute(
+                name = layer.climbName,
+                color = layer.color,
+                own = false,
+                current = false,
+            )
+        }
+
+    /**
+     * What a climb page names of the wall, in a corner of the board picture.
+     *
+     * Nothing while the wall is dark or shows only the climb on the page: its
+     * lamp says that. Otherwise every lit route, so the rings in the picture
+     * have names: the climb of an earlier page, a second route of this phone,
+     * another climber's.
+     */
+    internal fun wallRoutesToName(state: BoardLayerState, currentClimbUuid: String?): List<QuantumWallRoute> =
+        wallRoutes(state, currentClimbUuid).takeUnless { it.size == 1 && it.single().current }.orEmpty()
+
     private fun visualState(layer: BoardClimbLayer?): QuantumLayerVisualState = when {
         layer == null -> QuantumLayerVisualState.FREE
         layer.status == BoardLayerStatus.SENDING -> QuantumLayerVisualState.SENDING
@@ -404,6 +518,67 @@ internal fun quantumLayerShortStatusResource(state: QuantumLayerVisualState): In
     QuantumLayerVisualState.FAILED -> R.string.quantum_layer_status_short_failed
     QuantumLayerVisualState.UNKNOWN -> R.string.quantum_layer_status_short_unknown
     QuantumLayerVisualState.FOREIGN -> R.string.quantum_layer_status_short_foreign
+}
+
+/**
+ * The routes on the wall as small chips: a dot in the colour a route has on the
+ * wall and in the picture, and its name. Another climber's route carries a
+ * person. The chip of the climb on the page has a border in its colour. One
+ * row, scrolling sideways when four names do not fit; a tap opens the wall sheet.
+ */
+@Composable
+internal fun QuantumWallChips(
+    routes: List<QuantumWallRoute>,
+    onOpen: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    if (routes.isEmpty()) return
+    val unnamed = stringResource(R.string.quantum_wall_route_unnamed)
+    val others = stringResource(R.string.cd_quantum_wall_other)
+    val description = stringResource(R.string.quantum_wall_title_short) + ": " +
+        routes.joinToString(", ") { (it.name ?: unnamed) + if (it.own) "" else " ($others)" }
+    Row(
+        modifier = modifier
+            .horizontalScroll(rememberScrollState())
+            .then(if (onOpen != null) Modifier.clickable(onClick = onOpen) else Modifier)
+            .clearAndSetSemantics { contentDescription = description },
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        routes.forEach { route ->
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                border = BorderStroke(
+                    if (route.current) 1.5.dp else 1.dp,
+                    if (route.current) Color(route.color) else MaterialTheme.colorScheme.outlineVariant,
+                ),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Surface(Modifier.size(10.dp), CircleShape, color = Color(route.color)) {}
+                    Text(
+                        route.name ?: unnamed,
+                        modifier = Modifier.widthIn(max = 150.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (route.current) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (!route.own) {
+                        Icon(
+                            Icons.Default.Person,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 /** Compact rack used above the wall, in the playlist player and in its banner. */

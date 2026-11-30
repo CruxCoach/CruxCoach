@@ -90,7 +90,7 @@ Built, but switched off since 0.2.5: spray walls and the wall games (Knot among 
   gets both feet, a drawn field never lights more holds than the board takes,
   and the number of players stays adjustable when no field fits.
 
-## [0.2.6] - 2026-11-30
+## [0.2.6] - 2026-12-01
 
 A fix release for 0.2.5. It also changes how logs at different angles count.
 
@@ -110,7 +110,24 @@ A fix release for 0.2.5. It also changes how logs at different angles count.
   about half of the differences in grade, pull-up strength only about a third. This applies to the
   benchmarks, the bottleneck view and the starting load for hangs too.
 
+- Quantum: one climber, one route. The lamp on a climb's page lights the climb and, once it is lit,
+  turns it off again; it then has the colour the route has on the wall. Lighting another climb
+  replaces your lit one instead of adding a second route, and swiping to the next climb, or Next in
+  a playlist, takes the lit route along. A swipe never lights a dark wall.
+- Quantum: the page no longer shows the rack with its four layers. Other routes on the wall are named
+  by small chips on the board picture and drawn fainter than the climb on the page. A tap on them, or
+  "Routes on the wall" in the menu, opens the list of what is lit: an off switch for each of your
+  routes, "Light as well" for a second route of your own, "All mine off", and "Clear wall", which
+  also turns off other climbers' routes after a question. Planning the four layers by hand is under
+  "Plan layers" there.
+- Quantum: "Disconnect" turns your lit route off first, so its holds are free for the next climber.
+- The lamp without a board: "Connect" on a climb's page lights the climb as soon as the board is
+  connected, on every board.
+
 ### Added
+- Sort the board browser by grade or by name. A newly chosen name or grade starts ascending.
+- Quantum: the board picture writes START and TOP at the start and finish holds, also when the wall
+  shows the route in one colour because a second route is lit.
 - The board browser shows what you logged on each climb (#120): a filled check "Sent" or a dot "Tried" for
   the angle you set, and a weaker outlined check with the angles where you sent it only at other angles
   (up to two, then "+n"). On a climb's page the angle picker marks the angles you sent or tried it at, and

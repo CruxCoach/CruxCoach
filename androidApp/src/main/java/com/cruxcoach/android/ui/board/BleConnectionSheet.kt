@@ -51,6 +51,7 @@ import com.cruxcoach.domain.board.BoardBrand
 import com.cruxcoach.android.ui.common.LocalBleShareManager
 import com.cruxcoach.android.data.RememberedBoardController
 import com.cruxcoach.android.data.SessionRole
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import com.cruxcoach.android.R
 import com.cruxcoach.android.ui.theme.*
@@ -381,6 +382,8 @@ fun BleConnectionSheet(
                         boardName = state.connectedBoardName ?: "Board",
                         board = state.connectedBoard,
                         isSending = state.connectionState == ConnectionState.SENDING,
+                        ownClimbsLit = state.ownQuantumClimbsLit,
+                        turningOff = state.turningOffBeforeDisconnect,
                         onDisconnect = { viewModel.disconnect() }
                     )
                     // FEAT-044 §12: "share this board" (party mode) — only
@@ -797,6 +800,9 @@ private fun ConnectedContent(
     boardName: String,
     board: DiscoveredBoard?,
     isSending: Boolean,
+    /** Climbs this phone has lit on a Quantum board: "Disconnect" turns them off first. */
+    ownClimbsLit: Int = 0,
+    turningOff: Boolean = false,
     onDisconnect: () -> Unit
 ) {
     Row(
@@ -870,12 +876,30 @@ private fun ConnectedContent(
 
     OutlinedButton(
         onClick = onDisconnect,
+        enabled = !turningOff,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("ble_disconnect"),
         shape = RoundedCornerShape(12.dp)
     ) {
+        if (turningOff) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                strokeWidth = 2.dp,
+            )
+            Spacer(Modifier.width(8.dp))
+        }
         Text(stringResource(R.string.board_ble_disconnect))
+    }
+    // Said before the tap: leaving takes the own route off the wall, so its
+    // holds are free for whoever climbs next.
+    if (ownClimbsLit > 0) {
+        Text(
+            pluralStringResource(R.plurals.board_ble_disconnect_turns_off, ownClimbsLit),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("ble_disconnect_turns_off"),
+        )
     }
 }
 

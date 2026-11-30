@@ -1307,7 +1307,18 @@ class BoardBrowserViewModel @Inject constructor(
         // Unconditional: a fresh RANDOM pick must re-roll even when RANDOM
         // is already selected, and leaving RANDOM frees the dead shuffle.
         invalidateRandomCache()
-        _state.update { it.copy(filter = it.filter.copy(sortField = field)) }
+        _state.update {
+            it.copy(
+                filter = it.filter.copy(
+                    sortField = field,
+                    sortDirection = sortDirectionAfterFieldChange(
+                        previous = it.filter.sortField,
+                        next = field,
+                        current = it.filter.sortDirection,
+                    ),
+                ),
+            )
+        }
         persistFilters()
         searchClimbs()
     }

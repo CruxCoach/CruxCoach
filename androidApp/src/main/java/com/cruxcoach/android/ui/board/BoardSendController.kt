@@ -23,6 +23,7 @@ import com.cruxcoach.android.ble.matchesQuantumPlayers
 import com.cruxcoach.android.ble.quantumHoldTypesAllowed
 import com.cruxcoach.android.ble.planKey
 import com.cruxcoach.android.ble.removePaintBoxLayers
+import com.cruxcoach.android.ble.turnOffOwnQuantumClimbs
 import com.cruxcoach.android.data.LedHoldColors
 import com.cruxcoach.android.data.ProjectedBoard
 import com.cruxcoach.android.data.SessionQueueState
@@ -246,6 +247,12 @@ internal class BoardSendController(
     fun sendToBoard(
         automaticLayer: Boolean = false,
         userInitiated: Boolean = false,
+        /** Quantum: the layer whose lit route this climb takes the place of, when
+         *  the climber swiped on from it. Ignored once that layer is dark. */
+        quantumFollowSlot: Int? = null,
+        /** Quantum: light this climb next to this phone's lit route, on a free
+         *  place, instead of in its place. */
+        quantumAdditional: Boolean = false,
     ) {
         // When a session queue is active, the queue controls what's on the board.
         // The sole exception is Quantum's private local playlist: its stable
@@ -271,10 +278,11 @@ internal class BoardSendController(
             return
         }
         if (state.value.climb?.brand == BoardBrand.QUANTUM) {
-            // Quantum never follows page selection automatically. The detail
-            // lamp is an explicit request: assign the current climb to the
-            // selected local layer, then transmit exactly that identity.
-            sendCurrentQuantumClimb(automaticLayer)
+            // Quantum never claims a place by page selection. The detail lamp
+            // is an explicit request: assign the current climb to a layer,
+            // then transmit exactly that identity. Swiping on only moves a
+            // route this phone has lit already ([quantumFollowSlot]).
+            sendCurrentQuantumClimb(automaticLayer, quantumFollowSlot, quantumAdditional)
             return
         }
         val s = state.value
@@ -487,7 +495,11 @@ internal class BoardSendController(
         launchQuantumLayerSend(slots)
     }
 
-    private fun sendCurrentQuantumClimb(automaticLayer: Boolean) {
+    private fun sendCurrentQuantumClimb(
+        automaticLayer: Boolean,
+        followSlot: Int? = null,
+        additional: Boolean = false,
+    ) {
         if (!localQuantumLayerManagementAllowed(sessionQueueManager.state.value)) return
         val snapshot = state.value
         if (snapshot.holds.isEmpty() || snapshot.ble.connectionState != ConnectionState.CONNECTED) return
@@ -503,8 +515,17 @@ internal class BoardSendController(
             }
             return
         }
+        // Following keeps the identity and colour of the route being left, also
+        // next to a second layer of this phone, where the automatic answer would
+        // be a free place.
+        val litFollowSlot = followSlot?.takeIf { slot ->
+            boardLayerManager.state.value.layers.any {
+                it.slot == slot && it.ownedByThisInstallation && it.confirmedRouteUuid != null
+            }
+        }
         val resolvedSlot = existingSlot
-            ?: if (automaticLayer) automaticQuantumSlot(snapshot) else explicitlySelectedSlot
+            ?: litFollowSlot
+            ?: if (automaticLayer) automaticQuantumSlot(snapshot, additional) else explicitlySelectedSlot
         if (resolvedSlot == null) {
             if (!automaticLayer) {
                 state.update { it.copy(ble = it.ble.copy(error = R.string.board_layer_error_all_assigned)) }
@@ -561,11 +582,12 @@ internal class BoardSendController(
      * there is no hold conflict. This is the same one-answer policy rendered
      * by the rack, so the lamp and its visible recommendation cannot diverge.
      */
-    private fun automaticQuantumSlot(snapshot: ClimbDetailState): Int? {
+    private fun automaticQuantumSlot(snapshot: ClimbDetailState, additional: Boolean = false): Int? {
         val suggestion = QuantumLayerUiPolicy.summarize(
             state = boardLayerManager.state.value,
             currentClimbUuid = snapshot.climb?.uuid,
             currentPlacements = snapshot.holds.mapTo(mutableSetOf(), BoardHold::placementId),
+            additional = additional,
         )
         val slot = suggestion.suggestedSlot
         val color = suggestion.suggestedColor
@@ -1266,7 +1288,8 @@ internal class BoardSendController(
             updateForVariant(variant) { current -> current.copy(
                 ble = current.ble.copy(
                     isSending = false,
-                    success = success,
+                    // A removed route is off the wall: there is nothing "sent" to report.
+                    success = false,
                     error = if (success) null else quantumFailureResource(failure),
                 ),
             ) }
@@ -1286,6 +1309,70 @@ internal class BoardSendController(
                 }
             } finally {
                 finishQuantumJob(variant, listOf(expectedPlan))
+            }
+        }
+    }
+
+    /** Turn off every climb of this phone on the wall. Other climbers' routes stay. */
+    fun turnOffOwnLayers() = launchWallJob {
+        bleConnection.turnOffOwnQuantumClimbs(boardLayerManager)
+        boardLayerManager.state.value.layers.none {
+            it.ownedByThisInstallation && it.confirmedRouteUuid != null
+        }
+    }
+
+    /**
+     * Turn the whole wall off, other climbers' routes included: the one action
+     * that may. It is for a route somebody left behind, which otherwise blocks
+     * its holds until the controller's play time is over; the screen asks first.
+     */
+    fun clearWall() = launchWallJob { board ->
+        bleConnection.clearQuantumBoardExplicitly(board).also { cleared ->
+            if (cleared) boardLayerManager.wallCleared()
+        }
+    }
+
+    private fun launchWallJob(action: suspend (BoardLayerBoardIdentity) -> Boolean) {
+        if (!localQuantumLayerManagementAllowed(sessionQueueManager.state.value)) return
+        if (bleConnection.connectedBoardBrand.value != BoardBrand.QUANTUM) return
+        sendJob?.cancel()
+        val variant = beginSendFence()
+        state.update { it.copy(ble = it.ble.copy(isSending = true, success = false, error = null)) }
+        sendJob = scope.launch {
+            try {
+                val board = boardLayerManager.state.value.board
+                val done = board != null && layersBelongToConnectedBoard() && action(board)
+                // Whatever came of it, the rack follows what the controller lists now.
+                refreshAndHydrateQuantumState()
+                val failure = runCatching {
+                    bleConnection.quantumControllerState.value.lastFailure
+                }.getOrNull()
+                updateForVariant(variant) { current -> current.copy(
+                    ble = current.ble.copy(
+                        isSending = false,
+                        success = false,
+                        error = when {
+                            done -> null
+                            failure != null -> quantumFailureResource(failure)
+                            else -> R.string.board_layer_error_state_unavailable
+                        },
+                    ),
+                ) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.e(TAG, "Quantum wall action failed", error)
+                updateForVariant(variant) { current -> current.copy(
+                    ble = current.ble.copy(
+                        isSending = false,
+                        success = false,
+                        error = R.string.board_send_error_generic,
+                    ),
+                ) }
+            } finally {
+                if (variant.id == sendSequence) {
+                    state.update { current -> current.copy(ble = current.ble.copy(isSending = false)) }
+                }
             }
         }
     }

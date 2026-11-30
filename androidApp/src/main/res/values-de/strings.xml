@@ -1490,6 +1490,10 @@
     <string name="cd_board_dock_count_angle_total">%1$s: %2$d bei diesem Winkel, %3$d insgesamt</string>
     <string name="board_dock_connect">Verbinden</string>
     <string name="board_dock_light">Leuchten</string>
+    <string name="board_dock_turn_off">Ausschalten</string>
+    <string name="board_hold_label_start">START</string>
+    <string name="board_hold_label_finish">TOP</string>
+    <string name="cd_turn_off_climb_on_board">Climb am Board ausschalten</string>
     <string name="board_dock_queue">Queue</string>
     <string name="board_ascent_attempts_count">Offen · %d Versuche</string>
 
@@ -1690,6 +1694,10 @@
     <!-- A new random order: the button above the list while it is sorted at random, and in the filter -->
     <string name="board_reshuffle">Neu mischen</string>
     <string name="board_sort_newest">Neueste</string>
+    <string name="board_sort_grade">Grad</string>
+    <string name="board_sort_name">Name</string>
+    <string name="board_filter_info_sort_grade">Sortiert nach dem Grad im gewählten Winkel. Aufsteigend stehen die leichtesten zuerst.</string>
+    <string name="board_filter_info_sort_name">Sortiert alphabetisch nach dem Namen des Boulders.</string>
     <string name="board_stats_activity">Aktivität</string>
     <string name="board_stats_personal_heatmap">Meine Sends — Heatmap</string>
     <string name="board_stats_heatmap_section">Heatmap — %1$s</string>
@@ -2946,7 +2954,7 @@
     <string name="fips_mesh_join_mode_description">Gilt für dieses Board, solange jemand daran ist. Alle am Board dürfen es ändern.</string>
     <string name="board_selection_quantum_model_label">Quantum-Modell</string>
     <string name="board_quantum_experimental_label">%1$s (experimentell)</string>
-    <string name="board_quantum_experimental_hint">Experimentell: noch nicht an einem echten Quantum-Board getestet. Eine leuchtende Route wird eventuell nicht als bestätigt angezeigt.</string>
+    <string name="board_quantum_experimental_hint">Experimentell: noch nicht an einem echten Board getestet.</string>
     <string name="board_selection_quantum_schematic_hint">Das Originalbild des ausgewählten Quantum-Modells ist enthalten.</string>
     <string name="board_selection_shinywall_variant_label">Shiny-Wall-Variante</string>
     <string name="board_selection_shinywall_variant_hint">Wähle die Variante, als die deine Wand eingerichtet ist. Full-Wände haben zusätzlich die kleinen Griffe zwischen den Reihen.</string>
@@ -2980,13 +2988,13 @@
     <string name="board_layer_overlap_warning">Dieser Climb teilt %1$d Holds mit einem anderen Layer. Quantum kann derselben Diode nicht zwei Farben zuweisen; wähle oder ersetze einen anderen Layer.</string>
     <string name="board_layer_error_route_in_use">Dieser Climb ist bereits für eine andere Person aktiv.</string>
     <string name="board_layer_error_shared_hold">Das Board meldet einen Hold-Konflikt mit einem anderen aktiven Climb.</string>
-    <string name="board_layer_error_shared_hold_local">Dieser Climb teilt Griffe mit einem anderen Climb, der an der Wand leuchtet. Entferne diesen Layer zuerst in der Layer-Leiste.</string>
-    <string name="board_layer_error_shared_hold_other_app">Dieser Climb teilt Griffe mit einer Route, die eine andere App an der Wand leuchten lässt. Sie lässt sich nur dort ausschalten oder erlischt, wenn ihre Zeit abläuft.</string>
-    <string name="board_layer_error_external_unknown">Eine aktive Route fehlt im lokalen Quantum-Katalog. Ihre Holds können deshalb nicht sicher geprüft werden. Aktualisiere den Katalog, bevor du einen Layer hinzufügst.</string>
+    <string name="board_layer_error_shared_hold_local">Griffe von deiner anderen Route belegt.</string>
+    <string name="board_layer_error_shared_hold_other_app">Griffe von einer fremden Route belegt.</string>
+    <string name="board_layer_error_external_unknown">Unbekannte Route an der Wand.</string>
     <string name="board_layer_error_state_unavailable">Die aktuellen Board-Layer konnten nicht verifiziert werden. Verbinde dich neu und versuche es erneut; kein Layer wurde verändert.</string>
     <string name="board_layer_error_color_taken">Diese Farbe wird am Board bereits verwendet. Wähle eine andere.</string>
     <string name="board_layer_error_user_in_use">Diese Layer-Identität wird bereits verwendet. Aktualisiere den Board-Zustand und versuche es erneut.</string>
-    <string name="board_layer_error_board_full">Alle vier Plätze am Quantum Board sind belegt.</string>
+    <string name="board_layer_error_board_full">Wand voll: vier Routen leuchten.</string>
     <string name="board_layer_error_routesetter">Das Board befindet sich gerade im Routenbau-Modus.</string>
     <string name="board_layer_error_diode_missing">Mindestens ein Hold ist diesem Quantum-Controller nicht bekannt.</string>
     <string name="board_layer_error_timeout">Das Board hat den Layer nicht rechtzeitig bestätigt. Aktualisiere den Zustand vor einem neuen Versuch.</string>
@@ -3011,6 +3019,27 @@
     <string name="board_layer_color_unavailable">%1$s — auf dem Board bereits vergeben</string>
     <string name="board_layer_error_other_board">Diese Ebenen wurden für ein anderes Board zusammengestellt. Weise sie auf diesem neu zu.</string>
     <string name="quantum_wall_title">Deine Quantum-Layer-Pläne</string>
+    <string name="quantum_wall_title_short">An der Wand</string>
+    <string name="quantum_wall_empty">Nichts leuchtet.</string>
+    <string name="quantum_wall_route_unnamed">Route</string>
+    <string name="cd_quantum_wall_other">von jemand anderem</string>
+    <string name="cd_quantum_wall_route_off">%1$s ausschalten</string>
+    <string name="quantum_wall_add_current">Zusätzlich leuchten</string>
+    <string name="quantum_wall_turn_off_own">Alle meine aus</string>
+    <string name="quantum_wall_plan_layers">Layer planen</string>
+    <string name="board_layers_menu">Routen an der Wand</string>
+    <string name="quantum_wall_clear">Wand leeren</string>
+    <string name="quantum_wall_clear_title">Wand leeren?</string>
+    <plurals name="quantum_wall_clear_body">
+        <item quantity="one">Auch eine fremde Route geht aus.</item>
+        <item quantity="other">Auch %1$d fremde Routen gehen aus.</item>
+    </plurals>
+    <string name="quantum_wall_clear_body_own">Alle Routen gehen aus.</string>
+    <string name="quantum_wall_clear_confirm">Leeren</string>
+    <plurals name="board_ble_disconnect_turns_off">
+        <item quantity="one">Deine Route geht dabei aus.</item>
+        <item quantity="other">Deine Routen gehen dabei aus.</item>
+    </plurals>
     <string name="quantum_wall_occupancy">Wand: %1$d/%2$d aktiv</string>
     <string name="quantum_wall_occupancy_stale">Letzter Stand: %1$d/%2$d aktiv</string>
     <string name="quantum_wall_unsynced">Verbinden, um Boardzustand zu lesen</string>
@@ -3040,7 +3069,7 @@
     <string name="quantum_layer_suggestion">Empfohlen: Layer %1$d · %2$s</string>
     <string name="quantum_layer_suggestion_reason">Frei und ohne bekannte Überschneidung. Die Lampe kann ihn direkt verwenden.</string>
     <string name="quantum_layer_suggestion_existing_reason">Dieser Climb nutzt diesen Layer bereits. Farbe und bekannte Holds können sicher wiederverwendet werden.</string>
-    <string name="quantum_layer_suggestion_replace_reason">Ersetzt deinen vorigen Climb auf diesem Layer, weil beide dieselben Griffe nutzen.</string>
+    <string name="quantum_layer_suggestion_replace_reason">Ersetzt deine leuchtende Route.</string>
     <string name="quantum_layer_select_suggestion">Empfehlung auswählen</string>
     <string name="quantum_layer_foreign_title">Andere Apps an dieser Wand</string>
     <string name="quantum_layer_foreign_route">Route %1$s · nur lesbar</string>
@@ -3091,8 +3120,8 @@
     <string name="whatsnew_025_body">• Training &amp; Ernährung&#160;– ein Coach fürs Training heute, über 200 Übungen und Ernährungsziele.\n• Statistiken&#160;– eine Logbuch-Übersicht, Versuche bis zur Begehung, deine Boards im Vergleich, Session-Rückblicke.\n• Jahresrückblick&#160;– dein Kletterjahr als Seiten zum Teilen, in den Statistiken.\n• Shiny Wall&#160;– wähle deine Shiny Wall in der Board-Auswahl, durchsuche ihre Boulder und lass sie per Bluetooth leuchten. Dein Shiny-Wall-Logbuch übernimmst du unter Einstellungen → Board-Konten &amp; Importe.\n• Community auf Buzz&#160;– sprich mit den Entwicklern und teste neue Versionen zuerst (Einstellungen → Community).</string>
     <string name="whatsnew_025_hint">Außerdem: LED-Effekte für Kilter, PaintBox (Einstellungen → Extras), eine Prüfung der Board-Größe, nach dem Teilen wieder dein eigener Bluetooth-Name und Quantum-Boards als experimentell gekennzeichnet.</string>
     <string name="whatsnew_026_title">Neu in 0.2.6</string>
-    <string name="whatsnew_026_body">• Pro Winkel&#160;– Versucht und Geschafft gelten für den eingestellten Winkel, wie in den Hersteller-Apps. Die Knöpfe Versuch und Top zeigen „an diesem Winkel · insgesamt“.\n• Deine Einträge auf einen Blick&#160;– der Board Browser markiert, was du beim eingestellten Winkel geschafft oder versucht hast, und ein Boulder nennt die anderen Winkel, bei denen du ihn eingetragen hast.\n• Shiny Wall und Quantum&#160;– Shiny-Wall-Routen leuchten in den richtigen Farben. Bei Quantum ersetzt der nächste Boulder deinen vorigen, und Startgriffe leuchten weiß, Topgriffe rot, solange nur dein Boulder leuchtet.\n• Waistline&#160;– der Import holt jetzt auch dein Ernährungstagebuch, zu finden unter Ernährung → ⋮.\n• Körper&#160;– alle Messwerte auf einer Seite, zum Korrigieren und Löschen.\n• Kraftvergleich&#160;– mit veröffentlichten Daten, getrennt nach Männern und Frauen, als Bereich statt als einzelner Grad.</string>
-    <string name="whatsnew_026_hint">Außerdem: Shiny Wall zeigt nach dem Board-Wechsel sofort seine Winkel, und Offline-Teilen bringt Shiny Wall und alle Hallen-Standorte mit.</string>
+    <string name="whatsnew_026_body">• Pro Winkel&#160;– Versucht und Geschafft gelten für den eingestellten Winkel, wie in den Hersteller-Apps. Die Knöpfe Versuch und Top zeigen „an diesem Winkel · insgesamt“.\n• Deine Einträge auf einen Blick&#160;– der Board Browser markiert, was du beim eingestellten Winkel geschafft oder versucht hast, und ein Boulder nennt die anderen Winkel, bei denen du ihn eingetragen hast.\n• Shiny Wall und Quantum&#160;– Shiny-Wall-Routen leuchten in den richtigen Farben. Bei Quantum schaltet die Lampe deinen Boulder ein und wieder aus, der nächste ersetzt ihn, und die Wand folgt beim Blättern. Startgriffe leuchten weiß, Topgriffe rot, solange nur dein Boulder leuchtet.\n• Waistline&#160;– der Import holt jetzt auch dein Ernährungstagebuch, zu finden unter Ernährung → ⋮.\n• Körper&#160;– alle Messwerte auf einer Seite, zum Korrigieren und Löschen.\n• Kraftvergleich&#160;– mit veröffentlichten Daten, getrennt nach Männern und Frauen, als Bereich statt als einzelner Grad.</string>
+    <string name="whatsnew_026_hint">Außerdem: Sortieren nach Grad und Name, Shiny Wall zeigt nach dem Board-Wechsel sofort seine Winkel, und Offline-Teilen bringt Shiny Wall und alle Hallen-Standorte mit.</string>
     <string name="board_filter_status_hint">Wähle einen oder mehrere Status. Alle hebt die Auswahl auf.</string>
     <string name="board_filter_exclude_sent">Geschaffte ausschließen</string>
 
