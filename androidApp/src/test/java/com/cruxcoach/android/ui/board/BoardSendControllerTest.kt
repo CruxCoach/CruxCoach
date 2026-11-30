@@ -1297,4 +1297,296 @@ class BoardSendControllerTest {
             coVerify(exactly = 0) { personal.recordClimbHistory(any(), any(), 45L, any(), any(), any(), any(), any()) }
         }
 
+    // --- 0.2.6: one climber, one route ---
+
+    private val wallBoard = BoardLayerBoardIdentity("quantum:serial:ser-1", 9201)
+    private val wallClimb = moonClimb.copy(
+        uuid = "11111111-2222-3333-4444-555555555555",
+        name = "Next climb",
+        boardBrand = BoardBrand.QUANTUM.wireValue,
+        layoutId = 9101,
+        frames = "p10r1p20r2",
+    )
+    private val wallHolds = listOf(BoardHold(10, 1), BoardHold(20, 2))
+
+    private fun litLayer(slot: Int, hold: Int) = BoardClimbLayer(
+        slot = slot,
+        climbUuid = "lit-climb-$slot",
+        routeUuid = "lit-route-$slot",
+        climbName = "Lit $slot",
+        angle = 40,
+        userUuid = "user-$slot",
+        color = BoardLayerManager.LAYER_COLORS[slot],
+        holds = listOf(BoardHold(hold, 1)),
+        status = com.cruxcoach.android.ble.BoardLayerStatus.CONFIRMED,
+        confirmedRouteUuid = "lit-route-$slot",
+        confirmedColor = BoardLayerManager.LAYER_COLORS[slot],
+        confirmedClimbUuid = "lit-climb-$slot",
+        confirmedHolds = listOf(BoardHold(hold, 1)),
+    )
+
+    private class WallRun(
+        val controller: BoardSendController,
+        val state: MutableStateFlow<ClimbDetailState>,
+        val ble: BoardBleConnection,
+        val layers: BoardLayerManager,
+        val layerState: MutableStateFlow<BoardLayerState>,
+    )
+
+    /** A connected Quantum board whose rack holds [lit], with [wallClimb] on the page. */
+    private fun kotlinx.coroutines.test.TestScope.wallRun(lit: List<BoardClimbLayer>): WallRun {
+        val state = MutableStateFlow(ClimbDetailState(
+            isLoading = false,
+            climb = wallClimb,
+            holds = wallHolds,
+            angle = 40,
+            ble = BoardSendState(connectionState = ConnectionState.CONNECTED),
+        ))
+        val repository = mockk<BoardRepository>(relaxed = true) {
+            every { getPlacementLedMap(9201, BoardBrand.QUANTUM.wireValue) } returns
+                mapOf(10 to 100, 20 to 200, 50 to 500, 60 to 600)
+            every { getQuantumExternalRouteUuid(wallClimb.uuid) } returns "next-route"
+        }
+        val ble = mockk<BoardBleConnection>(relaxed = true) {
+            every { connectedBoardBrand } returns MutableStateFlow(BoardBrand.QUANTUM)
+            every { connectionState } returns MutableStateFlow(ConnectionState.CONNECTED)
+            // The controller lists what the rack shows as lit: the send path
+            // refuses to write over a roster it does not recognise.
+            every { quantumControllerState } returns MutableStateFlow(
+                QuantumControllerState(
+                    players = lit.map { layer ->
+                        QuantumActivePlayer(
+                            routeId = requireNotNull(layer.confirmedRouteUuid),
+                            userId = layer.userUuid,
+                            remainingSeconds = 1_800,
+                            color = layer.color,
+                        )
+                    },
+                    authoritative = true,
+                    authoritativeRevision = 1,
+                ),
+            )
+            every { connectedBoardDescriptor } returns MutableStateFlow(
+                DiscoveredBoard(
+                    displayName = "Quantum", serial = "SER-1", apiLevel = 3,
+                    address = "AA:BB:CC:DD:EE:FF", rssi = -40,
+                    boardBrand = BoardBrand.QUANTUM,
+                )
+            )
+            every { connectedQuantumModel } returns MutableStateFlow(QuantumBoardModel.XL)
+            coEvery { refreshQuantumState() } returns true
+            coEvery {
+                sendClimb(any(), any(), any(), any(), any(), any(), any(), any(), any(), quantumHoldTypes = any())
+            } returns true
+        }
+        val preferences = mockk<UserPreferences>(relaxed = true) {
+            every { boardBrand } returns flowOf(BoardBrand.QUANTUM.wireValue)
+            every { boardProductSizeId } returns flowOf(9201)
+        }
+        val queue = mockk<SessionQueueManager>(relaxed = true)
+        every { queue.state } returns MutableStateFlow(SessionQueueState())
+        val layerState = MutableStateFlow(
+            BoardLayerState(
+                brand = BoardBrand.QUANTUM,
+                board = wallBoard,
+                layers = lit,
+                quantumSyncStatus = com.cruxcoach.android.ble.QuantumControllerSyncStatus.LIVE,
+            ),
+        )
+        val layers = mockk<BoardLayerManager>(relaxed = true)
+        every { layers.state } returns layerState
+        with(layers) {
+            every { isBoundTo(any()) } returns true
+            every { layerForClimb(any()) } answers {
+                layerState.value.layers.firstOrNull { it.climbUuid == firstArg<String>() }
+            }
+            every { identityForSlot(any()) } answers { "user-${firstArg<Int>()}" }
+            every { defaultColor(any()) } answers { BoardLayerManager.LAYER_COLORS[firstArg<Int>()] }
+            every { hasControllerCapacityFor(any(), any()) } returns true
+            every { beginProjection(any<BoardLayerPlanKey>()) } returns true
+            every { assignPreviewIfCurrent(any(), any()) } answers {
+                val layer = firstArg<BoardClimbLayer>()
+                val previous = layerState.value.layers.firstOrNull { it.slot == layer.slot }
+                layerState.value = layerState.value.copy(
+                    layers = layerState.value.layers.filterNot { it.slot == layer.slot } + layer.copy(
+                        confirmedRouteUuid = previous?.confirmedRouteUuid,
+                        confirmedColor = previous?.confirmedColor,
+                        confirmedClimbUuid = previous?.confirmedClimbUuid,
+                        confirmedHolds = previous?.confirmedHolds,
+                    ),
+                )
+                true
+            }
+            every { removeOwned(any()) } answers {
+                val key = firstArg<BoardLayerPlanKey>()
+                layerState.value = layerState.value.copy(
+                    layers = layerState.value.layers.filterNot { it.planKey() == key },
+                )
+                true
+            }
+        }
+        val controller = BoardSendController(
+            scope = this,
+            state = state,
+            boardRepository = repository,
+            personalBoardRepo = mockk(relaxed = true),
+            bleConnection = ble,
+            userPreferences = preferences,
+            climbAdvertiser = mockk(relaxed = true),
+            sessionQueueManager = queue,
+            isSharingEnabled = { false },
+            boardLayerManager = layers,
+            ioDispatcher = UnconfinedTestDispatcher(testScheduler),
+        )
+        return WallRun(controller, state, ble, layers, layerState)
+    }
+
+    @Test
+    fun `the lamp replaces this phone's only lit climb instead of adding a second route`() =
+        runTest(UnconfinedTestDispatcher()) {
+            // Nothing shared with the lit climb: before 0.2.6 this took layer 2.
+            val lit = litLayer(slot = 0, hold = 50)
+            val run = wallRun(listOf(lit))
+
+            run.controller.sendToBoard(automaticLayer = true, userInitiated = true)
+            advanceUntilIdle()
+
+            assertTrue(run.state.value.nearby.debugInfo, run.state.value.ble.success)
+            verify(exactly = 1) {
+                run.layers.assignPreviewIfCurrent(
+                    match<BoardClimbLayer> {
+                        it.slot == 0 && it.climbUuid == wallClimb.uuid && it.color == lit.color
+                    },
+                    lit.planKey(),
+                )
+            }
+            coVerify(exactly = 1) {
+                run.ble.sendClimb(
+                    wallHolds, any(), any(), "next-route", "user-0", lit.color, any(), wallBoard,
+                    BoardBrand.QUANTUM, quantumHoldTypes = any(),
+                )
+            }
+        }
+
+    @Test
+    fun `a climb lit as well takes a free layer and leaves the lit route on`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val lit = litLayer(slot = 0, hold = 50)
+            val run = wallRun(listOf(lit))
+
+            run.controller.sendToBoard(automaticLayer = true, userInitiated = true, quantumAdditional = true)
+            advanceUntilIdle()
+
+            assertTrue(run.state.value.nearby.debugInfo, run.state.value.ble.success)
+            coVerify(exactly = 1) {
+                run.ble.sendClimb(
+                    wallHolds, any(), any(), "next-route", "user-1", BoardLayerManager.LAYER_COLORS[1], any(),
+                    wallBoard, BoardBrand.QUANTUM, quantumHoldTypes = any(),
+                )
+            }
+            assertTrue(run.layerState.value.layers.any { it.slot == 0 && it.climbUuid == lit.climbUuid })
+        }
+
+    @Test
+    fun `a swipe takes the layer it follows also next to a second layer of this phone`() =
+        runTest(UnconfinedTestDispatcher()) {
+            // Two own layers: the automatic answer would be the free layer 3.
+            val first = litLayer(slot = 0, hold = 50)
+            val followed = litLayer(slot = 1, hold = 60)
+            val run = wallRun(listOf(first, followed))
+
+            run.controller.sendToBoard(automaticLayer = true, quantumFollowSlot = 1)
+            advanceUntilIdle()
+
+            assertTrue(run.state.value.nearby.debugInfo, run.state.value.ble.success)
+            coVerify(exactly = 1) {
+                run.ble.sendClimb(
+                    wallHolds, any(), any(), "next-route", "user-1", followed.color, any(), wallBoard,
+                    BoardBrand.QUANTUM, quantumHoldTypes = any(),
+                )
+            }
+            // The other layer is not touched.
+            assertTrue(run.layerState.value.layers.any { it.slot == 0 && it.climbUuid == first.climbUuid })
+        }
+
+    @Test
+    fun `a followed layer that has gone dark is not lit again by the swipe's slot`() =
+        runTest(UnconfinedTestDispatcher()) {
+            // The route was turned off in between; one other layer is still lit.
+            val other = litLayer(slot = 0, hold = 50)
+            val run = wallRun(listOf(other))
+
+            run.controller.sendToBoard(automaticLayer = true, quantumFollowSlot = 2)
+            advanceUntilIdle()
+
+            coVerify(exactly = 0) {
+                run.ble.sendClimb(
+                    any(), any(), any(), any(), "user-2", any(), any(), any(), any(), quantumHoldTypes = any(),
+                )
+            }
+        }
+
+    @Test
+    fun `turning off this phone's routes removes each own identity and nobody else`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val first = litLayer(slot = 0, hold = 50)
+            val second = litLayer(slot = 2, hold = 60)
+            val run = wallRun(listOf(first, second))
+            coEvery { run.ble.removeQuantumLayer(any(), wallBoard) } returns true
+
+            run.controller.turnOffOwnLayers()
+            advanceUntilIdle()
+
+            coVerify(exactly = 1) { run.ble.removeQuantumLayer("user-0", wallBoard) }
+            coVerify(exactly = 1) { run.ble.removeQuantumLayer("user-2", wallBoard) }
+            coVerify(exactly = 0) { run.ble.clearQuantumBoardExplicitly(any()) }
+            assertTrue(run.layerState.value.layers.isEmpty())
+            assertFalse(run.state.value.ble.isSending)
+            assertFalse("nothing is lit, so nothing is reported as sent", run.state.value.ble.success)
+            assertEquals(null, run.state.value.ble.error)
+        }
+
+    @Test
+    fun `clearing the wall is the one path to the global turn off and resets the rack`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val run = wallRun(listOf(litLayer(slot = 0, hold = 50)))
+            coEvery { run.ble.clearQuantumBoardExplicitly(wallBoard) } returns true
+
+            run.controller.clearWall()
+            advanceUntilIdle()
+
+            coVerify(exactly = 1) { run.ble.clearQuantumBoardExplicitly(wallBoard) }
+            verify(exactly = 1) { run.layers.wallCleared() }
+            assertFalse(run.state.value.ble.isSending)
+            assertEquals(null, run.state.value.ble.error)
+        }
+
+    @Test
+    fun `a wall that could not be cleared keeps the rack and says so`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val run = wallRun(listOf(litLayer(slot = 0, hold = 50)))
+            coEvery { run.ble.clearQuantumBoardExplicitly(wallBoard) } returns false
+
+            run.controller.clearWall()
+            advanceUntilIdle()
+
+            verify(exactly = 0) { run.layers.wallCleared() }
+            assertFalse(run.state.value.ble.isSending)
+            assertEquals(R.string.board_layer_error_state_unavailable, run.state.value.ble.error)
+        }
+
+    @Test
+    fun `a removed layer is not reported as sent`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val lit = litLayer(slot = 0, hold = 50)
+            val run = wallRun(listOf(lit))
+            coEvery { run.ble.removeQuantumLayer("user-0", wallBoard) } returns true
+
+            run.controller.removeBoardLayer(0)
+            advanceUntilIdle()
+
+            coVerify(exactly = 1) { run.ble.removeQuantumLayer("user-0", wallBoard) }
+            assertFalse(run.state.value.ble.success)
+            assertFalse(run.state.value.ble.isSending)
+        }
 }

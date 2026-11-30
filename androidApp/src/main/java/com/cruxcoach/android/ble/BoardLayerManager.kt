@@ -354,6 +354,18 @@ class BoardLayerManager @Inject constructor(
         return state.occupiedCount + newIdentities <= brand.maxSimultaneousClimbs
     }
 
+    /** The explicit clear turned the whole wall off: nothing of anyone is lit
+     * any more. A plan that was never sent stays; it was not on the wall. */
+    fun wallCleared() {
+        _state.update { current ->
+            current.copy(
+                layers = current.layers.filter { it.confirmedRouteUuid == null },
+                externalLayers = emptyList(),
+                litPaintUsers = emptySet(),
+            )
+        }
+    }
+
     fun clearLocalState() {
         _state.value = BoardLayerState(brand = _state.value.brand, board = _state.value.board)
     }
@@ -698,4 +710,21 @@ internal suspend fun BoardBleConnection.removePaintBoxLayers(
         layers.markPaintOff(user)
     }
     return paint.size
+}
+
+/**
+ * Turns off every climb this phone has lit on the connected Quantum board, one
+ * identity at a time, so no other climber's route is touched. A PaintBox
+ * picture is not a climb and stays. Returns how many climbs went off.
+ */
+internal suspend fun BoardBleConnection.turnOffOwnQuantumClimbs(layers: BoardLayerManager): Int {
+    val board = layers.state.value.board ?: return 0
+    var off = 0
+    for (layer in layers.state.value.layers) {
+        if (!layer.ownedByThisInstallation || layer.confirmedRouteUuid == null) continue
+        if (!removeQuantumLayer(layer.userUuid, board)) continue
+        layers.removeOwned(layer.planKey())
+        off++
+    }
+    return off
 }

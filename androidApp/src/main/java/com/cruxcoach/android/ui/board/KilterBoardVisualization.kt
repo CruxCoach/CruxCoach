@@ -33,7 +33,9 @@ import androidx.compose.ui.graphics.ImageBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -45,8 +47,15 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.cruxcoach.android.data.LedHoldColors
+import com.cruxcoach.domain.board.HoldRole
 import androidx.compose.ui.res.stringResource
 import com.cruxcoach.android.R
 import com.cruxcoach.android.ui.theme.BrandOrange
@@ -172,6 +181,9 @@ internal fun KilterBoardVisualization(
     /** This phone's Quantum route the wall shows with start/finish hold types: its
      *  start holds are drawn white and its finish holds red, as on the wall. */
     markedProjectionRouteUuid: String? = null,
+    /** Words at holds, by placement: "START" and "TOP" on a board whose lamps
+     *  show a route in one colour. See [startFinishHoldLabels]. */
+    holdLabels: Map<Int, BoardHoldLabel> = emptyMap(),
     // Heatmap support
     heatmapData: Map<Int, Float>? = null,
     // Interactive hold selection
@@ -217,30 +229,46 @@ internal fun KilterBoardVisualization(
     val activeHoldMap = remember(holds) {
         holds.associateBy { it.placementId }
     }
-    val layerColorsByPlacement = remember(projectionLayers, externalProjectionLayers, markedProjectionRouteUuid) {
+    val currentPlacementSet = remember(holds) { holds.mapTo(HashSet()) { it.placementId } }
+    val layerColorsByPlacement = remember(
+        projectionLayers, externalProjectionLayers, markedProjectionRouteUuid, currentPlacementSet,
+    ) {
         buildMap<Int, List<Color>> {
             projectionLayers.forEach { layer ->
-                val marked = layer.showsQuantumHoldTypes(markedProjectionRouteUuid)
+                // The climb this picture is about is drawn at full strength, with
+                // white starts and red finishes while the wall shows it so. Every
+                // other route on the wall is context: its layer colour, held back,
+                // so its rings do not read as this climb's start or top.
+                val shown = currentPlacementSet.isEmpty() ||
+                    layer.holds.mapTo(HashSet()) { it.placementId } == currentPlacementSet
+                val marked = shown && layer.showsQuantumHoldTypes(markedProjectionRouteUuid)
                 layer.holds.forEach { hold ->
+                    val color = Color(quantumLayerHoldArgb(layer.color, hold.roleId, marked))
                     put(
                         hold.placementId,
                         get(hold.placementId).orEmpty() +
-                            Color(quantumLayerHoldArgb(layer.color, hold.roleId, marked)),
+                            if (shown) color else color.copy(alpha = OTHER_ROUTE_RING_ALPHA),
                     )
                 }
             }
             externalProjectionLayers.forEach { layer ->
+                val color = Color(layer.color).let {
+                    if (currentPlacementSet.isEmpty()) it else it.copy(alpha = OTHER_ROUTE_RING_ALPHA)
+                }
                 layer.holds.orEmpty().forEach { hold ->
-                    put(
-                        hold.placementId,
-                        get(hold.placementId).orEmpty() + Color(layer.color),
-                    )
+                    put(hold.placementId, get(hold.placementId).orEmpty() + color)
                 }
             }
         }
     }
+    val labelMeasurer = rememberTextMeasurer()
+    val measuredHoldLabels = remember(holdLabels, labelMeasurer) {
+        holdLabels.mapValues { (_, label) ->
+            label to labelMeasurer.measure(label.text, HoldLabelStyle.copy(color = label.content))
+        }
+    }
     val currentClimbIsLayered = projectionLayers.any { layer ->
-        layer.holds.map { it.placementId }.toSet() == holds.map { it.placementId }.toSet()
+        layer.holds.mapTo(HashSet()) { it.placementId } == currentPlacementSet
     }
 
     val brand = boardSize?.boardBrand ?: BoardBrand.KILTER
@@ -686,7 +714,7 @@ internal fun KilterBoardVisualization(
                             // the gaps between layers stay open.
                             colors.indices.forEach { index ->
                                 drawArc(
-                                    color = RingHaloColor,
+                                    color = RingHaloColor.copy(alpha = RingHaloColor.alpha * colors[index].alpha),
                                     startAngle = -90f + index * sweep,
                                     sweepAngle = segment,
                                     useCenter = false,
@@ -761,6 +789,45 @@ internal fun KilterBoardVisualization(
                         }
                     }
                 }
+                // Layer 7: words at holds, over every ring. Each goes to the
+                // side of its hold where it covers no ring of the routes shown.
+                if (measuredHoldLabels.isNotEmpty()) {
+                    val ringRadius = markerScale * 4f + QUANTUM_DIODE_STROKE_DP.dp.toPx()
+                    val rings = (activeHoldMap.keys + layerColorsByPlacement.keys).mapNotNull { pid ->
+                        placements[pid]?.let { placement ->
+                            pid to paintBoardPoint(placement, size, edgeLeft, edgeBottom,
+                                boardWidth, boardHeight, quantumModel, compactQuantumPhone, quantumTablet)
+                        }
+                    }
+                    val placed = mutableListOf<Rect>()
+                    val centres = rings.toMap()
+                    // Holds side by side that carry the same word (two start
+                    // holds for two hands) get it once, for the pair.
+                    val groups = groupNeighbouringLabels(
+                        labelled = measuredHoldLabels.mapNotNull { (pid, labelled) ->
+                            centres[pid]?.let { Triple(pid, labelled.first.text, it) }
+                        },
+                        reach = ringRadius * 3f,
+                    )
+                    groups.forEach { members ->
+                        val (label, layout) = measuredHoldLabels.getValue(members.first())
+                        val points = members.mapNotNull(centres::get)
+                        placed += drawHoldLabel(
+                            background = label.background,
+                            anchor = Rect(
+                                left = points.minOf { it.x } - ringRadius,
+                                top = points.minOf { it.y } - ringRadius,
+                                right = points.maxOf { it.x } + ringRadius,
+                                bottom = points.maxOf { it.y } + ringRadius,
+                            ),
+                            layout = layout,
+                            above = label.above,
+                            otherRings = rings.filter { it.first !in members }.map { it.second },
+                            ringRadius = ringRadius,
+                            placedLabels = placed,
+                        )
+                    }
+                }
             }
 
             // Hold positions arrive with the board's catalogue. Community
@@ -825,6 +892,135 @@ private fun DrawScope.drawActiveHold(
         center = Offset(x, y),
         style = Stroke(width = strokeWidth),
     )
+}
+
+/** A word at a hold, on a tag in the colour of the hold's role. [above]: the side tried
+ *  first (a top reads from above, a start from below). */
+internal data class BoardHoldLabel(
+    val text: String,
+    val above: Boolean,
+    val background: Color,
+    val content: Color,
+)
+
+/**
+ * "START" at the start holds and "TOP" at the finish holds of [holds].
+ *
+ * A Quantum board lights a route in one colour as soon as a second route is on
+ * the wall, and then nothing on it tells a start from a finish. The picture
+ * still can, and a word does it also for a climber who cannot tell the white
+ * and red rings of a route that is alone from its layer colour.
+ */
+@Composable
+internal fun startFinishHoldLabels(holds: List<BoardHold>): Map<Int, BoardHoldLabel> {
+    val start = stringResource(R.string.board_hold_label_start)
+    val finish = stringResource(R.string.board_hold_label_finish)
+    return remember(holds, start, finish) {
+        buildMap {
+            holds.forEach { hold ->
+                when (HoldRole.roleClass(hold.roleId)) {
+                    // White and red: the colours a Quantum start and top have
+                    // on the wall and in the picture when the route is alone.
+                    HoldRole.START -> put(
+                        hold.placementId,
+                        BoardHoldLabel(start, above = false, background = Color.White, content = Color(0xFF10131A)),
+                    )
+                    HoldRole.FINISH -> put(
+                        hold.placementId,
+                        BoardHoldLabel(finish, above = true, background = Color(0xFFE5202A), content = Color.White),
+                    )
+                }
+            }
+        }
+    }
+}
+
+private val HoldLabelStyle = TextStyle(
+    color = Color.White,
+    fontSize = 8.sp,
+    fontWeight = FontWeight.Bold,
+    letterSpacing = 0.4.sp,
+)
+
+/**
+ * Groups labelled holds that carry the same word and lie within [reach] of one
+ * another (chained: a row of three is one group), in the order given. Each
+ * entry is placement, word, centre; each group lists its placements.
+ */
+internal fun groupNeighbouringLabels(
+    labelled: List<Triple<Int, String, Offset>>,
+    reach: Float,
+): List<List<Int>> {
+    val groups = mutableListOf<MutableList<Triple<Int, String, Offset>>>()
+    labelled.forEach { hold ->
+        val near = groups.filter { group ->
+            group.first().second == hold.second && group.any { (it.third - hold.third).getDistance() <= reach }
+        }
+        if (near.isEmpty()) {
+            groups += mutableListOf(hold)
+        } else {
+            // The hold may bridge two groups that were apart until now.
+            val merged = near.first()
+            near.drop(1).forEach { other ->
+                merged += other
+                groups.remove(other)
+            }
+            merged += hold
+        }
+    }
+    return groups.map { group -> group.map { it.first } }
+}
+
+/** How strongly a route that is not the picture's own climb is drawn. */
+private const val OTHER_ROUTE_RING_ALPHA = 0.45f
+
+/**
+ * Draws a word on a dark tag next to its ring(s) and returns the tag's
+ * rectangle. Of the four sides the first is taken that stays on the picture
+ * and covers neither another ring of the routes shown nor an earlier tag;
+ * with none free, the preferred side that stays on the picture.
+ */
+private fun DrawScope.drawHoldLabel(
+    background: Color,
+    /** The ring, or the rings of holds side by side, the word belongs to. */
+    anchor: Rect,
+    layout: TextLayoutResult,
+    above: Boolean,
+    ringRadius: Float,
+    otherRings: List<Offset>,
+    placedLabels: List<Rect>,
+): Rect {
+    val padH = 3.dp.toPx()
+    val padV = 1.dp.toPx()
+    val gap = 2.dp.toPx()
+    val w = layout.size.width + 2 * padH
+    val h = layout.size.height + 2 * padV
+    val below = Offset(anchor.center.x - w / 2, anchor.bottom + gap)
+    val over = Offset(anchor.center.x - w / 2, anchor.top - gap - h)
+    val right = Offset(anchor.right + gap, anchor.center.y - h / 2)
+    val left = Offset(anchor.left - gap - w, anchor.center.y - h / 2)
+    val sides = if (above) listOf(over, right, left, below) else listOf(below, right, left, over)
+    fun rect(topLeft: Offset) = Rect(topLeft, Size(w, h))
+    fun onPicture(r: Rect) = r.left >= 0f && r.top >= 0f && r.right <= size.width && r.bottom <= size.height
+    fun free(r: Rect) = placedLabels.none { it.overlaps(r) } &&
+        otherRings.none { ring -> r.inflate(ringRadius).contains(ring) }
+    val candidates = sides.map(::rect)
+    val tag = candidates.firstOrNull { onPicture(it) && free(it) }
+        ?: candidates.firstOrNull(::onPicture)
+        ?: candidates.first()
+    val corner = CornerRadius(3.dp.toPx())
+    drawRoundRect(color = background, topLeft = tag.topLeft, size = tag.size, cornerRadius = corner)
+    // The same dark edge as the rings: a white tag stays a tag on the white
+    // S Fitness and Belay pictures.
+    drawRoundRect(
+        color = RingHaloColor,
+        topLeft = tag.topLeft,
+        size = tag.size,
+        cornerRadius = corner,
+        style = Stroke(width = 1.dp.toPx()),
+    )
+    drawText(layout, topLeft = tag.topLeft + Offset(padH, padV))
+    return tag
 }
 
 /** Underlay of every hold ring: black at half opacity, [RING_HALO_EXTRA_DP] wider than the ring. */

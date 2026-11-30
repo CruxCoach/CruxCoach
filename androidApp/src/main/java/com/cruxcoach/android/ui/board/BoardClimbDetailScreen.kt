@@ -36,6 +36,12 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
@@ -106,6 +112,7 @@ import com.cruxcoach.data.repository.brand
 import com.cruxcoach.domain.board.BoardBrand
 import com.cruxcoach.domain.board.IntensityZones
 import com.cruxcoach.domain.board.MoonBoardVariant
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import com.cruxcoach.android.ui.onboarding.*
 import androidx.compose.runtime.DisposableEffect
@@ -155,6 +162,11 @@ fun BoardClimbDetailScreen(
     val pageCache by viewModel.pageCache.collectAsStateWithLifecycle()
     val addToListViewModel: AddToListViewModel = hiltViewModel()
     var showBleSheet by remember { mutableStateOf(false) }
+    // The lamp opened the sheet, which closes by itself once a board is there.
+    var lightAfterConnect by remember { mutableStateOf(false) }
+    // The rack of a board with several layers: opened from its strip, from the
+    // one-route line on the picture, or from the menu when neither is shown.
+    var showLayers by remember { mutableStateOf(false) }
     var showRestTimerDialog by remember { mutableStateOf(false) }
     var showMismatchPicker by remember { mutableStateOf(false) }
 
@@ -216,7 +228,15 @@ fun BoardClimbDetailScreen(
 
     if (showBleSheet) {
         BleConnectionSheet(
-            onDismiss = { showBleSheet = false; if (tour.step() == TourStep.PROJECT) tour.move(TourStep.LOG) },
+            onDismiss = {
+                showBleSheet = false
+                // Closed without a board: the lamp's wish to light ends here.
+                if (lightAfterConnect && state.ble.connectionState == ConnectionState.DISCONNECTED) {
+                    viewModel.cancelLightWhenConnected()
+                }
+                lightAfterConnect = false
+                if (tour.step() == TourStep.PROJECT) tour.move(TourStep.LOG)
+            },
             onBoardMismatchExit = onNavigateToBoardBrowser,
         )
     }
@@ -593,7 +613,13 @@ fun BoardClimbDetailScreen(
                     boardOwnedByOthers = detailQueueState.isConnecting,
                     onAttempt = { if (tour.step() == TourStep.PROJECT) tour.move(TourStep.LOG); viewModel.quickLogAscent(isSend = false) },
                     onLight = { viewModel.deliverClimb(); if (tour.step() == TourStep.PROJECT) tour.move(TourStep.LOG) },
-                    onConnectBoard = { showBleSheet = true },
+                    onTurnOff = viewModel::turnOffLitClimb,
+                    onConnectBoard = {
+                        // The tap meant "light this climb": it does, once a board is connected.
+                        lightAfterConnect = true
+                        viewModel.lightWhenConnected()
+                        showBleSheet = true
+                    },
                     onSend = { if (tour.step() == TourStep.PROJECT) tour.move(TourStep.LOG); viewModel.quickLogAscent(isSend = true) },
                 )
                 }
@@ -602,7 +628,20 @@ fun BoardClimbDetailScreen(
         topBar = {
             Column {
                 TopAppBar(
-                    title = {},
+                    // What else is lit on a board with several layers: a dot in
+                    // the route's colour and its name. Up here it covers no hold
+                    // of any board picture, and the page below does not move
+                    // when it comes and goes while a swipe is on its way.
+                    title = {
+                        val wallRoutes = if (state.climb?.brand?.supportsIndependentClimbLayers == true) {
+                            QuantumLayerUiPolicy.wallRoutesToName(state.boardLayers, state.climb?.uuid)
+                        } else emptyList()
+                        QuantumWallChips(
+                            routes = wallRoutes,
+                            onOpen = { showLayers = true },
+                            modifier = Modifier.testTag("board_wall_chips"),
+                        )
+                    },
                     navigationIcon = {
                         IconButton(
                             onClick = onNavigateBack,
@@ -733,6 +772,26 @@ fun BoardClimbDetailScreen(
                                     }
                                 }
                                 HorizontalDivider()
+                                // One climber with one route sees no rack on the
+                                // page; the four places stay one tap away here.
+                                if (state.climb?.brand?.supportsIndependentClimbLayers == true) {
+                                    DropdownMenuItem(
+                                        enabled = tourTargets.active == null,
+                                        text = { Text(stringResource(R.string.board_layers_menu)) },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Default.Layers,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        },
+                                        onClick = {
+                                            moreExpanded = false
+                                            showLayers = true
+                                        },
+                                        modifier = Modifier.testTag("boarddetail_board_layers"),
+                                    )
+                                }
                                 // Wall games play this climb (endurance,
                                 // traverse) on the active board. Quantum
                                 // shares its lights, so it has no games.
@@ -1141,6 +1200,9 @@ fun BoardClimbDetailScreen(
                     onNavigateToBugReport = onNavigateToBugReport,
                     onNavigateToSetter = onNavigateToSetter,
                     layerControlsAllowed = layerControlsAllowed,
+                    // One sheet, for the page in front: the neighbours are composed too.
+                    showLayers = showLayers && isActivePage,
+                    onShowLayers = { showLayers = it },
                     onFixBoardMismatch = { showMismatchPicker = true },
                     onBetaOpenFailed = {
                         shareScope.launch {
@@ -1158,6 +1220,8 @@ fun BoardClimbDetailScreen(
                 onNavigateToBugReport = onNavigateToBugReport,
                 onNavigateToSetter = onNavigateToSetter,
                 layerControlsAllowed = layerControlsAllowed,
+                showLayers = showLayers,
+                onShowLayers = { showLayers = it },
                 onFixBoardMismatch = { showMismatchPicker = true },
                 onBetaOpenFailed = {
                     shareScope.launch {
@@ -1189,31 +1253,6 @@ internal fun boardLayerColorName(@ColorInt color: Int): Int = when (color) {
     else -> R.string.board_layer_custom_color
 }
 
-/**
- * What is on a multi-layer wall right now, in one line, above the wall.
- *
- * A rack big enough to operate four projections does not fit on a screen whose
- * whole point is that the climb gets the space, and it does not belong there
- * either: most of the time the question is "which of these is mine", not
- * "reassign a colour". So the answer stays visible and the controls open on
- * demand, the same way the climb's own details do.
- */
-@Composable
-private fun BoardLayerStrip(
-    state: ClimbDetailState,
-    onOpen: () -> Unit,
-) {
-    val maxLayers = state.climb?.brand?.maxSimultaneousClimbs ?: return
-    if (maxLayers <= 1) return
-    QuantumLayerStatusStrip(
-        state = state.boardLayers,
-        currentClimbUuid = state.climb?.uuid,
-        currentPlacements = state.holds.mapTo(HashSet()) { it.placementId },
-        onOpen = onOpen,
-        modifier = Modifier.testTag("board_layer_strip"),
-    )
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun BoardLayerSheet(
@@ -1227,8 +1266,15 @@ private fun BoardLayerSheet(
     onSendAll: () -> Unit,
     onCancelReplacement: (Int) -> Unit,
     onRemove: (Int) -> Unit,
+    onTurnOffRoute: (Int) -> Unit,
+    onAddCurrent: () -> Unit,
+    onTurnOffOwn: () -> Unit,
+    onClearWall: () -> Unit,
     controlsAllowed: Boolean,
 ) {
+    // The four numbered layers with colours and staged plans are for arranging
+    // several routes by hand. Most climbers never need them: closed by default.
+    var planLayers by remember { mutableStateOf(false) }
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
@@ -1237,7 +1283,29 @@ private fun BoardLayerSheet(
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            BoardLayerRack(
+            BoardWallList(
+                state = state,
+                onTurnOffRoute = onTurnOffRoute,
+                onAddCurrent = onAddCurrent,
+                onTurnOffOwn = onTurnOffOwn,
+                onClearWall = onClearWall,
+                controlsAllowed = controlsAllowed,
+            )
+            TextButton(
+                onClick = { planLayers = !planLayers },
+                // The rare way: it must not look like the next thing to tap.
+                colors = ButtonDefaults.textButtonColors(
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                ),
+                modifier = Modifier.testTag("quantum_wall_plan_layers"),
+            ) {
+                Text(stringResource(R.string.quantum_wall_plan_layers))
+                Icon(
+                    if (planLayers) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = null,
+                )
+            }
+            if (planLayers) BoardLayerRack(
                 state = state,
                 onSelectSlot = onSelectSlot,
                 onSelectColor = onSelectColor,
@@ -1884,6 +1952,128 @@ private fun BoardLayerRack(
     }
 }
 
+/** Refusals another climber's route causes; clearing the wall removes their reason. */
+private val foreignRouteBlockErrors = setOf(
+    R.string.board_layer_error_shared_hold_other_app,
+    R.string.board_layer_error_external_unknown,
+    R.string.board_layer_error_board_full,
+)
+
+/**
+ * What is lit on the wall, as a list: a dot in the route's colour, its name,
+ * and for this phone's routes an off switch. Under it the three things a
+ * climber does to the wall as a whole: light the climb on the page next to
+ * the lit one, turn off all own routes, clear the wall. Clearing is the one
+ * action that turns off other climbers' routes; the caller asks before it runs.
+ */
+@Composable
+private fun BoardWallList(
+    state: ClimbDetailState,
+    onTurnOffRoute: (Int) -> Unit,
+    onAddCurrent: () -> Unit,
+    onTurnOffOwn: () -> Unit,
+    onClearWall: () -> Unit,
+    controlsAllowed: Boolean,
+) {
+    val routes = QuantumLayerUiPolicy.wallRoutes(state.boardLayers, state.climb?.uuid)
+    val enabled = controlsAllowed && !state.ble.isSending &&
+        state.ble.connectionState == ConnectionState.CONNECTED
+    val unnamed = stringResource(R.string.quantum_wall_route_unnamed)
+    val ownLit = routes.count { it.own }
+    val others = routes.size - ownLit
+    Column(
+        modifier = Modifier.fillMaxWidth().testTag("quantum_wall_list"),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            stringResource(R.string.quantum_wall_title_short),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+        )
+        if (routes.isEmpty()) {
+            Text(
+                stringResource(R.string.quantum_wall_empty),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        routes.forEach { route ->
+            val name = route.name ?: unnamed
+            Row(
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(14.dp).background(Color(route.color), CircleShape))
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    name,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = if (route.current) FontWeight.Bold else FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val slot = route.slot
+                if (route.own && slot != null) {
+                    IconButton(
+                        onClick = { onTurnOffRoute(slot) },
+                        enabled = enabled,
+                        modifier = Modifier.testTag("quantum_wall_route_off_${slot + 1}"),
+                    ) {
+                        Icon(
+                            Icons.Default.PowerSettingsNew,
+                            contentDescription = stringResource(R.string.cd_quantum_wall_route_off, name),
+                        )
+                    }
+                } else {
+                    Icon(
+                        Icons.Default.Person,
+                        contentDescription = stringResource(R.string.cd_quantum_wall_other),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 12.dp).size(24.dp),
+                    )
+                }
+            }
+        }
+        // A second route of this phone next to the lit one; the lamp alone replaces it.
+        if (ownLit in 1 until BoardLayerManager.MAX_LAYER_IDENTITIES && routes.none { it.current } &&
+            state.holds.isNotEmpty()
+        ) {
+            OutlinedButton(
+                onClick = onAddCurrent,
+                enabled = enabled,
+                modifier = Modifier.fillMaxWidth().testTag("quantum_wall_add_current"),
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.quantum_wall_add_current))
+            }
+        }
+        if (ownLit >= 2 || others > 0) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (ownLit >= 2) {
+                    OutlinedButton(
+                        onClick = onTurnOffOwn,
+                        enabled = enabled,
+                        modifier = Modifier.weight(1f).testTag("quantum_wall_turn_off_own"),
+                    ) { Text(stringResource(R.string.quantum_wall_turn_off_own)) }
+                }
+                if (others > 0) {
+                    TextButton(
+                        onClick = onClearWall,
+                        enabled = enabled,
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                        modifier = Modifier.weight(1f).testTag("quantum_wall_clear"),
+                    ) { Text(stringResource(R.string.quantum_wall_clear)) }
+                }
+            }
+        }
+    }
+}
+
 /** Lightweight per-page content — no Scaffold, no TopAppBar, no banners, no BleVM. */
 @Composable
 private fun ClimbDetailPageContent(
@@ -1895,6 +2085,9 @@ private fun ClimbDetailPageContent(
     onNavigateToBugReport: (title: String, description: String) -> Unit = { _, _ -> },
     onNavigateToSetter: (pubkey: String) -> Unit = {},
     layerControlsAllowed: Boolean,
+    /** The rack sheet is open for this page; the screen owns it so its menu can open it too. */
+    showLayers: Boolean,
+    onShowLayers: (Boolean) -> Unit,
     onFixBoardMismatch: () -> Unit,
     onBetaOpenFailed: () -> Unit,
     modifier: Modifier = Modifier
@@ -1902,7 +2095,7 @@ private fun ClimbDetailPageContent(
     val climbBugReportTitle = stringResource(R.string.error_bug_report_climb_title)
     val bleBugReportTitle = stringResource(R.string.error_bug_report_ble_title)
     var showDetails by remember { mutableStateOf(false) }
-    var showLayers by remember { mutableStateOf(false) }
+    var confirmClearWall by remember { mutableStateOf(false) }
     var betaVideosExpanded by remember(state.climb?.uuid) { mutableStateOf(false) }
     var pendingLiveLayerRemoval by remember { mutableStateOf<BoardClimbLayer?>(null) }
     val quantumMarkedRoute by viewModel.quantumMarkedRoute.collectAsStateWithLifecycle()
@@ -1967,10 +2160,39 @@ private fun ClimbDetailPageContent(
     // A board that holds four climbs at once needs four climbs' worth of
     // controls, and the screen's whole point is that the wall gets the space.
     // So the rack is a sheet, like the other two board surfaces on this screen.
+    if (confirmClearWall) {
+        val others = state.boardLayers.externalLayers.size
+        AlertDialog(
+            onDismissRequest = { confirmClearWall = false },
+            title = { Text(stringResource(R.string.quantum_wall_clear_title)) },
+            text = {
+                Text(
+                    if (others > 0) pluralStringResource(R.plurals.quantum_wall_clear_body, others, others)
+                    else stringResource(R.string.quantum_wall_clear_body_own),
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmClearWall = false
+                        onShowLayers(false)
+                        viewModel.clearBoardWall()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag("quantum_wall_clear_confirm"),
+                ) { Text(stringResource(R.string.quantum_wall_clear_confirm)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearWall = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
+    }
     if (showLayers && state.climb?.brand?.supportsIndependentClimbLayers == true) {
         BoardLayerSheet(
             state = state,
-            onDismiss = { showLayers = false },
+            onDismiss = { onShowLayers(false) },
             onSelectSlot = viewModel::selectBoardLayer,
             onSelectColor = viewModel::selectBoardLayerColor,
             onSelectSuggestion = viewModel::selectSuggestedBoardLayer,
@@ -1983,6 +2205,13 @@ private fun ClimbDetailPageContent(
                 if (layer?.confirmedRouteUuid != null) pendingLiveLayerRemoval = layer
                 else viewModel.removeBoardLayer(slot)
             },
+            onTurnOffRoute = viewModel::removeBoardLayer,
+            onAddCurrent = {
+                onShowLayers(false)
+                viewModel.lightAsExtraRoute()
+            },
+            onTurnOffOwn = viewModel::turnOffOwnBoardLayers,
+            onClearWall = { confirmClearWall = true },
             controlsAllowed = layerControlsAllowed,
         )
     }
@@ -2042,16 +2271,6 @@ private fun ClimbDetailPageContent(
                     )
                 }
 
-                // Boards that hold several climbs at once get a legend for
-                // what is on the wall right above the wall itself. It is the
-                // rack in one line; the rack proper opens from it.
-                if (climb.brand.supportsIndependentClimbLayers) {
-                    BoardLayerStrip(
-                        state = state,
-                        onOpen = { showLayers = true },
-                    )
-                }
-
                 // Board visualization (Climbdex-style) with countdown overlay.
                 // FEAT-027: MoonBoard climbs render the climb's `frames` over
                 // the real board image when one is bundled for the variant,
@@ -2094,6 +2313,11 @@ private fun ClimbDetailPageContent(
                             markedProjectionRouteUuid = if (climb.brand == BoardBrand.QUANTUM) {
                                 quantumMarkedRoute.routeOn(state.boardLayers.board)
                             } else null,
+                            // The wall shows a route in one colour once a second
+                            // one is lit; the picture still says where it starts and tops.
+                            holdLabels = if (climb.brand == BoardBrand.QUANTUM) {
+                                startFinishHoldLabels(state.holds)
+                            } else emptyMap(),
                             modifier = Modifier
                                 .testTag("boarddetail_visualization")
                         )
@@ -2121,8 +2345,15 @@ private fun ClimbDetailPageContent(
                     RoutePlaybackControls(state = state, viewModel = viewModel)
                 }
 
-                // Compact BLE send status
-                if (state.ble.isSending || state.ble.success || state.ble.error != null) {
+                // Compact BLE send status. On a board with several layers the
+                // lamp itself says "sending" and "lit" (it turns into the off
+                // switch in the route's colour), so only a refusal gets a line
+                // there: a line that came and went with every swipe made the
+                // wall jump.
+                val lampShowsSendState = climb.brand.supportsIndependentClimbLayers
+                if (state.ble.error != null ||
+                    (!lampShowsSendState && (state.ble.isSending || state.ble.success))
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
@@ -2155,17 +2386,29 @@ private fun ClimbDetailPageContent(
                             state.ble.error != null -> {
                                 val bleErrorText = stringResource(state.ble.error)
                                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(
-                                        bleErrorText,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = ErrorRed,
-                                        modifier = Modifier.clickable {
-                                            onNavigateToBugReport(
-                                                bleBugReportTitle,
-                                                bleErrorText
-                                            )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            bleErrorText,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = ErrorRed,
+                                            modifier = Modifier.weight(1f).clickable {
+                                                onNavigateToBugReport(
+                                                    bleBugReportTitle,
+                                                    bleErrorText
+                                                )
+                                            }
+                                        )
+                                        // Another climber's route is in the way. It may
+                                        // have been left behind; then the wall can be cleared.
+                                        if (layerControlsAllowed && state.boardLayers.externalLayers.isNotEmpty() &&
+                                            state.ble.error in foreignRouteBlockErrors
+                                        ) {
+                                            TextButton(
+                                                onClick = { confirmClearWall = true },
+                                                modifier = Modifier.testTag("boarddetail_clear_wall"),
+                                            ) { Text(stringResource(R.string.quantum_wall_clear)) }
                                         }
-                                    )
+                                    }
                                     state.ble.mismatch?.let { mismatch ->
                                         BoardMismatchFixAction(
                                             mismatch = mismatch,
@@ -2226,10 +2469,15 @@ private fun BoardDetailBottomActions(
     boardOwnedByOthers: Boolean,
     onAttempt: () -> Unit,
     onLight: () -> Unit,
+    onTurnOff: () -> Unit,
     onConnectBoard: () -> Unit,
     onSend: () -> Unit,
 ) {
     val climb = state.climb ?: return
+    // This phone's route on the wall is the climb on the page: its lamp turns it off.
+    val litLayer = if (climb.brand.supportsIndependentClimbLayers) {
+        QuantumLayerUiPolicy.litLayerFor(state.boardLayers, climb.uuid)
+    } else null
     Surface(
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 8.dp,
@@ -2255,8 +2503,10 @@ private fun BoardDetailBottomActions(
                 ),
                 lightEnabled = !state.isLoading,
                 lightInProgress = state.ble.isSending,
+                litColor = litLayer?.let { it.confirmedColor ?: it.color },
                 onAttempt = onAttempt,
                 onLight = onLight,
+                onTurnOff = onTurnOff,
                 onConnectBoard = onConnectBoard,
                 onSend = onSend,
             )
@@ -2331,8 +2581,12 @@ private fun BoardDetailActionDock(
     lamp: BoardDetailLampMode,
     lightEnabled: Boolean,
     lightInProgress: Boolean,
+    /** The colour this climb is lit in on a board with several layers, when it
+     *  is this phone's route there: the lamp then turns it off. */
+    @ColorInt litColor: Int? = null,
     onAttempt: () -> Unit,
     onLight: () -> Unit,
+    onTurnOff: () -> Unit = {},
     onConnectBoard: () -> Unit,
     onSend: () -> Unit,
 ) {
@@ -2388,20 +2642,28 @@ private fun BoardDetailActionDock(
             BoardDetailLampMode.LIGHT,
             BoardDetailLampMode.SHARED_QUEUE -> {
                 val sharedQueue = lamp == BoardDetailLampMode.SHARED_QUEUE
+                // Lit by this phone: the same seat turns it off again, in the
+                // colour the route has on the wall. One tap on, one tap off.
+                val lit = litColor != null && !sharedQueue
+                val litContent = Color(0xFF10131A)
                 Surface(
-                    onClick = onLight,
+                    onClick = if (lit) onTurnOff else onLight,
                     enabled = lightEnabled && !lightInProgress,
                     modifier = Modifier
                         .weight(1.12f)
                         .height(64.dp)
                         .tourTarget(TourTarget.PROJECT)
                         .testTag(
-                            if (sharedQueue) "boarddetail_add_to_shared_queue_button"
-                            else "boarddetail_light_climb_button",
+                            when {
+                                sharedQueue -> "boarddetail_add_to_shared_queue_button"
+                                lit -> "boarddetail_turn_off_climb_button"
+                                else -> "boarddetail_light_climb_button"
+                            },
                         ),
                     shape = RoundedCornerShape(18.dp),
-                    color = OrangeAccent,
-                    contentColor = CruxCoachDesign.colors.onBrandAccent,
+                    color = if (lit) Color(requireNotNull(litColor)) else OrangeAccent,
+                    // The four layer colours are all bright: dark content reads on each.
+                    contentColor = if (lit) litContent else CruxCoachDesign.colors.onBrandAccent,
                     shadowElevation = 4.dp,
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -2409,19 +2671,27 @@ private fun BoardDetailActionDock(
                             CircularProgressIndicator(
                                 modifier = Modifier.size(25.dp),
                                 strokeWidth = 2.5.dp,
-                                color = CruxCoachDesign.colors.onBrandAccent,
+                                color = if (lit) litContent else CruxCoachDesign.colors.onBrandAccent,
                             )
                         } else {
                             DockButtonContent(
-                                icon = if (sharedQueue) Icons.AutoMirrored.Filled.PlaylistAdd
-                                else Icons.Default.Lightbulb,
+                                icon = when {
+                                    sharedQueue -> Icons.AutoMirrored.Filled.PlaylistAdd
+                                    else -> Icons.Default.Lightbulb
+                                },
                                 contentDescription = stringResource(
-                                    if (sharedQueue) R.string.cd_add_climb_to_shared_queue
-                                    else R.string.cd_light_climb_on_board,
+                                    when {
+                                        sharedQueue -> R.string.cd_add_climb_to_shared_queue
+                                        lit -> R.string.cd_turn_off_climb_on_board
+                                        else -> R.string.cd_light_climb_on_board
+                                    },
                                 ),
                                 label = stringResource(
-                                    if (sharedQueue) R.string.board_dock_queue
-                                    else R.string.board_dock_light,
+                                    when {
+                                        sharedQueue -> R.string.board_dock_queue
+                                        lit -> R.string.board_dock_turn_off
+                                        else -> R.string.board_dock_light
+                                    },
                                 ),
                             )
                         }

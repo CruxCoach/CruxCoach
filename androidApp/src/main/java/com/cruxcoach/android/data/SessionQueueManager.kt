@@ -214,7 +214,9 @@ class SessionQueueManager(
                     _state.value.currentClimb != null
                 ) {
                     Log.d(TAG, "Board connected during active session — sending current climb")
-                    sendCurrentClimbToBoard()
+                    // Start, or the lamp, was pressed before there was a board:
+                    // that wish is still the climber's, also under the explicit mode.
+                    sendCurrentClimbToBoard(explicitRequest = explicitSendPending)
                 }
                 wasConnected = isConnected
             }
@@ -324,6 +326,7 @@ class SessionQueueManager(
 
     fun endQueue() {
         lastSentClimbKey = null
+        explicitSendPending = false
         val prev = _state.value
         Log.d(TAG, "endQueue() called, role=${prev.role}, queue=${prev.queue.size}, " +
             "participants=${prev.participants.size}, " +
@@ -490,13 +493,33 @@ class SessionQueueManager(
 
     fun setCurrentClimb(index: Int) {
         lastSentClimbKey = null // reset dedup so the new climb gets sent
+        val leaving = _state.value.currentClimb
         _state.update { s ->
             if (index < 0 || index >= s.queue.size) return@update s
             s.copy(currentIndex = index)
         }
         onCurrentClimbChanged?.invoke()
-        sendCurrentClimbToBoard()
+        // Quantum: moving on from a climb this phone has lit takes the next one
+        // to the same layer, also under the explicit send mode. The climber
+        // claimed that place with the lamp, and the wall follows as with the
+        // next route in eWalls. A dark wall stays dark until the lamp.
+        quantumFollowSlot = boardLayerManager?.let { layers ->
+            QuantumLayerUiPolicy.followSlotAfterLeaving(
+                state = layers.state.value,
+                leavingClimbUuid = leaving?.climbUuid,
+                armedSlot = quantumFollowSlot,
+            )
+        }
+        sendCurrentClimbToBoard(explicitRequest = quantumFollowSlot != null)
     }
+
+    /** Quantum: the layer whose lit route the next playlist climb takes over. */
+    private var quantumFollowSlot: Int? = null
+
+    /** The climber asked for the wall (Start, or the lamp) while this host had
+     *  no board. The wish holds until one connects or the queue ends. */
+    @Volatile
+    private var explicitSendPending = false
 
     fun nextClimb() {
         val s = _state.value
@@ -780,8 +803,20 @@ class SessionQueueManager(
      *  connected board the queue moves on the phone alone. */
     fun isCurrentClimbOnBoard(): Boolean {
         val current = _state.value.currentClimb ?: return false
-        return lastSentClimbKey == "${current.climbUuid}:${current.angle}"
+        if (lastSentClimbKey != "${current.climbUuid}:${current.angle}") return false
+        // A board with several layers gets a route turned off again while the
+        // playlist runs: by the lamp, by "Disconnect", by its own play time.
+        // Its rack knows what this phone still has lit there.
+        if (lastSentOnLayerBoard) {
+            return boardLayerManager?.state?.value?.layers.orEmpty().any {
+                it.confirmedRouteUuid != null && it.confirmedClimbUuid == current.climbUuid
+            }
+        }
+        return true
     }
+
+    /** The climb behind [lastSentClimbKey] went to a board with several layers. */
+    private var lastSentOnLayerBoard = false
 
     /** Serializes BLE sends: rapid next/next/next queues callers up, but
      *  each one reads the LATEST current climb when it runs and the dedup
@@ -850,6 +885,11 @@ class SessionQueueManager(
                     )
                 ) {
                     QueueDeliveryPolicy.Decision.NONE -> {
+                        // A host without a board: the climber's own request
+                        // waits for the connection instead of being lost.
+                        if (explicitRequest && queueState.role == SessionRole.HOST) {
+                            explicitSendPending = true
+                        }
                         Log.d(TAG, "sendCurrentClimbToBoard: skipped - role=${queueState.role}")
                         return@withLock
                     }
@@ -860,7 +900,7 @@ class SessionQueueManager(
                         Log.d(TAG, "sendCurrentClimbToBoard: waiting for an explicit send")
                         return@withLock
                     }
-                    QueueDeliveryPolicy.Decision.SEND -> Unit
+                    QueueDeliveryPolicy.Decision.SEND -> explicitSendPending = false
                 }
 
             // Dedup: don't re-send the same climb (multiple callers can trigger this)
@@ -922,6 +962,7 @@ class SessionQueueManager(
                     }
                     val sent = bleConnection.sendMoonBoardClimb(climb.frames, variant, ledMode)
                     if (sent) {
+                        lastSentOnLayerBoard = false
                         advertisePrivatePlaylistProjection(climb, item)
                         markCurrentClimbProjected(key)
                         Log.d(TAG, "sendCurrentClimbToBoard: sent MoonBoard ${item.climbUuid.take(8)} angle=${item.angle}")
@@ -964,6 +1005,7 @@ class SessionQueueManager(
                     )
                 }
                 if (sent) {
+                    lastSentOnLayerBoard = climb.brand.supportsIndependentClimbLayers
                     advertisePrivatePlaylistProjection(climb, item)
                     markCurrentClimbProjected(key)
                     Log.d(TAG, "sendCurrentClimbToBoard: sent ${item.climbUuid.take(8)} angle=${item.angle}")
@@ -1046,14 +1088,20 @@ class SessionQueueManager(
         ) return false
 
         val existing = layers.layerForClimb(climb.uuid)
-        // Like the lamp on climb detail: the next climb replaces this phone's
-        // own on-board climb when it overlaps only that one.
-        val replacement = if (existing == null) {
+        // Like the lamp on climb detail: the next climb takes the layer the
+        // climber moved on from, else replaces this phone's own on-board climb
+        // when it overlaps only that one or is this phone's only layer.
+        val follow = quantumFollowSlot?.takeIf { slot ->
+            layers.state.value.layers.any {
+                it.slot == slot && it.ownedByThisInstallation && it.confirmedRouteUuid != null
+            }
+        }
+        val replacement = if (existing == null && follow == null) {
             QuantumLayerUiPolicy.ownReplacementSlot(
                 layers.state.value, holds.mapTo(HashSet()) { it.placementId },
-            )
+            ) ?: QuantumLayerUiPolicy.soleOwnLiveSlot(layers.state.value)
         } else null
-        val slot = existing?.slot ?: replacement ?: layers.nextAvailableSlot(BoardBrand.QUANTUM)
+        val slot = existing?.slot ?: follow ?: replacement ?: layers.nextAvailableSlot(BoardBrand.QUANTUM)
             ?: return refuseQuantum(item, R.string.board_layer_error_board_full)
         val expectedCurrent = layers.state.value.layers.firstOrNull { it.slot == slot }?.planKey()
         if (!layers.hasControllerCapacityFor(slot)) {
@@ -1073,8 +1121,9 @@ class SessionQueueManager(
             )
         }
 
-        val color = existing?.color
-            ?: replacement?.let { s -> layers.state.value.layers.firstOrNull { it.slot == s }?.color }
+        // A layer keeps its colour, whichever way the climb came to it: the
+        // climber knows the route on the wall by it.
+        val color = layers.state.value.layers.firstOrNull { it.slot == slot }?.color
             ?: layers.availableColors().firstOrNull()
             ?: return refuseQuantum(item, R.string.board_layer_error_color_taken)
         val routeUuid = boardRepository.getQuantumExternalRouteUuid(climb.uuid)

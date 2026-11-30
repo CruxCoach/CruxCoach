@@ -1,4 +1,4 @@
-# CruxCoach 0.2.6 — 2026-11-30
+# CruxCoach 0.2.6 — 2026-12-01
 
 A fix release for 0.2.5. It also makes logs at different angles count the way the board makers' apps
 count them.
@@ -16,6 +16,13 @@ count them.
   under Nutrition → ⋮ and in the training settings.
 - **All body readings.** "All entries" on the body page lists every reading by month, to correct or
   delete.
+- **Quantum: one route follows you.** The lamp lights your climb and turns it off again. Lighting
+  another climb replaces it, and swiping to the next climb takes the lit route along. Another route on
+  the wall is named at the top of the page; a tap lists them, with "Clear wall" for one somebody left
+  behind. Disconnecting turns your route off. START and TOP are written at the holds.
+- **Connect and light in one tap.** "Connect" on a climb's page lights the climb once the board is
+  connected.
+- **Sort by grade or name** in the board browser.
 - **Quantum: start and finish holds in colour.** Start holds light white and finish holds red on the
   board when only your climb is lit, as in the board's own app, which lights starts green. White
   stands out against the green of the first layer and matches the climb picture. Experimental, not

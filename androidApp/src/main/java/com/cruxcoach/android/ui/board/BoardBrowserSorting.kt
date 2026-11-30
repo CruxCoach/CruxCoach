@@ -36,3 +36,24 @@ internal fun boardBrowserSortInKotlin(
     return if (dir == SortDirection.DESC) climbs.sortedWith(comparator.reversed())
     else climbs.sortedWith(comparator)
 }
+
+/** Sort fields a climber reads from the low end: A before Z, the easiest grade first. */
+private val ascendingByNature = setOf(ClimbSortField.NAME, ClimbSortField.DIFFICULTY)
+
+/**
+ * The direction a newly chosen sort field starts in.
+ *
+ * Counts and ratings are read from the top (most sends first), a name or a grade
+ * from the bottom. Choosing "Name" while the list still runs descending would
+ * open it at Z, so the direction follows the field when its nature changes; the
+ * direction row stays free to turn it round afterwards.
+ */
+internal fun sortDirectionAfterFieldChange(
+    previous: ClimbSortField,
+    next: ClimbSortField,
+    current: SortDirection,
+): SortDirection = when {
+    (next in ascendingByNature) == (previous in ascendingByNature) -> current
+    next in ascendingByNature -> SortDirection.ASC
+    else -> SortDirection.DESC
+}
