@@ -121,10 +121,12 @@ A fix release for 0.2.5. It also changes how logs at different angles count.
 - All body readings on one page: "All entries" on the body page and "All weights" under the weight
   chart, by month, filtered by weight, composition or circumferences. Tap a reading to correct it, or
   delete it with undo.
-- Quantum: start holds light green and finish holds red on the board when only your climb is lit,
-  as in the board's own app (eWalls 2.6.5). Before a second climb joins, yours or another app's,
-  your climb is lit again in its own colour. Like all Quantum support this is experimental: the
-  frames match a capture of eWalls byte for byte, but they are not yet tried on a real board.
+- Quantum: start holds light white and finish holds red on the board when only your climb is lit,
+  as the board's own app (eWalls 2.6.5) marks them. eWalls lights starts green; CruxCoach uses
+  white, because its first layer is green by default and the climb picture shows starts white.
+  Before a second climb joins, yours or another app's, your climb is lit again in its own colour.
+  Like all Quantum support this is experimental: the frames follow a capture of eWalls, but they
+  are not yet tried on a real board.
 
 ### Fixed
 - Shiny Wall: CruxCoach sent the holds of a route with the wrong role codes (2/4/6/8 instead of

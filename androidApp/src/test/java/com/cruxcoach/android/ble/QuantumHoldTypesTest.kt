@@ -41,10 +41,12 @@ class QuantumHoldTypesTest {
         assertEquals(listOf(300, 500, 700), diodes.finish)
     }
 
-    @Test fun `the frames are the captured eWalls frames, an empty type left out`() {
+    @Test fun `starts go white and the finish red, an empty type left out`() {
         val frames = QuantumHoldTypeDiodes(start = listOf(0x07da, 0x0bc4), finish = listOf(0x17f3)).frames()
         assertEquals(2, frames.size)
-        assertArrayEquals(hex("016500ff0003e80407da0bc43cc0"), frames[0])
+        // eWalls' captured start frame with white (ffffff) instead of its green, CRC recomputed.
+        assertArrayEquals(hex("0165ffffff03e80407da0bc4cbba"), frames[0])
+        // The finish frame is eWalls' captured one.
         assertArrayEquals(hex("0167ff000003e80217f3217f"), frames[1])
 
         val finishOnly = QuantumHoldTypeDiodes(start = emptyList(), finish = listOf(0x17f3)).frames()
