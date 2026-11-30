@@ -133,6 +133,12 @@ A fix release for 0.2.5. It also changes how logs at different angles count.
   Before a second climb joins, yours or another app's, your climb is lit again in its own colour.
   Like all Quantum support this is experimental: the frames follow a capture of eWalls, but they
   are not yet tried on a real board.
+- Quantum: while the board shows your climb with a white start and a red top, the board picture
+  on the climb's page and in the playlist player draws them the same way. Next to a second
+  route the picture is in the layer colour again, like the wall.
+- Quantum: the app still knows after a restart that its lit climb shows a white start and a red
+  top, so it lights it in its own colour before a second climb joins. The board keeps a climb
+  lit for its play time while Android may stop the app in your pocket.
 
 ### Fixed
 - Shiny Wall: CruxCoach sent the holds of a route with the wrong role codes (2/4/6/8 instead of

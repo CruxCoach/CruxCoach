@@ -616,12 +616,18 @@ class BoardBleConnection(
     @Volatile
     private var lastQuantumPlay: QuantumPlay? = null
 
+    private val quantumMarkStore = QuantumMarkedRouteStore(context)
+
+    /** This phone's route the wall shows with start/finish hold types, for the board picture. */
+    val quantumMarkedRouteRef: StateFlow<QuantumMarkedRouteRef?> get() = quantumMarkStore.ref
+
     /** This phone's route that may carry start/finish hold types (see
      * QuantumHoldTypes.kt), so it can be repainted before the board stops
-     * being this one route. Known only while the app runs; read and written
-     * under [writeMutex]. */
-    @Volatile
-    private var quantumMarkedRoute: QuantumMarkedRoute? = null
+     * being this one route. Kept across an app restart; written under
+     * [writeMutex]. */
+    private var quantumMarkedRoute: QuantumMarkedRoute?
+        get() = quantumMarkStore.value
+        set(value) { quantumMarkStore.value = value }
 
     /** Last value read from fff4, to tell a new answer from the one before. */
     private var lastQuantumFff4: ByteArray? = null

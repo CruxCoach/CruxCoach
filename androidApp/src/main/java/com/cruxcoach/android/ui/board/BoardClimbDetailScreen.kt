@@ -91,6 +91,7 @@ import com.cruxcoach.android.ble.BoardClimbLayer
 import com.cruxcoach.android.ble.BoardLayerStatus
 import com.cruxcoach.android.ble.BoardLayerConflictPolicy
 import com.cruxcoach.android.ble.reservedLayerColors
+import com.cruxcoach.android.ble.routeOn
 import com.cruxcoach.android.data.GradeScale
 import com.cruxcoach.android.data.LedHoldColors
 import com.cruxcoach.android.data.SessionVisibility
@@ -1904,6 +1905,7 @@ private fun ClimbDetailPageContent(
     var showLayers by remember { mutableStateOf(false) }
     var betaVideosExpanded by remember(state.climb?.uuid) { mutableStateOf(false) }
     var pendingLiveLayerRemoval by remember { mutableStateOf<BoardClimbLayer?>(null) }
+    val quantumMarkedRoute by viewModel.quantumMarkedRoute.collectAsStateWithLifecycle()
     LaunchedEffect(state.personalNoteDraft, showDetails, state.climb?.uuid) {
         if (showDetails && state.personalNoteDraft.trim() != state.personalNote) {
             delay(700)
@@ -2088,6 +2090,10 @@ private fun ClimbDetailPageContent(
                             externalProjectionLayers = if (climb.brand == BoardBrand.QUANTUM) {
                                 state.boardLayers.externalLayers
                             } else emptyList(),
+                            // Start white and finish red while the wall shows them so.
+                            markedProjectionRouteUuid = if (climb.brand == BoardBrand.QUANTUM) {
+                                quantumMarkedRoute.routeOn(state.boardLayers.board)
+                            } else null,
                             modifier = Modifier
                                 .testTag("boarddetail_visualization")
                         )

@@ -101,6 +101,7 @@ import com.cruxcoach.domain.board.MoonBoardVariant
 import com.cruxcoach.android.ble.ConnectionState
 import com.cruxcoach.android.ble.BoardClimbLayer
 import com.cruxcoach.android.ble.BoardLayerState
+import com.cruxcoach.android.ble.routeOn
 
 /** Preserve multi-layer overlays only for the board family that supports them. */
 internal fun playlistProjectionLayers(
@@ -130,6 +131,7 @@ fun PlaylistPlayerScreen(
     val playback by viewModel.playbackState.collectAsStateWithLifecycle()
     val state by viewModel.state.collectAsStateWithLifecycle()
     val boardLayers by viewModel.boardLayerState.collectAsStateWithLifecycle()
+    val quantumMarkedRoute by viewModel.quantumMarkedRoute.collectAsStateWithLifecycle()
     var showQueueSheet by remember { mutableStateOf(false) }
     var showBleSheet by remember { mutableStateOf(false) }
     val bleConnectionViewModel: BleConnectionViewModel = hiltViewModel()
@@ -470,6 +472,7 @@ fun PlaylistPlayerScreen(
                         onQuickLog = { viewModel.quickLog(it) },
                         onNavigateToSetter = onNavigateToSetter,
                         boardLayers = boardLayers,
+                        markedRouteUuid = quantumMarkedRoute.routeOn(boardLayers.board),
                     )
                 }
             }
@@ -487,6 +490,8 @@ private fun ClimbingContent(
     onQuickLog: (Boolean) -> Unit,
     onNavigateToSetter: (String) -> Unit,
     boardLayers: com.cruxcoach.android.ble.BoardLayerState,
+    /** This phone's route the wall shows with start/finish hold types. */
+    markedRouteUuid: String?,
 ) {
     val render = state.render
     val density = LocalDensity.current
@@ -616,6 +621,9 @@ private fun ClimbingContent(
                                 externalProjectionLayers = if (render.climb.brand == BoardBrand.QUANTUM) {
                                     boardLayers.externalLayers
                                 } else emptyList(),
+                                markedProjectionRouteUuid = if (render.climb.brand == BoardBrand.QUANTUM) {
+                                    markedRouteUuid
+                                } else null,
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
