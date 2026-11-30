@@ -61,4 +61,14 @@ class ClimbStatusAtAngleQueryTest {
         assertEquals(emptySet(), repo.getUserSentClimbUuidsAtAngle(25))
         assertEquals(setOf("sent-at-40-tried-at-25"), repo.getUserAttemptedClimbUuidsAtAngle(25))
     }
+
+    @Test fun `the sent angles list every angle a climb was sent at, and no attempts`() {
+        send("s1", "two-angles", 40)
+        send("s2", "two-angles", 25)
+        send("s3", "two-angles", 40)
+        attempt("b1", "two-angles", 50)
+        attempt("b2", "only-tried", 40)
+
+        assertEquals(mapOf("two-angles" to setOf(25, 40)), repo.getUserSentClimbAngles())
+    }
 }
