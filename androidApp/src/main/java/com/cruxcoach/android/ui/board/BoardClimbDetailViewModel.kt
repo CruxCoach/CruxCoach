@@ -14,6 +14,7 @@ import com.cruxcoach.android.ble.BoardLayerManager
 import com.cruxcoach.android.ble.BoardLayerState
 import com.cruxcoach.android.ble.ClimbBleAdvertiser
 import com.cruxcoach.android.ble.PhysicalBoardIdentity
+import com.cruxcoach.android.ble.QuantumMarkedRouteRef
 import com.cruxcoach.android.ble.ConnectionState
 import com.cruxcoach.android.led.AnimationPauseOwner
 import com.cruxcoach.android.data.BleShareManager
@@ -470,6 +471,10 @@ class BoardClimbDetailViewModel @Inject constructor(
             ?: boardRepository.getAllPlacements(brand).associateBy { it.placementId.toInt() }
                 .also { if (it.isNotEmpty()) cachedPlacementMaps[brand] = it }
     private val supportedAnglesCache = ConcurrentHashMap<Pair<Int, String>, Set<Int>>()
+
+    /** This phone's Quantum route the wall shows with start/finish hold types, for the
+     *  board picture. Read by the screen only. */
+    val quantumMarkedRoute: StateFlow<QuantumMarkedRouteRef?> get() = bleConnection.quantumMarkedRouteRef
 
     // --- Delegated controllers ---
 

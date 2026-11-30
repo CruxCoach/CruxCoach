@@ -55,6 +55,8 @@ class QuantumPlayPathTest {
 
     @Before fun clearIdentity() {
         context.getSharedPreferences("board_layer_identity", Context.MODE_PRIVATE).edit().clear().commit()
+        // The marked route is kept on disk; no test may start with another test's.
+        context.getSharedPreferences("quantum_marked_route", Context.MODE_PRIVATE).edit().clear().commit()
     }
 
     private class FakeController(context: Context) {
@@ -462,6 +464,39 @@ class QuantumPlayPathTest {
         assertArrayEquals("the same frame as the first play", firstPlay, board.writes[1])
         assertTrue("no hold types next to a second route", board.holdTypes.values.all { it.isEmpty() })
         assertEquals(2, board.players.size)
+    }
+
+    @Test fun `after an app restart a second own layer still repaints the marked route`() = runTest {
+        val before = FakeController(context)
+        assertTrue(before.playVector1())
+        val firstPlay = before.writes[1]
+        assertEquals(route, before.connection.quantumMarkedRouteRef.value?.routeId)
+
+        // A new process: new objects, the stored record, and the board as it was left.
+        val after = FakeController(context)
+        after.players += before.players
+        assertEquals(before.identity, after.connection.quantumMarkedRouteRef.value?.board)
+        assertEquals(route, after.connection.quantumMarkedRouteRef.value?.routeId)
+        assertTrue(after.connection.refreshQuantumState())
+        after.writes.clear()
+
+        assertTrue(after.play(slot = 1, route = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", color = 0xff00ff, diodes = listOf(4013, 4031)))
+        assertEquals(listOf(0x47, 0x44, 0x47, 0x44, 0x47), after.commands())
+        assertArrayEquals("the same frame as the first play", firstPlay, after.writes[1])
+        assertNull("repainted: no longer marked", after.connection.quantumMarkedRouteRef.value)
+        assertNull("and not after the next restart either", FakeController(context).connection.quantumMarkedRouteRef.value)
+    }
+
+    @Test fun `a stored mark for a route the board no longer plays is forgotten without a write`() = runTest {
+        val before = FakeController(context)
+        assertTrue(before.playVector1())
+
+        // The route's play time ran out while the app was gone.
+        val after = FakeController(context)
+        assertEquals(route, after.connection.quantumMarkedRouteRef.value?.routeId)
+        assertTrue(after.connection.refreshQuantumState())
+        assertNull(after.connection.quantumMarkedRouteRef.value)
+        assertEquals(listOf(0x47), after.commands())
     }
 
     @Test fun `the same layer's next climb needs no repaint`() = runTest {

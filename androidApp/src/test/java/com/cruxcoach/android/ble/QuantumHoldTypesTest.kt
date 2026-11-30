@@ -6,6 +6,7 @@ import com.cruxcoach.domain.board.QuantumActivePlayer
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -85,6 +86,45 @@ class QuantumHoldTypesTest {
         assertEquals("another board's roster", QuantumHoldTypeStep.KEEP,
             QuantumHoldTypePolicy.afterRoster(marked, listOf(own, foreign), false))
         assertEquals(QuantumHoldTypeStep.KEEP, QuantumHoldTypePolicy.afterRoster(null, listOf(own, foreign), true))
+    }
+
+    @Test fun `a marked route survives as text, and anything else is no route`() {
+        assertEquals(marked, quantumMarkedRouteFromStoredText(marked.toStoredText()))
+        assertNull(quantumMarkedRouteFromStoredText(null))
+        assertNull(quantumMarkedRouteFromStoredText(""))
+        assertNull("a field short", quantumMarkedRouteFromStoredText(marked.toStoredText().substringBeforeLast("\n")))
+        assertNull("no diodes", quantumMarkedRouteFromStoredText(marked.copy(diodes = emptyList()).toStoredText()))
+        assertNull("a diode that is no number",
+            quantumMarkedRouteFromStoredText(marked.toStoredText().replace("2010", "x")))
+    }
+
+    @Test fun `the picture draws a marked layer's start white and finish red, like the wall`() {
+        val green = 0xff00ff00.toInt()
+        assertEquals(0xffffffff.toInt(), quantumLayerHoldArgb(green, HoldRole.START, marked = true))
+        assertEquals(0xffff0000.toInt(), quantumLayerHoldArgb(green, HoldRole.FINISH, marked = true))
+        assertEquals(0xffffffff.toInt(), quantumLayerHoldArgb(green, HoldRole.ROUTE_START, marked = true))
+        assertEquals(green, quantumLayerHoldArgb(green, HoldRole.HAND, marked = true))
+        assertEquals(green, quantumLayerHoldArgb(green, HoldRole.FOOT, marked = true))
+        // Next to a second route the wall shows the whole route in its layer colour.
+        assertEquals(green, quantumLayerHoldArgb(green, HoldRole.START, marked = false))
+        assertEquals(green, quantumLayerHoldArgb(green, HoldRole.FINISH, marked = false))
+    }
+
+    @Test fun `only the confirmed marked route of this board is drawn with hold types`() {
+        assertTrue(layer(0, confirmed = true).showsQuantumHoldTypes(route))
+        assertTrue(layer(0, confirmed = true).showsQuantumHoldTypes(route.uppercase()))
+        assertFalse("nothing is marked", layer(0, confirmed = true).showsQuantumHoldTypes(null))
+        assertFalse("another route is marked", layer(0, confirmed = true).showsQuantumHoldTypes("other-route"))
+        assertFalse("only planned", layer(0, confirmed = false).showsQuantumHoldTypes(route))
+        // A new climb staged over the lit one: the picture shows the plan, not the wall.
+        assertFalse(
+            layer(0, confirmed = true).copy(status = BoardLayerStatus.PREVIEW).showsQuantumHoldTypes(route),
+        )
+
+        assertEquals(route, marked.ref().routeOn(board))
+        assertNull("the mark is on another board", marked.ref().routeOn(otherBoard))
+        assertNull(marked.ref().routeOn(null))
+        assertNull((null as QuantumMarkedRouteRef?).routeOn(board))
     }
 
     private fun layer(slot: Int, confirmed: Boolean, unlistedUntil: Long? = null) = BoardClimbLayer(

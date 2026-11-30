@@ -62,6 +62,8 @@ import com.cruxcoach.domain.board.BoardZoneFilter
 import com.cruxcoach.domain.board.QuantumBoardModel
 import com.cruxcoach.android.ble.BoardClimbLayer
 import com.cruxcoach.android.ble.ExternalBoardLayer
+import com.cruxcoach.android.ble.quantumLayerHoldArgb
+import com.cruxcoach.android.ble.showsQuantumHoldTypes
 import kotlinx.coroutines.withTimeoutOrNull
 import com.cruxcoach.android.ui.paintbox.detectPaintGestures
 
@@ -167,6 +169,9 @@ internal fun KilterBoardVisualization(
     projectionLayers: List<BoardClimbLayer> = emptyList(),
     /** Other apps' Quantum routes whose holds are known, drawn in their layer colour. */
     externalProjectionLayers: List<ExternalBoardLayer> = emptyList(),
+    /** This phone's Quantum route the wall shows with start/finish hold types: its
+     *  start holds are drawn white and its finish holds red, as on the wall. */
+    markedProjectionRouteUuid: String? = null,
     // Heatmap support
     heatmapData: Map<Int, Float>? = null,
     // Interactive hold selection
@@ -212,13 +217,15 @@ internal fun KilterBoardVisualization(
     val activeHoldMap = remember(holds) {
         holds.associateBy { it.placementId }
     }
-    val layerColorsByPlacement = remember(projectionLayers, externalProjectionLayers) {
+    val layerColorsByPlacement = remember(projectionLayers, externalProjectionLayers, markedProjectionRouteUuid) {
         buildMap<Int, List<Color>> {
             projectionLayers.forEach { layer ->
+                val marked = layer.showsQuantumHoldTypes(markedProjectionRouteUuid)
                 layer.holds.forEach { hold ->
                     put(
                         hold.placementId,
-                        get(hold.placementId).orEmpty() + Color(layer.color),
+                        get(hold.placementId).orEmpty() +
+                            Color(quantumLayerHoldArgb(layer.color, hold.roleId, marked)),
                     )
                 }
             }

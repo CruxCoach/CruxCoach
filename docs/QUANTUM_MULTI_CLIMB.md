@@ -207,8 +207,9 @@ picture; an empty type is left out) only when all of these hold:
 Detail and playlist lamps share this step in `BoardBleConnection.sendClimb`.
 A failed hold-type write does not fail the send: the route is lit already.
 
-Leaving single mode. The marked route is remembered per physical board, in
-memory only:
+Leaving single mode. The marked route is remembered per physical board and
+kept on disk (`QuantumMarkedRouteStore`), because the board keeps a route lit
+for its play time while Android may stop the app:
 
 - Before a route of another identity is played on that board while the
   precondition list still names the marked route, the marked route is first
@@ -231,8 +232,16 @@ same user's next route, `TURN_OFF_USER`, `TURN_OFF_ALL` and a black
 `BOARD_SWIPE` clear them; another app's route leaves them, except on the diodes
 it paints. Not known from a real board: whether it answers the hold-type
 commands, whether `TURN_OFF_USER` clears them, and the timing between the
-frames. After an app restart the marked route is unknown, so its hold types can
-stay next to a second route until it goes off.
+frames.
+
+After an app restart the stored record is read again. The first route list
+decides: a list that still names the route keeps it marked, so a second route
+repaints it as above; a list that does not name it forgets it without a write.
+
+The board picture follows the same record. While a confirmed layer's route is
+the marked one, its start holds are drawn white and its finish holds red on
+the climb's page and in the playlist player; after a repaint, and for every
+other layer, all holds are in the layer colour, as on the wall.
 
 ## Catalogue identity and offline migration
 

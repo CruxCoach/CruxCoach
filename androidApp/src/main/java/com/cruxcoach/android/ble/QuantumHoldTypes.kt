@@ -22,6 +22,10 @@ import com.cruxcoach.domain.board.QuantumCommand
  * common lamp, and the Quantum climb picture shows starts white. Finish stays
  * red, as in eWalls.
  *
+ * The marked route is kept across an app restart (QuantumMarkedRouteStore): the
+ * board keeps it lit while Android stops the app, and the repaint must still
+ * happen when another route joins afterwards.
+ *
  * Assumption, not hardware evidence (BoardSimulator's model): hold types belong
  * to the route painted just before them; repainting that route, the same user's
  * next route, TURN_OFF_USER and TURN_OFF_ALL clear them.
@@ -146,3 +150,69 @@ internal fun BoardLayerState.quantumHoldTypesAllowed(slot: Int): Boolean =
     externalLayers.isEmpty() &&
         litPaintUsers.isEmpty() &&
         layers.none { it.slot != slot && it.confirmedRouteUuid != null }
+
+/** What a screen needs to draw this phone's marked route as the wall shows it. */
+data class QuantumMarkedRouteRef(val board: BoardLayerBoardIdentity, val routeId: String)
+
+internal fun QuantumMarkedRoute.ref() = QuantumMarkedRouteRef(board, routeId)
+
+/** The marked route's id when [board] is the board it is lit on, else null. */
+fun QuantumMarkedRouteRef?.routeOn(board: BoardLayerBoardIdentity?): String? =
+    this?.takeIf { it.board == board }?.routeId
+
+/**
+ * Whether the wall shows this layer's route with start/finish hold types: the
+ * controller confirmed it, nothing new is staged over it, and it is the marked
+ * route.
+ */
+internal fun BoardClimbLayer.showsQuantumHoldTypes(markedRouteUuid: String?): Boolean =
+    markedRouteUuid != null && status == BoardLayerStatus.CONFIRMED &&
+        confirmedRouteUuid.equals(markedRouteUuid, ignoreCase = true)
+
+/**
+ * ARGB of one hold of an own layer in the board picture: the layer colour, or
+ * white for a start and red for a finish while the wall shows the route with
+ * hold types ([marked]). The classification is the one [QuantumHoldTypePolicy.diodes]
+ * sends, so the picture and the wall cannot differ.
+ */
+internal fun quantumLayerHoldArgb(layerArgb: Int, roleId: Int, marked: Boolean): Int {
+    if (!marked) return layerArgb
+    val rgb = when (HoldRole.roleClass(roleId)) {
+        HoldRole.START -> QuantumHoldTypePolicy.START_RGB
+        HoldRole.FINISH -> QuantumHoldTypePolicy.FINISH_RGB
+        else -> return layerArgb
+    }
+    return OPAQUE or rgb
+}
+
+private const val OPAQUE = 0xff000000.toInt()
+
+/**
+ * A marked route as one line of text, so it survives the app's process: Android
+ * stops an app in the background while the board keeps the route and its hold
+ * types lit. Fields are separated by line breaks, which none of them contains.
+ */
+internal fun QuantumMarkedRoute.toStoredText(): String = listOf(
+    board.physicalBoardId,
+    board.productSizeId.toString(),
+    routeId,
+    userId,
+    color.toString(),
+    diodes.joinToString(","),
+).joinToString("\n")
+
+/** The route [toStoredText] wrote, or null for anything else. */
+internal fun quantumMarkedRouteFromStoredText(text: String?): QuantumMarkedRoute? {
+    val fields = text?.split("\n") ?: return null
+    if (fields.size != 6 || fields.take(4).any { it.isBlank() }) return null
+    val size = fields[1].toLongOrNull() ?: return null
+    val color = fields[4].toIntOrNull() ?: return null
+    val diodes = fields[5].split(",").map { it.toIntOrNull() ?: return null }
+    return QuantumMarkedRoute(
+        board = BoardLayerBoardIdentity(physicalBoardId = fields[0], productSizeId = size),
+        routeId = fields[2],
+        userId = fields[3],
+        color = color,
+        diodes = diodes,
+    )
+}

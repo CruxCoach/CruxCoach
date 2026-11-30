@@ -2,7 +2,9 @@ package com.cruxcoach.android.ui.playlist
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.cruxcoach.android.ble.BoardBleConnection
 import com.cruxcoach.android.ble.BoardLayerManager
+import com.cruxcoach.android.ble.QuantumMarkedRouteRef
 import com.cruxcoach.android.data.GradeScale
 import com.cruxcoach.android.data.IntensityZoneManager
 import com.cruxcoach.android.data.PlaylistPlaybackCoordinator
@@ -87,11 +89,14 @@ class PlaylistPlayerViewModel @Inject constructor(
     private val boardSessionManager: com.cruxcoach.android.data.BoardSessionManager,
     boardLayerManager: BoardLayerManager,
     val climbNavState: ClimbNavigationState,
+    private val bleConnection: BoardBleConnection,
 ) : ViewModel() {
 
     val playbackState: StateFlow<PlaylistPlaybackState> = playback.state
     /** Local physical-controller rack; playlists never publish this state. */
     val boardLayerState = boardLayerManager.state
+    /** This phone's Quantum route the wall shows with start/finish hold types. */
+    val quantumMarkedRoute: StateFlow<QuantumMarkedRouteRef?> get() = bleConnection.quantumMarkedRouteRef
 
     private val _state = MutableStateFlow(PlaylistPlayerState())
     val state = _state.asStateFlow()
