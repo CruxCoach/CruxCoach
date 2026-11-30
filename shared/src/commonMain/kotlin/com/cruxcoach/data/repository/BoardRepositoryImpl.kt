@@ -649,7 +649,15 @@ class BoardRepositoryImpl(
             .map { it.set_id }
             .toSet()
         val all = getAllPlacements(boardBrand)
-        return if (activeSetIds.isEmpty()) all else all.filter { it.setId in activeSetIds }
+        val inSets = if (activeSetIds.isEmpty()) all else all.filter { it.setId in activeSetIds }
+        // Quantum ships the holds of all five models in one hold set, so the set
+        // filter keeps every model's placements. A model's own holds are the ones its
+        // product size has a diode for. Without this the editor's nearest-hold tap
+        // detection picked holds of other models: a draft made on a Quantum M stored
+        // p4…/p5… placements (S Fitness, Belay Board) and could not be lit.
+        if (BoardBrand.fromWire(boardBrand) != BoardBrand.QUANTUM) return inSets
+        val onThisModel = getPlacementLedMap(productSizeId, boardBrand).keys
+        return if (onThisModel.isEmpty()) inSets else inSets.filter { it.placementId.toInt() in onThisModel }
     }
 
     override fun getProductSize(id: Int, boardBrand: String): BoardSize? {
