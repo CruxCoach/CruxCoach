@@ -24,6 +24,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -34,6 +35,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.cruxcoach.android.R
+import com.cruxcoach.android.data.LedHoldColors
+import com.cruxcoach.android.ui.theme.rgb332ToComposeColor
 import com.cruxcoach.domain.board.MoonBoardFrameEncoder
 import com.cruxcoach.domain.board.MoonBoardVariant
 import kotlin.math.min
@@ -92,6 +95,12 @@ internal fun MoonBoardVisualization(
     onPaintEnd: () -> Unit = {},
     paintableHolds: Set<Int>? = null,
     paintColors: Map<Int, Int>? = null,
+    /** Optional horizontally disjoint second boulder displayed simultaneously. */
+    secondaryFrames: String? = null,
+    /** Optional distinct on-screen colors for [secondaryFrames]. */
+    secondaryLedColors: LedHoldColors? = null,
+    /** 0-based fractional column index (0..10) for the vertical separator between left and right boulders. */
+    dualDividerColumn: Float? = null,
 ) {
     var paintZoom by remember { mutableStateOf(1f) }
     var paintPan by remember { mutableStateOf(Offset.Zero) }
@@ -99,6 +108,9 @@ internal fun MoonBoardVisualization(
     val currentStart by androidx.compose.runtime.rememberUpdatedState(onPaintStart)
     val currentEnd by androidx.compose.runtime.rememberUpdatedState(onPaintEnd)
     val climbHolds = remember(frames) { MoonBoardFrameEncoder.parseHolds(frames) }
+    val secondaryHolds = remember(secondaryFrames) {
+        secondaryFrames?.let(MoonBoardFrameEncoder::parseHolds).orEmpty()
+    }
     val gridRows = variant?.gridRows ?: MoonBoardVariant.GRID_ROWS
     val aspect = when (assetState) {
         is MoonBoardAssetState.Ready -> assetState.asset.imageAspect
@@ -171,8 +183,15 @@ internal fun MoonBoardVisualization(
                     }
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         if (showLattice) drawTappableLatticeMapped(asset)
-                        if (paintColors == null) drawClimbHoldsMapped(asset, climbHolds)
-                        else paintColors.forEach { (id, color) ->
+                        if (paintColors == null) {
+                            if (dualDividerColumn != null && secondaryHolds.isNotEmpty()) {
+                                drawMoonBoardDividerMapped(asset, dualDividerColumn)
+                            }
+                            drawClimbHoldsMapped(asset, climbHolds)
+                            if (secondaryHolds.isNotEmpty()) {
+                                drawClimbHoldsMapped(asset, secondaryHolds, secondaryLedColors)
+                            }
+                        } else paintColors.forEach { (id, color) ->
                             asset.holdXy[id]?.let { point ->
                                 drawBoardColorOverlay(Offset(point.x * size.width, point.y * size.height),
                                     size.width * IMAGE_HOLD_RADIUS_FRACTION / 4f, rgb332ToComposeColor(color))
@@ -185,8 +204,15 @@ internal fun MoonBoardVisualization(
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val grid = gridRect(size)
                         drawGenericRaster(grid, gridRows)
-                        if (paintColors == null) drawClimbHolds(grid, climbHolds, gridRows)
-                        else paintColors.forEach { (id, color) ->
+                        if (paintColors == null) {
+                            if (dualDividerColumn != null && secondaryHolds.isNotEmpty()) {
+                                drawMoonBoardDividerGrid(grid, dualDividerColumn)
+                            }
+                            drawClimbHolds(grid, climbHolds, gridRows)
+                            if (secondaryHolds.isNotEmpty()) {
+                                drawClimbHolds(grid, secondaryHolds, gridRows, secondaryLedColors)
+                            }
+                        } else paintColors.forEach { (id, color) ->
                             val column = (id - 1) % MoonBoardVariant.GRID_COLUMNS
                             val row = (id - 1) / MoonBoardVariant.GRID_COLUMNS
                             if (row in 0 until gridRows) drawBoardColorOverlay(
@@ -308,11 +334,21 @@ private fun DrawScope.drawGenericRaster(grid: Rect, gridRows: Int) {
 }
 
 /** Role colour for a climb hold's role code, or null to skip. */
-private fun roleColor(roleCode: Int): Color? = when (roleCode) {
-    MB_ROLE_START -> MoonBoardStartColor
-    MB_ROLE_HAND -> MoonBoardHandColor
-    MB_ROLE_FINISH -> MoonBoardFinishColor
-    else -> null
+private fun roleColor(roleCode: Int, overrideColors: LedHoldColors? = null): Color? {
+    if (overrideColors != null) {
+        return when (roleCode) {
+            MB_ROLE_START -> rgb332ToComposeColor(overrideColors.start)
+            MB_ROLE_HAND -> rgb332ToComposeColor(overrideColors.hand)
+            MB_ROLE_FINISH -> rgb332ToComposeColor(overrideColors.finish)
+            else -> null
+        }
+    }
+    return when (roleCode) {
+        MB_ROLE_START -> MoonBoardStartColor
+        MB_ROLE_HAND -> MoonBoardHandColor
+        MB_ROLE_FINISH -> MoonBoardFinishColor
+        else -> null
+    }
 }
 
 /** A translucent fill and role-coloured ring with light/dark outlines.
@@ -331,11 +367,16 @@ internal fun DrawScope.drawMoonBoardHoldMarker(centre: Offset, color: Color, rad
 }
 
 /** Role-coloured ring at each climb hold — generic raster (linear grid). */
-private fun DrawScope.drawClimbHolds(grid: Rect, holds: List<Pair<Int, Int>>, gridRows: Int) {
+private fun DrawScope.drawClimbHolds(
+    grid: Rect,
+    holds: List<Pair<Int, Int>>,
+    gridRows: Int,
+    overrideColors: LedHoldColors? = null,
+) {
     val maxHoldId = MoonBoardVariant.GRID_COLUMNS * gridRows
     val radius = cellSpacing(grid, gridRows) * 0.34f
     holds.forEach { (holdId, roleCode) ->
-        val color = roleColor(roleCode) ?: return@forEach
+        val color = roleColor(roleCode, overrideColors) ?: return@forEach
         if (holdId !in 1..maxHoldId) return@forEach
         val column = (holdId - 1) % MoonBoardVariant.GRID_COLUMNS
         val rowIndex = (holdId - 1) / MoonBoardVariant.GRID_COLUMNS
@@ -348,11 +389,53 @@ private fun DrawScope.drawClimbHolds(grid: Rect, holds: List<Pair<Int, Int>>, gr
 private fun DrawScope.drawClimbHoldsMapped(
     asset: MoonBoardRenderAsset,
     holds: List<Pair<Int, Int>>,
+    overrideColors: LedHoldColors? = null,
 ) {
     val radius = size.width * IMAGE_HOLD_RADIUS_FRACTION
     holds.forEach { (holdId, roleCode) ->
-        val color = roleColor(roleCode) ?: return@forEach
+        val color = roleColor(roleCode, overrideColors) ?: return@forEach
         val norm = asset.holdXy[holdId] ?: return@forEach
         drawMoonBoardHoldMarker(Offset(norm.x * size.width, norm.y * size.height), color, radius)
     }
+}
+
+private fun DrawScope.drawMoonBoardDividerMapped(
+    asset: MoonBoardRenderAsset,
+    dividerColumn: Float,
+) {
+    val leftCol = kotlin.math.floor(dividerColumn).toInt().coerceIn(0, MoonBoardVariant.GRID_COLUMNS - 1)
+    val rightCol = kotlin.math.ceil(dividerColumn).toInt().coerceIn(0, MoonBoardVariant.GRID_COLUMNS - 1)
+    val leftXs = asset.holdXy.entries
+        .filter { (holdId, _) -> (holdId - 1) % MoonBoardVariant.GRID_COLUMNS == leftCol }
+        .map { it.value.x }
+    val rightXs = asset.holdXy.entries
+        .filter { (holdId, _) -> (holdId - 1) % MoonBoardVariant.GRID_COLUMNS == rightCol }
+        .map { it.value.x }
+    val normX = when {
+        leftXs.isNotEmpty() && rightXs.isNotEmpty() -> (leftXs.average() + rightXs.average()).toFloat() / 2f
+        else -> (dividerColumn / (MoonBoardVariant.GRID_COLUMNS - 1)).coerceIn(0f, 1f)
+    }
+    val px = (normX * size.width).coerceIn(0f, size.width)
+    drawLine(
+        color = Color.White.copy(alpha = 0.7f),
+        start = Offset(px, 0f),
+        end = Offset(px, size.height),
+        strokeWidth = 2.dp.toPx(),
+        pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f),
+    )
+}
+
+private fun DrawScope.drawMoonBoardDividerGrid(
+    grid: Rect,
+    dividerColumn: Float,
+) {
+    val colFraction = (dividerColumn / (MoonBoardVariant.GRID_COLUMNS - 1)).coerceIn(0f, 1f)
+    val px = grid.left + colFraction * grid.width
+    drawLine(
+        color = Color.Black.copy(alpha = 0.45f),
+        start = Offset(px, grid.top),
+        end = Offset(px, grid.bottom),
+        strokeWidth = 2.dp.toPx(),
+        pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f),
+    )
 }

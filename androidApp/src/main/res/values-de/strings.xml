@@ -3702,4 +3702,30 @@
     <string name="board_gym_share_rare">Selten in Hallen: %1$s</string>
     <string name="board_gym_share_rare_hint">Nur wenige Hallen haben dieses Board. Prüfe bitte, ob es wirklich deins ist.</string>
     <string name="board_gym_share_rare_version_hint">Nur wenige Hallen führen diese Version, vielleicht weil sie neu ist. Prüfe, ob sie zu den Griffen an deinem Board passt.</string>
+
+    <!-- Dual boulder simultaneous display -->
+    <string name="dual_boulder_add">2. Boulder anzeigen</string>
+    <string name="dual_boulder_change">2. Boulder ändern</string>
+    <string name="dual_boulder_remove">2. Boulder entfernen</string>
+    <string name="dual_boulder_picker_title">2. Boulder wählen</string>
+    <string name="dual_boulder_picker_subtitle">%d passende Boulder ohne horizontale Überschneidung</string>
+    <string name="dual_boulder_picker_subtitle_overlap">%d passende Boulder ohne gemeinsame Griffe</string>
+    <string name="dual_boulder_picker_search_placeholder">Passende Boulder suchen…</string>
+    <string name="dual_boulder_picker_empty">Kein passender Boulder passt ohne horizontale Überschneidung daneben.</string>
+    <string name="dual_boulder_picker_empty_overlap">Kein passender Boulder kommt ohne gemeinsame Griffe aus.</string>
+    <string name="dual_boulder_picker_no_search_results">Kein passender Boulder für „%s“ gefunden.</string>
+    <string name="dual_boulder_side_left">Links</string>
+    <string name="dual_boulder_side_right">Rechts</string>
+    <string name="dual_boulder_side_overlap">Überlappend</string>
+    <string name="dual_boulder_side_left_short">L</string>
+    <string name="dual_boulder_side_right_short">R</string>
+    <string name="dual_boulder_slot_first_short">1</string>
+    <string name="dual_boulder_slot_second_short">2</string>
+    <string name="settings_dual_boulder_title">2 Boulder gleichzeitig</string>
+    <string name="settings_dual_boulder_desc">Lege fest, ob sich zwei gleichzeitig angezeigte Boulder überschneiden dürfen und ob der 2. Boulder eigene Grifffarben nutzt.</string>
+    <string name="settings_dual_boulder_overlap_title">Überschneidende Boulder erlauben</string>
+    <string name="settings_dual_boulder_overlap_desc">Erlaubt Boulder, deren horizontaler Bereich sich überschneidet. Gemeinsame Griffe bleiben immer ausgeschlossen.</string>
+    <string name="settings_dual_boulder_colors_title">Eigene Farben für 2. Boulder</string>
+    <string name="settings_dual_boulder_colors_desc">Nutzt eigene Grifffarben für den zweiten Boulder auf dem Bildschirm und auf Aurora-/Kilter-LED-Boards.</string>
+    <string name="settings_dual_boulder_colors_reset">Farben für 2. Boulder zurücksetzen</string>
 </resources>

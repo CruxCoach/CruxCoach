@@ -210,6 +210,21 @@ data class LedHoldColors(
             foot = KILTER_FOOT
         )
 
+        // Default high-contrast palette for an optional 2nd simultaneous boulder
+        // (all bytes exist in RGB332_PALETTE and contrast with both CruxCoach
+        // and Kilter presets).
+        const val DUAL_START: Int = 0xFC   // Yellow (FFFF00)
+        const val DUAL_HAND: Int = 0xEC    // Orange (FF6D00)
+        const val DUAL_FINISH: Int = 0xFF  // White (FFFFFF)
+        const val DUAL_FOOT: Int = 0x83    // Purple (9200FF)
+
+        fun dualBoulderDefault() = LedHoldColors(
+            start = DUAL_START,
+            hand = DUAL_HAND,
+            finish = DUAL_FINISH,
+            foot = DUAL_FOOT,
+        )
+
         // Aurora family (Tension/Grasshopper/Decoy/Touchstone): the shared
         // non-Kilter Aurora scheme — start green, hands blue, finish red, feet
         // magenta (per the boards' placement_roles.led_color / BoardSesh
@@ -338,6 +353,12 @@ object PreferenceKeys {
     val LED_COLOR_HAND = intPreferencesKey("led_color_hand")
     val LED_COLOR_FINISH = intPreferencesKey("led_color_finish")
     val LED_COLOR_FOOT = intPreferencesKey("led_color_foot")
+    val DUAL_BOULDER_ALLOW_OVERLAP = booleanPreferencesKey("dual_boulder_allow_overlap")
+    val DUAL_BOULDER_CUSTOM_COLORS_ENABLED = booleanPreferencesKey("dual_boulder_custom_colors_enabled")
+    val DUAL_BOULDER_LED_COLOR_START = intPreferencesKey("dual_boulder_led_color_start")
+    val DUAL_BOULDER_LED_COLOR_HAND = intPreferencesKey("dual_boulder_led_color_hand")
+    val DUAL_BOULDER_LED_COLOR_FINISH = intPreferencesKey("dual_boulder_led_color_finish")
+    val DUAL_BOULDER_LED_COLOR_FOOT = intPreferencesKey("dual_boulder_led_color_foot")
     // One-time guard for the 0.2.0 LED default-color migration
     // (migrateLegacyLedDefaultsIfNeeded). Set once on the first 0.2.0 launch
     // so a later user who deliberately recreates an old default tuple is not
@@ -1190,6 +1211,64 @@ class UserPreferences(
                 HoldRole.FINISH -> prefs[PreferenceKeys.LED_COLOR_FINISH] = colorByte
                 HoldRole.FOOT -> prefs[PreferenceKeys.LED_COLOR_FOOT] = colorByte
             }
+        }
+    }
+
+    /** Whether two simultaneously displayed boulders may overlap horizontally
+     *  (shared holds remain forbidden in all modes). Default: false. */
+    val dualBoulderAllowOverlap: Flow<Boolean> = dataStore.data.map { prefs ->
+        prefs[PreferenceKeys.DUAL_BOULDER_ALLOW_OVERLAP] ?: false
+    }
+
+    suspend fun setDualBoulderAllowOverlap(allow: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[PreferenceKeys.DUAL_BOULDER_ALLOW_OVERLAP] = allow
+        }
+    }
+
+    /** Whether the 2nd simultaneously displayed boulder uses its own LED/display colors. */
+    val dualBoulderCustomColorsEnabled: Flow<Boolean> = dataStore.data.map { prefs ->
+        prefs[PreferenceKeys.DUAL_BOULDER_CUSTOM_COLORS_ENABLED] ?: false
+    }
+
+    suspend fun setDualBoulderCustomColorsEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[PreferenceKeys.DUAL_BOULDER_CUSTOM_COLORS_ENABLED] = enabled
+        }
+    }
+
+    /** Custom LED/display hold colors for the 2nd simultaneously displayed boulder. */
+    val dualBoulderLedColors: Flow<LedHoldColors> = combine(
+        dataStore.data.map { it[PreferenceKeys.DUAL_BOULDER_LED_COLOR_START] },
+        dataStore.data.map { it[PreferenceKeys.DUAL_BOULDER_LED_COLOR_HAND] },
+        dataStore.data.map { it[PreferenceKeys.DUAL_BOULDER_LED_COLOR_FINISH] },
+        dataStore.data.map { it[PreferenceKeys.DUAL_BOULDER_LED_COLOR_FOOT] },
+    ) { start, hand, finish, foot ->
+        LedHoldColors(
+            start = start ?: LedHoldColors.DUAL_START,
+            hand = hand ?: LedHoldColors.DUAL_HAND,
+            finish = finish ?: LedHoldColors.DUAL_FINISH,
+            foot = foot ?: LedHoldColors.DUAL_FOOT,
+        )
+    }
+
+    suspend fun setDualBoulderLedColor(roleId: Int, colorByte: Int) {
+        dataStore.edit { prefs ->
+            when (roleId) {
+                HoldRole.START -> prefs[PreferenceKeys.DUAL_BOULDER_LED_COLOR_START] = colorByte
+                HoldRole.HAND -> prefs[PreferenceKeys.DUAL_BOULDER_LED_COLOR_HAND] = colorByte
+                HoldRole.FINISH -> prefs[PreferenceKeys.DUAL_BOULDER_LED_COLOR_FINISH] = colorByte
+                HoldRole.FOOT -> prefs[PreferenceKeys.DUAL_BOULDER_LED_COLOR_FOOT] = colorByte
+            }
+        }
+    }
+
+    suspend fun resetDualBoulderLedColors() {
+        dataStore.edit { prefs ->
+            prefs[PreferenceKeys.DUAL_BOULDER_LED_COLOR_START] = LedHoldColors.DUAL_START
+            prefs[PreferenceKeys.DUAL_BOULDER_LED_COLOR_HAND] = LedHoldColors.DUAL_HAND
+            prefs[PreferenceKeys.DUAL_BOULDER_LED_COLOR_FINISH] = LedHoldColors.DUAL_FINISH
+            prefs[PreferenceKeys.DUAL_BOULDER_LED_COLOR_FOOT] = LedHoldColors.DUAL_FOOT
         }
     }
 
