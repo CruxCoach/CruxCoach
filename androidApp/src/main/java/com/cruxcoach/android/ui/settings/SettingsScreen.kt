@@ -279,6 +279,17 @@ internal fun SettingsScreen(
                         )
                     }
                 }
+                SettingsSectionCard {
+                    DualBoulderSettingsSection(
+                        allowOverlap = state.dualBoulderAllowOverlap,
+                        customColorsEnabled = state.dualBoulderCustomColorsEnabled,
+                        customLedColors = state.dualBoulderLedColors,
+                        onAllowOverlapChange = viewModel::updateDualBoulderAllowOverlap,
+                        onCustomColorsEnabledChange = viewModel::updateDualBoulderCustomColorsEnabled,
+                        onColorChange = viewModel::updateDualBoulderLedColor,
+                        onResetColors = viewModel::resetDualBoulderLedColors,
+                    )
+                }
             }
             SettingsPage.TIMERS -> {
                 SettingsSectionCard {

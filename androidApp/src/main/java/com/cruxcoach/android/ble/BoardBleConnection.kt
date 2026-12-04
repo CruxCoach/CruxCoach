@@ -2053,6 +2053,7 @@ class BoardBleConnection(
         expectedQuantumBoard: BoardLayerBoardIdentity? = null,
         expectedBrand: BoardBrand? = null,
         climbUuid: String? = null,
+        placementColorOverrides: Map<Int, Int> = emptyMap(),
     ): Boolean = writeMutex.withLock {
         if (cleaningState.value.active) return false
         val cleaningTicket = cleaning.ticket()
@@ -2195,7 +2196,8 @@ class BoardBleConnection(
                 LitLed(
                     position = led,
                     roleClass = roleClass,
-                    baseColor = byClass?.get(roleClass)
+                    baseColor = placementColorOverrides[hold.placementId]
+                        ?: byClass?.get(roleClass)
                         ?: BoardPacketEncoder.roleToColor(hold.roleId),
                 )
             }
