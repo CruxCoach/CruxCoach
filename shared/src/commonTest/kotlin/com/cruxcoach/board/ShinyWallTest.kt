@@ -72,13 +72,13 @@ class ShinyWallTest {
 
     @Test
     fun rolesTranslateToControllerCodes() {
-        assertEquals(2, ShinyWallFrameEncoder.roleCode(HoldRole.START))
-        assertEquals(4, ShinyWallFrameEncoder.roleCode(HoldRole.HAND))
-        assertEquals(6, ShinyWallFrameEncoder.roleCode(HoldRole.FOOT))
-        assertEquals(8, ShinyWallFrameEncoder.roleCode(HoldRole.FINISH))
+        assertEquals(1, ShinyWallFrameEncoder.roleCode(HoldRole.START))
+        assertEquals(2, ShinyWallFrameEncoder.roleCode(HoldRole.HAND))
+        assertEquals(3, ShinyWallFrameEncoder.roleCode(HoldRole.FOOT))
+        assertEquals(4, ShinyWallFrameEncoder.roleCode(HoldRole.FINISH))
         // Route-variant ids fold onto the same roles.
-        assertEquals(2, ShinyWallFrameEncoder.roleCode(HoldRole.ROUTE_START))
-        assertEquals(8, ShinyWallFrameEncoder.roleCode(HoldRole.ROUTE_FINISH))
+        assertEquals(1, ShinyWallFrameEncoder.roleCode(HoldRole.ROUTE_START))
+        assertEquals(4, ShinyWallFrameEncoder.roleCode(HoldRole.ROUTE_FINISH))
         assertEquals(0, ShinyWallFrameEncoder.roleCode(99))
     }
 
@@ -94,12 +94,27 @@ class ShinyWallTest {
             ),
             v,
         )!!
-        assertTrue(message.startsWith("+20460"))
-        assertTrue(message.endsWith("08."))
+        assertTrue(message.startsWith("+10230"))
+        assertTrue(message.endsWith("04."))
         assertEquals(v.holdCount + 2, message.length)
         val codes = message.removePrefix("+").removeSuffix(".")
-        assertTrue(codes.all { it in "02468" })
+        assertTrue(codes.all { it in "01234" })
         assertEquals(4, codes.count { it != '0' })
+    }
+
+    /**
+     * The route "Lliga Gat 7" (Standard st1) as the controller's own app 1.1.7 sent it to
+     * BoardSimulator on 29 Nov 2026, byte for byte; its holds are the route's catalogue data.
+     */
+    @Test
+    fun routeMatchesTheOfficialAppByteForByte() {
+        val v = ShinyWallVariant.ST1
+        val holds = listOf(53, 54, 204, 208).map { hold(v, it, HoldRole.START) } +
+            listOf(73, 76, 93, 97, 102, 114, 136).map { hold(v, it, HoldRole.HAND) } +
+            listOf(13, 38, 63, 82, 86, 209, 212).map { hold(v, it, HoldRole.FOOT) } +
+            listOf(157, 159).map { hold(v, it, HoldRole.FINISH) }
+        val official = "+00000000000003000000000000000000000000300000000000000110000000030000000002002000003000300000020002000020000000000020000000000000000000002000000000000000000004040000000000000000000000000000000000000000000010001300300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000."
+        assertEquals(official, ShinyWallFrameEncoder.encodeRoute(holds, v))
     }
 
     @Test
@@ -128,7 +143,7 @@ class ShinyWallTest {
             listOf(hold(v, 7, HoldRole.START), hold(v, 7, HoldRole.HAND)),
             v,
         )!!
-        assertEquals(2, codes[7])
+        assertEquals(1, codes[7])
     }
 
     @Test
@@ -163,8 +178,8 @@ class ShinyWallTest {
         val writes = ShinyWallFrameEncoder.highlightWrites(ids, 512)!!
         val codes = writes.drop(1).joinToString("") { it.decodeToString() }.removePrefix("+").removeSuffix(".")
         assertEquals(v.holdCount, codes.length)
-        assertEquals('4', codes[1])
-        assertEquals('4', codes[3])
+        assertEquals('2', codes[1])
+        assertEquals('2', codes[3])
         assertEquals(2, codes.count { it != '0' })
         assertEquals(v, ShinyWallVariant.fromPlacementId(v.placementId(3)))
         assertNull(ShinyWallFrameEncoder.highlightWrites(emptySet(), 512))
@@ -192,7 +207,7 @@ class ShinyWallTest {
         assertEquals("*07/39/4310.", ShinyWallFrameEncoder.encodeChanges(shown, target))
         assertNull(ShinyWallFrameEncoder.encodeChanges(target, target))
         assertNull(ShinyWallFrameEncoder.encodeChanges(IntArray(3), target))
-        assertEquals(listOf(0, 1, 2, 3, 4), listOf(0, 2, 4, 6, 8).map(ShinyWallFrameEncoder::changeRole))
+        assertEquals(listOf(0, 1, 2, 3, 4), listOf(0, 1, 2, 3, 4).map(ShinyWallFrameEncoder::changeRole))
         assertTrue(ShinyWallFrameEncoder.startsMessage("*07.".encodeToByteArray()))
     }
 

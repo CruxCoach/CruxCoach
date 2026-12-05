@@ -354,6 +354,18 @@ class BoardLayerManager @Inject constructor(
         return state.occupiedCount + newIdentities <= brand.maxSimultaneousClimbs
     }
 
+    /** The explicit clear turned the whole wall off: nothing of anyone is lit
+     * any more. A plan that was never sent stays; it was not on the wall. */
+    fun wallCleared() {
+        _state.update { current ->
+            current.copy(
+                layers = current.layers.filter { it.confirmedRouteUuid == null },
+                externalLayers = emptyList(),
+                litPaintUsers = emptySet(),
+            )
+        }
+    }
+
     fun clearLocalState() {
         _state.value = BoardLayerState(brand = _state.value.brand, board = _state.value.board)
     }
@@ -616,7 +628,13 @@ fun BoardLayerState.reservedLayerColors(replacingSlot: Int? = null): Set<Int> = 
 }
 
 object BoardLayerConflictPolicy {
-    data class Assessment(val sharedHoldCount: Int, val unknownLayerCount: Int) {
+    data class Assessment(
+        val sharedHoldCount: Int,
+        val unknownLayerCount: Int,
+        /** At least one shared hold belongs to a route another app lit. That
+         * route cannot be removed from this phone, so the advice differs. */
+        val sharedWithOtherApp: Boolean = false,
+    ) {
         val canProveConflictFree: Boolean get() = sharedHoldCount == 0 && unknownLayerCount == 0
     }
 
@@ -630,13 +648,15 @@ object BoardLayerConflictPolicy {
             .filter { it.confirmedRouteUuid != null }
         val occupied = own.mapNotNull(BoardClimbLayer::confirmedHolds)
             .flatten().mapTo(mutableSetOf(), BoardHold::placementId)
-        externalLayers.mapNotNull(ExternalBoardLayer::holds)
-            .flatten().mapTo(occupied, BoardHold::placementId)
+        val otherApps = externalLayers.mapNotNull(ExternalBoardLayer::holds)
+            .flatten().mapTo(mutableSetOf(), BoardHold::placementId)
+        occupied += otherApps
         val unknown = own.count { !it.controllerDetailsKnown || it.confirmedHolds == null } +
             externalLayers.count { it.holds == null }
         return Assessment(
             sharedHoldCount = candidate.count { it.placementId in occupied },
             unknownLayerCount = unknown,
+            sharedWithOtherApp = candidate.any { it.placementId in otherApps },
         )
     }
 
@@ -650,13 +670,15 @@ object BoardLayerConflictPolicy {
             .filter { it.confirmedRouteUuid != null }
         val occupied = own.mapNotNull(BoardClimbLayer::confirmedHolds)
             .flatten().mapTo(mutableSetOf(), BoardHold::placementId)
-        externalLayers.mapNotNull(ExternalBoardLayer::holds)
-            .flatten().mapTo(occupied, BoardHold::placementId)
+        val otherApps = externalLayers.mapNotNull(ExternalBoardLayer::holds)
+            .flatten().mapTo(mutableSetOf(), BoardHold::placementId)
+        occupied += otherApps
         return Assessment(
             sharedHoldCount = candidate.count { it in occupied },
             unknownLayerCount = own.count {
                 !it.controllerDetailsKnown || it.confirmedHolds == null
             } + externalLayers.count { it.holds == null },
+            sharedWithOtherApp = candidate.any { it in otherApps },
         )
     }
 
@@ -688,4 +710,21 @@ internal suspend fun BoardBleConnection.removePaintBoxLayers(
         layers.markPaintOff(user)
     }
     return paint.size
+}
+
+/**
+ * Turns off every climb this phone has lit on the connected Quantum board, one
+ * identity at a time, so no other climber's route is touched. A PaintBox
+ * picture is not a climb and stays. Returns how many climbs went off.
+ */
+internal suspend fun BoardBleConnection.turnOffOwnQuantumClimbs(layers: BoardLayerManager): Int {
+    val board = layers.state.value.board ?: return 0
+    var off = 0
+    for (layer in layers.state.value.layers) {
+        if (!layer.ownedByThisInstallation || layer.confirmedRouteUuid == null) continue
+        if (!removeQuantumLayer(layer.userUuid, board)) continue
+        layers.removeOwned(layer.planKey())
+        off++
+    }
+    return off
 }

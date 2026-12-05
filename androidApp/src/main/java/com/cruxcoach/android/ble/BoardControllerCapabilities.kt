@@ -52,6 +52,12 @@ internal data class BoardControllerProfile(
  * inconclusive observations retain the conservative single-client behaviour.
  *
  * CruxRelay is our own endpoint, so its multi-client capacity is known outright.
+ *
+ * A Shiny Wall controller keeps advertising while connected, but only to hand
+ * the wall over: its own app (1.1.7) warns "If another device is already
+ * connected, it will be disconnected" and tells the dropped phone "You've been
+ * disconnected from the wall". The newest connection wins and only one phone
+ * drives the wall, so it is exclusive whatever the advertisement suggests.
  */
 internal object BoardControllerProfiles {
     fun forBoard(board: DiscoveredBoard?): BoardControllerProfile = resolve(
@@ -73,7 +79,7 @@ internal object BoardControllerProfiles {
             )
         }
 
-        val capacity = if (advertisesWhileConnected == true) {
+        val capacity = if (advertisesWhileConnected == true && brand != BoardBrand.SHINYWALL) {
             BoardConnectionCapacity.MULTIPLE
         } else {
             BoardConnectionCapacity.SINGLE

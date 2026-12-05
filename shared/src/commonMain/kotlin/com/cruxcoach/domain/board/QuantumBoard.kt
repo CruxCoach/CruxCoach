@@ -37,6 +37,13 @@ enum class QuantumCommand(val byte: Int) {
     TURN_OFF_ALL(0x45),
     REQUEST_USER_ROUTE_LIST(0x47),
     TURN_ON_ALL(0x64),
+    /** Hold types (eWalls 2.6.5 `setHoldTypeHolds`): board-wide, no route or
+     * user. They recolour the given diodes; the board sends no known answer. */
+    SET_START_HOLDS(0x65),
+    /** The middle (step) holds. Declared for completeness: eWalls 2.6.5 does
+     * not send it when it plays a route, and CruxCoach does not either. */
+    SET_MIDDLE_HOLDS(0x66),
+    SET_FINISH_HOLDS(0x67),
 }
 
 data class QuantumActivePlayer(
@@ -140,7 +147,12 @@ object QuantumBoardBroadcastParser {
             QuantumCommand.TURN_ON_ALL -> QuantumBroadcast.BoardLit(
                 if ((frame[2].toInt() and 0xff) == 0xff) 0xffffff else null,
             )
-            QuantumCommand.TURN_OFF_BY_ROUTE -> null
+            // No broadcast shape is known for these (expectedFrameSize already
+            // refuses them); a refusal of one is still read as an Exception above.
+            QuantumCommand.TURN_OFF_BY_ROUTE,
+            QuantumCommand.SET_START_HOLDS,
+            QuantumCommand.SET_MIDDLE_HOLDS,
+            QuantumCommand.SET_FINISH_HOLDS -> null
         }
     }
 
@@ -228,6 +240,41 @@ object QuantumBoardPacketEncoder {
         return activate(routeId, userId, diodes, color, minutes, swipe = true).single()
     }
 
+    /** Speed eWalls 2.6.5 sends with every hold-type frame. */
+    const val HOLD_TYPE_SPEED = 1000
+
+    /**
+     * Hold-type frames as eWalls 2.6.5 builds them (`setHoldTypeHolds`):
+     * `01`, [command], RGB, speed u16 BE, 2N, N diodes u16 BE, CRC, 10+2N bytes.
+     * They carry no route or user, so they apply board-wide. Chunked at
+     * [ACTIVATE_CHUNK_LIMIT] diodes like the route frames.
+     */
+    fun holdTypes(
+        command: QuantumCommand,
+        rgb: Int,
+        diodes: List<Int>,
+        speed: Int = HOLD_TYPE_SPEED,
+    ): List<ByteArray> {
+        require(command in HOLD_TYPE_COMMANDS) { "$command is no hold-type command" }
+        require(diodes.isNotEmpty()) { "A hold-type frame needs at least one diode" }
+        require(diodes.all { it in 0..0xffff }) { "Quantum diode address out of u16 range" }
+        require(rgb in 0..0xffffff && speed in 0..0xffff)
+        return diodes.chunked(ACTIVATE_CHUNK_LIMIT).map { part ->
+            val payload = mutableListOf<Byte>()
+            payload += this.rgb(rgb).toList()
+            payload += be16(speed).toList()
+            payload += (part.size * 2).toByte()
+            part.forEach { payload += be16(it).toList() }
+            frame(command, payload.toByteArray())
+        }
+    }
+
+    private val HOLD_TYPE_COMMANDS = setOf(
+        QuantumCommand.SET_START_HOLDS,
+        QuantumCommand.SET_MIDDLE_HOLDS,
+        QuantumCommand.SET_FINISH_HOLDS,
+    )
+
     fun turnOffAll(): ByteArray = frame(
         QuantumCommand.TURN_OFF_ALL,
         byteArrayOf(0, 1, 0, 0),
@@ -257,6 +304,21 @@ object QuantumBoardPacketEncoder {
     }
 
     private fun id16(value: String): ByteArray = uuidBytes(value)
+
+    /**
+     * [value] as the controller's route list spells an id: lowercase, 8-4-4-4-12.
+     * A climb made in the app has an id without hyphens. Sent as its route id and
+     * compared as text with the list, it never matched its own route: the rack
+     * showed "replacement planned, previous climb still on the board" and no
+     * start/finish hold types were sent. Anything that is not 32 hexadecimal
+     * digits is returned unchanged.
+     */
+    fun canonicalUuid(value: String): String {
+        val hex = value.replace("-", "").lowercase()
+        if (hex.length != 32 || !hex.all { it.isDigit() || it in 'a'..'f' }) return value
+        return "${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-" +
+            "${hex.substring(16, 20)}-${hex.substring(20)}"
+    }
 
     fun uuidBytes(value: String): ByteArray {
         val hex = value.replace("-", "")

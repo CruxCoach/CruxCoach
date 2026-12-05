@@ -1,8 +1,12 @@
 package com.cruxcoach.android.data
 
+import androidx.compose.ui.graphics.toArgb
+import com.cruxcoach.android.ble.BoardLayerManager
+import com.cruxcoach.android.ui.theme.rgb332ToComposeColor
 import com.cruxcoach.domain.board.BoardBrand
 import com.cruxcoach.domain.board.BoardPacketEncoder
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Test
 
@@ -31,6 +35,40 @@ class AuroraFallbackColorsTest {
         assertEquals(colors.finish, map[3])
         assertEquals(colors.foot, map[4])
         listOf(1, 2, 3, 4).forEach { assertNotEquals(white, map[it]) }
+    }
+
+    @Test
+    fun shinyWallDrawsItsOwnAppsColours() {
+        // Start red, hand cyan, foot magenta, top yellow, as Shiny Wall's own app shows a route.
+        val colors = LedHoldColors.standardFor(BoardBrand.SHINYWALL)
+        assertEquals(LedHoldColors(start = 0xE0, hand = 0x17, finish = 0xF8, foot = 0xE7), colors)
+        // Shiny Wall frames carry the shared role ids 12 start, 13 hand, 14 top, 15 foot.
+        assertEquals(listOf(0xE0, 0x17, 0xF8, 0xE7), listOf(12, 13, 14, 15).map(colors::colorForRole))
+    }
+
+    @Test
+    fun quantumDrawsItsOwnRoleColours() {
+        // Start white, hand blue, finish red (as eWalls 2.6.5 lights a top), foot orange.
+        val colors = LedHoldColors.standardFor(BoardBrand.QUANTUM)
+        assertEquals(LedHoldColors(start = 0xFF, hand = 0x03, finish = 0xE0, foot = 0xF0), colors)
+        // Quantum frames carry the shared role ids 12 start, 13 hand, 14 finish, 15 foot.
+        assertEquals(listOf(0xFF, 0x03, 0xE0, 0xF0), listOf(12, 13, 14, 15).map(colors::colorForRole))
+    }
+
+    @Test
+    fun quantumRoleColoursAreNoLayerColour() {
+        // The picture draws a role ring through rgb332ToComposeColor; the layers
+        // are drawn straight from BoardLayerManager.LAYER_COLORS (ARGB).
+        val colors = LedHoldColors.standardFor(BoardBrand.QUANTUM)
+        val roles = listOf(colors.start, colors.hand, colors.finish, colors.foot)
+            .map { rgb332ToComposeColor(it).toArgb() }
+        assertEquals("the four roles must differ from each other", 4, roles.toSet().size)
+        roles.forEach { argb ->
+            assertFalse(
+                "role colour 0x%08X is also a layer colour".format(argb),
+                argb in BoardLayerManager.LAYER_COLORS,
+            )
+        }
     }
 
     @Test

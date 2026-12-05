@@ -1,30 +1,38 @@
 package com.cruxcoach.android.ui.board
 
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.cruxcoach.android.data.GradeScale
 import androidx.compose.ui.res.stringResource
@@ -48,6 +56,8 @@ internal fun ClimbCard(
     onAddToBoardPlaylist: (() -> Unit)? = null,
     /** Number of occurrences already queued at this angle. */
     boardPlaylistCount: Int = 0,
+    /** The climber's own log of this climb at the browsed angle (#120); null = nothing logged, no badge. */
+    logStatus: ClimbLogStatus? = null,
 ) {
     // Cache computed values — estimateMoveCount() parses the frames string (expensive),
     // and formatDifficulty() does a lookup + String.format. Both are stable across
@@ -170,6 +180,13 @@ internal fun ClimbCard(
                             moveCount = moveCount,
                             onSetterClick = onSetterClick,
                         )
+                        // The own-log badge has its own line. Leading the setter line it cut the
+                        // setter down to a few letters and pushed the move count against the
+                        // catalogue totals at phone width; when the stats stack (narrow or large
+                        // font) it joins their wrapping row instead.
+                        if (logStatus != null && !stackStats) {
+                            ClimbLogStatusBadge(logStatus, Modifier.padding(top = 4.dp))
+                        }
                     }
 
                     if (onAddToBoardPlaylist != null) {
@@ -218,10 +235,11 @@ internal fun ClimbCard(
 
                     if (!stackStats) ClimbCatalogueStats(climb, qualityText)
                 }
-                if (stackStats && (qualityText != null || climb.ascensionistCount != null || climb.benchmarkDifficulty > 0.0)) {
+                if (stackStats && (logStatus != null || qualityText != null || climb.ascensionistCount != null || climb.benchmarkDifficulty > 0.0)) {
                     ClimbCatalogueStats(
                         climb, qualityText, stacked = true,
                         modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                        logStatus = logStatus,
                     )
                 }
             }
@@ -236,8 +254,13 @@ private fun ClimbCatalogueStats(
     qualityText: String?,
     stacked: Boolean = false,
     modifier: Modifier = Modifier,
+    /** Shown first, only in the [stacked] layout (the row form gives it a line under the setter). */
+    logStatus: ClimbLogStatus? = null,
 ) {
     val content: @Composable () -> Unit = {
+        if (stacked && logStatus != null) {
+            ClimbLogStatusBadge(logStatus)
+        }
         if (climb.benchmarkDifficulty > 0.0) {
             Icon(
                 Icons.Default.Verified,
@@ -270,6 +293,99 @@ private fun ClimbCatalogueStats(
         ) { content() }
     } else {
         Column(modifier, horizontalAlignment = Alignment.End) { content() }
+    }
+}
+
+/**
+ * The climber's own log of a browse row's climb (#120), always as an icon and a word or angle, never by colour
+ * alone, and read out as one sentence. A send elsewhere is drawn weaker (outline, muted, no fill) than a send at
+ * the angle on screen, because the status filter still counts that climb as new here.
+ */
+@Composable
+internal fun ClimbLogStatusBadge(status: ClimbLogStatus, modifier: Modifier = Modifier) {
+    val colors = CruxCoachDesign.colors
+    when (status) {
+        ClimbLogStatus.Sent -> LogStatusChip(
+            icon = Icons.Filled.CheckCircle,
+            iconTint = SuccessGreen,
+            iconSize = 13.dp,
+            label = stringResource(R.string.climb_log_status_sent),
+            description = stringResource(R.string.cd_climb_log_status_sent),
+            container = colors.positiveContainer,
+            content = colors.onPositiveContainer,
+            border = null,
+            emphasized = true,
+            modifier = modifier,
+        )
+        ClimbLogStatus.Attempted -> LogStatusChip(
+            icon = Icons.Filled.FiberManualRecord,
+            iconTint = OrangeAccent,
+            iconSize = 11.dp,
+            label = stringResource(R.string.climb_log_status_tried),
+            description = stringResource(R.string.cd_climb_log_status_tried),
+            container = colors.brandAccentContainer,
+            content = colors.onBrandAccentContainer,
+            border = null,
+            emphasized = true,
+            modifier = modifier,
+        )
+        is ClimbLogStatus.SentElsewhere -> {
+            val muted = MaterialTheme.colorScheme.onSurfaceVariant
+            LogStatusChip(
+                icon = Icons.Outlined.CheckCircle,
+                iconTint = muted,
+                iconSize = 13.dp,
+                label = formatLogAngles(status.shown) + if (status.more > 0) " +${status.more}" else "",
+                description = stringResource(
+                    R.string.cd_climb_log_status_sent_elsewhere,
+                    formatLogAngles(status.angles),
+                ),
+                container = Color.Transparent,
+                content = muted,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                emphasized = false,
+                modifier = modifier,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LogStatusChip(
+    icon: ImageVector,
+    iconTint: Color,
+    iconSize: Dp,
+    label: String,
+    description: String,
+    container: Color,
+    content: Color,
+    border: BorderStroke?,
+    emphasized: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        color = container,
+        contentColor = content,
+        shape = RoundedCornerShape(4.dp),
+        border = border,
+        modifier = modifier
+            .clearAndSetSemantics { contentDescription = description }
+            .testTag("climb_card_log_status"),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(iconSize))
+            Text(
+                label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (emphasized) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
     }
 }
 

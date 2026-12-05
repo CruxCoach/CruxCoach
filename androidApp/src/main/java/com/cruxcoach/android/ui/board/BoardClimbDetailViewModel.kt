@@ -14,6 +14,7 @@ import com.cruxcoach.android.ble.BoardLayerManager
 import com.cruxcoach.android.ble.BoardLayerState
 import com.cruxcoach.android.ble.ClimbBleAdvertiser
 import com.cruxcoach.android.ble.PhysicalBoardIdentity
+import com.cruxcoach.android.ble.QuantumMarkedRouteRef
 import com.cruxcoach.android.ble.ConnectionState
 import com.cruxcoach.android.led.AnimationPauseOwner
 import com.cruxcoach.android.data.BleShareManager
@@ -59,8 +60,10 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import com.cruxcoach.android.R
 import dagger.hilt.android.qualifiers.ApplicationContext
 import android.content.Context
@@ -288,7 +291,14 @@ data class ClimbDetailState(
     /** One-shot feedback from the most recent own-climb publish attempt.
      *  UI consumes via [BoardClimbDetailViewModel.consumeOwnPublishFeedback]. */
     val ownPublishFeedback: OwnPublishFeedback? = null,
-)
+) {
+    /** The climber's own log of this climb per angle (#120): sent there, or only tried. Derived from
+     *  [userAscents] (merged over the climb's aliases) once per state, so every path that updates the history
+     *  updates it too; marks the angle picker and feeds the line about other angles. Empty on MoonBoard. */
+    val ownLogByAngle: Map<Int, OwnAngleLog> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        ownLogPerAngle(userAscents, BoardBrand.fromWire(climb?.boardBrand))
+    }
+}
 
 /** Snackbar-mapped outcomes of the own-Kilter-climb community publish. */
 sealed interface OwnPublishFeedback {
@@ -418,6 +428,9 @@ class BoardClimbDetailViewModel @Inject constructor(
 
     private var currentClimbUuid: String = initialClimbUuid
     private var currentAngle: Int = savedStateHandle.get<String>("angle")?.toIntOrNull() ?: 40
+    /** The angle navigation asked for when [loadClimb] opened the current climb at another one
+     *  ([ClimbAngleFit]). The pager asks for it again whenever it resettles; that is still this climb. */
+    private var currentAngleFittedFrom: Int? = null
 
     private val _state = MutableStateFlow(ClimbDetailState(angle = currentAngle))
     val state: StateFlow<ClimbDetailState> = _state.asStateFlow()
@@ -444,6 +457,14 @@ class BoardClimbDetailViewModel @Inject constructor(
     val pageCache: StateFlow<Map<String, ClimbDetailState>> = _pageCache.asStateFlow()
 
     private var loadJob: Job? = null
+    /** Quantum: the layer whose lit route the next page takes over when the
+     *  climber swipes on; see [QuantumLayerUiPolicy.followSlotAfterLeaving]. */
+    private var quantumFollowSlot: Int? = null
+    /** A swipe changed the page and its climb has not gone to the wall yet. */
+    private var quantumFollowDue = false
+    private var quantumFollowJob: Job? = null
+    /** The lamp was pressed before a board was connected; see [lightWhenConnected]. */
+    private var lightWhenConnectedJob: Job? = null
     private val personalNoteSaveJobs = ConcurrentHashMap<String, Job>()
     private val personalNoteDrafts = ConcurrentHashMap<String, String>()
     private val personalNoteSaveStatuses = ConcurrentHashMap<String, PersonalNoteSaveStatus>()
@@ -461,6 +482,10 @@ class BoardClimbDetailViewModel @Inject constructor(
                 .also { if (it.isNotEmpty()) cachedPlacementMaps[brand] = it }
     private val supportedAnglesCache = ConcurrentHashMap<Pair<Int, String>, Set<Int>>()
 
+    /** This phone's Quantum route the wall shows with start/finish hold types, for the
+     *  board picture. Read by the screen only. */
+    val quantumMarkedRoute: StateFlow<QuantumMarkedRouteRef?> get() = bleConnection.quantumMarkedRouteRef
+
     // --- Delegated controllers ---
 
     private val ascentLogger = AscentLogger(
@@ -474,6 +499,9 @@ class BoardClimbDetailViewModel @Inject constructor(
         // catalogue resolves it, new ascents belong to the canonical UUID;
         // existing secure rows remain untouched and are read as equivalents.
         currentClimbUuid = { _state.value.climb?.uuid ?: currentClimbUuid },
+        climbHistory = { uuid ->
+            mergedClimbHistory(boardRepository.equivalentClimbUuids(uuid), personalBoardRepo::getUserHistoryForClimb)
+        },
         onAscentSaved = { isSend ->
             if (_state.value.restTimerAutoStart) startRestTimer()
             kilterSyncEngine.uploadNewAscentIfEnabled()
@@ -518,7 +546,20 @@ class BoardClimbDetailViewModel @Inject constructor(
         PerfLogger.navMilestone("BoardClimbDetailVM.init start")
         viewModelScope.launch {
             boardLayerManager.state.collect { layers ->
-                _state.update { current -> current.copy(boardLayers = layers) }
+                _state.update { current ->
+                    // The controller turned the route off by itself (its play
+                    // time is over) or it was removed: the wall no longer shows
+                    // what the green "sent" line claims.
+                    val gone = current.ble.success && QuantumLayerUiPolicy.controllerStoppedShowing(
+                        before = current.boardLayers,
+                        after = layers,
+                        climbUuid = current.climb?.uuid ?: currentClimbUuid,
+                    )
+                    current.copy(
+                        boardLayers = layers,
+                        ble = if (gone) current.ble.copy(success = false, warning = null) else current.ble,
+                    )
+                }
             }
         }
         // Attach the rack to the board it is for, before anything reconciles
@@ -744,7 +785,7 @@ class BoardClimbDetailViewModel @Inject constructor(
                 Log.w(TAG, "zones collect terminated", e)
             }
         }
-        loadClimb(currentClimbUuid, currentAngle)
+        loadClimb(currentClimbUuid, currentAngle, fitAngle = true)
     }
 
     fun clearError() {
@@ -968,14 +1009,24 @@ class BoardClimbDetailViewModel @Inject constructor(
         playbackController.stopPlayback()
         sendController.cancelSend()
         loadJob?.cancel()
+        quantumFollowJob?.cancel()
+        lightWhenConnectedJob?.cancel()
     }
 
     fun switchClimb(uuid: String, angle: Int) {
-        if (uuid == currentClimbUuid && angle == currentAngle) return
+        if (uuid == currentClimbUuid && (angle == currentAngle || angle == currentAngleFittedFrom)) return
         ascentLogger.finishQuickSequence()
         Log.d(TAG, "switchClimb: $uuid angle=$angle (was: $currentClimbUuid)")
+        // Decided from the page being left, before the rack hears of the new one.
+        quantumFollowSlot = QuantumLayerUiPolicy.followSlotAfterLeaving(
+            state = boardLayerManager.state.value,
+            leavingClimbUuid = currentClimbUuid,
+            armedSlot = quantumFollowSlot,
+        )
+        quantumFollowDue = quantumFollowSlot != null
         currentClimbUuid = uuid
         currentAngle = angle
+        currentAngleFittedFrom = null
         stopWorkForPreviousVariant()
         // Reset BLE send state so a stale isSending=true from the previous climb
         // doesn't block auto-send for the new climb.
@@ -1015,7 +1066,7 @@ class BoardClimbDetailViewModel @Inject constructor(
                 selectedBoardLayerColor = null,
             ) }
         }
-        loadClimb(uuid, angle)
+        loadClimb(uuid, angle, fitAngle = true)
     }
 
     fun onAngleSelected(angle: Int) {
@@ -1029,6 +1080,7 @@ class BoardClimbDetailViewModel @Inject constructor(
         // whole job.
         stopWorkForPreviousVariant()
         currentAngle = angle
+        currentAngleFittedFrom = null
         _state.update { current ->
             current.copy(
                 isLoading = true,
@@ -1058,11 +1110,28 @@ class BoardClimbDetailViewModel @Inject constructor(
      *    variant is built for (e.g. Masters 2017 = 25°/40°, 2016 = 40°).
      */
     private fun buildAngleOptions(climb: ClimbWithStats, statted: List<AngleOption>): List<AngleOption> {
-        val brand = BoardBrand.fromWire(climb.boardBrand)
         // A community climb has one stats row = the angle the setter chose;
         // imported climbs are angle-agnostic, so there's no single setter angle.
-        val setterAngle = if (climb.origin == "cruxcoach") statted.firstOrNull()?.angle else null
-        val supported: Set<Int> = when {
+        val setterAngle = setterAngleOf(climb, statted)
+        val supported = supportedAnglesFor(climb)
+        val byAngle = statted.associateBy { it.angle }
+        val allAngles = (byAngle.keys + supported).toSortedSet()
+        // Defensive: if nothing resolved, fall back to the statted angles so
+        // the picker is never emptier than before.
+        val source = allAngles.ifEmpty { byAngle.keys.toSortedSet() }
+        return source.map { a ->
+            (byAngle[a] ?: AngleOption(a, null, null, null, 0.0))
+                .copy(isSetterAngle = a == setterAngle)
+        }
+    }
+
+    private fun setterAngleOf(climb: ClimbWithStats, statted: List<AngleOption>): Int? =
+        if (climb.origin == "cruxcoach") statted.firstOrNull()?.angle else null
+
+    /** The angles [climb]'s board is set up at, as [buildAngleOptions] offers them; empty when unknown. */
+    private fun supportedAnglesFor(climb: ClimbWithStats): Set<Int> {
+        val brand = BoardBrand.fromWire(climb.boardBrand)
+        return when {
             brand.usesAuroraProtocol -> {
                 // Pass the climb's own brand: layout ids collide across brands
                 // (layout 1 = Kilter Original AND Grasshopper/So iLL/Touchstone),
@@ -1083,30 +1152,47 @@ class BoardClimbDetailViewModel @Inject constructor(
                 MoonBoardVariant.fromLayoutId(climb.layoutId)?.angles?.toSet() ?: emptySet()
             else -> emptySet()
         }
-        val byAngle = statted.associateBy { it.angle }
-        val allAngles = (byAngle.keys + supported).toSortedSet()
-        // Defensive: if nothing resolved, fall back to the statted angles so
-        // the picker is never emptier than before.
-        val source = allAngles.ifEmpty { byAngle.keys.toSortedSet() }
-        return source.map { a ->
-            (byAngle[a] ?: AngleOption(a, null, null, null, 0.0))
-                .copy(isSetterAngle = a == setterAngle)
-        }
     }
 
-    private fun loadClimb(uuid: String, angle: Int) {
+    /** A climb as navigation opens it: at [angle], or with [fitAngle] at the angle [ClimbAngleFit] picks
+     *  when the climb or its board does not have [angle]. Null when the climb is not in the board DB. */
+    private class OpenedClimb(val climb: ClimbWithStats, val angle: Int, val statted: List<AngleOption>)
+
+    private fun openClimb(uuid: String, angle: Int, fitAngle: Boolean): OpenedClimb? {
+        val climb = boardRepository.getClimbByUuidAnySpelling(uuid, angle)
+            ?.takeIf { matchesLinkAuthor(uuid, it.createdByPubkey) } ?: return null
+        val statted = boardRepository.getAnglesForClimb(uuid)
+        if (!fitAngle) return OpenedClimb(climb, angle, statted)
+        val fitted = ClimbAngleFit.fit(
+            requested = angle,
+            brand = climb.brand,
+            climbAngles = statted.map { it.angle },
+            boardAngles = supportedAnglesFor(climb),
+            setterAngle = setterAngleOf(climb, statted),
+        )
+        if (fitted == angle) return OpenedClimb(climb, angle, statted)
+        // The row carries the grade and stats of one angle, so read it again at the fitted one.
+        val atFitted = boardRepository.getClimbByUuidAnySpelling(uuid, fitted)
+            ?.takeIf { matchesLinkAuthor(uuid, it.createdByPubkey) }
+            ?: return OpenedClimb(climb, angle, statted)
+        Log.d(TAG, "openClimb: $uuid has no $angle°, opened at $fitted°")
+        return OpenedClimb(atFitted, fitted, statted)
+    }
+
+    private fun loadClimb(uuid: String, angle: Int, fitAngle: Boolean = false) {
         // A cached/preloaded page must never display media from its neighbour.
         _state.update { it.copy(betaLinks = emptyList()) }
         loadJob = viewModelScope.launch {
             try {
                 PerfLogger.navMilestone("loadClimb start ($uuid)")
+                var shownAngle = angle
                 withContext(Dispatchers.IO) {
                     // Indexed spellings first, normalized scan only on a miss.
-                    val climb = PerfLogger.trace("loadClimb.getClimbByUuid") {
-                        boardRepository.getClimbByUuidAnySpelling(uuid, angle)
-                    }?.takeIf {
-                        matchesLinkAuthor(uuid, it.createdByPubkey)
+                    val opened = PerfLogger.trace("loadClimb.getClimbByUuid") {
+                        openClimb(uuid, angle, fitAngle)
                     }
+                    val climb = opened?.climb
+                    if (opened != null) shownAngle = opened.angle
                     if (climb != null) {
                         // FEAT-027: a MoonBoard climb has no Aurora
                         // product_size / board_images / placement-LED rows —
@@ -1145,9 +1231,7 @@ class BoardClimbDetailViewModel @Inject constructor(
                         } ?: emptyList()
                         val identityUuids = boardRepository.equivalentClimbUuids(climb.uuid)
                         val userAscents = PerfLogger.trace("loadClimb.userHistory") {
-                            identityUuids.flatMap(personalBoardRepo::getUserHistoryForClimb)
-                                .distinctBy { it.uuid }
-                                .sortedByDescending { it.climbedAt }
+                            mergedClimbHistory(identityUuids, personalBoardRepo::getUserHistoryForClimb)
                         }
                         val isFavorited = identityUuids.any(personalBoardRepo::isClimbFavorited)
                         val isIgnored = identityUuids.any(personalBoardRepo::isClimbIgnored)
@@ -1159,9 +1243,9 @@ class BoardClimbDetailViewModel @Inject constructor(
                         val betaLinks = boardRepository.getClimbBetaLinks(
                             climb.brand.wireValue,
                             climb.uuid,
-                            angle,
+                            shownAngle,
                         )
-                        val angles = buildAngleOptions(climb, boardRepository.getAnglesForClimb(uuid))
+                        val angles = buildAngleOptions(climb, opened?.statted.orEmpty())
                         val isMirrorable = BoardConstants.isLayoutMirrorable(
                             climb.brand, climb.layoutId.toInt()
                         )
@@ -1202,7 +1286,7 @@ class BoardClimbDetailViewModel @Inject constructor(
                                 boardSize = boardSize,
                                 boardImages = boardImages,
                                 userAscents = userAscents,
-                                angle = angle,
+                                angle = shownAngle,
                                 isFavorited = isFavorited,
                                 isIgnored = isIgnored,
                                 personalNote = personalNote,
@@ -1228,7 +1312,7 @@ class BoardClimbDetailViewModel @Inject constructor(
                         }
                         _pageCache.update { it + (uuid to _state.value) }
                         PerfLogger.navMilestone("loadClimb complete ($uuid)")
-                        sendAutomaticallyIfEnabled()
+                        if (!followLitQuantumRoute()) sendAutomaticallyIfEnabled()
                         // Fire-and-forget Kind 0 lookup. Doesn't block UI;
                         // updates state when the relay responds (or skips
                         // silently if not). Only relevant for community
@@ -1267,6 +1351,12 @@ class BoardClimbDetailViewModel @Inject constructor(
                             }
                         }
                     }
+                }
+                // Back on the main thread, where switchClimb and onAngleSelected change the climb:
+                // keep the angle the climb opened at, unless the user has moved on meanwhile.
+                if (shownAngle != angle && currentClimbUuid == uuid && currentAngle == angle) {
+                    currentAngle = shownAngle
+                    currentAngleFittedFrom = angle
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -1335,8 +1425,8 @@ class BoardClimbDetailViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    val climb = boardRepository.getClimbByUuidAnySpelling(uuid, angle)
-                        ?.takeIf { matchesLinkAuthor(uuid, it.createdByPubkey) } ?: return@withContext
+                    val opened = openClimb(uuid, angle, fitAngle = true) ?: return@withContext
+                    val climb = opened.climb
                     // FEAT-027: skip Kilter-only board geometry for MoonBoard climbs.
                     val isMoonBoard = !climb.brand.usesAuroraPlacements
                     val allFrames = BoardClimbParser.parseMultiFrames(climb.frames)
@@ -1360,21 +1450,19 @@ class BoardClimbDetailViewModel @Inject constructor(
                         boardRepository.getBoardImages(sizeId, layoutId, brand)
                     } ?: emptyList()
                     val identityUuids = boardRepository.equivalentClimbUuids(climb.uuid)
-                    val userAscents = identityUuids.flatMap(personalBoardRepo::getUserHistoryForClimb)
-                        .distinctBy { it.uuid }
-                        .sortedByDescending { it.climbedAt }
+                    val userAscents = mergedClimbHistory(identityUuids, personalBoardRepo::getUserHistoryForClimb)
                     val isFavorited = identityUuids.any(personalBoardRepo::isClimbFavorited)
                     val isIgnored = identityUuids.any(personalBoardRepo::isClimbIgnored)
                     val personalNote = identityUuids.asSequence()
                         .mapNotNull(personalBoardRepo::getClimbNote).firstOrNull().orEmpty()
-                    val angles = buildAngleOptions(climb, boardRepository.getAnglesForClimb(uuid))
+                    val angles = buildAngleOptions(climb, opened.statted)
                     val isMirrorable = BoardConstants.isLayoutMirrorable(
                         climb.brand, climb.layoutId.toInt()
                     )
                     val betaLinks = boardRepository.getClimbBetaLinks(
                         climb.brand.wireValue,
                         climb.uuid,
-                        angle,
+                        opened.angle,
                     )
 
                     val pageState = _state.value.copy(
@@ -1386,7 +1474,7 @@ class BoardClimbDetailViewModel @Inject constructor(
                         boardSize = boardSize,
                         boardImages = boardImages,
                         userAscents = userAscents,
-                        angle = angle,
+                        angle = opened.angle,
                         isFavorited = isFavorited,
                         isIgnored = isIgnored,
                         personalNote = personalNote,
@@ -1486,6 +1574,117 @@ class BoardClimbDetailViewModel @Inject constructor(
     fun sendAllBoardLayers() = sendController.sendAllBoardLayers()
     fun cancelBoardLayerReplacement(slot: Int) = sendController.cancelBoardLayerReplacement(slot)
     fun removeBoardLayer(slot: Int) = sendController.removeBoardLayer(slot)
+
+    /** The lamp of a climb that this phone has lit on the wall turns it off. */
+    fun turnOffLitClimb() {
+        val layer = QuantumLayerUiPolicy.litLayerFor(
+            boardLayerManager.state.value, _state.value.climb?.uuid,
+        ) ?: return
+        // Off is off: the next swipe must not light the wall again.
+        quantumFollowSlot = null
+        quantumFollowDue = false
+        quantumFollowJob?.cancel()
+        sendController.removeBoardLayer(layer.slot)
+    }
+
+    /** The climb on the page next to the route that is already lit: a second
+     *  route of this phone, on a free place. The lamp alone would replace the first. */
+    fun lightAsExtraRoute() = sendController.sendToBoard(
+        automaticLayer = true,
+        userInitiated = true,
+        quantumAdditional = true,
+    )
+
+    /** Every climb of this phone off the wall; other climbers' routes stay. */
+    fun turnOffOwnBoardLayers() {
+        quantumFollowSlot = null
+        quantumFollowDue = false
+        quantumFollowJob?.cancel()
+        sendController.turnOffOwnLayers()
+    }
+
+    /** The whole wall off, other climbers' routes included. The screen asks first. */
+    fun clearBoardWall() {
+        quantumFollowSlot = null
+        quantumFollowDue = false
+        quantumFollowJob?.cancel()
+        sendController.clearWall()
+    }
+
+    /**
+     * Swiping on while this phone's route is lit puts the climb now on the page
+     * in its place, like the next route in eWalls. It never claims a place: a
+     * dark wall, or a route the climber turned off, stays as it is. Returns
+     * whether this page load was such a swipe.
+     */
+    private fun followLitQuantumRoute(): Boolean {
+        if (!quantumFollowDue) return false
+        quantumFollowDue = false
+        val slot = quantumFollowSlot ?: return false
+        val climb = _state.value.climb ?: return false
+        if (climb.brand != BoardBrand.QUANTUM) return false
+        quantumFollowJob?.cancel()
+        quantumFollowJob = viewModelScope.launch {
+            // Swiping through several climbs settles on each for a moment;
+            // only the one the climber stops at goes to the wall.
+            delay(QUANTUM_FOLLOW_SETTLE_MS)
+            if (bleConnection.automaticProjectionPaused) return@launch
+            if (_state.value.climb?.uuid != climb.uuid) return@launch
+            if (deliveryDecision()?.target != BoardDeliveryTarget.DIRECT_BOARD) return@launch
+            // Swiped back to the climb that is still lit: nothing to send.
+            val lit = QuantumLayerUiPolicy.litLayerFor(boardLayerManager.state.value, climb.uuid)
+            if (lit?.slot == slot) return@launch
+            sendController.sendToBoard(automaticLayer = true, quantumFollowSlot = slot)
+        }
+        return true
+    }
+
+    /**
+     * The lamp was pressed with no board connected. The connection sheet opens,
+     * and once a board is there this climb goes on it without a second tap. The
+     * intent belongs to this climb: it ends when the page changes, when the
+     * sheet is closed without a board ([cancelLightWhenConnected]) or when the
+     * wait is over.
+     */
+    fun lightWhenConnected() {
+        val uuid = _state.value.climb?.uuid ?: return
+        lightWhenConnectedJob?.cancel()
+        lightWhenConnectedJob = viewModelScope.launch {
+            withTimeoutOrNull(LIGHT_WHEN_CONNECTED_WAIT_MS) {
+                combine(
+                    bleConnection.connectionState,
+                    bleConnection.connectedBoardBrand,
+                    boardLayerManager.state,
+                ) { connection, brand, layers ->
+                    connection == ConnectionState.CONNECTED && (
+                        // A Quantum rack is usable once it is bound to this
+                        // controller and has read its first route list.
+                        brand != BoardBrand.QUANTUM || (
+                            layers.board != null &&
+                                layers.quantumSyncStatus ==
+                                com.cruxcoach.android.ble.QuantumControllerSyncStatus.LIVE
+                            )
+                        )
+                }.first { it }
+            } ?: return@launch
+            if (_state.value.climb?.uuid != uuid) return@launch
+            // The first route list is in, but another app's route in it may not
+            // be looked up in the catalogue yet; unknown, it would refuse the lamp.
+            if (bleConnection.connectedBoardBrand.value == BoardBrand.QUANTUM) {
+                sendController.hydrateQuantumControllerState()
+            }
+            val decision = deliveryDecision() ?: return@launch
+            // With automatic sending the connection itself lights the climb.
+            if (decision.target != BoardDeliveryTarget.DIRECT_BOARD || decision.dispatchAutomatically) return@launch
+            if (_state.value.ble.isSending) return@launch
+            deliverClimb()
+        }
+    }
+
+    fun cancelLightWhenConnected() {
+        lightWhenConnectedJob?.cancel()
+        lightWhenConnectedJob = null
+    }
 
     /**
      * Primary detail action. A shared session owns board delivery, so the
@@ -1934,5 +2133,10 @@ class BoardClimbDetailViewModel @Inject constructor(
 
     companion object {
         private const val TAG = "BoardClimbDetailVM"
+        /** How long a page has to stay before a swipe sends it to a Quantum board. */
+        private const val QUANTUM_FOLLOW_SETTLE_MS = 600L
+        /** How long a lamp pressed without a board waits for one: finding and
+         *  picking a controller in the sheet takes a while. */
+        private const val LIGHT_WHEN_CONNECTED_WAIT_MS = 120_000L
     }
 }

@@ -714,6 +714,68 @@ class SessionQueueManagerTest {
     }
 
     @Test
+    fun `a playlist started without a board lights its first climb once one connects, also in explicit mode`() {
+        every { userPreferences.singleConnectionBoardSendMode } returns
+            flowOf(BoardSendMode.EXPLICIT)
+        every { userPreferences.multiConnectionBoardSendMode } returns
+            flowOf(BoardSendMode.EXPLICIT)
+        val uuid = "305ecf35-4ab5-4c9c-afd5-91af0848004b"
+        val connection = MutableStateFlow(ConnectionState.DISCONNECTED)
+        every { bleConnection.connectionState } returns connection
+        every { bleConnection.connectedBoardBrand } returns MutableStateFlow(BoardBrand.MOONBOARD)
+        every { boardRepository.getClimbByUuid(any(), any()) } returns moonBoardClimb(uuid)
+        coEvery { bleConnection.sendMoonBoardClimb(any(), any(), any()) } returns true
+        // The manager of this class was built on a constant flow; this one watches the link.
+        val manager = SessionQueueManager(
+            bleConnection,
+            boardRepository,
+            climbNameResolver,
+            userPreferences,
+            managerScope,
+            climbAdvertiser = climbAdvertiser,
+        )
+
+        // "Start" is the climber's request for the wall, and there is no board yet.
+        manager.loadPlaylist("Playlist", listOf(QueueItem(uuid, 40)))
+        coVerify(exactly = 0) { bleConnection.sendMoonBoardClimb(any(), any(), any()) }
+
+        connection.value = ConnectionState.CONNECTED
+
+        coVerify(exactly = 1) { bleConnection.sendMoonBoardClimb(any(), any(), any()) }
+        assertFalse(manager.state.value.awaitingExplicitSend)
+    }
+
+    @Test
+    fun `a board that connects without a request waits for the lamp in explicit mode`() {
+        every { userPreferences.singleConnectionBoardSendMode } returns
+            flowOf(BoardSendMode.EXPLICIT)
+        every { userPreferences.multiConnectionBoardSendMode } returns
+            flowOf(BoardSendMode.EXPLICIT)
+        val uuid = "305ecf35-4ab5-4c9c-afd5-91af0848004b"
+        val connection = MutableStateFlow(ConnectionState.DISCONNECTED)
+        every { bleConnection.connectionState } returns connection
+        every { bleConnection.connectedBoardBrand } returns MutableStateFlow(BoardBrand.MOONBOARD)
+        every { boardRepository.getClimbByUuid(any(), any()) } returns moonBoardClimb(uuid)
+        coEvery { bleConnection.sendMoonBoardClimb(any(), any(), any()) } returns true
+        val manager = SessionQueueManager(
+            bleConnection,
+            boardRepository,
+            climbNameResolver,
+            userPreferences,
+            managerScope,
+            climbAdvertiser = climbAdvertiser,
+        )
+        // A shared queue: adding a climb is not a request for the wall.
+        manager.startQueue("Host")
+        manager.addClimb(uuid, 40)
+
+        connection.value = ConnectionState.CONNECTED
+
+        coVerify(exactly = 0) { bleConnection.sendMoonBoardClimb(any(), any(), any()) }
+        assertTrue(manager.state.value.awaitingExplicitSend)
+    }
+
+    @Test
     fun `remote resend force-writes the same climb only in automatic mode`() {
         setupConnectedSendScenario(connectedBrand = BoardBrand.MOONBOARD)
 
@@ -808,7 +870,7 @@ class SessionQueueManagerTest {
         assertEquals(1, queueManager.state.value.currentIndex)
         coVerify(exactly = 2) { bleConnection.sendMoonBoardClimb(any(), any(), any()) }
         verify(exactly = 2) {
-            climbAdvertiser.advertiseClimb(any(), any(), true, any())
+            climbAdvertiser.advertiseClimb(any(), any(), true, any(), any())
         }
         assertFalse(queueManager.state.value.awaitingExplicitSend)
     }
@@ -833,7 +895,7 @@ class SessionQueueManagerTest {
         assertEquals(1, queueManager.state.value.currentIndex)
         coVerify(exactly = 1) { bleConnection.sendMoonBoardClimb(any(), any(), any()) }
         verify(exactly = 1) {
-            climbAdvertiser.advertiseClimb(any(), any(), true, any())
+            climbAdvertiser.advertiseClimb(any(), any(), true, any(), any())
         }
         assertTrue(queueManager.state.value.awaitingExplicitSend)
     }

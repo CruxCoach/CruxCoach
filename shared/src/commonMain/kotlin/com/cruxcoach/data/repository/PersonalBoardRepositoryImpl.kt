@@ -177,12 +177,21 @@ class PersonalBoardRepositoryImpl(
         }
     }
 
-    override fun getUserSentClimbUuids(): Set<String> {
-        return database.ascentsQueries.getUserSentClimbUuids().executeAsList().toSet()
+    override fun getUserSentClimbUuidsAtAngle(angle: Long): Set<String> {
+        return database.ascentsQueries.getUserSentClimbUuidsAtAngle(angle).executeAsList().toSet()
     }
 
-    override fun getUserAttemptedClimbUuids(): Set<String> {
-        return database.bidsQueries.getUserAttemptedClimbUuids().executeAsList().toSet()
+    override fun getUserAttemptedClimbUuidsAtAngle(angle: Long): Set<String> {
+        return database.bidsQueries.getUserAttemptedClimbUuidsAtAngle(angle).executeAsList().toSet()
+    }
+
+    override fun getUserSentClimbAngles(): Map<String, Set<Int>> {
+        // The (climb, angle) pairs of every send: the same DISTINCT query the denormalization refresh reads.
+        val out = HashMap<String, MutableSet<Int>>()
+        database.ascentsQueries.getAllAscentClimbKeys().executeAsList().forEach { row ->
+            out.getOrPut(row.climb_uuid) { HashSet() }.add(row.angle.toInt())
+        }
+        return out
     }
 
     override fun getUserSendDifficulties(since: String): List<Double> {

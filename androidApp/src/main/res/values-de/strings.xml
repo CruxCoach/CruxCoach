@@ -22,11 +22,11 @@
     <string name="climb_creator_count_foot" formatted="false">Tritt: %d</string>
     <string name="climb_creator_brush_hint_delete_mode">Kein Chip aktiv — Tippen löscht Griffe. Chip wählen, um zu setzen.</string>
     <string name="climb_creator_valid">Alles gesetzt — bereit zum Veröffentlichen.</string>
-    <string name="climb_creator_issue_no_start">Mindestens einen Start-Griff (grün) setzen.</string>
-    <string name="climb_creator_issue_no_finish">Mindestens einen Top-Griff (magenta) setzen.</string>
+    <string name="climb_creator_issue_no_start">Mindestens einen Start-Griff setzen.</string>
+    <string name="climb_creator_issue_no_finish">Mindestens einen Top-Griff setzen.</string>
     <string name="climb_creator_issue_too_few_holds" formatted="false">Mindestens %d Griffe nötig (Start + Top + min. ein Griff dazwischen).</string>
     <string name="climb_creator_issue_too_many_holds" formatted="false">Zu viele Griffe: max. %d.</string>
-    <string name="climb_creator_issue_too_many_starts" formatted="false">Zu viele Start-Griffe: %d (max. 2).</string>
+    <string name="climb_creator_issue_too_many_starts" formatted="false">Zu viele Start-Griffe: %1$d (max. %2$d).</string>
     <string name="climb_creator_issue_too_many_finishes" formatted="false">Zu viele Top-Griffe: %d (max. 2).</string>
     <string name="climb_creator_issue_name_missing">Name ist erforderlich.</string>
     <string name="climb_creator_issue_name_too_long" formatted="false">Name zu lang (max. %d Zeichen).</string>
@@ -425,6 +425,10 @@
     <string name="settings_ble_auto_disconnect_desc_retained">Trennt nach der Wartezeit die Bluetooth-Verbindung zum Board, damit sich jemand anderes verbinden kann. Jeder gesendete Boulder startet die Zeit neu.\n\nVoraussetzung\nDas Board erlaubt nur eine Verbindung und seine LEDs leuchten nach dem Trennen weiter. Ausgenommen sind MoonBoard und Verbindungen, die etwa CruxRelay noch braucht.</string>
     <string name="settings_ble_auto_disconnect_moonboard">Beim MoonBoard bleiben die LEDs nur an, solange mindestens eine App verbunden ist. Deshalb kein automatisches Trennen.</string>
     <string name="settings_ble_auto_disconnect_enable">Automatisch trennen</string>
+    <string name="settings_ble_auto_disconnect_decrease_minute">Wartezeit bis zum Trennen um eine Minute verringern</string>
+    <string name="settings_ble_auto_disconnect_increase_minute">Wartezeit bis zum Trennen um eine Minute erhöhen</string>
+    <string name="settings_ble_auto_disconnect_decrease_second">Wartezeit bis zum Trennen um eine Sekunde verringern</string>
+    <string name="settings_ble_auto_disconnect_increase_second">Wartezeit bis zum Trennen um eine Sekunde erhöhen</string>
     <string name="settings_ble_auto_disconnect_off_hint">Die App trennt die Board-Verbindung nicht automatisch nach einer Wartezeit. Du kannst sie selbst im Bluetooth-Menü trennen.</string>
     <string name="settings_ble_auto_disconnect_multi_mode">Solange mehrere Apps zugelassen sind oder eine gemeinsame Verbindung genutzt wird, trennt dieser Timer nicht. Deine eingestellte Dauer bleibt gespeichert.</string>
     <string name="settings_duration_minutes_label">Minuten</string>
@@ -824,9 +828,9 @@
     <string name="board_filter_ungraded_only_none">Auf diesem Board gibt es bei diesem Winkel keine — hier hat jeder Climb einen Grad.</string>
     <string name="board_filter_info_action">Filterbegriffe erklären</string>
     <string name="board_filter_info_title">Filter- &amp; Sortierbegriffe</string>
-    <string name="board_filter_info_status_new">Boulder ohne Begehung oder Versuch in deinem CruxCoach-Logbuch.</string>
-    <string name="board_filter_info_status_attempted">Boulder mit eingetragenen Versuchen, aber noch ohne erfolgreiche Begehung in deinem Logbuch.</string>
-    <string name="board_filter_info_status_sent">Boulder mit mindestens einer erfolgreichen Begehung in deinem Logbuch. Das Aufleuchten am Board zählt nicht als Begehung.</string>
+    <string name="board_filter_info_status_new">Boulder ohne Begehung oder Versuch beim gewählten Winkel in deinem CruxCoach-Logbuch.</string>
+    <string name="board_filter_info_status_attempted">Boulder mit eingetragenen Versuchen beim gewählten Winkel, aber dort noch ohne erfolgreiche Begehung in deinem Logbuch.</string>
+    <string name="board_filter_info_status_sent">Boulder mit mindestens einer erfolgreichen Begehung beim gewählten Winkel in deinem Logbuch. Eine Begehung bei einem anderen Winkel zählt hier nicht. Das Aufleuchten am Board zählt nicht als Begehung.</string>
     <string name="board_filter_info_benchmarks">Als Benchmark gekennzeichnete Boulder: Referenzboulder zum Vergleichen von Schwierigkeitsgraden.</string>
     <string name="board_filter_info_ungraded">Boulder ohne Schwierigkeitsgrad im Katalog. Das sagt nichts darüber aus, ob du sie schon versucht oder geschafft hast.</string>
     <string name="board_filter_info_sort_sends">Sortiert danach, wie viele Kletterer den Boulder laut Katalog geschafft haben. Deine persönlichen Logbucheinträge zählen hier nicht.</string>
@@ -1480,8 +1484,16 @@
     <string name="board_detail_count_thousands">%1$dk</string>
     <!-- A logging button's word and how often the climber has logged it for this climb: "Top (3)" -->
     <string name="board_dock_label_count">%1$s (%2$d)</string>
+    <!-- A logging button's word, how often it is logged at the angle on screen, then at every angle: "Versuch (0 · 3)" -->
+    <string name="board_dock_label_count_angle_total">%1$s (%2$d · %3$d)</string>
+    <!-- Read aloud for a logging button whose two counts differ: "Versuch: 0 bei diesem Winkel, 3 insgesamt" -->
+    <string name="cd_board_dock_count_angle_total">%1$s: %2$d bei diesem Winkel, %3$d insgesamt</string>
     <string name="board_dock_connect">Verbinden</string>
     <string name="board_dock_light">Leuchten</string>
+    <string name="board_dock_turn_off">Ausschalten</string>
+    <string name="board_hold_label_start">START</string>
+    <string name="board_hold_label_finish">TOP</string>
+    <string name="cd_turn_off_climb_on_board">Climb am Board ausschalten</string>
     <string name="board_dock_queue">Queue</string>
     <string name="board_ascent_attempts_count">Offen · %d Versuche</string>
 
@@ -1682,6 +1694,10 @@
     <!-- A new random order: the button above the list while it is sorted at random, and in the filter -->
     <string name="board_reshuffle">Neu mischen</string>
     <string name="board_sort_newest">Neueste</string>
+    <string name="board_sort_grade">Grad</string>
+    <string name="board_sort_name">Name</string>
+    <string name="board_filter_info_sort_grade">Sortiert nach dem Grad im gewählten Winkel. Aufsteigend stehen die leichtesten zuerst.</string>
+    <string name="board_filter_info_sort_name">Sortiert alphabetisch nach dem Namen des Boulders.</string>
     <string name="board_stats_activity">Aktivität</string>
     <string name="board_stats_personal_heatmap">Meine Sends — Heatmap</string>
     <string name="board_stats_heatmap_section">Heatmap — %1$s</string>
@@ -1743,7 +1759,7 @@
     <string name="board_stats_open">Statistik öffnen</string>
     <string name="board_stats_problems">Boulder</string>
     <string name="board_stats_grades_title">Boulder je Grad</string>
-    <string name="board_stats_grades_help">Jeder Boulder, den du im gewählten Zeitraum geloggt hast, zählt einmal je Board, über alle Winkel, mit seinem besten Ergebnis: Flash, später geschafft oder noch offen.\n\nFür einen Flash muss der erste erfasste Eintrag bei diesem Winkel erfolgreich sein, mit höchstens einem Versuch.\n\nTippe auf einen Grad, um seine Zahlen zu sehen.</string>
+    <string name="board_stats_grades_help">Jeder Boulder, den du im gewählten Zeitraum geloggt hast, zählt einmal je Board und Winkel, mit seinem besten Ergebnis dort: Flash, später geschafft oder noch offen. Derselbe Boulder bei einem anderen Winkel zählt extra, mit seinem Grad bei diesem Winkel.\n\nFür einen Flash muss der erste erfasste Eintrag bei diesem Winkel erfolgreich sein, mit höchstens einem Versuch.\n\nTippe auf einen Grad, um seine Zahlen zu sehen.</string>
     <string name="board_stats_grades_open">Noch offen</string>
     <string name="board_logbook_filter_period">Zeitraum</string>
     <string name="board_stats_period_versus">Änderung gegenüber dem gleich langen Zeitraum davor</string>
@@ -2452,6 +2468,7 @@
     <string name="board_mismatch_active_layout">Das gewählte Layout oder die Generation passt nicht zum Climb oder Controller.</string>
     <string name="board_mismatch_active_size">Kein Griff dieses Climbs lässt sich der eingestellten Board-Größe zuordnen.</string>
     <string name="board_mismatch_detected_controller">Über BLE sicher erkannt und vorausgewählt: %1$s. Unbekanntes Modell, Layout oder Größe musst du noch wählen.</string>
+    <string name="board_mismatch_detected_controller_model">Über BLE sicher erkannt und vorausgewählt: %1$s samt Modell.</string>
     <string name="board_mismatch_detected_climb">Aus dem Climb sicher vorausgewählt: %1$s. Eine nicht eindeutig ableitbare Größe musst du noch wählen.</string>
     <string name="board_mismatch_detected_both">Über BLE wurde %1$s sicher erkannt; das Layout stammt aus dem Climb. Eine nicht eindeutig ableitbare Größe musst du noch wählen.</string>
     <string name="board_mismatch_confirmation_notice">Prüfe die übrigen Angaben. Erst Bestätigen ändert das aktive Board; Abbrechen ändert nichts.</string>
@@ -2726,7 +2743,7 @@
     <!-- FEAT-044 CruxRelay: Host-„Board teilen"-Fläche -->
     <string name="relay_share_description">Andere Handys senden ihre Boulder über dich ans Board.</string>
     <string name="relay_multi_connect_direct">Dieses Board erlaubt mehrere Apps gleichzeitig – CruxRelay ist nicht nötig.</string>
-    <string name="relay_unsupported_explanation">Quantum verwaltet mehrere Apps über eigene Layer. Verbinde weitere Apps direkt mit dem Board.</string>
+    <string name="relay_unsupported_explanation">Weitere Apps verbinden sich direkt mit dem Board.</string>
     <string name="relay_chip_text">Relay für %1$s · %2$d verbunden</string>
     <string name="relay_advertised_as">Für andere sichtbar als „%1$s“</string>
     <string name="settings_relay_manual_start">Board für andere Apps freigeben</string>
@@ -2937,10 +2954,11 @@
     <string name="fips_mesh_join_mode_description">Gilt für dieses Board, solange jemand daran ist. Alle am Board dürfen es ändern.</string>
     <string name="board_selection_quantum_model_label">Quantum-Modell</string>
     <string name="board_quantum_experimental_label">%1$s (experimentell)</string>
-    <string name="board_quantum_experimental_hint">Experimentell: noch nicht an einem echten Quantum-Board getestet. Eine leuchtende Route wird eventuell nicht als bestätigt angezeigt.</string>
+    <string name="board_quantum_experimental_hint">Experimentell: noch nicht an einem echten Board getestet.</string>
     <string name="board_selection_quantum_schematic_hint">Das Originalbild des ausgewählten Quantum-Modells ist enthalten.</string>
     <string name="board_selection_shinywall_variant_label">Shiny-Wall-Variante</string>
     <string name="board_selection_shinywall_variant_hint">Wähle die Variante, als die deine Wand eingerichtet ist. Full-Wände haben zusätzlich die kleinen Griffe zwischen den Reihen.</string>
+    <string name="board_selection_shinywall_download_hint">Wir laden den Shiny-Wall-Katalog herunter und richten ihn als dein Board ein.</string>
     <string name="quantum_sync_failed_generic">Der Quantum-Katalog konnte nicht aktualisiert werden. Vorhandene Offline-Daten bleiben verfügbar.</string>
     <string name="board_layers_title">Board-Layer</string>
     <string name="board_layers_occupied">%1$d von %2$d aktiv</string>
@@ -2970,11 +2988,13 @@
     <string name="board_layer_overlap_warning">Dieser Climb teilt %1$d Holds mit einem anderen Layer. Quantum kann derselben Diode nicht zwei Farben zuweisen; wähle oder ersetze einen anderen Layer.</string>
     <string name="board_layer_error_route_in_use">Dieser Climb ist bereits für eine andere Person aktiv.</string>
     <string name="board_layer_error_shared_hold">Das Board meldet einen Hold-Konflikt mit einem anderen aktiven Climb.</string>
-    <string name="board_layer_error_external_unknown">Eine aktive Route fehlt im lokalen Quantum-Katalog. Ihre Holds können deshalb nicht sicher geprüft werden. Aktualisiere den Katalog, bevor du einen Layer hinzufügst.</string>
+    <string name="board_layer_error_shared_hold_local">Griffe von deiner anderen Route belegt.</string>
+    <string name="board_layer_error_shared_hold_other_app">Griffe von einer fremden Route belegt.</string>
+    <string name="board_layer_error_external_unknown">Unbekannte Route an der Wand.</string>
     <string name="board_layer_error_state_unavailable">Die aktuellen Board-Layer konnten nicht verifiziert werden. Verbinde dich neu und versuche es erneut; kein Layer wurde verändert.</string>
     <string name="board_layer_error_color_taken">Diese Farbe wird am Board bereits verwendet. Wähle eine andere.</string>
     <string name="board_layer_error_user_in_use">Diese Layer-Identität wird bereits verwendet. Aktualisiere den Board-Zustand und versuche es erneut.</string>
-    <string name="board_layer_error_board_full">Alle vier Plätze am Quantum Board sind belegt.</string>
+    <string name="board_layer_error_board_full">Wand voll: vier Routen leuchten.</string>
     <string name="board_layer_error_routesetter">Das Board befindet sich gerade im Routenbau-Modus.</string>
     <string name="board_layer_error_diode_missing">Mindestens ein Hold ist diesem Quantum-Controller nicht bekannt.</string>
     <string name="board_layer_error_timeout">Das Board hat den Layer nicht rechtzeitig bestätigt. Aktualisiere den Zustand vor einem neuen Versuch.</string>
@@ -2999,6 +3019,27 @@
     <string name="board_layer_color_unavailable">%1$s — auf dem Board bereits vergeben</string>
     <string name="board_layer_error_other_board">Diese Ebenen wurden für ein anderes Board zusammengestellt. Weise sie auf diesem neu zu.</string>
     <string name="quantum_wall_title">Deine Quantum-Layer-Pläne</string>
+    <string name="quantum_wall_title_short">An der Wand</string>
+    <string name="quantum_wall_empty">Nichts leuchtet.</string>
+    <string name="quantum_wall_route_unnamed">Route</string>
+    <string name="cd_quantum_wall_other">von jemand anderem</string>
+    <string name="cd_quantum_wall_route_off">%1$s ausschalten</string>
+    <string name="quantum_wall_add_current">Zusätzlich leuchten</string>
+    <string name="quantum_wall_turn_off_own">Alle meine aus</string>
+    <string name="quantum_wall_plan_layers">Layer planen</string>
+    <string name="board_layers_menu">Routen an der Wand</string>
+    <string name="quantum_wall_clear">Wand leeren</string>
+    <string name="quantum_wall_clear_title">Wand leeren?</string>
+    <plurals name="quantum_wall_clear_body">
+        <item quantity="one">Auch eine fremde Route geht aus.</item>
+        <item quantity="other">Auch %1$d fremde Routen gehen aus.</item>
+    </plurals>
+    <string name="quantum_wall_clear_body_own">Alle Routen gehen aus.</string>
+    <string name="quantum_wall_clear_confirm">Leeren</string>
+    <plurals name="board_ble_disconnect_turns_off">
+        <item quantity="one">Deine Route geht dabei aus.</item>
+        <item quantity="other">Deine Routen gehen dabei aus.</item>
+    </plurals>
     <string name="quantum_wall_occupancy">Wand: %1$d/%2$d aktiv</string>
     <string name="quantum_wall_occupancy_stale">Letzter Stand: %1$d/%2$d aktiv</string>
     <string name="quantum_wall_unsynced">Verbinden, um Boardzustand zu lesen</string>
@@ -3028,6 +3069,7 @@
     <string name="quantum_layer_suggestion">Empfohlen: Layer %1$d · %2$s</string>
     <string name="quantum_layer_suggestion_reason">Frei und ohne bekannte Überschneidung. Die Lampe kann ihn direkt verwenden.</string>
     <string name="quantum_layer_suggestion_existing_reason">Dieser Climb nutzt diesen Layer bereits. Farbe und bekannte Holds können sicher wiederverwendet werden.</string>
+    <string name="quantum_layer_suggestion_replace_reason">Ersetzt deine leuchtende Route.</string>
     <string name="quantum_layer_select_suggestion">Empfehlung auswählen</string>
     <string name="quantum_layer_foreign_title">Andere Apps an dieser Wand</string>
     <string name="quantum_layer_foreign_route">Route %1$s · nur lesbar</string>
@@ -3077,6 +3119,9 @@
     <string name="whatsnew_025_title">Neu in 0.2.5</string>
     <string name="whatsnew_025_body">• Training &amp; Ernährung&#160;– ein Coach fürs Training heute, über 200 Übungen und Ernährungsziele.\n• Statistiken&#160;– eine Logbuch-Übersicht, Versuche bis zur Begehung, deine Boards im Vergleich, Session-Rückblicke.\n• Jahresrückblick&#160;– dein Kletterjahr als Seiten zum Teilen, in den Statistiken.\n• Shiny Wall&#160;– wähle deine Shiny Wall in der Board-Auswahl, durchsuche ihre Boulder und lass sie per Bluetooth leuchten. Dein Shiny-Wall-Logbuch übernimmst du unter Einstellungen → Board-Konten &amp; Importe.\n• Community auf Buzz&#160;– sprich mit den Entwicklern und teste neue Versionen zuerst (Einstellungen → Community).</string>
     <string name="whatsnew_025_hint">Außerdem: LED-Effekte für Kilter, PaintBox (Einstellungen → Extras), eine Prüfung der Board-Größe, nach dem Teilen wieder dein eigener Bluetooth-Name und Quantum-Boards als experimentell gekennzeichnet.</string>
+    <string name="whatsnew_026_title">Neu in 0.2.6</string>
+    <string name="whatsnew_026_body">• Pro Winkel&#160;– Versucht und Geschafft gelten für den eingestellten Winkel, wie in den Hersteller-Apps. Die Knöpfe Versuch und Top zeigen „an diesem Winkel · insgesamt“.\n• Deine Einträge auf einen Blick&#160;– der Board Browser markiert, was du beim eingestellten Winkel geschafft oder versucht hast, und ein Boulder nennt die anderen Winkel, bei denen du ihn eingetragen hast.\n• Shiny Wall und Quantum&#160;– Shiny-Wall-Routen leuchten in den richtigen Farben. Bei Quantum schaltet die Lampe deinen Boulder ein und wieder aus, der nächste ersetzt ihn, und die Wand folgt beim Blättern. Startgriffe leuchten weiß, Topgriffe rot, solange nur dein Boulder leuchtet.\n• Waistline&#160;– der Import holt jetzt auch dein Ernährungstagebuch, zu finden unter Ernährung → ⋮.\n• Körper&#160;– alle Messwerte auf einer Seite, zum Korrigieren und Löschen.\n• Kraftvergleich&#160;– mit veröffentlichten Daten, getrennt nach Männern und Frauen, als Bereich statt als einzelner Grad.</string>
+    <string name="whatsnew_026_hint">Außerdem: Sortieren nach Grad und Name, Shiny Wall zeigt nach dem Board-Wechsel sofort seine Winkel, und Offline-Teilen bringt Shiny Wall und alle Hallen-Standorte mit.</string>
     <string name="board_filter_status_hint">Wähle einen oder mehrere Status. Alle hebt die Auswahl auf.</string>
     <string name="board_filter_exclude_sent">Geschaffte ausschließen</string>
 
@@ -3138,7 +3183,7 @@
     <string name="ux_account_help">Kontozugang\nDein privater Schlüssel funktioniert wie ein Passwort. Halte ihn geheim und bewahre ihn außerhalb dieses Handys auf. Er lässt sich nicht zurücksetzen.\n\nDeine Daten\nEine Schlüsselkopie ist kein Daten-Backup. Logbuch und Listen benötigen eine zusätzliche Sicherung.\n\nOptionale Hilfen\nAmber kann deinen Schlüssel in einer eigenen App verwalten. Deine öffentliche Konto-ID darfst du teilen; sie stellt den Zugang aber nicht wieder her.</string>
     <string name="ux_lists_help">Listen\nJede Liste enthält einen Boulder höchstens einmal. Favoriten sind eine integrierte Liste.\n\nAbspielen\nEin optionaler Ablauf ergänzt Wiederholungen, Winkel und Pausen. Ein abgespielter Schritt ist noch keine Begehung. Versuche und erfolgreiche Begehungen erfasst du im Logbuch.\n\nVerlauf\nDer Verlauf erfasst an die Board-LEDs übertragene Boulder. Er ist vom Kletterlogbuch getrennt.</string>
     <string name="ux_logbook_help">Einträge\nBegehungen sind erfolgreiche Logeinträge, auch Wiederholungen. Versuche meint hier Einträge ohne erfolgreiche Begehung. Ein Eintrag kann mehrere Kletterversuche enthalten.\n\nFilter\nZeitraum, Ergebnis, Board und Winkel grenzen diese Liste ein. Die Übersicht über der Liste gilt immer für das ganze Logbuch, und die Statistik hat ihren eigenen Zeitraum und Board-Filter. Einen Boulder am Board aufleuchten zu lassen erfasst keinen Kletterversuch.</string>
-    <string name="ux_stats_help">Filter\nBoard und Zeitraum oben gelten für alle Karten darunter. Die Board-Karte und die Versuche-Karte zeigen immer alle Boards nebeneinander.\n\nZahlen\nBegehungen zählen erfolgreiche Einträge, auch Wiederholungen. Versuche summieren die erfassten Kletterversuche aller Einträge einschließlich erfolgreicher Begehungen; jeder Eintrag zählt mindestens einmal. Klettertage sind Tage mit mindestens einem Eintrag. Boulder zählen jeden Boulder einmal je Board.\n\nBestwerte\nDer schwerste Flash, die meisten Begehungen an einem Tag, Klettertage pro Woche über den ganzen Zeitraum und die meisten Wochen in Folge mit einem Klettertag, alle im gewählten Zeitraum. Der Zeitraum beginnt frühestens mit deinem ersten Eintrag.\n\nFlash\nFür einen Flash muss der erste erfasste Eintrag zu diesem Boulder bei diesem Winkel erfolgreich sein, mit höchstens einem Versuch. Frühere erfolglose Einträge schließen ihn aus, auch außerhalb des gewählten Zeitraums; fehlende Einträge begrenzen diese Aussage.\n\nAktivität\nKalender und Wochendiagramm zählen Logeinträge, auch erfolglose.</string>
+    <string name="ux_stats_help">Filter\nBoard und Zeitraum oben gelten für alle Karten darunter. Die Board-Karte und die Versuche-Karte zeigen immer alle Boards nebeneinander.\n\nZahlen\nBegehungen zählen erfolgreiche Einträge, auch Wiederholungen. Versuche summieren die erfassten Kletterversuche aller Einträge einschließlich erfolgreicher Begehungen; jeder Eintrag zählt mindestens einmal. Klettertage sind Tage mit mindestens einem Eintrag. Boulder zählen jeden Boulder einmal je Board und Winkel.\n\nBestwerte\nDer schwerste Flash, die meisten Begehungen an einem Tag, Klettertage pro Woche über den ganzen Zeitraum und die meisten Wochen in Folge mit einem Klettertag, alle im gewählten Zeitraum. Der Zeitraum beginnt frühestens mit deinem ersten Eintrag.\n\nFlash\nFür einen Flash muss der erste erfasste Eintrag zu diesem Boulder bei diesem Winkel erfolgreich sein, mit höchstens einem Versuch. Frühere erfolglose Einträge schließen ihn aus, auch außerhalb des gewählten Zeitraums; fehlende Einträge begrenzen diese Aussage.\n\nAktivität\nKalender und Wochendiagramm zählen Logeinträge, auch erfolglose.</string>
     <string name="ux_restore_consequence">Wiederherstellen nutzt das bisherige Konto und aktiviert das verschlüsselte Backup. Den Kontowechsel bestätigst du vor dem Fortfahren.</string>
     <string name="ux_logbook_unsent_attempts">Ohne Begehung</string>
     <string name="ux_later_send">Später geschafft</string>
@@ -3226,6 +3271,7 @@
     <string name="onboarding_download_selection_failed">Die Download-Auswahl konnte nicht gespeichert werden. Bitte versuche es erneut.</string>
     <string name="board_picker_download_title">%1$s herunterladen?</string>
     <string name="board_picker_download_description">Dieses Board ist nicht offline verfügbar und für Downloads abgewählt. Jetzt herunterladen und dauerhaft für künftige Katalog- und Zusatzdaten-Updates auswählen?</string>
+    <string name="board_picker_download_description_not_selected">Dieses Board ist nicht offline verfügbar und noch nicht für Downloads ausgewählt. Jetzt herunterladen und dauerhaft für künftige Katalog- und Zusatzdaten-Updates auswählen?</string>
     <string name="board_picker_download_confirm">Herunterladen und Updates aktivieren</string>
     <string name="kilter_upload_counts">Übertragen: %1$d · Noch ausstehend: %2$d</string>
     <string name="kilter_upload_status_title">Letzter Übertragungsversuch des Logbuchs</string>
@@ -3669,6 +3715,9 @@
     <string name="shinywall_import_error_generic">Der Import ist fehlgeschlagen. Bitte versuche es noch einmal.</string>
     <string name="shinywall_list_favorites">Shiny-Wall-Favoriten</string>
     <string name="shinywall_list_own_routes">Meine Shiny-Wall-Routen</string>
+    <string name="shinywall_catalogue_missing">Lade zuerst den Shiny-Wall-Katalog. Der Import braucht ihn, um deine Routen zu finden.</string>
+    <string name="shinywall_catalogue_load">Katalog laden</string>
+    <string name="shinywall_catalogue_loading">Der Katalog wird geladen. Starte den Import noch einmal, sobald er da ist.</string>
     <!-- Board-Größe prüfen: optionale Hilfe, wenn jemand unsicher ist, welche Größe sein Board hat -->
     <string name="board_size_check_title">Board-Größe prüfen</string>
     <string name="board_size_check_link">Größe am Board prüfen</string>
@@ -3702,4 +3751,13 @@
     <string name="board_gym_share_rare">Selten in Hallen: %1$s</string>
     <string name="board_gym_share_rare_hint">Nur wenige Hallen haben dieses Board. Prüfe bitte, ob es wirklich deins ist.</string>
     <string name="board_gym_share_rare_version_hint">Nur wenige Hallen führen diese Version, vielleicht weil sie neu ist. Prüfe, ob sie zu den Griffen an deinem Board passt.</string>
+    <!-- Eigene Einträge zu einem Boulder beim eingestellten und bei anderen Winkeln (#120) -->
+    <string name="climb_log_status_sent">Geschafft</string>
+    <string name="climb_log_status_tried">Versucht</string>
+    <string name="cd_climb_log_status_sent">Bei diesem Winkel geschafft</string>
+    <string name="cd_climb_log_status_tried">Bei diesem Winkel versucht, noch nicht geschafft</string>
+    <string name="cd_climb_log_status_sent_elsewhere">Geschafft bei %1$s, bei diesem Winkel noch nicht</string>
+    <string name="board_detail_other_angles_sent">Geschafft bei %1$s</string>
+    <string name="board_detail_other_angles_tried">Versucht bei %1$s</string>
+    <string name="board_detail_other_angles_both">Geschafft bei %1$s · versucht bei %2$s</string>
 </resources>

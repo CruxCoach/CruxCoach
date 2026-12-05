@@ -10,6 +10,7 @@ import com.cruxcoach.android.ble.ConnectionState
 import com.cruxcoach.android.ble.DiscoveredBoard
 import com.cruxcoach.android.ble.QuantumControllerState
 import com.cruxcoach.android.ble.QueueItem
+import com.cruxcoach.android.ble.planKey
 import com.cruxcoach.data.repository.BoardRepository
 import com.cruxcoach.data.repository.ClimbWithStats
 import com.cruxcoach.domain.board.BoardBrand
@@ -125,7 +126,7 @@ class SessionQueueQuantumLayerTest {
             QuantumControllerState(authoritative = true, authoritativeRevision = 1)
         coEvery { ble.refreshQuantumState() } returns true
         coEvery {
-            ble.sendClimb(any(), any(), any(), any(), any(), any(), any(), any())
+            ble.sendClimb(any(), any(), any(), any(), any(), any(), any(), any(), quantumHoldTypes = any())
         } returns true
 
         queue.loadPlaylist("Local playlist", listOf(QueueItem(climbUuid, 30)))
@@ -153,6 +154,8 @@ class SessionQueueQuantumLayerTest {
                 quantumColor = projected.color,
                 expectedQuantumPlayers = any(),
                 expectedQuantumBoard = layers.state.value.board,
+                // Nothing else lit: start/finish hold types, as on detail.
+                quantumHoldTypes = true,
             )
         }
     }
@@ -188,7 +191,7 @@ class SessionQueueQuantumLayerTest {
         assertEquals(1, projected.externalLayers.size)
         assertTrue(projected.layers.isEmpty())
         coVerify(exactly = 0) {
-            ble.sendClimb(any(), any(), any(), any(), any(), any())
+            ble.sendClimb(any(), any(), any(), any(), any(), any(), quantumHoldTypes = any())
         }
     }
 
@@ -228,7 +231,7 @@ class SessionQueueQuantumLayerTest {
         }
         coVerify(exactly = 0) { ble.removeQuantumLayer(any(), any()) }
         coVerify(exactly = 0) {
-            ble.sendClimb(any(), any(), any(), any(), any(), any())
+            ble.sendClimb(any(), any(), any(), any(), any(), any(), quantumHoldTypes = any())
         }
     }
 
@@ -265,7 +268,7 @@ class SessionQueueQuantumLayerTest {
         assertEquals("Known foreign route", external.climbName)
         assertEquals(listOf(BoardHold(19_100_001, 12)), external.holds)
         coVerify(exactly = 0) {
-            ble.sendClimb(any(), any(), any(), any(), any(), any())
+            ble.sendClimb(any(), any(), any(), any(), any(), any(), quantumHoldTypes = any())
         }
     }
 
@@ -348,7 +351,134 @@ class SessionQueueQuantumLayerTest {
             projected.layers.single().confirmedHolds)
         assertNull(projected.externalLayers.single().holds)
         coVerify(exactly = 0) {
-            ble.sendClimb(any(), any(), any(), any(), any(), any())
+            ble.sendClimb(any(), any(), any(), any(), any(), any(), quantumHoldTypes = any())
+        }
+    }
+
+    private val nextClimbUuid = "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff"
+    private val nextRouteUuid = "22222222-3333-4444-8555-666666666666"
+
+    /** A queue under the explicit send mode, the default for a board several phones share. */
+    private fun explicitQueue(): SessionQueueManager {
+        val preferences = mockk<UserPreferences>(relaxed = true).also {
+            every { it.boardProductSizeId } returns flowOf(9203)
+            every { it.singleConnectionBoardSendMode } returns flowOf(BoardSendMode.EXPLICIT)
+            every { it.multiConnectionBoardSendMode } returns flowOf(BoardSendMode.EXPLICIT)
+            every { it.moonBoardLedMode } returns flowOf(MoonBoardLedMode.BELOW)
+        }
+        return SessionQueueManager(
+            bleConnection = ble,
+            boardRepository = repository,
+            climbNameResolver = mockk(relaxed = true),
+            userPreferences = preferences,
+            scope = scope,
+            boardLayerManager = layers,
+        )
+    }
+
+    /**
+     * Starts a playlist of two climbs, which lights the first, on a board that
+     * lists what it plays: every accepted send becomes the one route of its
+     * identity in the roster, as on the controller.
+     */
+    private fun lightFirstOfTwo(explicit: SessionQueueManager): com.cruxcoach.android.ble.BoardClimbLayer {
+        controllerState.value = QuantumControllerState(
+            authoritative = true,
+            authoritativeRevision = 1,
+            syncStatus = com.cruxcoach.android.ble.QuantumControllerSyncStatus.LIVE,
+        )
+        every { repository.getQuantumExternalRouteUuid(nextClimbUuid) } returns nextRouteUuid
+        every { repository.getClimbByUuid(nextClimbUuid, any()) } returns quantumClimb(nextClimbUuid)
+        coEvery { ble.refreshQuantumState() } returns true
+        coEvery {
+            ble.sendClimb(any(), any(), any(), any(), any(), any(), any(), any(), quantumHoldTypes = any())
+        } answers {
+            val user = arg<String>(4)
+            controllerState.value = controllerState.value.copy(
+                players = controllerState.value.players.filterNot { it.userId == user } +
+                    QuantumActivePlayer(requireNotNull(arg<String?>(3)), user, 1_800, arg<Int>(5)),
+                authoritativeRevision = controllerState.value.authoritativeRevision + 1,
+            )
+            true
+        }
+        explicit.loadPlaylist(
+            "Local playlist",
+            listOf(QueueItem(climbUuid, 30), QueueItem(nextClimbUuid, 30)),
+        )
+        // Lit, listed, and recorded as sent: the send path is through.
+        return runBlocking {
+            withTimeout(2_000) {
+                while (!explicit.isCurrentClimbOnBoard()) kotlinx.coroutines.delay(10)
+                layers.state.first { state ->
+                    state.layers.singleOrNull()?.status == BoardLayerStatus.CONFIRMED
+                }.layers.single()
+            }
+        }
+    }
+
+    @Test
+    fun `moving on from a lit climb takes the next one to the same layer under the explicit mode too`() {
+        val explicit = explicitQueue()
+        val lit = lightFirstOfTwo(explicit)
+
+        explicit.nextClimb()
+
+        val followed = runBlocking {
+            withTimeout(2_000) {
+                layers.state.first { state ->
+                    state.layers.singleOrNull()?.confirmedRouteUuid == nextRouteUuid
+                }.layers.single()
+            }
+        }
+        // The same identity and colour: the route moved, no second one was lit.
+        assertEquals(lit.slot, followed.slot)
+        assertEquals(lit.userUuid, followed.userUuid)
+        assertEquals(lit.color, followed.color)
+        assertTrue(!explicit.state.value.awaitingExplicitSend)
+        coVerify(exactly = 1) {
+            ble.sendClimb(
+                holds = any(),
+                placementToLed = any(),
+                roleColors = emptyMap(),
+                routeId = nextRouteUuid,
+                quantumUserId = lit.userUuid,
+                quantumColor = lit.color,
+                expectedQuantumPlayers = any(),
+                expectedQuantumBoard = layers.state.value.board,
+                quantumHoldTypes = any(),
+            )
+        }
+    }
+
+    @Test
+    fun `a route this phone turned off is no longer the playlist's climb on the board`() {
+        val explicit = explicitQueue()
+        val lit = lightFirstOfTwo(explicit)
+        assertTrue(explicit.isCurrentClimbOnBoard())
+
+        // The lamp, "Disconnect" or the board's play time took it off the wall.
+        layers.removeOwned(lit.planKey())
+
+        // Ending the playlist now must not leave "still visible" behind.
+        assertTrue(!explicit.isCurrentClimbOnBoard())
+    }
+
+    @Test
+    fun `moving on with a dark wall waits for the lamp under the explicit mode`() {
+        val explicit = explicitQueue()
+        val lit = lightFirstOfTwo(explicit)
+        // The climber turned the route off.
+        layers.removeOwned(lit.planKey())
+        controllerState.value = controllerState.value.copy(players = emptyList(), authoritativeRevision = 3)
+
+        explicit.nextClimb()
+
+        // The decision is taken on the send path, after its preference reads.
+        runBlocking { withTimeout(2_000) { explicit.state.first { it.awaitingExplicitSend } } }
+        coVerify(exactly = 0) {
+            ble.sendClimb(
+                any(), any(), any(), nextRouteUuid, any(), any(), any(), any(), quantumHoldTypes = any(),
+            )
         }
     }
 

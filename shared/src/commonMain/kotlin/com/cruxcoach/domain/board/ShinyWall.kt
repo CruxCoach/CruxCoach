@@ -124,22 +124,25 @@ object ShinyWallName {
  *
  * - `-` clears the wall.
  * - A route is sent as `-` followed by `+<d0><d1>…<dN>.`: one digit per
- *   physical hold, no separators: 0 off, 2 start, 4 hand, 6 foot, 8 top
- *   (e.g. 313 bytes for a Standard wall with 311 holds).
+ *   physical hold, no separators: 0 off, 1 start, 2 hand, 3 foot, 4 top
+ *   (e.g. 313 bytes for a Standard wall with 311 holds). These are the codes
+ *   the controller's own app 1.1.7 sends (captured against BoardSimulator on
+ *   29 Nov 2026 and matched hold by hold to the route's catalogue data); an
+ *   earlier static analysis of app 1.1.4 had read 2/4/6/8, which 0.2.5 sent.
  *
  * CruxCoach frames keep the shared role ids (12 start, 13 hand, 14 top,
  * 15 foot); they are translated to controller codes only here. Storing the
- * controller codes would collide with the Aurora role ids 2/4/6/8 that
+ * controller codes would collide with the Aurora role ids that
  * [HoldRole.roleClass] folds onto hand/foot.
  */
 object ShinyWallFrameEncoder {
     const val CLEAR: String = "-"
 
     const val CODE_OFF = 0
-    const val CODE_START = 2
-    const val CODE_HAND = 4
-    const val CODE_FOOT = 6
-    const val CODE_TOP = 8
+    const val CODE_START = 1
+    const val CODE_HAND = 2
+    const val CODE_FOOT = 3
+    const val CODE_TOP = 4
 
     /** GATT write overhead the controller's own app leaves per chunk. */
     const val CHUNK_OVERHEAD = 5
@@ -181,12 +184,9 @@ object ShinyWallFrameEncoder {
         stateVector(holds, variant)?.joinToString(separator = "", prefix = ROUTE_PREFIX, postfix = MESSAGE_END)
 
     /** Role digit of a single-hold change (`*<role><hold>.`): 0 off, 1 start,
-     *  2 hand, 3 foot, 4 top — unlike the state vector's 0/2/4/6/8. */
+     *  2 hand, 3 foot, 4 top — the same digits as in the state vector. */
     fun changeRole(code: Int): Int = when (code) {
-        CODE_START -> 1
-        CODE_HAND -> 2
-        CODE_FOOT -> 3
-        CODE_TOP -> 4
+        CODE_START, CODE_HAND, CODE_FOOT, CODE_TOP -> code
         else -> 0
     }
 

@@ -16,6 +16,34 @@ import kotlin.test.assertTrue
 
 class BoardConfigurationMismatchTest {
     @Test
+    fun `a Quantum model read from the board leaves nothing to choose`() {
+        val proved = connectedBoardConfigurationMismatch(
+            activeBrand = BoardBrand.KILTER,
+            connectedBrand = BoardBrand.QUANTUM,
+            connectedQuantumModel = QuantumBoardModel.M,
+        )
+        assertNotNull(proved)
+        assertEquals(QuantumBoardModel.M.layoutId, proved.prefill.layoutId)
+        assertTrue(proved.prefill.controllerProvedModel)
+
+        // The model was not read yet: the user still has to pick it.
+        val brandOnly = connectedBoardConfigurationMismatch(
+            activeBrand = BoardBrand.KILTER,
+            connectedBrand = BoardBrand.QUANTUM,
+        )
+        assertNotNull(brandOnly)
+        assertFalse(brandOnly.prefill.controllerProvedModel)
+
+        // Kilter and MoonBoard names prove only the brand; their layout is a default.
+        val moon = connectedBoardConfigurationMismatch(
+            activeBrand = BoardBrand.KILTER,
+            connectedBrand = BoardBrand.MOONBOARD,
+        )
+        assertNotNull(moon)
+        assertFalse(moon.prefill.controllerProvedModel)
+    }
+
+    @Test
     fun `connection mismatch prefills common MoonBoard 2016 landing choice`() {
         val mismatch = connectedBoardConfigurationMismatch(
             activeBrand = BoardBrand.KILTER,

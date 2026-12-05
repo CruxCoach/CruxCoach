@@ -479,12 +479,13 @@ object AppModule {
         sessionQueueManager: SessionQueueManager,
         boardSessionManager: BoardSessionManager,
         userPreferences: UserPreferences,
+        boardLayerManager: com.cruxcoach.android.ble.BoardLayerManager,
     ): BleShareManager {
         return PerfLogger.trace("DI: BleShareManager") {
             BleShareManager(
                 boardStateManager, nearbyPresenceManager, nearbyClimbScanner,
                 sharingConfig, climbBleAdvertiser, sessionQueueManager, boardSessionManager,
-                userPreferences,
+                userPreferences, boardLayerManager,
             )
         }
     }

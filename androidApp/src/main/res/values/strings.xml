@@ -22,11 +22,11 @@
     <string name="climb_creator_count_foot" formatted="false">Foot: %d</string>
     <string name="climb_creator_brush_hint_delete_mode">No chip active — taps remove holds. Pick a chip to set holds.</string>
     <string name="climb_creator_valid">All set — ready to publish.</string>
-    <string name="climb_creator_issue_no_start">Add at least one start hold (green).</string>
-    <string name="climb_creator_issue_no_finish">Add at least one finish hold (magenta).</string>
+    <string name="climb_creator_issue_no_start">Add at least one start hold.</string>
+    <string name="climb_creator_issue_no_finish">Add at least one finish hold.</string>
     <string name="climb_creator_issue_too_few_holds" formatted="false">Need at least %d holds (start + finish + at least one in between).</string>
     <string name="climb_creator_issue_too_many_holds" formatted="false">Too many holds: max %d.</string>
-    <string name="climb_creator_issue_too_many_starts" formatted="false">Too many start holds: %d (max 2).</string>
+    <string name="climb_creator_issue_too_many_starts" formatted="false">Too many start holds: %1$d (max %2$d).</string>
     <string name="climb_creator_issue_too_many_finishes" formatted="false">Too many finish holds: %d (max 2).</string>
     <string name="climb_creator_issue_name_missing">Name is required.</string>
     <string name="climb_creator_issue_name_too_long" formatted="false">Name too long (max %d chars).</string>
@@ -424,6 +424,10 @@
     <string name="settings_ble_auto_disconnect_desc_retained">Disconnects Bluetooth from the board after the idle time so someone else can connect. Each sent climb restarts the timer.\n\nRequirement\nThe board allows one connection and its LEDs stay lit after disconnecting. Excludes MoonBoard and connections still needed by features such as CruxRelay.</string>
     <string name="settings_ble_auto_disconnect_moonboard">MoonBoard LEDs stay on only while at least one app is connected, so timed auto-disconnect is disabled.</string>
     <string name="settings_ble_auto_disconnect_enable">Disconnect automatically</string>
+    <string name="settings_ble_auto_disconnect_decrease_minute">Decrease the wait before disconnecting by one minute</string>
+    <string name="settings_ble_auto_disconnect_increase_minute">Increase the wait before disconnecting by one minute</string>
+    <string name="settings_ble_auto_disconnect_decrease_second">Decrease the wait before disconnecting by one second</string>
+    <string name="settings_ble_auto_disconnect_increase_second">Increase the wait before disconnecting by one second</string>
     <string name="settings_ble_auto_disconnect_off_hint">The app does not disconnect from the board after an idle timeout. You can disconnect yourself in the Bluetooth menu.</string>
     <string name="settings_ble_auto_disconnect_multi_mode">This timer does not disconnect while multiple apps are supported or a shared connection is in use. Your chosen duration stays saved.</string>
     <string name="settings_duration_minutes_label">Minutes</string>
@@ -825,9 +829,9 @@
     <string name="board_filter_ungraded_only_none">None on this board at this angle — every climb here has a grade.</string>
     <string name="board_filter_info_action">Explain filter terms</string>
     <string name="board_filter_info_title">Filter &amp; sort terms</string>
-    <string name="board_filter_info_status_new">Climbs with no send or attempt recorded in your CruxCoach logbook.</string>
-    <string name="board_filter_info_status_attempted">Climbs with logged attempts but no successful send in your logbook.</string>
-    <string name="board_filter_info_status_sent">Climbs with at least one successful send in your logbook. Lighting a climb on the board does not count as a send.</string>
+    <string name="board_filter_info_status_new">Climbs with no send or attempt at the selected angle in your CruxCoach logbook.</string>
+    <string name="board_filter_info_status_attempted">Climbs with logged attempts at the selected angle but no successful send there in your logbook.</string>
+    <string name="board_filter_info_status_sent">Climbs with at least one successful send at the selected angle in your logbook. A send at another angle does not count here. Lighting a climb on the board does not count as a send.</string>
     <string name="board_filter_info_benchmarks">Climbs marked as benchmarks: reference problems for comparing grades.</string>
     <string name="board_filter_info_ungraded">Climbs without a catalogue grade. This does not indicate whether you have attempted or sent them.</string>
     <string name="board_filter_info_sort_sends">Sorts by how many climbers have completed the problem according to the catalogue. Your personal logbook entries are not used.</string>
@@ -1435,8 +1439,16 @@
     <string name="board_detail_count_thousands">%1$dk</string>
     <!-- A logging button's word and how often the climber has logged it for this climb: "Top (3)" -->
     <string name="board_dock_label_count">%1$s (%2$d)</string>
+    <!-- A logging button's word, how often it is logged at the angle on screen, then at every angle: "Try (0 · 3)" -->
+    <string name="board_dock_label_count_angle_total">%1$s (%2$d · %3$d)</string>
+    <!-- Read aloud for a logging button whose two counts differ: "Try: 0 at this angle, 3 in total" -->
+    <string name="cd_board_dock_count_angle_total">%1$s: %2$d at this angle, %3$d in total</string>
     <string name="board_dock_connect">Connect</string>
     <string name="board_dock_light">Light</string>
+    <string name="board_dock_turn_off">Turn off</string>
+    <string name="board_hold_label_start">START</string>
+    <string name="board_hold_label_finish">TOP</string>
+    <string name="cd_turn_off_climb_on_board">Turn this climb off on the board</string>
     <string name="board_dock_queue">Queue</string>
     <string name="board_ascent_attempts_count">Open · %d attempts</string>
 
@@ -1641,6 +1653,10 @@
     <!-- A new random order: the button above the list while it is sorted at random, and in the filter -->
     <string name="board_reshuffle">Shuffle again</string>
     <string name="board_sort_newest">Newest</string>
+    <string name="board_sort_grade">Grade</string>
+    <string name="board_sort_name">Name</string>
+    <string name="board_filter_info_sort_grade">Sorts by the grade at the selected angle. Ascending shows the easiest first.</string>
+    <string name="board_filter_info_sort_name">Sorts alphabetically by the name of the climb.</string>
     <string name="board_stats_activity">Activity</string>
     <string name="board_stats_personal_heatmap">My sends — heatmap</string>
     <string name="board_stats_heatmap_section">Heatmap — %1$s</string>
@@ -1702,7 +1718,7 @@
     <string name="board_stats_open">Open statistics</string>
     <string name="board_stats_problems">Problems</string>
     <string name="board_stats_grades_title">Problems per grade</string>
-    <string name="board_stats_grades_help">Every problem you logged in the chosen period counts once per board, across angles, by its best result: a flash, sent later, or not sent yet.\n\nA flash needs the first recorded entry at that angle to be a send with at most one try.\n\nTap a grade to see its numbers.</string>
+    <string name="board_stats_grades_help">Every problem you logged in the chosen period counts once per board and angle, by its best result there: a flash, sent later, or not sent yet. The same climb at another angle counts separately, with the grade it has at that angle.\n\nA flash needs the first recorded entry at that angle to be a send with at most one try.\n\nTap a grade to see its numbers.</string>
     <string name="board_stats_grades_open">Not sent yet</string>
     <string name="board_logbook_filter_period">Period</string>
     <string name="board_stats_period_versus">Changes against the period of the same length before</string>
@@ -2455,6 +2471,7 @@
     <string name="board_mismatch_active_layout">The selected layout or generation does not match this climb or the connected controller.</string>
     <string name="board_mismatch_active_size">None of this climb’s holds map to the configured board size.</string>
     <string name="board_mismatch_detected_controller">Safely detected and preselected from BLE: %1$s. Any unknown model, layout, or size still needs your choice.</string>
+    <string name="board_mismatch_detected_controller_model">Safely detected and preselected from BLE: %1$s, with its model.</string>
     <string name="board_mismatch_detected_climb">Safely preselected from the climb: %1$s. Any size the climb cannot prove still needs your choice.</string>
     <string name="board_mismatch_detected_both">BLE safely detected %1$s; the climb supplied its layout. Any size neither can prove still needs your choice.</string>
     <string name="board_mismatch_confirmation_notice">Review the remaining choices. Only Confirm changes the active board; Cancel changes nothing.</string>
@@ -2729,7 +2746,7 @@
     <!-- FEAT-044 CruxRelay: host "share board" surface -->
     <string name="relay_share_description">Other phones send their climbs to the board through you.</string>
     <string name="relay_multi_connect_direct">This board accepts several apps at once — CruxRelay is not needed.</string>
-    <string name="relay_unsupported_explanation">Quantum manages several apps through its own layers. Connect other apps to the board directly.</string>
+    <string name="relay_unsupported_explanation">Other apps connect to the board directly.</string>
     <string name="relay_chip_text">Relay for %1$s · %2$d connected</string>
     <string name="relay_advertised_as">Visible to others as “%1$s”</string>
     <string name="settings_relay_manual_start">Share the board with other apps</string>
@@ -2940,10 +2957,11 @@
     <string name="fips_mesh_join_mode_description">Applies to this board for as long as anyone is on it. Anyone on the board can change it.</string>
     <string name="board_selection_quantum_model_label">Quantum model</string>
     <string name="board_quantum_experimental_label">%1$s (experimental)</string>
-    <string name="board_quantum_experimental_hint">Experimental: not yet tested on a real Quantum board. A lit route may not show as confirmed.</string>
+    <string name="board_quantum_experimental_hint">Experimental: not yet tested on a real board.</string>
     <string name="board_selection_quantum_schematic_hint">The original board image for the selected Quantum model is included.</string>
     <string name="board_selection_shinywall_variant_label">Shiny Wall variant</string>
     <string name="board_selection_shinywall_variant_hint">Pick the variant your wall is set up as. Full walls add the small holds between the rows.</string>
+    <string name="board_selection_shinywall_download_hint">We\'ll download the Shiny Wall catalogue and set it up as your board.</string>
     <string name="quantum_sync_failed_generic">The Quantum catalogue could not be refreshed. Cached data remains available.</string>
     <string name="board_layers_title">Board layers</string>
     <string name="board_layers_occupied">%1$d of %2$d active</string>
@@ -2973,11 +2991,13 @@
     <string name="board_layer_overlap_warning">This climb shares %1$d holds with another layer. Quantum cannot assign two colours to the same diode; choose or replace a different layer.</string>
     <string name="board_layer_error_route_in_use">This climb is already active for another climber.</string>
     <string name="board_layer_error_shared_hold">The board reports a hold conflict with another active climb.</string>
-    <string name="board_layer_error_external_unknown">Another active route is not in the local Quantum catalogue, so its holds cannot be checked. Refresh the catalogue before adding a layer.</string>
+    <string name="board_layer_error_shared_hold_local">Holds taken by your other route.</string>
+    <string name="board_layer_error_shared_hold_other_app">Holds taken by someone else\'s route.</string>
+    <string name="board_layer_error_external_unknown">Unknown route on the wall.</string>
     <string name="board_layer_error_state_unavailable">The current board layers could not be verified. Reconnect and try again; no layer was changed.</string>
     <string name="board_layer_error_color_taken">This colour is already in use on the board. Choose another one.</string>
     <string name="board_layer_error_user_in_use">This layer identity is already in use. Refresh the board state and retry.</string>
-    <string name="board_layer_error_board_full">All four Quantum Board places are occupied.</string>
+    <string name="board_layer_error_board_full">Wall full: four routes are lit.</string>
     <string name="board_layer_error_routesetter">The board is currently in routesetter mode.</string>
     <string name="board_layer_error_diode_missing">At least one hold is unknown to this Quantum Board controller.</string>
     <string name="board_layer_error_timeout">The board did not confirm the layer in time. Refresh its state before retrying.</string>
@@ -3002,6 +3022,27 @@
     <string name="board_layer_color_unavailable">%1$s — already in use on the board</string>
     <string name="board_layer_error_other_board">These layers were put together for a different board. Assign them again on this one.</string>
     <string name="quantum_wall_title">Your Quantum layer plans</string>
+    <string name="quantum_wall_title_short">On the wall</string>
+    <string name="quantum_wall_empty">Nothing is lit.</string>
+    <string name="quantum_wall_route_unnamed">Route</string>
+    <string name="cd_quantum_wall_other">someone else\'s</string>
+    <string name="cd_quantum_wall_route_off">Turn off %1$s</string>
+    <string name="quantum_wall_add_current">Light as well</string>
+    <string name="quantum_wall_turn_off_own">All mine off</string>
+    <string name="quantum_wall_plan_layers">Plan layers</string>
+    <string name="board_layers_menu">Routes on the wall</string>
+    <string name="quantum_wall_clear">Clear wall</string>
+    <string name="quantum_wall_clear_title">Clear the wall?</string>
+    <plurals name="quantum_wall_clear_body">
+        <item quantity="one">Someone else\'s route goes off too.</item>
+        <item quantity="other">%1$d routes of others go off too.</item>
+    </plurals>
+    <string name="quantum_wall_clear_body_own">Every route goes off.</string>
+    <string name="quantum_wall_clear_confirm">Clear</string>
+    <plurals name="board_ble_disconnect_turns_off">
+        <item quantity="one">Your route goes off with it.</item>
+        <item quantity="other">Your routes go off with it.</item>
+    </plurals>
     <string name="quantum_wall_occupancy">Wall %1$d/%2$d active</string>
     <string name="quantum_wall_occupancy_stale">Last known: %1$d/%2$d active</string>
     <string name="quantum_wall_unsynced">Connect to read board state</string>
@@ -3031,6 +3072,7 @@
     <string name="quantum_layer_suggestion">Recommended: layer %1$d · %2$s</string>
     <string name="quantum_layer_suggestion_reason">Available and clear of known overlaps. The lamp can use it immediately.</string>
     <string name="quantum_layer_suggestion_existing_reason">This climb already uses this layer. Its colour and known holds are clear to reuse.</string>
+    <string name="quantum_layer_suggestion_replace_reason">Replaces your lit route.</string>
     <string name="quantum_layer_select_suggestion">Select recommendation</string>
     <string name="quantum_layer_foreign_title">Other apps on this wall</string>
     <string name="quantum_layer_foreign_route">Route %1$s · read-only</string>
@@ -3080,6 +3122,9 @@
     <string name="whatsnew_025_title">New in 0.2.5</string>
     <string name="whatsnew_025_body">• Training &amp; nutrition&#160;– a coach for today’s training, 200+ exercises and food targets.\n• Statistics&#160;– a logbook overview, tries until the send, your boards compared, session recaps.\n• Year in review&#160;– your climbing year as pages to share, in the statistics.\n• Shiny Wall&#160;– choose your Shiny Wall in the board picker, browse its climbs and light them over Bluetooth. Import your Shiny Wall logbook under Settings → Board accounts &amp; imports.\n• Community on Buzz&#160;– talk to the developers and test new builds first (Settings → Community).</string>
     <string name="whatsnew_025_hint">Also: LED effects for Kilter, PaintBox (Settings → Extras), a board size check, your own Bluetooth name back after sharing, and Quantum boards marked experimental.</string>
+    <string name="whatsnew_026_title">New in 0.2.6</string>
+    <string name="whatsnew_026_body">• Per angle&#160;– tried and sent count for the angle you set, as in the board makers\' apps. The Try and Top buttons show “this angle · all angles”.\n• Your logs at a glance&#160;– the board browser marks what you sent or tried at the angle you set, and a climb names the other angles you logged it at.\n• Shiny Wall and Quantum&#160;– Shiny Wall routes light in the right colours. On Quantum the lamp turns your climb on and off again, the next one replaces it, and the wall follows when you swipe. Start holds light white and finish holds red while only your climb is lit.\n• Waistline&#160;– the import now brings your food diary too, under Nutrition → ⋮.\n• Body&#160;– all your readings on one page, to correct or delete.\n• Strength comparison&#160;– based on published data, for men and women separately, as a range instead of one grade.</string>
+    <string name="whatsnew_026_hint">Also: sort by grade or name, Shiny Wall shows its angles right after you switch boards, and offline sharing brings Shiny Wall and every gym location along.</string>
     <string name="board_filter_status_hint">Select one or more statuses. All clears the selection.</string>
     <string name="board_filter_exclude_sent">Exclude sent problems</string>
 
@@ -3141,7 +3186,7 @@
     <string name="ux_account_help">Account access\nYour private key works like a password. Keep it secret and store it outside this phone. It cannot be reset.\n\nYour data\nA key copy is not a data backup. Your logbook and lists need a separate backup.\n\nOptional tools\nAmber can manage your key in a separate app. Your public account ID can be shared, but cannot restore access.</string>
     <string name="ux_lists_help">Lists\nA list contains each climb once. Favourites are a built-in list.\n\nPlayback\nAn optional plan adds repeated climbs, angles and rests. Playing it does not automatically mean you climbed its steps. Record attempts and sends in the logbook.\n\nHistory\nHistory records climbs sent to the board LEDs. It is separate from your climbing logbook.</string>
     <string name="ux_logbook_help">Entries\nSends are successful log entries, including repeats. Attempts here are entries without a send. An entry can include several tries.\n\nFilters\nPeriod, outcome, board and angle narrow this list. The overview above the list always covers the whole logbook, and the statistics have their own period and board filter. Lighting a climb on the board does not log a climbing attempt.</string>
-    <string name="ux_stats_help">Filters\nThe board and the period at the top apply to every card below. The boards card and the tries card always show every board side by side.\n\nNumbers\nSends count successful entries, including repeats. Tries add up the tries recorded in all entries, including sends; each entry counts at least once. Climbing days are days with at least one entry. Problems count each climb once per board.\n\nBests\nThe hardest flash, the most sends in one day, climbing days a week over the whole period and the most weeks in a row with a climbing day, all in the chosen period. The period starts with your first entry at the earliest.\n\nFlash\nA flash needs the first recorded entry for that climb at that angle to be a send with at most one try. Earlier attempts rule it out, even outside the chosen period, so missing history limits this.\n\nActivity\nThe calendar and the weekly chart count log entries, including unsuccessful ones.</string>
+    <string name="ux_stats_help">Filters\nThe board and the period at the top apply to every card below. The boards card and the tries card always show every board side by side.\n\nNumbers\nSends count successful entries, including repeats. Tries add up the tries recorded in all entries, including sends; each entry counts at least once. Climbing days are days with at least one entry. Problems count each climb once per board and angle.\n\nBests\nThe hardest flash, the most sends in one day, climbing days a week over the whole period and the most weeks in a row with a climbing day, all in the chosen period. The period starts with your first entry at the earliest.\n\nFlash\nA flash needs the first recorded entry for that climb at that angle to be a send with at most one try. Earlier attempts rule it out, even outside the chosen period, so missing history limits this.\n\nActivity\nThe calendar and the weekly chart count log entries, including unsuccessful ones.</string>
     <string name="ux_restore_consequence">Restoring uses the previous account and enables encrypted backup. You will confirm the account change before continuing.</string>
     <string name="ux_logbook_unsent_attempts">Without a send</string>
     <string name="ux_later_send">Later send</string>
@@ -3229,6 +3274,7 @@
     <string name="onboarding_download_selection_failed">Could not save the download selection. Please try again.</string>
     <string name="board_picker_download_title">Download %1$s?</string>
     <string name="board_picker_download_description">This board is not available offline and its downloads are disabled. Download it now and keep it selected for future catalogue and extra-data updates?</string>
+    <string name="board_picker_download_description_not_selected">This board is not available offline and not selected for downloads yet. Download it now and keep it selected for future catalogue and extra-data updates?</string>
     <string name="board_picker_download_confirm">Download and enable updates</string>
     <string name="kilter_upload_counts">Uploaded: %1$d · Still pending: %2$d</string>
     <string name="kilter_upload_status_title">Last logbook upload attempt</string>
@@ -3673,6 +3719,9 @@
     <string name="shinywall_import_error_generic">The import failed. Please try again.</string>
     <string name="shinywall_list_favorites">Shiny Wall favourites</string>
     <string name="shinywall_list_own_routes">My Shiny Wall routes</string>
+    <string name="shinywall_catalogue_missing">Load the Shiny Wall catalogue first. The import needs it to find your routes.</string>
+    <string name="shinywall_catalogue_load">Load catalogue</string>
+    <string name="shinywall_catalogue_loading">The catalogue is loading. Start the import again once it is there.</string>
     <!-- Board-size check: optional help for users unsure about their board size -->
     <string name="board_size_check_title">Check your board size</string>
     <string name="board_size_check_link">Check the size on your board</string>
@@ -3706,4 +3755,13 @@
     <string name="board_gym_share_rare">Rare in gyms: %1$s</string>
     <string name="board_gym_share_rare_hint">Few gyms have this board. Please check that it is really yours.</string>
     <string name="board_gym_share_rare_version_hint">Few gyms list this version, maybe because it is new. Check that it matches the holds on your board.</string>
+    <!-- Own log of a climb at the angle on screen and at other angles (#120) -->
+    <string name="climb_log_status_sent">Sent</string>
+    <string name="climb_log_status_tried">Tried</string>
+    <string name="cd_climb_log_status_sent">Sent at this angle</string>
+    <string name="cd_climb_log_status_tried">Tried at this angle, not sent yet</string>
+    <string name="cd_climb_log_status_sent_elsewhere">Sent at %1$s, not yet at this angle</string>
+    <string name="board_detail_other_angles_sent">Sent at %1$s</string>
+    <string name="board_detail_other_angles_tried">Tried at %1$s</string>
+    <string name="board_detail_other_angles_both">Sent at %1$s · tried at %2$s</string>
 </resources>
