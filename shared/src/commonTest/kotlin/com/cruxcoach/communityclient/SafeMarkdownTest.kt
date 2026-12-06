@@ -47,7 +47,11 @@ class SafeMarkdownTest {
             "``` `\n![x](https://evil.example/p.png)",
             "- a\n  ```\n![x](https://evil.example/p.png)",
             "<div>\n```\n</div>\n\n![x](https://evil.example/p.png)",
-            "a\r```\r![x](https://evil.example/p.png)",
+            // A lone CR ends a line for CommonMark, not for the scanner.
+            "```\r```\r![x](https://evil.example/p.png)",
+            "`\r\r![x](https://evil.example/p.png)\r\r`",
+            // Inline HTML wins over a code span the scanner sees.
+            "<a title=\"`\">![x](https://evil.example/p.png)<a title=\"`\">",
             "!![x](https://evil.example/p.png)",
         )
         for (input in inputs) assertFalse(SafeMarkdown.withoutImages(input).contains("!["), input)
@@ -56,7 +60,7 @@ class SafeMarkdownTest {
     /** Every short string over the characters that matter: no `![` comes out. */
     @Test
     fun noImageSurvives_inAnyShortInput() {
-        val alphabet = listOf('!', '[', ']', '(', ')', '`', '~', '\\', '\n', '<', 'a')
+        val alphabet = listOf('!', '[', ']', '(', ')', '`', '~', '\\', '\n', '\r', '<', 'a')
         fun visit(prefix: String) {
             if (prefix.contains("![")) assertFalse(SafeMarkdown.withoutImages(prefix).contains("!["), prefix)
             if (prefix.length < 5) alphabet.forEach { visit(prefix + it) }
