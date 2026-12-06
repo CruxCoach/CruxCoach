@@ -167,12 +167,28 @@ class CommunityServerIntegrationTest {
             withTimeout(30_000) {
                 joiner.streamTimeline(streamId).first { s -> s.messages.firstOrNull { it.id == draft.id }?.displayContent == "typo here" }
             }
+            // The open room shows both rows first, then marks them deleted live; a room opened later leaves them out.
             val mistake = joiner.sendMessage(streamId, "delete me").also { assertAccepted(it) }.event
             val offTopic = joiner.sendMessage(streamId, "remove me").also { assertAccepted(it) }.event
+            val gone = setOf(mistake.id, offTopic.id)
+            val bothShown = CompletableDeferred<Unit>()
+            val liveDeletion = async {
+                withTimeout(30_000) {
+                    joiner.streamTimeline(streamId).first { s ->
+                        val rows = s.messages.filter { it.id in gone }
+                        if (!s.loading && rows.size == 2 && rows.none { it.isDeleted }) bothShown.complete(Unit)
+                        bothShown.isCompleted && rows.size == 2 && rows.all { it.isDeleted }
+                    }
+                }
+            }
+            withTimeout(30_000) { bothShown.await() }
             assertAccepted(joiner.deleteMessage(streamId, mistake.id))
             assertAccepted(owner.removeMessage(streamId, offTopic.id))
+            liveDeletion.await()
             withTimeout(30_000) {
-                joiner.streamTimeline(streamId).first { s -> s.messages.none { it.id in setOf(mistake.id, offTopic.id) && !it.isDeleted } }
+                joiner.streamTimeline(streamId).first { s ->
+                    !s.loading && s.messages.any { it.id == draft.id } && s.messages.none { it.id in gone && !it.isDeleted }
+                }
             }
             assertAccepted(joiner.report(ReportTarget.Message(ownerMessage.id, owner.me), ReportType.SPAM, "integration test"))
 

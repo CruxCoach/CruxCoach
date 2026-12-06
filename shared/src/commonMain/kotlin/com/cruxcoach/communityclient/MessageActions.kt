@@ -42,10 +42,15 @@ fun CommunityEventTemplates.removeReaction(reactionId: String, createdAt: Long):
     return UnsignedEvent(createdAt, CommunityKinds.DELETION, listOf(listOf("e", reactionId)), "")
 }
 
+/** Tags an edit takes over from the version it replaces: attachments, reference-only mentions, custom emoji. */
+internal val EDIT_CARRIED_TAGS = setOf("imeta", "mention", "emoji")
+
 /**
- * New text for your own message (kind:40003). Like the Buzz desktop app, the edit tags the
- * room members it mentions ([mentions]), so a name added in an edit notifies them. The Buzz
- * phone app reads an edit's tags as the message's, so the edit also keeps a [broadcast] mark.
+ * New text for your own message (kind:40003). The Buzz apps read the newest edit's tags as the
+ * message's (the phone app all of them, the desktop app its `imeta`), and a relay with
+ * `BUZZ_MEDIA_READ_MODE=enforce` takes a message's attachments from its newest edit only. So the
+ * edit repeats the message's [mentions] as `p` tags, its [broadcast] mark, and the [carried]
+ * `imeta`, `mention` and `emoji` tags of the version it replaces.
  */
 fun CommunityEventTemplates.edit(
     channelId: String,
@@ -54,12 +59,14 @@ fun CommunityEventTemplates.edit(
     createdAt: Long,
     mentions: List<String> = emptyList(),
     broadcast: Boolean = false,
+    carried: List<List<String>> = emptyList(),
 ): UnsignedEvent {
     requireEventId(messageId)
     require(content.isNotBlank()) { "an edit needs text" }
     val tags = listOf(listOf("h", channelId), listOf("e", messageId)) +
         mentions.distinct().map { listOf("p", it) } +
-        listOfNotNull(listOf("broadcast", "1").takeIf { broadcast })
+        listOfNotNull(listOf("broadcast", "1").takeIf { broadcast }) +
+        carried.filter { it.firstOrNull() in EDIT_CARRIED_TAGS }
     return UnsignedEvent(createdAt, CommunityKinds.STREAM_MESSAGE_EDIT, tags, content)
 }
 

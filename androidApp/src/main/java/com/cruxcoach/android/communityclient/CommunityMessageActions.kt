@@ -29,8 +29,10 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -81,14 +83,20 @@ class CommunityMessageActions(
     }
 
     /**
-     * Saves new text for your own message. It keeps the message's mentions and adds the room
-     * members the new text names ([mentions]): with the member list not loaded, or a member
-     * renamed since, the original ones would otherwise be lost in the Buzz phone app.
+     * Saves new text for your own message and tells [onResult] how it went (null: saved). The
+     * edit keeps the message's mentions, attachments and custom emoji. It adds no mentions: the
+     * edit dialog has no member picker, and guessing from names could notify the wrong people.
      */
-    fun edit(message: CommunityMessage, text: String, mentions: List<String> = emptyList()) {
-        val c = client ?: return
-        if (text.isBlank() || text.trim() == message.displayContent.trim()) return
-        run { c.editMessage(channelId, message.id, text.trim(), (message.mentions + mentions).distinct(), broadcast = message.isBroadcast) }
+    fun edit(message: CommunityMessage, text: String, onResult: (PublishError?) -> Unit) {
+        val c = client ?: return onResult(null)
+        if (text.isBlank() || text.trim() == message.displayContent.trim()) return onResult(null)
+        scope.launch {
+            onResult(
+                publishError {
+                    c.editMessage(channelId, message.id, text.trim(), message.mentions, message.isBroadcast, message.carriedTags)
+                },
+            )
+        }
     }
 
     fun delete(message: CommunityMessage) {
@@ -140,13 +148,18 @@ fun MessageMenu(
     me: String,
     canModerate: Boolean,
     actions: CommunityMessageActions,
-    /** The room members an edited text mentions, for the edit's `p` tags. */
-    mentionsIn: (String) -> List<String> = { emptyList() },
     onDismiss: () -> Unit,
 ) {
     val clipboard = LocalClipboardManager.current
     var dialog by rememberSaveable(stateSaver = menuDialogSaver) { mutableStateOf<MenuDialog?>(null) }
     val own = message.author == me
+    // A deleted row offers nothing: no copy of text someone took back, no reaction or report the relay would refuse.
+    if (message.isDeleted && dialog == null) {
+        LaunchedEffect(message.id) { onDismiss() }
+        return
+    }
+    var saving by remember { mutableStateOf(false) }
+    var editError by remember { mutableStateOf<PublishError?>(null) }
     if (dialog == null) {
         ModalBottomSheet(onDismissRequest = onDismiss) {
             Column(Modifier.padding(bottom = 24.dp).testTag("community_message_menu")) {
@@ -166,11 +179,11 @@ fun MessageMenu(
                     clipboard.setText(AnnotatedString(message.displayContent))
                     onDismiss()
                 }
-                if (own && !message.isDeleted) {
+                if (own) {
                     MenuItem(Icons.Outlined.Edit, stringResource(R.string.community_client_action_edit)) { dialog = MenuDialog.Edit }
                     MenuItem(Icons.Outlined.Delete, stringResource(R.string.community_client_action_delete)) { dialog = MenuDialog.Delete }
                 }
-                if (!own && canModerate && !message.isDeleted) {
+                if (!own && canModerate) {
                     MenuItem(Icons.Outlined.RemoveCircleOutline, stringResource(R.string.community_client_action_remove)) { dialog = MenuDialog.Remove }
                 }
                 if (!own) {
@@ -182,7 +195,21 @@ fun MessageMenu(
     }
     when (val d = dialog) {
         null -> Unit
-        MenuDialog.Edit -> EditDialog(message.displayContent, onSave = { actions.edit(message, it, mentionsIn(it)); onDismiss() }, onDismiss = onDismiss)
+        MenuDialog.Edit -> EditDialog(
+            message.displayContent,
+            saving = saving,
+            error = editError?.let { publishErrorText(it) },
+            onSave = { text ->
+                saving = true
+                editError = null
+                // The dialog stays open until the relay took the edit, so a refused one keeps its text.
+                actions.edit(message, text) { error ->
+                    saving = false
+                    if (error == null) onDismiss() else editError = error
+                }
+            },
+            onDismiss = onDismiss,
+        )
         MenuDialog.Delete -> ConfirmDialog(
             title = stringResource(R.string.community_client_delete_title),
             body = stringResource(R.string.community_client_delete_body),
@@ -219,21 +246,27 @@ private fun MenuItem(icon: androidx.compose.ui.graphics.vector.ImageVector, labe
 }
 
 @Composable
-private fun EditDialog(initial: String, onSave: (String) -> Unit, onDismiss: () -> Unit) {
+private fun EditDialog(initial: String, saving: Boolean, error: String?, onSave: (String) -> Unit, onDismiss: () -> Unit) {
     var text by rememberSaveable { mutableStateOf(initial) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.community_client_edit_title)) },
         text = {
-            OutlinedTextField(
-                value = text,
-                onValueChange = { text = it },
-                maxLines = 8,
-                modifier = Modifier.fillMaxWidth().testTag("community_edit_field"),
-            )
+            Column {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    maxLines = 8,
+                    enabled = !saving,
+                    modifier = Modifier.fillMaxWidth().testTag("community_edit_field"),
+                )
+                error?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, maxLines = 1, modifier = Modifier.padding(top = 4.dp))
+                }
+            }
         },
         confirmButton = {
-            TextButton(onClick = { onSave(text) }, enabled = text.isNotBlank() && text.trim() != initial.trim()) {
+            TextButton(onClick = { onSave(text) }, enabled = !saving && text.isNotBlank() && text.trim() != initial.trim()) {
                 Text(stringResource(R.string.action_save))
             }
         },

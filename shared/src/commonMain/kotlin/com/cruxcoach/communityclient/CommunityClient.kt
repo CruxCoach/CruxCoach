@@ -249,8 +249,15 @@ class CommunityClient(
         session.publish(CommunityEventTemplates.removeReaction(reactionId, clock.nowSeconds()))
 
     /** Replaces the text of your own message; [mentions] are the members it names, [broadcast] keeps that mark. */
-    suspend fun editMessage(channelId: String, messageId: String, text: String, mentions: List<String> = emptyList(), broadcast: Boolean = false): PublishResult =
-        session.publish(CommunityEventTemplates.edit(channelId, messageId, text, clock.nowSeconds(), mentions, broadcast))
+    suspend fun editMessage(
+        channelId: String,
+        messageId: String,
+        text: String,
+        mentions: List<String> = emptyList(),
+        broadcast: Boolean = false,
+        carried: List<List<String>> = emptyList(),
+    ): PublishResult =
+        session.publish(CommunityEventTemplates.edit(channelId, messageId, text, clock.nowSeconds(), mentions, broadcast, carried))
 
     /** Deletes your own message. */
     suspend fun deleteMessage(channelId: String, messageId: String): PublishResult =

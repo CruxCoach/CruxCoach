@@ -185,6 +185,17 @@ class CommunitySessionTest {
         runCurrent()
         assertEquals("rate-limited: quota exceeded; retry in 40s", later.await().message)
 
+        // Nor is a wait the resend and its answer would not fit in: the sender here waits 3 s.
+        val sendsBefore = factory.last.frames("EVENT").size
+        val short = async { session.publish(CommunityEventTemplates.streamMessage(CHANNEL, "short", 1_000), timeoutMs = 3_000) }
+        runCurrent()
+        factory.last.listener.onMessage("""["OK","${signer.signed.last().id}",false,"rate-limited: quota exceeded; retry in 2s"]""")
+        runCurrent()
+        assertEquals("rate-limited: quota exceeded; retry in 2s", short.await().message)
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(sendsBefore + 1, factory.last.frames("EVENT").size, "never sent again")
+
         val querying = async { session.query(listOf(CommunityFilters.channelDirectory())) }
         runCurrent()
         val subId = factory.last.frames("REQ").last().substringAfter("[\"REQ\",\"").substringBefore('"')

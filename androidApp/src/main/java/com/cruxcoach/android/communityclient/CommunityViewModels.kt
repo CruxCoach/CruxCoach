@@ -263,7 +263,14 @@ class CommunityRoomViewModel @Inject constructor(
     val actions = CommunityMessageActions(client, channelId, viewModelScope)
 
     init {
-        client?.let { c -> viewModelScope.launch { local.value = local.value.copy(members = loadMembers(c, channelId)) } }
+        // Read the state only after the members arrived: the load can take seconds, and a copy of
+        // the state from before it would undo a send that finished meanwhile.
+        client?.let { c ->
+            viewModelScope.launch {
+                val members = loadMembers(c, channelId)
+                local.update { it.copy(members = members) }
+            }
+        }
     }
 
     val state: StateFlow<CommunityRoomState> = run {
@@ -286,23 +293,24 @@ class CommunityRoomViewModel @Inject constructor(
 
     fun send(text: String, chosen: List<MentionCandidate>) {
         val c = client ?: return
+        if (local.value.sending) return
         val mentions = Mentions.recipients(text, chosen, local.value.members.toSet())
-        local.value = local.value.copy(sending = true, sendError = null)
+        local.update { it.copy(sending = true, sendError = null) }
         viewModelScope.launch {
             val error = publishError {
                 if (isForum) c.createForumPost(channelId, text, mentions) else c.sendMessage(channelId, text, mentions = mentions)
             }
-            local.value = local.value.let { it.copy(sending = false, sendError = error, sentCount = it.sentCount + if (error == null) 1 else 0) }
+            local.update { it.copy(sending = false, sendError = error, sentCount = it.sentCount + if (error == null) 1 else 0) }
         }
     }
 
     fun join() {
         val c = client ?: return
         if (local.value.joining) return
-        local.value = local.value.copy(joining = true, sendError = null)
+        local.update { it.copy(joining = true, sendError = null) }
         viewModelScope.launch {
             val error = publishError { c.joinRoom(channelId) }
-            local.value = local.value.copy(joining = false, sendError = error)
+            local.update { it.copy(joining = false, sendError = error) }
         }
     }
 }
@@ -337,7 +345,14 @@ class CommunityThreadViewModel @Inject constructor(
     val actions = CommunityMessageActions(client, channelId, viewModelScope)
 
     init {
-        client?.let { c -> viewModelScope.launch { local.value = local.value.copy(members = loadMembers(c, channelId)) } }
+        // Read the state only after the members arrived: the load can take seconds, and a copy of
+        // the state from before it would undo a send that finished meanwhile.
+        client?.let { c ->
+            viewModelScope.launch {
+                val members = loadMembers(c, channelId)
+                local.update { it.copy(members = members) }
+            }
+        }
     }
 
     val state: StateFlow<CommunityThreadState> = run {
@@ -355,14 +370,15 @@ class CommunityThreadViewModel @Inject constructor(
 
     fun reply(text: String, chosen: List<MentionCandidate>) {
         val c = client ?: return
+        if (local.value.sending) return
         val mentions = Mentions.recipients(text, chosen, local.value.members.toSet())
-        local.value = local.value.copy(sending = true, sendError = null)
+        local.update { it.copy(sending = true, sendError = null) }
         viewModelScope.launch {
             val error = publishError {
                 if (isForum) c.commentOnForumPost(channelId, rootId, text, mentions)
                 else c.sendMessage(channelId, text, ThreadRef(rootId, rootId), mentions)
             }
-            local.value = local.value.let { it.copy(sending = false, sendError = error, sentCount = it.sentCount + if (error == null) 1 else 0) }
+            local.update { it.copy(sending = false, sendError = error, sentCount = it.sentCount + if (error == null) 1 else 0) }
         }
     }
 }
