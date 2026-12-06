@@ -65,10 +65,12 @@ sealed interface ActionFeedback {
 /**
  * The edit of [messageId] being saved or just answered. It lives with the screen's ViewModel, not
  * the dialog: the dialog may close, or the activity be recreated, before the relay answered.
- * [detached]: the dialog closed while saving, so a refusal shows as a note instead.
+ * [text] is what is being saved, so a dialog opened again shows it. [detached]: the dialog closed
+ * while saving, so a refusal shows as a note instead.
  */
 data class EditStatus(
     val messageId: String,
+    val text: String,
     val saving: Boolean,
     val error: PublishError? = null,
     val saved: Boolean = false,
@@ -89,8 +91,9 @@ class CommunityMessageActions(
     private val _feedback = MutableStateFlow<ActionFeedback?>(null)
     val feedback: StateFlow<ActionFeedback?> = _feedback.asStateFlow()
 
-    private val _edit = MutableStateFlow<EditStatus?>(null)
-    val editStatus: StateFlow<EditStatus?> = _edit.asStateFlow()
+    // One entry per message being edited, so a second edit never takes the answer of the first.
+    private val _edits = MutableStateFlow<Map<String, EditStatus>>(emptyMap())
+    val editStatus: StateFlow<Map<String, EditStatus>> = _edits.asStateFlow()
 
     /** Adds your reaction with [emoji], or takes it back if you already reacted so. */
     fun toggleReaction(message: CommunityMessage, emoji: String) {
@@ -107,41 +110,45 @@ class CommunityMessageActions(
     fun edit(message: CommunityMessage, text: String) {
         val c = client ?: return
         if (text.isBlank() || text.trim() == message.displayContent.trim()) return
-        if (_edit.value?.let { it.messageId == message.id && it.saving } == true) return
-        _edit.value = EditStatus(message.id, saving = true)
+        if (_edits.value[message.id]?.saving == true) return
+        _edits.update { it + (message.id to EditStatus(message.id, text.trim(), saving = true)) }
         scope.launch {
             val error = publishError {
                 c.editMessage(channelId, message.id, text.trim(), message.mentions, message.isBroadcast, message.carriedTags)
             }
             var unseen = false
-            _edit.update { current ->
+            _edits.update { all ->
+                val current = all[message.id]
                 when {
-                    // Another edit took the slot, or the dialog is closed: nobody waits for this answer.
-                    current == null || current.messageId != message.id || current.detached -> {
+                    // The dialog is closed: nobody waits for this answer.
+                    current == null || current.detached -> {
                         unseen = true
-                        current?.takeIf { it.messageId != message.id }
+                        all - message.id
                     }
-                    error == null -> current.copy(saving = false, saved = true)
-                    else -> current.copy(saving = false, error = error)
+                    error == null -> all + (message.id to current.copy(saving = false, saved = true))
+                    else -> all + (message.id to current.copy(saving = false, error = error))
                 }
             }
             if (unseen && error != null) _feedback.value = ActionFeedback.Failed(error)
         }
     }
 
-    /** The edit dialog for [messageId] opened: an answer it no longer waits for is dropped. */
+    /**
+     * The user opened the edit dialog for [messageId] (once per tap, not again after a recreation):
+     * a save still running belongs to it again; an old answer is dropped.
+     */
     fun editOpened(messageId: String) {
-        _edit.update { current -> current?.takeIf { it.messageId != messageId || it.saving } }
+        _edits.update { all ->
+            val current = all[messageId] ?: return@update all
+            if (current.saving) all + (messageId to current.copy(detached = false)) else all - messageId
+        }
     }
 
     /** The edit dialog for [messageId] closed; a refusal still on its way shows as a note. */
     fun editClosed(messageId: String) {
-        _edit.update { current ->
-            when {
-                current == null || current.messageId != messageId -> current
-                current.saving -> current.copy(detached = true)
-                else -> null
-            }
+        _edits.update { all ->
+            val current = all[messageId] ?: return@update all
+            if (current.saving) all + (messageId to current.copy(detached = true)) else all - messageId
         }
     }
 
@@ -224,7 +231,10 @@ fun MessageMenu(
                     onDismiss()
                 }
                 if (own) {
-                    MenuItem(Icons.Outlined.Edit, stringResource(R.string.community_client_action_edit)) { dialog = MenuDialog.Edit }
+                    MenuItem(Icons.Outlined.Edit, stringResource(R.string.community_client_action_edit)) {
+                        actions.editOpened(message.id)
+                        dialog = MenuDialog.Edit
+                    }
                     MenuItem(Icons.Outlined.Delete, stringResource(R.string.community_client_action_delete)) { dialog = MenuDialog.Delete }
                 }
                 if (!own && canModerate) {
@@ -241,8 +251,7 @@ fun MessageMenu(
         null -> Unit
         MenuDialog.Edit -> {
             val status by actions.editStatus.collectAsState()
-            val mine = status?.takeIf { it.messageId == message.id }
-            LaunchedEffect(message.id) { actions.editOpened(message.id) }
+            val mine = status[message.id]
             // The dialog stays open until the relay took the edit, so a refused one keeps its text.
             LaunchedEffect(mine?.saved) {
                 if (mine?.saved == true) {
@@ -251,7 +260,8 @@ fun MessageMenu(
                 }
             }
             EditDialog(
-                message.displayContent,
+                original = message.displayContent,
+                start = mine?.text ?: message.displayContent,
                 saving = mine?.saving == true,
                 error = mine?.error?.let { publishErrorText(it) },
                 onSave = { text -> actions.edit(message, text) },
@@ -297,8 +307,8 @@ private fun MenuItem(icon: androidx.compose.ui.graphics.vector.ImageVector, labe
 }
 
 @Composable
-private fun EditDialog(initial: String, saving: Boolean, error: String?, onSave: (String) -> Unit, onDismiss: () -> Unit) {
-    var text by rememberSaveable { mutableStateOf(initial) }
+private fun EditDialog(original: String, start: String, saving: Boolean, error: String?, onSave: (String) -> Unit, onDismiss: () -> Unit) {
+    var text by rememberSaveable { mutableStateOf(start) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.community_client_edit_title)) },
@@ -317,7 +327,7 @@ private fun EditDialog(initial: String, saving: Boolean, error: String?, onSave:
             }
         },
         confirmButton = {
-            TextButton(onClick = { onSave(text) }, enabled = !saving && text.isNotBlank() && text.trim() != initial.trim()) {
+            TextButton(onClick = { onSave(text) }, enabled = !saving && text.isNotBlank() && text.trim() != original.trim()) {
                 Text(stringResource(R.string.action_save))
             }
         },

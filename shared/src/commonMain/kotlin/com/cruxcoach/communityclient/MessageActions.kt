@@ -46,18 +46,46 @@ fun CommunityEventTemplates.removeReaction(reactionId: String, createdAt: Long):
 internal val EDIT_CARRIED_TAGS = setOf("imeta", "mention", "emoji")
 
 /**
- * Marks an edit's `mention` tags as the full set (Buzz desktop): without it, desktop keeps the
- * original's `mention` tags next to the edit's, and a name taken out in an edit comes back.
+ * Marks an edit's `mention` tags as the full set of names in its text (Buzz desktop). With it,
+ * desktop binds names only to two-field `mention` tags, not to `p` tags; without it, desktop
+ * keeps the original's `mention` tags next to the edit's, and a name taken out comes back.
  */
 internal const val MENTION_SNAPSHOT_TAG = "buzz:mention-snapshot"
+
+/** Third field of a `mention` tag from Buzz desktop's agent address tray: send-time metadata, not a name in the text. */
+internal const val AGENT_ADDRESS_MENTION = "agent-address"
+
+/**
+ * The tags an edit repeats, after [edit] replaced the version before ([previous]), as Buzz desktop
+ * reads them (applyEditTagOverlay at d676c7b): attachments come from the edit only; custom emoji
+ * from the edit if it has any; names (two-field `mention` tags) from the edit alone if it carries
+ * [MENTION_SNAPSHOT_TAG], else from both; agent-address mentions stay from the original.
+ */
+internal fun overlayCarriedTags(previous: List<List<String>>, edit: List<List<String>>): List<List<String>> {
+    val fromEdit = edit.filter { it.firstOrNull() in EDIT_CARRIED_TAGS && !it.isAgentAddressMention() }
+    val snapshot = edit.any { it.firstOrNull() == MENTION_SNAPSHOT_TAG }
+    val editHasEmoji = fromEdit.any { it[0] == "emoji" }
+    val kept = previous.filter { tag ->
+        when (tag.firstOrNull()) {
+            "imeta" -> false
+            "emoji" -> !editHasEmoji
+            "mention" -> !snapshot || tag.isAgentAddressMention()
+            else -> true
+        }
+    }
+    return (kept + fromEdit).distinct()
+}
+
+private fun List<String>.isAgentAddressMention(): Boolean = getOrNull(0) == "mention" && getOrNull(2) == AGENT_ADDRESS_MENTION
 
 /**
  * New text for your own message (kind:40003). The Buzz apps read the newest edit's tags as the
  * message's (the phone app all of them, the desktop app its `imeta`), and a relay with
  * `BUZZ_MEDIA_READ_MODE=enforce` takes a message's attachments from its newest edit only. So the
  * edit repeats the message's [mentions] as `p` tags, its [broadcast] mark, and the [carried]
- * `imeta`, `mention` and `emoji` tags of the version it replaces. Since that is the whole
- * `mention` set, it says so with [MENTION_SNAPSHOT_TAG], as Buzz desktop's edits do.
+ * `imeta` and `emoji` tags of the version it replaces. Like Buzz desktop's edits it names every
+ * person as a two-field `mention` tag (the [mentions] and the carried names) and marks that as
+ * the full set with [MENTION_SNAPSHOT_TAG]; agent-address mentions stay on the original.
  */
 fun CommunityEventTemplates.edit(
     channelId: String,
@@ -70,10 +98,15 @@ fun CommunityEventTemplates.edit(
 ): UnsignedEvent {
     requireEventId(messageId)
     require(content.isNotBlank()) { "an edit needs text" }
+    val repeated = carried.filter { it.firstOrNull() in EDIT_CARRIED_TAGS }
+    val names = (mentions + repeated.filter { it[0] == "mention" && it.size == 2 }.map { it[1] })
+        .map { it.lowercase() }
+        .distinct()
     val tags = listOf(listOf("h", channelId), listOf("e", messageId)) +
         mentions.distinct().map { listOf("p", it) } +
         listOfNotNull(listOf("broadcast", "1").takeIf { broadcast }) +
-        carried.filter { it.firstOrNull() in EDIT_CARRIED_TAGS } +
+        repeated.filter { it[0] != "mention" } +
+        names.map { listOf("mention", it) } +
         listOf(listOf(MENTION_SNAPSHOT_TAG))
     return UnsignedEvent(createdAt, CommunityKinds.STREAM_MESSAGE_EDIT, tags, content)
 }

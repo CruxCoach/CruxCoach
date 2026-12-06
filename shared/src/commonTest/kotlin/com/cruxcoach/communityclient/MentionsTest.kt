@@ -79,23 +79,29 @@ class MentionsTest {
     fun edits_tagWhomTheirTextMentions() {
         val target = id(10)
         val edit = CommunityEventTemplates.edit(CHANNEL, target, "now with @Bob", 1_000, mentions = listOf(BOB, BOB))
-        assertEquals(listOf(listOf("h", CHANNEL), listOf("e", target), listOf("p", BOB), listOf("buzz:mention-snapshot")), edit.tags)
+        // Desktop binds names in a marked edit to two-field `mention` tags only, so each person is named.
+        assertEquals(
+            listOf(listOf("h", CHANNEL), listOf("e", target), listOf("p", BOB), listOf("mention", BOB), listOf("buzz:mention-snapshot")),
+            edit.tags,
+        )
         // A broadcast reply stays one: the Buzz phone app reads an edit's tags as the message's.
         val broadcastEdit = CommunityEventTemplates.edit(CHANNEL, target, "x", 1_000, broadcast = true)
         assertTrue(listOf("broadcast", "1") in broadcastEdit.tags)
 
         // Attachments, reference-only mentions and custom emoji come along, other tags do not.
         val imeta = listOf("imeta", "url https://community.cruxcoach.org/media/${"a".repeat(64)}.jpg", "m image/jpeg")
-        // The marker of an earlier edit is not repeated: the edit adds its own, once.
+        // The marker of an earlier edit is not repeated: the edit adds its own, once. Agent-address
+        // mentions stay on the original (desktop keeps them there), so the edit leaves them out.
         val carried = listOf(
             imeta, listOf("mention", ALICE), listOf("emoji", "crux", "https://x.example/e.png"),
-            listOf("e", id(12)), listOf("h", "other"), listOf("buzz:mention-snapshot"),
+            listOf("e", id(12)), listOf("h", "other"), listOf("buzz:mention-snapshot"), listOf("mention", BOB, "agent-address"),
         )
-        val keeping = CommunityEventTemplates.edit(CHANNEL, target, "x", 1_000, carried = carried)
+        val keeping = CommunityEventTemplates.edit(CHANNEL, target, "x", 1_000, mentions = listOf(BOB), carried = carried)
         assertEquals(
             listOf(
-                listOf("h", CHANNEL), listOf("e", target), imeta, listOf("mention", ALICE),
-                listOf("emoji", "crux", "https://x.example/e.png"), listOf("buzz:mention-snapshot"),
+                listOf("h", CHANNEL), listOf("e", target), listOf("p", BOB), imeta,
+                listOf("emoji", "crux", "https://x.example/e.png"), listOf("mention", BOB), listOf("mention", ALICE),
+                listOf("buzz:mention-snapshot"),
             ),
             keeping.tags,
         )
@@ -123,5 +129,21 @@ class MentionsTest {
             listOf(event(40003, listOf(listOf("h", CHANNEL), listOf("e", target), other), "look again", id = id(21), createdAt = message.createdAt + 1)),
         ).single()
         assertEquals(listOf(other), edited.carriedTags)
+    }
+
+    /** The carried tags follow Buzz desktop's edit overlay, so a CruxCoach edit repeats what desktop shows. */
+    @Test
+    fun carriedTags_followDesktopsEditOverlay() {
+        val emoji = listOf("emoji", "crux", "https://x.example/e.png")
+        val agent = listOf("mention", ALICE, "agent-address")
+        val original = listOf(listOf("mention", ALICE), emoji, agent)
+        // A phone edit (no marker, no emoji): names and emoji of the original stay.
+        assertEquals(original + listOf(listOf("mention", BOB)), overlayCarriedTags(original, listOf(listOf("h", CHANNEL), listOf("mention", BOB))))
+        // A marked edit: its names replace the original's, except agent-address ones; its emoji replace too.
+        val other = listOf("emoji", "boulder", "https://x.example/b.png")
+        assertEquals(
+            listOf(agent, other, listOf("mention", BOB)),
+            overlayCarriedTags(original, listOf(other, listOf("mention", BOB), listOf("buzz:mention-snapshot"))),
+        )
     }
 }
