@@ -34,6 +34,8 @@ class ReadStateSync(
     /** Room id → read up to (unix seconds). */
     val readAt: StateFlow<Map<String, Long>> = _readAt.asStateFlow()
 
+    // Changed under publishLock only: markRead and the reconnect watcher both schedule.
+    private val publishLock = Mutex()
     private var publishJob: Job? = null
 
     /**
@@ -90,8 +92,8 @@ class ReadStateSync(
         }
     }
 
-    private fun schedulePublish() {
-        if (cipher == null) return
+    private suspend fun schedulePublish() = publishLock.withLock {
+        if (cipher == null) return@withLock
         publishJob?.cancel()
         publishJob = scope.launch {
             delay(debounceMs)

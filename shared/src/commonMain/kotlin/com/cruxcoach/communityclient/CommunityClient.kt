@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -78,10 +79,14 @@ class CommunityClient(
     // deletion must not count them again.
     private val liveDeleted = MutableStateFlow<Set<String>>(emptySet())
 
-    // One recount at a time (Ready, a pull to refresh and a membership notice can each ask for
-    // one), and the HTTP requests of a recount share these permits.
+    // One recount at a time (Ready, a pull to refresh and membership notices can each ask for one),
+    // and the HTTP requests of a recount share these permits. Requests are counted: a recount that
+    // began after a request covers it, so requests made while one runs cause one more, not one each.
+    // Membership notices the relay replays after a reconnect are merged before they ask (conflate).
     private val recountLock = Mutex()
     private val unreadGate = Semaphore(UNREAD_PARALLEL_QUERIES)
+    private val recountsAsked = MutableStateFlow(0L)
+    private var recountedUpTo = 0L // under recountLock
 
     /** Threads the user started or answered: replies there count as unread ([UnreadRules]). */
     private val myThreads = MutableStateFlow<Set<String>>(emptySet())
@@ -141,8 +146,12 @@ class CommunityClient(
             }
             launch {
                 awaitReady()
+                // The relay sends the stored notices again after every sign-in: while one reload
+                // runs, the ones that come in meanwhile cause a single further reload.
                 session.subscribe(listOf(CommunityFilters.myMembershipNotices(me, clock.nowSeconds())))
-                    .collect { item -> if (item is SubscriptionItem.Event) refreshRooms() }
+                    .filter { it is SubscriptionItem.Event }
+                    .conflate()
+                    .collect { refreshRooms() }
             }
             launch {
                 awaitReady()
@@ -221,13 +230,25 @@ class CommunityClient(
      * looks back to the 30-day retention floor), and which threads the user is in.
      * Over HTTP like the Buzz phone app's batch: a large answer on the socket could fill the
      * relay's send buffer for this connection and hold up the live events. One recount runs at
-     * a time, with at most [UNREAD_PARALLEL_QUERIES] requests at once; a request's answer becomes
-     * small items before its permit goes back, so at most that many answers are held. A room
-     * whose messages could not be loaded keeps the count it had.
+     * a time, and requests that came while one ran share the next. At most
+     * [UNREAD_PARALLEL_QUERIES] requests run at once; the answers for a group of rooms become
+     * small items before its permit goes back, so at most that many groups' answers are held. A
+     * room whose messages could not be loaded keeps the count it had.
      */
-    suspend fun refreshUnread() = recountLock.withLock {
+    suspend fun refreshUnread() {
+        val asked = recountsAsked.updateAndGet { it + 1 }
+        recountLock.withLock {
+            // A recount that began after this request already ran, and covered it.
+            if (recountedUpTo >= asked) return
+            val upTo = recountsAsked.value
+            recount()
+            recountedUpTo = upTo
+        }
+    }
+
+    private suspend fun recount() {
         val rooms = _rooms.value.rooms.filter { it.isMember }
-        if (rooms.isEmpty()) return@withLock
+        if (rooms.isEmpty()) return
         val startedAt = clock.nowSeconds()
         val floor = ReadStateBlob.floor(startedAt)
         val roomIds = rooms.map { it.channel.id }
