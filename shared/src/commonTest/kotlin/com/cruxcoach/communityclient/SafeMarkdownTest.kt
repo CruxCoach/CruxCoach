@@ -6,6 +6,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class SafeMarkdownTest {
+    private val J = "\u2060"
 
     @Test
     fun images_becomeLinks_soNothingLoadsByItself() {
@@ -18,18 +19,49 @@ class SafeMarkdownTest {
         assertEquals("[[inner](u)](v)", SafeMarkdown.withoutImages("[![inner](u)](v)"))
     }
 
+    /** Code looks as written; its `![` only gets an invisible word joiner. */
     @Test
-    fun codeAndEscapes_stayAsWritten() {
+    fun codeAndEscapes_lookAsWritten() {
         val text = "inline `![a](u)` and ``x ![b](v) x`` then ![c](w)\n```\n![d](z)\n```\n~~~~md\n![e](y)\n~~~~\n\\![f](q)"
         assertEquals(
-            "inline `![a](u)` and ``x ![b](v) x`` then [c](w)\n```\n![d](z)\n```\n~~~~md\n![e](y)\n~~~~\n\\![f](q)",
+            "inline `!$J[a](u)` and ``x !$J[b](v) x`` then [c](w)\n```\n!$J[d](z)\n```\n~~~~md\n!$J[e](y)\n~~~~\n\\!$J[f](q)",
             SafeMarkdown.withoutImages(text),
         )
-        // An unclosed fence keeps the rest as code, as CommonMark does; nothing in it renders as an image anyway.
-        assertEquals("```\n![a](u)", SafeMarkdown.withoutImages("```\n![a](u)"))
+        assertEquals("```\n!$J[a](u)", SafeMarkdown.withoutImages("```\n![a](u)"))
         // An unmatched backtick is plain text, so the image after it still becomes a link.
         assertEquals("a ` b [c](d)", SafeMarkdown.withoutImages("a ` b ![c](d)"))
         assertEquals("no images here", SafeMarkdown.withoutImages("no images here"))
+    }
+
+    /**
+     * CommonMark opens an image only at a literal `![`, so none may be left. These inputs got
+     * past the line scanner alone (independent review with commonmark-java 0.21.0, the parser
+     * compose-richtext uses).
+     */
+    @Test
+    fun noImageSurvives_evenWhereTheScannerMisreadsTheStructure() {
+        val inputs = listOf(
+            "![](https://evil.example/p.png#![)",
+            "`a\nb` ![x](https://evil.example/p.png) `",
+            "<https://a.example/`>![x](https://evil.example/p.png)<https://b.example/`>",
+            "``` `\n![x](https://evil.example/p.png)",
+            "- a\n  ```\n![x](https://evil.example/p.png)",
+            "<div>\n```\n</div>\n\n![x](https://evil.example/p.png)",
+            "a\r```\r![x](https://evil.example/p.png)",
+            "!![x](https://evil.example/p.png)",
+        )
+        for (input in inputs) assertFalse(SafeMarkdown.withoutImages(input).contains("!["), input)
+    }
+
+    /** Every short string over the characters that matter: no `![` comes out. */
+    @Test
+    fun noImageSurvives_inAnyShortInput() {
+        val alphabet = listOf('!', '[', ']', '(', ')', '`', '~', '\\', '\n', '<', 'a')
+        fun visit(prefix: String) {
+            if (prefix.contains("![")) assertFalse(SafeMarkdown.withoutImages(prefix).contains("!["), prefix)
+            if (prefix.length < 5) alphabet.forEach { visit(prefix + it) }
+        }
+        visit("")
     }
 
     @Test
