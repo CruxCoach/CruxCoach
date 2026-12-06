@@ -2,10 +2,12 @@ package com.cruxcoach.android.ui.settings
 
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -22,6 +24,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
@@ -29,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.cruxcoach.android.R
 import com.cruxcoach.android.ui.common.InfoButton
+import com.cruxcoach.android.ui.theme.OrangeAccent
 import com.cruxcoach.android.util.PerfLogger
 
 internal enum class SettingsPage(
@@ -70,6 +74,8 @@ internal fun SettingsLayout(
     banners: @Composable () -> Unit = {},
     /** Where the [SettingsPage.external] rows lead; a row without an entry here is not shown. */
     externalPages: Map<SettingsPage, () -> Unit> = emptyMap(),
+    /** Rows with something new: a dot, and what it means for screen readers. */
+    dots: Map<SettingsPage, String> = emptyMap(),
     content: @Composable ColumnScope.(SettingsPage) -> Unit,
 ) {
     var page by rememberSaveable { mutableStateOf<SettingsPage?>(startPage) }
@@ -128,6 +134,7 @@ internal fun SettingsLayout(
                                         summary = stringResource(item.summary),
                                         icon = item.icon,
                                         modifier = Modifier.testTag("settings_open_${item.name}"),
+                                        dot = dots[item],
                                         onClick = { externalPages[item]?.invoke() ?: run { page = item } },
                                     )
                                     if (index < pages.lastIndex) {
@@ -196,6 +203,8 @@ internal fun SettingsDestinationRow(
     summary: String,
     icon: ImageVector,
     modifier: Modifier = Modifier,
+    /** Something new behind this row: an orange dot on the icon, with this as its spoken text. */
+    dot: String? = null,
     onClick: () -> Unit,
 ) {
     Surface(onClick = onClick, color = MaterialTheme.colorScheme.surface, modifier = modifier.fillMaxWidth()) {
@@ -204,7 +213,20 @@ internal fun SettingsDestinationRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
+            // The dot sits on the icon, so the title keeps its full width at large font sizes.
+            Box {
+                Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
+                if (dot != null) {
+                    Box(
+                        Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-3).dp).size(12.dp)
+                            .background(MaterialTheme.colorScheme.surface, CircleShape)
+                            .padding(2.dp)
+                            .background(OrangeAccent, CircleShape)
+                            .semantics { contentDescription = dot }
+                            .testTag("settings_dot"),
+                    )
+                }
+            }
             Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
             if (summary.isNotEmpty()) InfoButton(title, summary)
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)

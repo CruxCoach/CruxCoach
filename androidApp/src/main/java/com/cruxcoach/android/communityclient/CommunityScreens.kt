@@ -1,5 +1,6 @@
 package com.cruxcoach.android.communityclient
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -22,10 +23,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.automirrored.outlined.Chat
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.outlined.Forum
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -62,8 +59,6 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -85,7 +80,6 @@ import com.cruxcoach.communityclient.CommunityProfile
 import com.cruxcoach.communityclient.MAX_DISPLAY_NAME_LENGTH
 import com.cruxcoach.communityclient.MentionCandidate
 import com.cruxcoach.communityclient.Mentions
-import com.cruxcoach.communityclient.RoomListItem
 import com.cruxcoach.communityclient.SessionState
 import com.cruxcoach.communityclient.SystemNotice
 import com.cruxcoach.communityclient.ThreadSummary
@@ -108,27 +102,35 @@ fun CommunityHomeScreen(
     onOpenRoom: (channelId: String, type: String) -> Unit,
     initialInvite: String? = null,
     viewModel: CommunityHomeViewModel = hiltViewModel(),
+    listViewModel: CommunityListViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     ClearCopiedKeyOnFocus()
     LaunchedEffect(initialInvite, state.enabled, state.joined) {
         if (initialInvite != null && state.enabled && !state.joined) viewModel.useInvite(initialInvite)
     }
+    val showList = state.enabled && state.joined && state.session !is SessionState.NotMember && !state.askName
+    // The account (name, key, switch) opens from the end of the list, in place of the list.
+    var accountOpen by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(showList) { if (!showList) accountOpen = false }
+    BackHandler(enabled = accountOpen) { accountOpen = false }
+    if (showList && !accountOpen) {
+        val list by listViewModel.state.collectAsStateWithLifecycle()
+        CommunityListScreen(
+            state = list,
+            actions = rememberListActions(listViewModel, onOpenRoom, onOpenAccount = { accountOpen = true }),
+            onNavigateBack = onNavigateBack,
+        )
+        return
+    }
+    val inAccount = showList && accountOpen
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.community_client_title)) },
+                title = { Text(stringResource(if (inAccount) R.string.community_account_section else R.string.community_client_title)) },
                 navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
+                    IconButton(onClick = { if (inAccount) accountOpen = false else onNavigateBack() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.action_back))
-                    }
-                },
-                actions = {
-                    if (state.enabled && state.joined) {
-                        ConnectionLabel(state.session)
-                        IconButton(onClick = viewModel::refreshRooms) {
-                            Icon(Icons.Filled.Refresh, stringResource(R.string.action_refresh))
-                        }
                     }
                 },
             )
@@ -151,30 +153,10 @@ fun CommunityHomeScreen(
                     onSave = viewModel::saveName,
                     onSkip = viewModel::skipName,
                 )
-                else -> RoomListPane(
-                    state,
-                    viewModel,
-                    onOpenRoom,
-                    onJoin = { viewModel.joinRoom(it) },
-                    onTurnOff = { viewModel.setEnabled(false) },
-                    onLoadSuggestion = viewModel::loadSuggestion,
-                    onSaveName = viewModel::saveName,
-                    onClearNameError = viewModel::clearNameError,
-                )
+                else -> AccountPane(state, viewModel)
             }
         }
     }
-}
-
-@Composable
-private fun ConnectionLabel(session: SessionState) {
-    val text = when (session) {
-        SessionState.Ready -> return
-        SessionState.Idle, SessionState.Connecting, SessionState.Authenticating -> stringResource(R.string.community_client_connecting)
-        is SessionState.Offline -> stringResource(R.string.community_client_offline)
-        is SessionState.NotMember -> return
-    }
-    Text(text, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable
@@ -393,124 +375,20 @@ private fun NotMemberPane(onUseInvite: () -> Unit, onTryEarlier: (() -> Unit)?) 
     }
 }
 
+/** The account, opened from the end of the list: the name here, the key, its backup, and turning the community off. */
 @Composable
-private fun RoomListPane(
-    state: CommunityHomeState,
-    viewModel: CommunityHomeViewModel,
-    onOpenRoom: (String, String) -> Unit,
-    onJoin: (String) -> Unit,
-    onTurnOff: () -> Unit,
-    onLoadSuggestion: () -> Unit,
-    onSaveName: (String) -> Unit,
-    onClearNameError: () -> Unit,
-) {
-    val rooms = state.rooms
-    val streams = rooms.rooms.filter { it.channel.type != ChannelType.FORUM }
-    val forums = rooms.rooms.filter { it.channel.type == ChannelType.FORUM }
-    LazyColumn(Modifier.fillMaxSize().testTag("community_room_list"), contentPadding = PaddingValues(vertical = 8.dp)) {
-        if (streams.isNotEmpty()) {
-            item { SectionHeader(stringResource(R.string.community_client_section_rooms)) }
-            items(streams, key = { it.channel.id }) { RoomRow(it, state.unread[it.channel.id] ?: 0, onOpenRoom, onJoin) }
-        }
-        if (forums.isNotEmpty()) {
-            item { SectionHeader(stringResource(R.string.community_client_section_forums)) }
-            items(forums, key = { it.channel.id }) { RoomRow(it, state.unread[it.channel.id] ?: 0, onOpenRoom, onJoin) }
-        }
-        if (rooms.rooms.isEmpty()) {
-            // Loading, empty or failed (also while offline): below it the name and key as with rooms.
-            item(key = "status") {
-                if (rooms.loading) {
-                    Box(Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                } else {
-                    Text(
-                        stringResource(if (rooms.error != null) R.string.community_client_rooms_failed else R.string.community_client_no_rooms),
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 32.dp).testTag("community_rooms_empty"),
-                    )
-                }
-            }
-        }
-        // A fixed key keeps the name dialog open while rooms reload around it.
-        item(key = "footer") {
-            Column(Modifier.padding(16.dp)) {
-                if (rooms.rooms.isNotEmpty() && rooms.error != null) {
-                    Text(stringResource(R.string.community_client_rooms_failed), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                }
-                state.joinRoomError?.let {
-                    Text(stringResource(R.string.community_client_join_failed, publishErrorText(it)), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                }
-                NameRow(state.myName, state.name, onLoadSuggestion, onSaveName, onClearNameError)
-                IdentityRow(state)
-                AccountSection(state, viewModel)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.community_client_enabled_switch), modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                    Switch(checked = true, onCheckedChange = { if (!it) onTurnOff() })
-                }
-            }
-        }
-    }
-}
-
-/** The number of new messages in a room, "99+" above that. */
-@Composable
-private fun UnreadBadge(count: Long) {
-    val label = if (count > 99) "99+" else count.toString()
-    val description = pluralStringResource(R.plurals.community_client_unread, count.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), label)
-    Box(
-        Modifier.background(OrangeAccent, RoundedCornerShape(12.dp)).padding(horizontal = 8.dp, vertical = 2.dp)
-            .semantics { contentDescription = description },
-        contentAlignment = Alignment.Center,
+private fun AccountPane(state: CommunityHomeState, viewModel: CommunityHomeViewModel) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp).testTag("community_account_pane"),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(label, style = MaterialTheme.typography.labelMedium, color = Color.Black, fontWeight = FontWeight.Bold)
-    }
-}
-
-@Composable
-private fun SectionHeader(text: String) {
-    Text(
-        text,
-        style = MaterialTheme.typography.titleSmall,
-        fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp).semantics { heading() },
-    )
-}
-
-@Composable
-private fun RoomRow(item: RoomListItem, unread: Long, onOpen: (String, String) -> Unit, onJoin: (String) -> Unit) {
-    val channel = item.channel
-    Row(
-        Modifier.fillMaxWidth().clickable { onOpen(channel.id, channel.type.wire) }.padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Icon(
-            when {
-                channel.isPrivate -> Icons.Outlined.Lock
-                channel.type == ChannelType.FORUM -> Icons.Outlined.Forum
-                else -> Icons.AutoMirrored.Outlined.Chat
-            },
-            contentDescription = null,
-            tint = if (item.isMember) OrangeAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Column(Modifier.weight(1f)) {
-            Text(
-                "#" + channel.name,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = when {
-                    unread > 0 -> FontWeight.Bold
-                    item.isMember -> FontWeight.SemiBold
-                    else -> FontWeight.Normal
-                },
-            )
-            val about = channel.topic?.takeIf { it.isNotBlank() } ?: channel.about
-            if (about.isNotBlank()) {
-                Text(about, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        if (!item.isMember) {
-            TextButton(onClick = { onJoin(channel.id) }) { Text(stringResource(R.string.community_client_join_room)) }
-        } else if (unread > 0) {
-            UnreadBadge(unread)
+        NameRow(state.myName, state.name, viewModel::loadSuggestion, viewModel::saveName, viewModel::clearNameError)
+        IdentityRow(state)
+        HorizontalDivider()
+        AccountSection(state, viewModel, foldable = false)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.community_client_enabled_switch), modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            Switch(checked = true, onCheckedChange = { if (!it) viewModel.setEnabled(false) })
         }
     }
 }

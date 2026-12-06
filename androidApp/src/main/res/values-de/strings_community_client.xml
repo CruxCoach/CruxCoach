@@ -93,7 +93,7 @@
     </plurals>
     <!-- Anzeigename beim Beitritt und in der Raumliste -->
     <string name="community_client_name_title">Dein Name in der Community</string>
-    <string name="community_client_name_body">Alle Mitglieder sehen diesen Namen neben deinen Nachrichten. Er gehört zu deinem Schlüssel, nicht zu diesem Handy. Du kannst ihn später am Ende der Raumliste ändern.</string>
+    <string name="community_client_name_body">Alle Mitglieder sehen diesen Namen neben deinen Nachrichten. Er gehört zu deinem Schlüssel, nicht zu diesem Handy. Du kannst ihn später unter Konto ändern.</string>
     <string name="community_client_name_from_profile">Aus deinem öffentlichen Profil übernommen.</string>
     <string name="community_client_name_label">Name</string>
     <string name="community_client_name_save">Namen speichern</string>
@@ -112,7 +112,6 @@
     <string name="community_client_publish_not_allowed">Die Community erlaubt das nicht.</string>
     <string name="community_client_publish_refused">Die Community hat es nicht angenommen.</string>
     <string name="community_client_publish_profile_unavailable">Dein öffentliches Profil konnte nicht geladen werden. Versuch es noch einmal.</string>
-    <string name="community_client_rooms_failed">Die Räume konnten nicht geladen werden. Tippe auf Aktualisieren, um es noch einmal zu versuchen.</string>
 
     <!-- Nachrichtenmenü: Reaktionen, bearbeiten, löschen, entfernen, melden -->
     <string name="community_client_action_copy">Text kopieren</string>
@@ -175,4 +174,32 @@
         <item quantity="one">%s neue Nachricht</item>
         <item quantity="other">%s neue Nachrichten</item>
     </plurals>
+
+    <!-- Raumliste: Abschnitte, Filter, Menü beim langen Drücken, einzeilige Meldungen -->
+    <string name="community_list_favorites">Favoriten</string>
+    <string name="community_list_more">Weitere Räume</string>
+    <string name="community_list_filter_all">Alle</string>
+    <string name="community_list_filter_unread">Ungelesen</string>
+    <string name="community_list_mark_all_read">Alles gelesen</string>
+    <string name="community_list_retry">Nochmal</string>
+    <string name="community_list_rooms_failed">Räume nicht geladen</string>
+    <string name="community_list_nothing_unread">Nichts Ungelesenes</string>
+    <string name="community_list_favorite">Favorit</string>
+    <string name="community_list_mute">Stumm</string>
+    <string name="community_list_leave">Verlassen</string>
+    <string name="community_list_leave_title">#%1$s verlassen?</string>
+    <string name="community_list_leave_private">Zurück nur, wenn dich jemand wieder hinzufügt.</string>
+    <string name="community_list_join_failed">Beitreten: %1$s</string>
+    <string name="community_list_leave_failed">Verlassen: %1$s</string>
+    <string name="community_list_reason_network">keine Verbindung</string>
+    <string name="community_list_reason_rate_limited">zu viele Versuche</string>
+    <string name="community_list_reason_sign_refused">Unterschrift abgelehnt</string>
+    <string name="community_list_reason_not_allowed">nicht erlaubt</string>
+    <string name="community_list_reason_refused">abgelehnt</string>
+    <string name="community_list_mentioned">Erwähnt dich</string>
+    <string name="community_list_muted">Stumm</string>
+    <string name="community_list_options">Optionen</string>
+    <string name="community_list_info">\@ neben einem Raum: Jemand hat dich erwähnt.\n\nDurchgestrichene Glocke: stumm. Der Raum behält seine Zahl, löst aber den Punkt in den Einstellungen nicht mehr aus.\n\nRaum lange drücken für Favorit, Stumm und Verlassen. Favoriten und stumme Räume gelten nur auf diesem Handy. Liste nach unten ziehen lädt sie neu.</string>
+    <!-- Der Punkt bei Einstellungen, Community -->
+    <string name="community_settings_unread">Neue Nachrichten</string>
 </resources>

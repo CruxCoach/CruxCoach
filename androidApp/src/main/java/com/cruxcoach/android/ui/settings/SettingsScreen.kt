@@ -73,6 +73,8 @@ internal fun SettingsScreen(
     onNavigateToTrainingSettings: (() -> Unit)? = null,
     /** The community client preview; when set, the Community row opens it instead of the join page. */
     onNavigateToCommunity: (() -> Unit)? = null,
+    /** A community room the user did not mute has unread messages: a dot at the Community row. */
+    communityDot: Boolean = false,
     viewModel: SettingsViewModel = hiltViewModel(),
     backupViewModel: BackupSettingsViewModel = hiltViewModel(),
     // Created on their own pages only: opening the settings must not open the
@@ -164,6 +166,7 @@ internal fun SettingsScreen(
             onNavigateToTrainingSettings?.let { SettingsPage.TRAINING to it },
             onNavigateToCommunity?.let { SettingsPage.COMMUNITY to it },
         ).toMap(),
+        dots = if (communityDot) mapOf(SettingsPage.COMMUNITY to stringResource(R.string.community_settings_unread)) else emptyMap(),
     ) { page ->
         when (page) {
             // Opens the training area's settings screen; never a page here.
