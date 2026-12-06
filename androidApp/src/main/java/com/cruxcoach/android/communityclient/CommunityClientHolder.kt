@@ -20,6 +20,7 @@ import com.cruxcoach.communityclient.CommunityProfile
 import com.cruxcoach.communityclient.ProfileBase
 import com.cruxcoach.communityclient.ReadStateBlob
 import com.cruxcoach.communityclient.ReadStateStore
+import com.cruxcoach.communityclient.SessionState
 import com.cruxcoach.communityclient.StoredReadState
 import com.cruxcoach.communityclient.UnixClock
 import com.cruxcoach.communityclient.CommunitySigner
@@ -70,6 +71,8 @@ data class CommunitySetup(
     val mode: CommunityAccountMode = CommunityAccountMode.OWN,
     /** That key, once it exists (the own key is made at the first join step). */
     val pubkey: String? = null,
+    /** The own key is a member: "Already a member?" may not replace it. */
+    val ownIsMember: Boolean = false,
 )
 
 /** The user's public profile, as the app's relays hold it. */
@@ -205,7 +208,8 @@ class CommunityClientHolder @Inject constructor(
 
     /**
      * "Already a member?": makes a key from the Buzz app the own community account and
-     * connects as a member. Only before joining, so no membership on this device is lost.
+     * connects as a member. Never over an own key that is a member, in either mode, so no
+     * membership is lost.
      */
     fun importAccount(secret: ByteArray) {
         check(readSetup().joined == null) { "leave the joined community first" }
@@ -227,9 +231,13 @@ class CommunityClientHolder @Inject constructor(
         _setup.value = readSetup()
     }
 
-    /** Remembers that this key is a member of [endpoint]; [askName] after a fresh invite. */
-    fun markJoined(endpoint: CommunityEndpoint, askName: Boolean = false) {
+    /**
+     * Remembers that this key is a member of [endpoint]; [askName] after a fresh invite.
+     * [confirmed]: the server said so (an accepted invite); otherwise the first sign-in confirms it.
+     */
+    fun markJoined(endpoint: CommunityEndpoint, askName: Boolean = false, confirmed: Boolean = false) {
         val who = currentSigner().pubkey
+        if (confirmed) accounts.confirmMember(who)
         val edit = prefs.edit()
             .putString(KEY_HOST, endpoint.host)
             .putBoolean(KEY_SECURE, endpoint.secure)
@@ -307,6 +315,12 @@ class CommunityClientHolder @Inject constructor(
                 readStore = PrefsReadStateStore(prefs, "$KEY_READ_STATE_PREFIX${key.second}@${endpoint.host}"),
             ).also { started ->
                 started.start()
+                // Signed in means let in as a member (the relay refuses others): the own key stays from now on.
+                ownScope.launch {
+                    started.session.state.first { it == SessionState.Ready }
+                    runCatching { accounts.confirmMember(pubkey) }
+                    _setup.value = readSetup()
+                }
                 if (!foreground) schedulePause(started)
                 // Time to the first room list, for the spike report (logcat only, no content).
                 ownScope.launch {
@@ -351,6 +365,7 @@ class CommunityClientHolder @Inject constructor(
             askName = joined != null && prefs.getString(KEY_ASK_NAME_PUBKEY, null) == joinedBy,
             mode = mode,
             pubkey = current,
+            ownIsMember = runCatching { accounts.ownIsMember() }.getOrDefault(false),
         )
     }
 

@@ -110,6 +110,7 @@ fun CommunityHomeScreen(
     viewModel: CommunityHomeViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    ClearCopiedKeyOnFocus()
     LaunchedEffect(initialInvite, state.enabled, state.joined) {
         if (initialInvite != null && state.enabled && !state.joined) viewModel.useInvite(initialInvite)
     }

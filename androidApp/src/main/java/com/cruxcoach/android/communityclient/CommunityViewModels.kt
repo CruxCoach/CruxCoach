@@ -83,6 +83,8 @@ data class CommunityHomeState(
     val name: NameEdit = NameEdit(),
     /** Which key the community sees. */
     val mode: CommunityAccountMode = CommunityAccountMode.OWN,
+    /** The own key is a member, so "Already a member?" does not offer to replace it. */
+    val ownIsMember: Boolean = false,
     val account: AccountEdit = AccountEdit(),
 )
 
@@ -132,6 +134,7 @@ class CommunityHomeViewModel @Inject constructor(
             usesAmber = holder.usesAmber,
             askName = setup.askName,
             mode = setup.mode,
+            ownIsMember = setup.ownIsMember,
         )
         if (client == null) {
             combine(join, nameEdit, account) { step, name, edit -> base.copy(join = step, name = name, account = edit) }
@@ -197,7 +200,7 @@ class CommunityHomeViewModel @Inject constructor(
                 join.value = JoinStep.EnterInvite()
                 // A key that was a member already has its name here; asking again would overwrite it.
                 val newMember = (result.getOrNull() as? ClaimResult.Joined)?.alreadyMember == false
-                holder.markJoined(step.invite.endpoint, askName = newMember)
+                holder.markJoined(step.invite.endpoint, askName = newMember, confirmed = result.getOrNull() is ClaimResult.Joined)
             } else {
                 join.value = step.copy(error = error)
             }
