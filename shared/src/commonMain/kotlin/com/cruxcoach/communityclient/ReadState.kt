@@ -164,12 +164,15 @@ fun CommunityEventTemplates.readState(slotId: String, ciphertext: String, create
     )
 }
 
-/** Every read-state blob of [me] from within the retention floor; older ones hold only read marks. */
-fun CommunityFilters.readStates(me: String, now: Long): RelayFilter = RelayFilter(
+/**
+ * Every read-state blob of [me], of any age: an old blob can carry a newer frontier (Buzz
+ * frontier-only profile, Retrieval). Narrowed with `#t` as NIP-RS asks of clients without the
+ * override layer; the tag is checked again on what arrives.
+ */
+fun CommunityFilters.readStates(me: String): RelayFilter = RelayFilter(
     kinds = listOf(CommunityKinds.APP_DATA),
     authors = listOf(me),
     tags = mapOf('t' to listOf(ReadStateBlob.T_TAG)),
-    since = ReadStateBlob.floor(now),
 )
 
 /** This installation's own blob, for read-before-write. */

@@ -45,7 +45,7 @@ class ReadStateSync(
                 val ownMoved = keys.filter { (stored.own[it] ?: -1) < at }
                 if (ownMoved.isEmpty()) return@withLock false
                 val merged = keys.filter { (stored.contexts[it] ?: -1) < at }
-                update(stored.copy(contexts = stored.contexts + merged.associateWith { at }, own = stored.own + ownMoved.associateWith { at }))
+                update(stored.copy(contexts = stored.contexts + merged.associateWith { at }, own = stored.own + ownMoved.associateWith { at }, unpublished = true))
                 true
             }
             if (changed) schedulePublish()
@@ -53,12 +53,14 @@ class ReadStateSync(
     }
 
     /**
-     * Takes in the blobs of the user's other devices from within the retention floor, then follows
-     * them live. Suspends until cancelled; call it once the session is ready.
+     * Takes in the blobs of the user's other devices, then follows them live. Own marks that never
+     * reached the relay (a failed publish, or the app ended within the debounce) are published
+     * again. Suspends until cancelled; call it once the session is ready.
      */
     suspend fun follow() {
         if (cipher == null) return
-        session.subscribe(listOf(CommunityFilters.readStates(me, clock.nowSeconds()))).collect { item ->
+        if (lock.withLock { stored.unpublished }) schedulePublish()
+        session.subscribe(listOf(CommunityFilters.readStates(me))).collect { item ->
             if (item is SubscriptionItem.Event) absorb(item.event)
         }
     }
@@ -85,13 +87,18 @@ class ReadStateSync(
         publishJob?.cancel()
         publishJob = scope.launch {
             delay(debounceMs)
-            try {
-                publish()
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // Best effort: the next change publishes again, and the merge loses nothing.
+            repeat(PUBLISH_TRIES) { attempt ->
+                val accepted = try {
+                    publish()?.accepted == true
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    false
+                }
+                if (accepted) return@launch
+                delay(PUBLISH_RETRY_MS * (attempt + 1))
             }
+            // Still not taken: the marks stay unpublished, and the next change or start tries again.
         }
     }
 
@@ -110,16 +117,21 @@ class ReadStateSync(
             newestAt = maxOf(newestAt, event.createdAt)
             absorb(event)
         }
-        val (slotNow, blob) = lock.withLock {
-            stored.slotId to ReadStateBlob(stored.clientId, ReadStateBlob.forPublishing(stored.own))
-        }
+        val (slotNow, ownSent, clientId) = lock.withLock { Triple(stored.slotId, stored.own, stored.clientId) }
+        val blob = ReadStateBlob(clientId, ReadStateBlob.forPublishing(ownSent))
         // A conflict found just now moved us to a fresh slot, which has nothing to be newer than.
         val createdAt = if (slotNow == slot) maxOf(clock.nowSeconds(), newestAt + 1) else clock.nowSeconds()
-        return session.publish(CommunityEventTemplates.readState(slotNow, c.encryptToSelf(blob.toJson()), createdAt))
+        val result = session.publish(CommunityEventTemplates.readState(slotNow, c.encryptToSelf(blob.toJson()), createdAt))
+        if (result.accepted) {
+            lock.withLock { if (stored.unpublished && stored.own == ownSent) update(stored.copy(unpublished = false)) }
+        }
+        return result
     }
 
     private suspend fun decrypt(event: CommunityEvent): ReadStateBlob? {
         if (event.pubkey != me || ReadStateBlob.slotOf(event) == null) return null
+        // NIP-RS: the `t` tag is checked on everything received, not left to the relay's filter.
+        if (event.tags.none { it.size >= 2 && it[0] == "t" && it[1] == ReadStateBlob.T_TAG }) return null
         val c = cipher ?: return null
         val plaintext = try {
             c.decryptFromSelf(event.content)
@@ -139,3 +151,7 @@ class ReadStateSync(
         _readAt.value = kept.contexts
     }
 }
+
+/** Publish attempts after a change, and the wait before the first retry (it grows). */
+private const val PUBLISH_TRIES = 3
+private const val PUBLISH_RETRY_MS = 60_000L

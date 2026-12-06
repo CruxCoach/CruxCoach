@@ -29,7 +29,9 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** The room list as the screen shows it. */
@@ -67,10 +69,14 @@ class CommunityClient(
     /** How far the user has read in each room, synced across their devices. */
     val readState = ReadStateSync(session, signer.pubkey, cipher, readStore, clock, scope)
 
-    // Room id → unread message id → the message. Ids keep live counting idempotent (a
-    // resubscription after a reconnect delivers stored events again), and each read mark
-    // clears exactly the messages it covers.
+    // Room id → unread message id → the message. Ids keep counting idempotent (a recount and the
+    // live subscription can both deliver a message), and each read mark clears exactly the
+    // messages it covers.
     private val unreadIds = MutableStateFlow<Map<String, Map<String, UnreadRules.Item>>>(emptyMap())
+
+    // Messages deleted while the app watched, newest last: a recount that started before the
+    // deletion must not count them again.
+    private val liveDeleted = MutableStateFlow<Set<String>>(emptySet())
 
     /** Threads the user started or answered: replies there count as unread ([UnreadRules]). */
     private val myThreads = MutableStateFlow<Set<String>>(emptySet())
@@ -149,12 +155,15 @@ class CommunityClient(
                     .collectLatest { mine ->
                         if (mine.isEmpty()) return@collectLatest
                         val kinds = UnreadRules.KINDS + CommunityKinds.DELETION + CommunityKinds.GROUP_DELETE_EVENT
-                        val filter = RelayFilter(kinds = kinds, tags = mapOf('h' to mine.toList()), since = clock.nowSeconds())
+                        // Live only (limit 0): after a reconnect the session sends this filter again, and
+                        // stored events would come in bulk on the socket; the recount on Ready covers the gap.
+                        val filter = RelayFilter(kinds = kinds, tags = mapOf('h' to mine.toList()), since = clock.nowSeconds(), limit = 0)
                         session.subscribe(listOf(filter)).collect { item ->
                             val event = (item as? SubscriptionItem.Event)?.event ?: return@collect
                             if (event.kind == CommunityKinds.DELETION || event.kind == CommunityKinds.GROUP_DELETE_EVENT) {
                                 // A deleted message no longer counts (the relay checked who may delete it).
                                 val gone = event.tagValues("e").toSet()
+                                liveDeleted.update { (it + gone).let { all -> if (all.size <= MAX_LIVE_DELETED) all else all.drop(all.size - MAX_LIVE_DELETED).toSet() } }
                                 unreadIds.update { all -> all.mapValues { (_, items) -> items - gone } }
                                 return@collect
                             }
@@ -210,7 +219,9 @@ class CommunityClient(
      * Loads, per member room, the messages by others since its room mark (a room never read
      * looks back to the 30-day retention floor), and which threads the user is in.
      * Over HTTP like the Buzz phone app's batch: a large answer on the socket could fill the
-     * relay's send buffer for this connection and hold up the live events.
+     * relay's send buffer for this connection and hold up the live events. At most
+     * [UNREAD_PARALLEL_QUERIES] requests run at once, and each answer becomes small items before
+     * the next is read. A room whose messages could not be loaded keeps the count it had.
      */
     suspend fun refreshUnread() {
         val rooms = _rooms.value.rooms.filter { it.isMember }
@@ -218,43 +229,67 @@ class CommunityClient(
         val startedAt = clock.nowSeconds()
         val floor = ReadStateBlob.floor(startedAt)
         val roomIds = rooms.map { it.channel.id }
-        suspend fun query(filters: List<RelayFilter>): List<CommunityEvent>? = try {
-            api.query(filters)
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            null
-        }
+        val gate = Semaphore(UNREAD_PARALLEL_QUERIES)
         val found = coroutineScope {
+            // The user's own messages tell which threads they are in; threads stay inside one room.
             val mine = async {
-                query(listOf(RelayFilter(kinds = UnreadRules.KINDS, authors = listOf(me), tags = mapOf('h' to roomIds), since = floor, limit = UNREAD_QUERY_LIMIT))).orEmpty()
+                val events = gate.withPermit {
+                    unreadQuery(listOf(RelayFilter(kinds = UnreadRules.KINDS, authors = listOf(me), tags = mapOf('h' to roomIds), since = floor, limit = UNREAD_QUERY_LIMIT)))
+                }.orEmpty()
+                myThreads.update { it + UnreadRules.threadsOf(events, me) }
             }
-            val perRoom = rooms.chunked(UNREAD_ROOMS_PER_QUERY).map { chunk ->
+            rooms.chunked(UNREAD_ROOMS_PER_QUERY).map { chunk ->
                 async {
-                    val filters = chunk.map { room ->
-                        // Only the room mark reads everything older; the narrower marks are checked per message.
-                        val since = maxOf(floor, (readState.readAt.value[room.channel.id] ?: floor) + 1)
-                        RelayFilter(kinds = unreadKinds(room.channel.type), tags = mapOf('h' to listOf(room.channel.id)), since = since, limit = UNREAD_QUERY_LIMIT)
+                    val perRoom = gate.withPermit { unreadEvents(chunk, floor) }
+                    mine.await()
+                    perRoom.map { (id, events) ->
+                        myThreads.update { it + UnreadRules.threadsOf(events, me) }
+                        id to events.mapNotNull { UnreadRules.item(it, me, myThreads.value) }
                     }
-                    val events = query(filters) ?: return@async emptyList()
-                    val byRoom = events.groupBy { it.channelId }
-                    chunk.map { room -> room.channel.id to byRoom[room.channel.id].orEmpty() }
                 }
             }.awaitAll().flatten()
-            myThreads.update { it + UnreadRules.threadsOf(mine.await() + perRoom.flatMap { (_, events) -> events }, me) }
-            perRoom.map { (id, events) -> id to events.mapNotNull { UnreadRules.item(it, me, myThreads.value) } }
         }
         // Each answered room gets what the relay has now (a message deleted since is gone), plus what
         // was counted live while the queries ran; then all is checked against the marks of now, not
         // of when the queries left, so a room read meanwhile stays read.
         unreadIds.update { all ->
+            val deleted = liveDeleted.value
             val counted = all + found.associate { (id, items) ->
-                val fresh = items.filter { id !in openRooms.value || it.inThread }.associateBy { it.id }
+                val fresh = items.filter { (id !in openRooms.value || it.inThread) && it.id !in deleted }.associateBy { it.id }
                 val liveSince = all[id].orEmpty().filterValues { it.createdAt >= startedAt - LIVE_OVERLAP_SECONDS }
                 id to (fresh + liveSince).newest()
             }
             counted.readAgainst(readState.readAt.value)
         }
+    }
+
+    /**
+     * The messages of [chunk] since each room's mark, in one request. If that fails (an answer
+     * over the HTTP size cap, say), each room alone, then with a smaller limit. A room that still
+     * fails is left out, so it keeps its count instead of showing none.
+     */
+    private suspend fun unreadEvents(chunk: List<RoomListItem>, floor: Long): List<Pair<String, List<CommunityEvent>>> {
+        fun filter(room: RoomListItem, limit: Int): RelayFilter {
+            // Only the room mark reads everything older; the narrower marks are checked per message.
+            val since = maxOf(floor, (readState.readAt.value[room.channel.id] ?: floor) + 1)
+            return RelayFilter(kinds = unreadKinds(room.channel.type), tags = mapOf('h' to listOf(room.channel.id)), since = since, limit = limit)
+        }
+        unreadQuery(chunk.map { filter(it, UNREAD_QUERY_LIMIT) })?.let { events ->
+            val byRoom = events.groupBy { it.channelId }
+            return chunk.map { room -> room.channel.id to byRoom[room.channel.id].orEmpty() }
+        }
+        return chunk.mapNotNull { room ->
+            val alone = if (chunk.size > 1) unreadQuery(listOf(filter(room, UNREAD_QUERY_LIMIT))) else null
+            (alone ?: unreadQuery(listOf(filter(room, UNREAD_SMALL_QUERY_LIMIT))))?.let { room.channel.id to it }
+        }
+    }
+
+    private suspend fun unreadQuery(filters: List<RelayFilter>): List<CommunityEvent>? = try {
+        api.query(filters)
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
     }
 
     private fun Map<String, Map<String, UnreadRules.Item>>.readAgainst(marks: Map<String, Long>): Map<String, Map<String, UnreadRules.Item>> {
@@ -664,14 +699,27 @@ private fun unreadKinds(type: ChannelType): List<Int> =
     if (type == ChannelType.FORUM) listOf(CommunityKinds.FORUM_POST, CommunityKinds.FORUM_COMMENT)
     else listOf(CommunityKinds.STREAM_MESSAGE, CommunityKinds.STREAM_MESSAGE_V2)
 
-/** The most unread messages kept per room; the badge shows "99+" above 99. */
-private const val UNREAD_LIMIT = 100
+/**
+ * The most unread messages kept per room, as many as one query brings (the Buzz phone app keeps
+ * as many): with fewer, reading one thread could drop the count of a room below what is left.
+ * The badge shows "99+" above 99.
+ */
+private const val UNREAD_LIMIT = 1_000
 
 /** Messages fetched per room for counting: replies come too and only some count (the Buzz phone app's limit). */
 private const val UNREAD_QUERY_LIMIT = 1_000
 
+/** The limit for a room whose full answer did not come through. */
+private const val UNREAD_SMALL_QUERY_LIMIT = 200
+
 /** Rooms per unread query, to keep one HTTP answer small. */
 private const val UNREAD_ROOMS_PER_QUERY = 5
+
+/** Unread queries at once, as in the Buzz phone app. */
+private const val UNREAD_PARALLEL_QUERIES = 3
+
+/** Live deletions remembered for recounts. */
+private const val MAX_LIVE_DELETED = 2_000
 
 /** Live counts from this long before a recount began are kept: the recount may have missed them. */
 private const val LIVE_OVERLAP_SECONDS = 2L
