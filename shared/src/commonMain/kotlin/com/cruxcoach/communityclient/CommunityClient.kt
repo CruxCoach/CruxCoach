@@ -110,6 +110,9 @@ class CommunityClient(
 
     val me: String get() = signer.pubkey
 
+    /** Own room messages from send until the room shows them; they outlive room screens. */
+    val outbox = RoomOutbox(scope, signer::sign, { session.publishSigned(it) }, clock)
+
     private val _rooms = MutableStateFlow(RoomsState())
     val rooms: StateFlow<RoomsState> = _rooms.asStateFlow()
 
@@ -516,6 +519,15 @@ class CommunityClient(
 
     suspend fun commentOnForumPost(channelId: String, postId: String, text: String, mentions: List<String> = emptyList()): PublishResult =
         session.publish(CommunityEventTemplates.forumComment(channelId, postId, text, clock.nowSeconds(), mentions))
+
+    /**
+     * The room's canvas (Markdown set by a member who can post), or null if it has none. Loaded
+     * once per call like the phone app's channelCanvasProvider: kind:40100, `#h`, limit 1.
+     */
+    suspend fun roomCanvas(channelId: String): String? {
+        awaitReady()
+        return latestCanvas(session.query(listOf(CommunityFilters.canvas(channelId))), channelId)
+    }
 
     /** The members of one room, from the relay's newest member list; empty if it has none. */
     suspend fun roomMembers(channelId: String): List<ChannelMember> {

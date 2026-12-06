@@ -180,7 +180,15 @@ class CommunitySession(
     /** Signs and sends [event]; waits for the relay's OK. */
     suspend fun publish(event: UnsignedEvent, timeoutMs: Long = 15_000): PublishResult {
         ensureActor()
-        val signed = signer.sign(event)
+        return publishSigned(signer.sign(event), timeoutMs)
+    }
+
+    /**
+     * Sends an event signed before, e.g. a message the user sends again after a failure (the
+     * same id, so the relay keeps it once); waits for the relay's OK.
+     */
+    suspend fun publishSigned(signed: CommunityEvent, timeoutMs: Long = 15_000): PublishResult {
+        ensureActor()
         val result = CompletableDeferred<PublishResult>()
         inbox.trySend(Msg.Publish(signed, result, TimeSource.Monotonic.markNow() + timeoutMs.milliseconds))
         return withTimeoutOrNull(timeoutMs) { result.await() }

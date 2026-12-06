@@ -37,6 +37,13 @@ data class CommunityChannel(
     val createdAt: Long?,
     /** Event time of the metadata revision, used to keep the newest one. */
     val revisionAt: Long,
+    /**
+     * An ephemeral room: the relay archives it after this many seconds without a new event
+     * (`ttl`, crates/buzz-db/src/store/channel.rs). Not a lifetime of single messages.
+     */
+    val ttlSeconds: Long? = null,
+    /** When the relay archives it unless someone writes (`ttl_deadline`, RFC 3339), Unix seconds. */
+    val ttlDeadline: Long? = null,
 ) {
     /** People who join get the guest role and cannot write. */
     val isReadOnlyOnJoin: Boolean get() = joinRole == "guest"
@@ -63,6 +70,8 @@ data class CommunityChannel(
                 creator = event.tagValue("P"),
                 createdAt = event.tagValue("created_at")?.toLongOrNull(),
                 revisionAt = event.createdAt,
+                ttlSeconds = event.tagValue("ttl")?.toLongOrNull()?.takeIf { it > 0 },
+                ttlDeadline = event.tagValue("ttl_deadline")?.let { runCatching { kotlin.time.Instant.parse(it).epochSeconds }.getOrNull() },
             )
         }
     }

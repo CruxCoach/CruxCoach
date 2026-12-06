@@ -69,7 +69,7 @@ object SafeMarkdown {
     }
 
     /** The run of three or more backticks or tildes that opens or closes a fenced code block, if any. */
-    private fun fenceMarker(trimmed: String): String? {
+    internal fun fenceMarker(trimmed: String): String? {
         val c = trimmed.firstOrNull() ?: return null
         if (c != '`' && c != '~') return null
         val run = trimmed.takeWhile { it == c }
