@@ -171,7 +171,7 @@ fun buildTimeline(
     for (message in messages) {
         val notice = message.notice
         if (notice != null && notice.type == SystemNotice.Type.MEMBER_JOINED && isQuietJoin(notice, me, quietJoiners)) continue
-        if (lastDay == null || dayOf(message.createdAt) > lastDay!!) flushJoins()
+        if (lastDay == null || dayOf(message.createdAt) > lastDay) flushJoins()
         startDay(message.createdAt)
         if (notice != null) {
             if (notice.type == SystemNotice.Type.MEMBER_JOINED) {

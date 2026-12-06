@@ -381,6 +381,7 @@ internal fun ForumList(forum: ForumView, profiles: Map<String, CommunityProfile>
         }
         return
     }
+    val time = rememberTimeFormat(withDate = true)
     LazyColumn(Modifier.fillMaxSize().testTag("community_forum"), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(forum.posts, key = { it.id }) { post ->
             Card(
@@ -390,7 +391,7 @@ internal fun ForumList(forum: ForumView, profiles: Map<String, CommunityProfile>
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(post.displayContent.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty().trimStart('#', ' ').take(140), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(
-                        "${authorName(post.author, profiles, me)} · ${formatTime(post.createdAt)}",
+                        "${authorName(post.author, profiles, me)} · ${time.ofSeconds(post.createdAt)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
