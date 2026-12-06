@@ -52,7 +52,7 @@
     <string name="community_client_no_messages">No messages yet. Say hello!</string>
     <string name="community_client_no_posts">No topics yet.</string>
     <string name="community_client_join_to_write">Join this room to write</string>
-    <string name="community_client_read_only">Only the room\'s admins write here.</string>
+    <string name="community_client_read_only">Only admins post</string>
     <string name="community_client_follow_room">Add to my rooms</string>
     <string name="community_client_send_failed">Not sent: %1$s</string>
 

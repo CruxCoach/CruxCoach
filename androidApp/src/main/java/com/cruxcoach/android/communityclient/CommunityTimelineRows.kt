@@ -40,6 +40,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -47,7 +48,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,10 +69,10 @@ import com.halilibo.richtext.ui.material3.RichText
 import com.halilibo.richtext.ui.string.RichTextStringStyle
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import com.vitorpamplona.quartz.nip19Bech32.toNpub
-import java.text.DateFormat
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.util.Date
 
 private val AVATAR = 32.dp
 
@@ -117,7 +120,7 @@ internal fun MessageRow(
             if (showHeader) {
                 HeaderLine(
                     authorName(message.author, profiles, me),
-                    if (withDate) formatTime(message.createdAt) else formatClock(message.createdAt),
+                    rememberTimeFormat(withDate).ofSeconds(message.createdAt),
                     own = message.author == me,
                     edited = message.editedContent != null,
                 )
@@ -168,9 +171,20 @@ private fun Avatar(pubkey: String, profiles: Map<String, CommunityProfile>) {
         if (initials.isEmpty()) {
             Icon(Icons.Outlined.Person, null, tint = Color.White, modifier = Modifier.size(18.dp))
         } else {
-            // In dp, not sp: the circle does not grow with the font size, so its letters must not either.
+            // In dp, not sp: the circle does not grow with the font size, so its letters must not
+            // either; the line is as tall as the letters, or a large font pushes them down.
             val size = with(LocalDensity.current) { 13.dp.toSp() }
-            Text(initials, color = Color.White, fontSize = size, fontWeight = FontWeight.Bold, maxLines = 1)
+            Text(
+                initials,
+                maxLines = 1,
+                style = TextStyle(
+                    color = Color.White,
+                    fontSize = size,
+                    lineHeight = size,
+                    fontWeight = FontWeight.Bold,
+                    lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.Both),
+                ),
+            )
         }
     }
 }
@@ -221,7 +235,7 @@ internal fun OutgoingRow(
     ) {
         if (showHeader) Avatar(me, profiles) else Spacer(Modifier.width(AVATAR))
         Column(Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            if (showHeader) HeaderLine(authorName(me, profiles, me), formatClock(item.createdAt), own = true, edited = false)
+            if (showHeader) HeaderLine(authorName(me, profiles, me), rememberTimeFormat().ofSeconds(item.createdAt), own = true, edited = false)
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(Modifier.weight(1f)) { RichText(style = linkStyle()) { CommunityMarkdown(item.text) } }
                 if (item.state == OutgoingState.SENDING) {
@@ -288,7 +302,7 @@ internal fun NoticeRow(notice: SystemNotice, createdAt: Long, profiles: Map<Stri
         SystemNotice.Type.CHANNEL_UNARCHIVED -> stringResource(R.string.community_client_notice_unarchived, actor)
     }
     Text(
-        "$text · ${formatClock(createdAt)}",
+        "$text · ${rememberTimeFormat().ofSeconds(createdAt)}",
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         textAlign = TextAlign.Center,
@@ -375,18 +389,36 @@ internal fun shortNpubOf(pubkey: String): String = npubs.getOrPut(pubkey) {
     runCatching { shortNpub(pubkey.hexToByteArray().toNpub()) }.getOrElse { pubkey.take(8) + "…" }
 }
 
-/** Links in the brand colour, readable on the dark surface. */
+/** Links in the brand colour, readable on the dark surface; headings in Material's sizes. */
 @Composable
 internal fun linkStyle(): RichTextStyle {
     val accent = OrangeAccent
-    return remember(accent) {
-        RichTextStyle(stringStyle = RichTextStringStyle(linkStyle = SpanStyle(color = accent, textDecoration = TextDecoration.Underline)))
+    val type = MaterialTheme.typography
+    return remember(accent, type) {
+        RichTextStyle(
+            // Material sizes with their own line heights: richtext's sizes keep the body's, so a heading's lines overlap.
+            headingStyle = { level, base ->
+                base.merge(if (level <= 1) type.titleLarge else if (level == 2) type.titleMedium else type.titleSmall)
+                    .copy(fontWeight = FontWeight.Bold)
+            },
+            stringStyle = RichTextStringStyle(linkStyle = SpanStyle(color = accent, textDecoration = TextDecoration.Underline)),
+        )
     }
 }
 
-internal fun formatTime(unixSeconds: Long): String =
-    DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(unixSeconds * 1000))
+/**
+ * The time of day (the day rows carry the date), or with [withDate] date and time, in the app's
+ * language and the phone's 12/24-hour setting: java.text's default locale can differ from both.
+ */
+@Composable
+internal fun rememberTimeFormat(withDate: Boolean = false): DateTimeFormatter {
+    val locale = LocalConfiguration.current.locales[0]
+    val hours24 = android.text.format.DateFormat.is24HourFormat(LocalContext.current)
+    return remember(locale, hours24, withDate) {
+        val skeleton = (if (withDate) "yMd" else "") + (if (hours24) "Hm" else "hm")
+        DateTimeFormatter.ofPattern(android.text.format.DateFormat.getBestDateTimePattern(locale, skeleton), locale)
+            .withZone(ZoneId.systemDefault())
+    }
+}
 
-/** The time of day only: the day rows carry the date. */
-internal fun formatClock(unixSeconds: Long): String =
-    DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(unixSeconds * 1000))
+internal fun DateTimeFormatter.ofSeconds(unixSeconds: Long): String = format(Instant.ofEpochSecond(unixSeconds))

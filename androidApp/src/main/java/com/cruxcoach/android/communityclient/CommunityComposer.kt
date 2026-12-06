@@ -184,6 +184,8 @@ internal fun ReadOnlyBar(onJoin: (() -> Unit)?, joining: Boolean = false, error:
                     stringResource(R.string.community_client_read_only),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
                 if (onJoin != null) {

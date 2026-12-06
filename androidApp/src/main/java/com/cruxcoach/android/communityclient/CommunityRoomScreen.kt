@@ -2,6 +2,7 @@ package com.cruxcoach.android.communityclient
 
 import android.widget.Toast
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,8 +53,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -304,6 +307,10 @@ private fun RoomInfoCard(header: RoomHeader, onClose: () -> Unit) {
  * the newest row; follows new rows while the user is at the bottom; loads older pages near the
  * top; tells the view model how far the user got; and shows "↓" with the number of newer
  * messages while the newest is out of sight.
+ *
+ * Rows grow after their first frame (Markdown is laid out in the background), and a lazy list
+ * keeps its first row in place, so the start would slide away. The list therefore holds an
+ * anchor until the user drags it: a row kept at the top, or [BOTTOM], the newest row in view.
  */
 @Composable
 private fun Timeline(state: RoomScreenState, actions: RoomActions, listState: LazyListState) {
@@ -316,24 +323,44 @@ private fun Timeline(state: RoomScreenState, actions: RoomActions, listState: La
         return
     }
     var positioned by rememberSaveable { mutableStateOf(false) }
+    var anchor by rememberSaveable { mutableStateOf<String?>(null) }
+    val rows by rememberUpdatedState(items)
     LaunchedEffect(state.loading) {
         if (!positioned && !state.loading) {
-            listState.scrollToItem(initialIndex(items, state.focus))
+            val start = initialIndex(items, state.focus)
+            anchor = if (start == items.lastIndex) BOTTOM else items[start].key
+            listState.scrollToItem(start)
             positioned = true
         }
+    }
+    LaunchedEffect(listState) {
+        listState.interactionSource.interactions.collect { if (it is DragInteraction.Start) anchor = null }
+    }
+    // A scroll that stops at the bottom follows new rows again.
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
+            if (!scrolling && positioned && anchor == null && !listState.canScrollForward) anchor = BOTTOM
+        }
+    }
+    LaunchedEffect(listState) {
+        // Again whenever rows come, go or change their height, or a scroll stops, until the user drags.
+        snapshotFlow {
+            if (!positioned) null
+            else ListShape(anchor, listState.layoutInfo.totalItemsCount, listState.layoutInfo.visibleItemsInfo.sumOf { it.size }, listState.isScrollInProgress)
+        }.collect { shape -> shape?.let { holdAnchor(listState, rows, it.anchor) } }
     }
     val lastKey = items.last().key
     var shownLast by remember { mutableStateOf(lastKey) }
     LaunchedEffect(lastKey) {
         val before = shownLast
         shownLast = lastKey
-        if (!positioned || before == lastKey) return@LaunchedEffect
+        if (!positioned || before == lastKey || anchor == BOTTOM) return@LaunchedEffect
         val beforeIndex = items.indexOfFirst { it.key == before }
         val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
         // Follow new rows only for a user at the bottom (or who just wrote); others get the "↓" count.
         val follow = items.last() is TimelineItem.Outgoing || lastVisible >= items.lastIndex - 1 ||
             (beforeIndex >= 0 && lastVisible >= beforeIndex)
-        if (follow) listState.animateScrollToItem(items.lastIndex)
+        if (follow) anchor = BOTTOM
     }
     val lastVisible by remember { derivedStateOf { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 } }
     LaunchedEffect(positioned, lastVisible, items) {
@@ -390,11 +417,34 @@ private fun Timeline(state: RoomScreenState, actions: RoomActions, listState: La
         if (canScrollDown) {
             val newer = newerCount(items, lastVisible, state.me)
             ToNewest(newer, Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
+                anchor = BOTTOM
                 scope.launch { listState.animateScrollToItem(items.lastIndex) }
             }
         }
     }
 }
+
+/** What the anchor is checked again on. */
+private data class ListShape(val anchor: String?, val rows: Int, val height: Int, val scrolling: Boolean)
+
+/** The anchor that keeps the newest row of the timeline in view. */
+private const val BOTTOM = "timeline-bottom"
+
+/** Puts the list back at [key]: that row at the top (if the rows below fill the screen), or the newest row for [BOTTOM]. */
+private suspend fun holdAnchor(listState: LazyListState, rows: List<TimelineItem>, key: String?) {
+    // Never against a scroll that runs (the "↓" animation); the next change in the rows comes back here.
+    if (key == null || rows.isEmpty() || listState.isScrollInProgress) return
+    if (key == BOTTOM) {
+        // Past the last row: the list stops with that row's lower edge at the screen's.
+        if (listState.canScrollForward) listState.scrollToItem(rows.lastIndex, PAST_LAST_ROW)
+        return
+    }
+    val index = rows.indexOfFirst { it.key == key }.takeIf { it >= 0 } ?: return
+    val shown = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
+    if (shown == null || (shown.offset > 0 && listState.canScrollForward)) listState.scrollToItem(index)
+}
+
+private const val PAST_LAST_ROW = 100_000
 
 /** "↓" to the newest message, with how many newer messages by others are below. */
 @Composable
