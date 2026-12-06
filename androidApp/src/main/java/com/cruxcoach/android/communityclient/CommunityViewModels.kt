@@ -25,6 +25,7 @@ import com.cruxcoach.communityclient.ThreadRef
 import com.cruxcoach.communityclient.ThreadView
 import com.cruxcoach.communityclient.relayReasonPrefix
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
@@ -40,6 +41,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -79,7 +81,26 @@ data class CommunityHomeState(
     /** The user's display name on the community, if set. */
     val myName: String? = null,
     val name: NameEdit = NameEdit(),
+    /** Which key the community sees. */
+    val mode: CommunityAccountMode = CommunityAccountMode.OWN,
+    val account: AccountEdit = AccountEdit(),
 )
+
+/** "Already a member?" and the export, while their dialogs are open. */
+data class AccountEdit(
+    val importing: Boolean = false,
+    val importError: AccountImportError? = null,
+    /** Keys brought in from this screen; the import dialog closes when this goes up. */
+    val importedCount: Int = 0,
+    val exporting: Boolean = false,
+    /** The own key as ncryptsec while the export dialog shows it (encrypted with the user's password). */
+    val exported: String? = null,
+    /** The own key as a plain nsec, after the extra tap "for the Buzz app". */
+    val exportedNsec: String? = null,
+)
+
+/** Why a pasted key was not taken; the screen maps them to strings. */
+enum class AccountImportError { INVALID, NEEDS_PASSWORD, WRONG_PASSWORD, FAILED }
 
 /** Setting the display name: the suggestion from the public profile, and the save in progress. */
 data class NameEdit(
@@ -98,6 +119,7 @@ class CommunityHomeViewModel @Inject constructor(
     private val join = MutableStateFlow<JoinStep>(JoinStep.EnterInvite())
     private val joinRoomError = MutableStateFlow<PublishError?>(null)
     private val nameEdit = MutableStateFlow(NameEdit())
+    private val account = MutableStateFlow(AccountEdit())
     private var suggestionJob: Job? = null
 
     val state: StateFlow<CommunityHomeState> = holder.setup.flatMapLatest { setup ->
@@ -105,18 +127,20 @@ class CommunityHomeViewModel @Inject constructor(
         val base = CommunityHomeState(
             enabled = setup.enabled,
             joined = client != null,
-            pubkey = holder.pubkey,
+            pubkey = setup.pubkey.orEmpty(),
             npub = holder.npub,
             usesAmber = holder.usesAmber,
             askName = setup.askName,
+            mode = setup.mode,
         )
         if (client == null) {
-            combine(join, nameEdit) { step, name -> base.copy(join = step, name = name) }
+            combine(join, nameEdit, account) { step, name, edit -> base.copy(join = step, name = name, account = edit) }
         } else {
             client.requestProfiles(listOf(client.me))
             val roomsAndUnread = combine(client.rooms, client.unread) { rooms, unread -> rooms to unread }
-            combine(client.session.state, roomsAndUnread, joinRoomError, client.profiles, nameEdit) { session, (rooms, unread), joinError, profiles, name ->
-                base.copy(session = session, rooms = rooms, unread = unread, joinRoomError = joinError, myName = profiles[client.me]?.label, name = name)
+            val edits = combine(nameEdit, account) { name, edit -> name to edit }
+            combine(client.session.state, roomsAndUnread, joinRoomError, client.profiles, edits) { session, (rooms, unread), joinError, profiles, (name, edit) ->
+                base.copy(session = session, rooms = rooms, unread = unread, joinRoomError = joinError, myName = profiles[client.me]?.label, name = name, account = edit)
             }
         }
     }.stateIn(
@@ -181,7 +205,57 @@ class CommunityHomeViewModel @Inject constructor(
     }
 
     /** For keys that are already members: connect to the CruxCoach community directly. */
-    fun connectAsMember() = holder.markJoined(CommunityClientHolder.DEFAULT_COMMUNITY)
+    fun connectAsMember() {
+        // Fails only if the stored community key cannot be read; then the screen stays as it is.
+        runCatching { holder.markJoined(CommunityClientHolder.DEFAULT_COMMUNITY) }
+    }
+
+    /** "Already a member?": takes the key from the Buzz app as the own community account and connects. */
+    fun importAccount(input: String, password: String?) {
+        if (account.value.importing) return
+        account.update { it.copy(importing = true, importError = null) }
+        viewModelScope.launch {
+            val error = withContext(Dispatchers.Default) {
+                when (val pasted = parsePastedKey(input, password)) {
+                    is PastedKey.Secret -> runCatching { holder.importAccount(pasted.secret) }.fold({ null }, { AccountImportError.FAILED })
+                    PastedKey.NeedsPassword -> AccountImportError.NEEDS_PASSWORD
+                    PastedKey.WrongPassword -> AccountImportError.WRONG_PASSWORD
+                    PastedKey.Invalid -> AccountImportError.INVALID
+                }
+            }
+            account.update { it.copy(importing = false, importError = error, importedCount = it.importedCount + if (error == null) 1 else 0) }
+        }
+    }
+
+    fun clearImportError() {
+        account.update { it.copy(importError = null) }
+    }
+
+    /** Encrypts the own community key with [password] for the export dialog (scrypt, so off the main thread). */
+    fun exportAccount(password: String) {
+        if (account.value.exporting) return
+        account.update { it.copy(exporting = true, exported = null) }
+        viewModelScope.launch {
+            val text = withContext(Dispatchers.Default) { runCatching { holder.exportAccount(password) }.getOrNull() }
+            account.update { it.copy(exporting = false, exported = text) }
+        }
+    }
+
+    /** Shows the own key as a plain nsec, the only form the Buzz app reads. */
+    fun showNsec() {
+        viewModelScope.launch {
+            val nsec = withContext(Dispatchers.Default) { runCatching { holder.exportAccountNsec() }.getOrNull() }
+            account.update { it.copy(exportedNsec = nsec) }
+        }
+    }
+
+    fun closeExport() {
+        account.update { it.copy(exporting = false, exported = null, exportedNsec = null) }
+    }
+
+    /** Uses the CruxCoach identity instead of the own community account, or back. */
+    fun setUseAppIdentity(use: Boolean) =
+        holder.setAccountMode(if (use) CommunityAccountMode.APP_IDENTITY else CommunityAccountMode.OWN)
 
     fun backToInvite() {
         join.value = JoinStep.EnterInvite()

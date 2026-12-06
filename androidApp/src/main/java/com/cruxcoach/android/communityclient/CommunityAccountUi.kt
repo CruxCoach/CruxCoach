@@ -1,0 +1,342 @@
+package com.cruxcoach.android.communityclient
+
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.PersistableBundle
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
+import com.cruxcoach.android.R
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
+
+/** Dialogs that show or take a secret key: no screenshots, no screen recording. */
+private val SecureDialog = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn)
+
+private const val MIN_EXPORT_PASSWORD = 8
+private const val CLIPBOARD_CLEAR_SECONDS = 60
+private const val MAX_KEY_FILE_BYTES = 1024
+
+/** "Already a member?" next to joining: bring the key from the Buzz app, or connect with the own key. */
+@Composable
+internal fun AlreadyMemberRow(state: CommunityHomeState, viewModel: CommunityHomeViewModel) {
+    var importing by remember { mutableStateOf(false) }
+    Text(stringResource(R.string.community_client_already_member), style = MaterialTheme.typography.bodyMedium)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        OutlinedButton(onClick = { importing = true }, modifier = Modifier.testTag("community_account_import")) {
+            Text(stringResource(R.string.community_account_member_import))
+        }
+        TextButton(onClick = viewModel::connectAsMember) { Text(stringResource(R.string.community_client_connect_member)) }
+    }
+    if (importing) {
+        ImportAccountDialog(
+            edit = state.account,
+            onImport = viewModel::importAccount,
+            onClearError = viewModel::clearImportError,
+            onDismiss = { importing = false; viewModel.clearImportError() },
+        )
+    }
+}
+
+/** The account, folded away: back up the own key, or use the CruxCoach identity instead. */
+@Composable
+internal fun AccountSection(state: CommunityHomeState, viewModel: CommunityHomeViewModel) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    var exporting by remember { mutableStateOf(false) }
+    var switchTo by remember { mutableStateOf<CommunityAccountMode?>(null) }
+    TextButton(onClick = { open = !open }, modifier = Modifier.testTag("community_account_toggle")) {
+        Text(stringResource(R.string.community_account_section))
+        Icon(if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, contentDescription = null)
+    }
+    if (!open) return
+    if (state.mode == CommunityAccountMode.OWN && state.pubkey.isNotEmpty()) {
+        OutlinedButton(onClick = { exporting = true }, modifier = Modifier.testTag("community_account_export")) {
+            Text(stringResource(R.string.community_account_export))
+        }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.community_account_use_identity), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Switch(
+            checked = state.mode == CommunityAccountMode.APP_IDENTITY,
+            onCheckedChange = { switchTo = if (it) CommunityAccountMode.APP_IDENTITY else CommunityAccountMode.OWN },
+            modifier = Modifier.testTag("community_account_use_identity"),
+        )
+    }
+    switchTo?.let { target ->
+        val toIdentity = target == CommunityAccountMode.APP_IDENTITY
+        AlertDialog(
+            onDismissRequest = { switchTo = null },
+            title = { Text(stringResource(if (toIdentity) R.string.community_account_use_identity_title else R.string.community_account_use_own_title)) },
+            text = { Text(stringResource(if (toIdentity) R.string.community_account_use_identity_body else R.string.community_account_use_own_body)) },
+            confirmButton = {
+                Button(onClick = { viewModel.setUseAppIdentity(toIdentity); switchTo = null }) { Text(stringResource(R.string.community_account_switch)) }
+            },
+            dismissButton = { TextButton(onClick = { switchTo = null }) { Text(stringResource(R.string.action_cancel)) } },
+        )
+    }
+    if (exporting) {
+        ExportAccountDialog(
+            edit = state.account,
+            onExport = viewModel::exportAccount,
+            onShowNsec = viewModel::showNsec,
+            onDismiss = { exporting = false; viewModel.closeExport() },
+        )
+    }
+}
+
+/**
+ * Takes a key brought from the Buzz app (nsec as text or as its file, also ncryptsec or hex).
+ * The key lives only in memory here, never in saved state; a pasted key leaves the clipboard
+ * once it is taken.
+ */
+@Composable
+private fun ImportAccountDialog(edit: AccountEdit, onImport: (String, String?) -> Unit, onClearError: () -> Unit, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    var input by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var pasted by remember { mutableStateOf<String?>(null) }
+    val doneAt = remember { edit.importedCount }
+    LaunchedEffect(edit.importedCount) {
+        if (edit.importedCount > doneAt) {
+            pasted?.let { clearClipboardIf(context, it) }
+            onDismiss()
+        }
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) readSmallText(context, uri)?.let { input = it.trim(); onClearError() }
+    }
+    val needsPassword = input.trim().lowercase().startsWith("ncryptsec1")
+    AlertDialog(
+        onDismissRequest = { if (!edit.importing) onDismiss() },
+        properties = SecureDialog,
+        title = { Text(stringResource(R.string.community_account_member_import)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.community_account_import_body), style = MaterialTheme.typography.bodyMedium)
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { input = it; onClearError() },
+                    label = { Text(stringResource(R.string.community_account_import_key)) },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+                    modifier = Modifier.fillMaxWidth().testTag("community_account_import_field"),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { clipboardText(context)?.let { input = it.trim(); pasted = it; onClearError() } }) {
+                        Text(stringResource(R.string.community_client_paste))
+                    }
+                    OutlinedButton(onClick = { picker.launch(arrayOf("*/*")) }) { Text(stringResource(R.string.community_account_import_file)) }
+                }
+                if (needsPassword) {
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it; onClearError() },
+                        label = { Text(stringResource(R.string.community_account_password)) },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                edit.importError?.let {
+                    Text(importErrorText(it), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = {
+            if (edit.importing) {
+                CircularProgressIndicator(Modifier.size(24.dp))
+            } else {
+                Button(
+                    onClick = { onImport(input, password.takeIf { needsPassword }) },
+                    enabled = input.isNotBlank() && (!needsPassword || password.isNotEmpty()),
+                    modifier = Modifier.testTag("community_account_import_confirm"),
+                ) { Text(stringResource(R.string.community_account_import_confirm)) }
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = !edit.importing) { Text(stringResource(R.string.action_cancel)) } },
+    )
+}
+
+/** Backs up the own key: encrypted with a password by default, as a plain nsec for the Buzz app after an extra tap. */
+@Composable
+private fun ExportAccountDialog(edit: AccountEdit, onExport: (String) -> Unit, onShowNsec: () -> Unit, onDismiss: () -> Unit) {
+    var password by remember { mutableStateOf("") }
+    var repeat by remember { mutableStateOf("") }
+    var forBuzz by remember { mutableStateOf(false) }
+    val shown = if (forBuzz) edit.exportedNsec else edit.exported
+    val canEncrypt = !edit.exporting && password.length >= MIN_EXPORT_PASSWORD && password == repeat
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        properties = SecureDialog,
+        title = { Text(stringResource(R.string.community_account_export)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                when {
+                    shown != null -> ShownKey(shown, plain = forBuzz)
+                    forBuzz -> {
+                        Text(stringResource(R.string.community_account_export_plain_warning), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                        Button(onClick = onShowNsec, modifier = Modifier.testTag("community_account_show_nsec")) { Text(stringResource(R.string.community_account_export_show)) }
+                    }
+                    else -> {
+                        Text(stringResource(R.string.community_account_export_body), style = MaterialTheme.typography.bodyMedium)
+                        PasswordField(password, { password = it }, R.string.community_account_password)
+                        PasswordField(repeat, { repeat = it }, R.string.community_account_password_repeat)
+                        if (edit.exporting) CircularProgressIndicator(Modifier.size(24.dp))
+                        TextButton(onClick = { forBuzz = true }) { Text(stringResource(R.string.community_account_export_for_buzz)) }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (shown == null && !forBuzz) {
+                Button(onClick = { onExport(password) }, enabled = canEncrypt, modifier = Modifier.testTag("community_account_encrypt")) {
+                    Text(stringResource(R.string.community_account_export_encrypt))
+                }
+            } else {
+                TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_done)) }
+            }
+        },
+        dismissButton = {
+            if (shown == null && !forBuzz) TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
+        },
+    )
+}
+
+@Composable
+private fun PasswordField(value: String, onChange: (String) -> Unit, label: Int) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        label = { Text(stringResource(label)) },
+        singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+/** The exported key as QR code and text, with a copy button that clears the clipboard again. */
+@Composable
+private fun ShownKey(text: String, plain: Boolean) {
+    val context = LocalContext.current
+    val qr = remember(text) { qrBitmap(text) }
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        qr?.let { Image(it.asImageBitmap(), contentDescription = stringResource(R.string.community_account_export_qr), modifier = Modifier.size(220.dp)) }
+        Text(text, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
+        OutlinedButton(onClick = { copySensitive(context, text) }) { Text(stringResource(R.string.action_copy)) }
+        Text(
+            stringResource(if (plain) R.string.community_account_export_plain_hint else R.string.community_account_export_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun importErrorText(error: AccountImportError): String = stringResource(
+    when (error) {
+        AccountImportError.INVALID -> R.string.community_account_import_invalid
+        AccountImportError.NEEDS_PASSWORD -> R.string.community_account_import_needs_password
+        AccountImportError.WRONG_PASSWORD -> R.string.community_account_import_wrong_password
+        AccountImportError.FAILED -> R.string.community_account_import_failed
+    },
+)
+
+private fun qrBitmap(text: String): Bitmap? = runCatching {
+    val size = 512
+    val matrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, size, size)
+    Bitmap.createBitmap(size, size, Bitmap.Config.RGB_565).apply {
+        for (x in 0 until size) for (y in 0 until size) setPixel(x, y, if (matrix[x, y]) Color.BLACK else Color.WHITE)
+    }
+}.getOrNull()
+
+private fun clipboard(context: Context): ClipboardManager = context.getSystemService(ClipboardManager::class.java)
+
+private fun clipboardText(context: Context): String? =
+    clipboard(context).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()
+
+/** Clears the clipboard if it still holds [text], so the key does not stay there. */
+private fun clearClipboardIf(context: Context, text: String) {
+    if (clipboardText(context) == text) clipboard(context).clearPrimaryClip()
+}
+
+/** Copies a key marked as sensitive (hidden from clipboard previews) and clears it again after a minute. */
+private fun copySensitive(context: Context, text: String) {
+    val manager = clipboard(context)
+    val label = "community_key_" + java.util.UUID.randomUUID()
+    val clip = ClipData.newPlainText(label, text)
+    clip.description.extras = PersistableBundle().apply {
+        putBoolean(if (Build.VERSION.SDK_INT >= 33) ClipDescription.EXTRA_IS_SENSITIVE else "android.content.extra.IS_SENSITIVE", true)
+    }
+    manager.setPrimaryClip(clip)
+    Handler(Looper.getMainLooper()).postDelayed({
+        // Do not erase what the user copied after the key.
+        if (manager.primaryClipDescription?.label == label) manager.clearPrimaryClip()
+    }, CLIPBOARD_CLEAR_SECONDS * 1000L)
+    Toast.makeText(context, context.getString(R.string.community_account_copied, CLIPBOARD_CLEAR_SECONDS), Toast.LENGTH_SHORT).show()
+}
+
+/** A key file is a line of text; anything larger is not one. */
+private fun readSmallText(context: Context, uri: Uri): String? = runCatching {
+    context.contentResolver.openInputStream(uri)?.use { stream ->
+        val buffer = ByteArray(MAX_KEY_FILE_BYTES + 1)
+        var size = 0
+        while (size < buffer.size) {
+            val read = stream.read(buffer, size, buffer.size - size)
+            if (read < 0) break
+            size += read
+        }
+        if (size > MAX_KEY_FILE_BYTES) null else buffer.decodeToString(0, size)
+    }
+}.getOrNull()

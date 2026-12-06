@@ -22,8 +22,13 @@ import com.cruxcoach.communityclient.ReadStateBlob
 import com.cruxcoach.communityclient.ReadStateStore
 import com.cruxcoach.communityclient.StoredReadState
 import com.cruxcoach.communityclient.UnixClock
+import com.cruxcoach.communityclient.CommunitySigner
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
+import com.vitorpamplona.quartz.nip01Core.core.toHexKey
+import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
+import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
 import com.vitorpamplona.quartz.nip19Bech32.toNpub
+import com.vitorpamplona.quartz.nip01Core.signers.NostrSigner as QuartzSigner
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -38,6 +43,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import java.security.SecureRandom
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
@@ -60,6 +66,10 @@ data class CommunitySetup(
     val joined: CommunityEndpoint?,
     /** Just joined with an invite: ask for the name people see, once. */
     val askName: Boolean = false,
+    /** Which key the community sees. */
+    val mode: CommunityAccountMode = CommunityAccountMode.OWN,
+    /** That key, once it exists (the own key is made at the first join step). */
+    val pubkey: String? = null,
 )
 
 /** The user's public profile, as the app's relays hold it. */
@@ -80,7 +90,10 @@ class PublicProfileUnavailableException : Exception("public profile unavailable"
 /**
  * Owns the one [CommunityClient] of the app and the feature's own small settings
  * file. The client exists only while the feature is on and a community is joined,
- * and it is rebuilt when the user switches keys.
+ * and it is rebuilt when the key the community sees changes.
+ *
+ * That key is the own community account by default ([CommunityAccounts]); the
+ * CruxCoach identity only if the user chose it.
  */
 @Singleton
 class CommunityClientHolder @Inject constructor(
@@ -94,7 +107,16 @@ class CommunityClientHolder @Inject constructor(
     private val clock = UnixClock { System.currentTimeMillis() / 1000 }
     private val http by lazy { OkHttpCommunityHttp(okHttpClient) }
     private val sockets by lazy { OkHttpCommunitySocketFactory(okHttpClient) }
-    private val signer = QuartzCommunitySigner(signer = { nostrSigner.signer }, publicKey = { nostrSigner.getPublicKeyHex() })
+    private val accounts = CommunityAccounts(
+        vault = EncryptedCommunityKeyVault(context),
+        app = NostrAppIdentity(nostrSigner),
+        modes = PrefsAccountModeStore(prefs, KEY_JOINED_PUBKEY),
+        pubkeyOf = { KeyPair(privKey = it).pubKey.toHexKey() },
+        randomSecret = { ByteArray(CommunityKeyDerivation.SECRET_BYTES).also(SecureRandom()::nextBytes) },
+    )
+
+    /** The signer for the own key, made once per key. */
+    private var ownSigner: Pair<String, QuartzSigner>? = null
 
     private val _setup = MutableStateFlow(readSetup())
     val setup: StateFlow<CommunitySetup> = _setup.asStateFlow()
@@ -135,12 +157,69 @@ class CommunityClientHolder @Inject constructor(
         }
     }
 
-    /** The identity that signs, for display. */
-    val pubkey: String get() = signer.pubkey
+    /** The key the community sees, for display; empty until the own key is made. */
+    val pubkey: String get() = runCatching { accounts.currentPubkey() }.getOrNull().orEmpty()
 
-    /** The same identity as an npub, which people can give to a community admin. */
-    val npub: String get() = runCatching { pubkey.hexToByteArray().toNpub() }.getOrDefault(pubkey)
-    val usesAmber: Boolean get() = nostrSigner.getStoredSignerMode().name == "AMBER"
+    /** The same key as an npub, which people can give to a community admin. */
+    val npub: String get() = pubkey.takeIf { it.isNotEmpty() }?.let { runCatching { it.hexToByteArray().toNpub() }.getOrDefault(it) }.orEmpty()
+
+    /** Signatures go through Amber only with the CruxCoach identity and Amber as its signer. */
+    val usesAmber: Boolean get() = runCatching { accounts.mode() }.getOrNull() == CommunityAccountMode.APP_IDENTITY &&
+        nostrSigner.getStoredSignerMode().name == "AMBER"
+
+    /** The signer for the key the community sees now; makes the own key on first use. */
+    private fun currentSigner(): CommunitySigner {
+        val signer = when (accounts.mode()) {
+            CommunityAccountMode.OWN -> {
+                val own = accounts.ensureOwn()
+                QuartzCommunitySigner(signer = { ownQuartzSigner(own) }, publicKey = { own.pubkey })
+            }
+            CommunityAccountMode.APP_IDENTITY ->
+                QuartzCommunitySigner(signer = { nostrSigner.signer }, publicKey = { nostrSigner.getPublicKeyHex() })
+        }
+        // The own key may just have been made: the screens show it from the setup.
+        _setup.value = readSetup()
+        return signer
+    }
+
+    @Synchronized
+    private fun ownQuartzSigner(own: OwnCommunityKey): QuartzSigner =
+        ownSigner?.takeIf { it.first == own.pubkey }?.second
+            ?: NostrSignerInternal(KeyPair(privKey = own.secret)).also { ownSigner = own.pubkey to it }
+
+    /** The Quartz signer for the key the community sees now, without making one. */
+    private fun currentQuartzSigner(): QuartzSigner = when (accounts.mode()) {
+        CommunityAccountMode.OWN -> ownQuartzSigner(accounts.own() ?: error("no community key"))
+        CommunityAccountMode.APP_IDENTITY -> nostrSigner.signer
+    }
+
+    /**
+     * Uses the CruxCoach identity instead of the own community account, or back. Membership
+     * belongs to one key, so the user joins again with the other one.
+     */
+    fun setAccountMode(mode: CommunityAccountMode) {
+        accounts.setMode(mode)
+        closeClient()
+        _setup.value = readSetup()
+    }
+
+    /**
+     * "Already a member?": makes a key from the Buzz app the own community account and
+     * connects as a member. Only before joining, so no membership on this device is lost.
+     */
+    fun importAccount(secret: ByteArray) {
+        check(readSetup().joined == null) { "leave the joined community first" }
+        accounts.importOwn(secret)
+        accounts.setMode(CommunityAccountMode.OWN)
+        closeClient()
+        markJoined(DEFAULT_COMMUNITY)
+    }
+
+    /** The own community key as ncryptsec with [password]; null without an own key. */
+    fun exportAccount(password: String): String? = accounts.own()?.let { exportCommunityKey(it.secret, password) }
+
+    /** The own community key as a plain nsec for the Buzz app; null without an own key. */
+    fun exportAccountNsec(): String? = accounts.own()?.let { nsecOf(it.secret) }
 
     fun setEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_ENABLED, enabled).apply()
@@ -150,11 +229,12 @@ class CommunityClientHolder @Inject constructor(
 
     /** Remembers that this key is a member of [endpoint]; [askName] after a fresh invite. */
     fun markJoined(endpoint: CommunityEndpoint, askName: Boolean = false) {
+        val who = currentSigner().pubkey
         val edit = prefs.edit()
             .putString(KEY_HOST, endpoint.host)
             .putBoolean(KEY_SECURE, endpoint.secure)
-            .putString(KEY_JOINED_PUBKEY, signer.pubkey)
-        if (askName) edit.putString(KEY_ASK_NAME_PUBKEY, signer.pubkey) else edit.remove(KEY_ASK_NAME_PUBKEY)
+            .putString(KEY_JOINED_PUBKEY, who)
+        if (askName) edit.putString(KEY_ASK_NAME_PUBKEY, who) else edit.remove(KEY_ASK_NAME_PUBKEY)
         edit.apply()
         _setup.value = readSetup()
     }
@@ -168,9 +248,12 @@ class CommunityClientHolder @Inject constructor(
     /**
      * The user's public profile from the app's relays, as signed. Fields saved only on
      * this device never come from here, so nothing private reaches the community.
+     * With the own community account there is none: public relays never hear of that key,
+     * and its first profile holds only the name the user types.
      */
     suspend fun publicProfile(): PublicProfile = withContext(Dispatchers.IO) {
-        when (val lookup = profileManager.fetchPublishedProfile(signer.pubkey)) {
+        if (!accounts.mayAskPublicRelays()) return@withContext PublicProfile.None
+        when (val lookup = profileManager.fetchPublishedProfile(nostrSigner.getPublicKeyHex())) {
             is PublishedProfileLookup.Found -> {
                 val event = lookup.event
                 val tags = event.tags.map { it.toList() }
@@ -197,7 +280,7 @@ class CommunityClientHolder @Inject constructor(
     fun client(): CommunityClient? {
         val setup = readSetup()
         val endpoint = setup.joined?.takeIf { setup.enabled } ?: return null.also { closeClient() }
-        val key = endpoint to signer.pubkey
+        val key = endpoint to (setup.pubkey ?: return null.also { closeClient() })
         if (clientKey != key) {
             closeClient()
             // Signing and decrypting stay with the key the client is for: after a switch it refuses
@@ -205,7 +288,7 @@ class CommunityClientHolder @Inject constructor(
             // reaches another key's events or files.
             val pubkey = key.second
             val boundSigner = {
-                nostrSigner.signer.also { check(it.pubKey == pubkey) { "the signing key changed" } }
+                currentQuartzSigner().also { check(it.pubKey == pubkey) { "the signing key changed" } }
             }
             // Its own scope, so closing the client ends everything it started.
             val ownScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -238,7 +321,7 @@ class CommunityClientHolder @Inject constructor(
 
     /** The pre-membership API for the join steps. */
     fun joinSteps(endpoint: CommunityEndpoint): CommunityJoin =
-        CommunityJoin(CommunityApi(endpoint, http, signer, QuartzEventVerifier, clock))
+        CommunityJoin(CommunityApi(endpoint, http, currentSigner(), QuartzEventVerifier, clock))
 
     @Synchronized
     private fun closeClient() {
@@ -254,8 +337,10 @@ class CommunityClientHolder @Inject constructor(
     private fun readSetup(): CommunitySetup {
         val host = prefs.getString(KEY_HOST, null)
         val joinedBy = prefs.getString(KEY_JOINED_PUBKEY, null)
-        // A membership belongs to one key; after a key switch the user joins again.
-        val joined = if (host != null && joinedBy == runCatching { signer.pubkey }.getOrNull()) {
+        val mode = runCatching { accounts.mode() }.getOrDefault(CommunityAccountMode.OWN)
+        val current = runCatching { accounts.currentPubkey() }.getOrNull()
+        // A membership belongs to one key; after a switch of mode the user joins again.
+        val joined = if (host != null && current != null && joinedBy == current) {
             CommunityEndpoint(host, prefs.getBoolean(KEY_SECURE, true))
         } else {
             null
@@ -264,6 +349,8 @@ class CommunityClientHolder @Inject constructor(
             enabled = prefs.getBoolean(KEY_ENABLED, false),
             joined = joined,
             askName = joined != null && prefs.getString(KEY_ASK_NAME_PUBKEY, null) == joinedBy,
+            mode = mode,
+            pubkey = current,
         )
     }
 

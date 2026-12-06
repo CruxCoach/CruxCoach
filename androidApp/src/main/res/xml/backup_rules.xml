@@ -29,6 +29,9 @@
          Identity-scoped like amber_config; restored elsewhere it would leak the npub
          and write over the old phone's read state. -->
     <exclude domain="sharedpref" path="community_client.xml"/>
+    <!-- The own community key: EncryptedSharedPreferences under this device's Keystore,
+         unreadable anywhere else. Its way to another phone is the export. -->
+    <exclude domain="sharedpref" path="community_account_secure.xml"/>
     <!-- Installation-scoped Quantum layer user UUIDs and physical-board
          binding. Restoring these would claim another installation's users. -->
     <exclude domain="sharedpref" path="board_layer_identity.xml"/>
