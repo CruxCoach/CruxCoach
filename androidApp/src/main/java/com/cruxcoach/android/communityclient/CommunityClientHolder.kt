@@ -295,8 +295,11 @@ internal class PrefsReadStateStore(private val prefs: SharedPreferences, private
         val obj = prefs.getString(key, null)?.let { runCatching { Json.parseToJsonElement(it).jsonObject }.getOrNull() }
         val clientId = obj?.get("client_id")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotEmpty() }
         val slotId = obj?.get("slot_id")?.jsonPrimitive?.contentOrNull?.takeIf { ReadStateBlob.isSlotId(it) }
-        val contexts = (obj?.get("contexts") as? JsonObject)?.mapNotNull { (k, v) -> v.jsonPrimitive.longOrNull?.let { k to it } }?.toMap().orEmpty()
-        val state = StoredReadState(clientId ?: ReadStateBlob.newSlotId(), slotId ?: ReadStateBlob.newSlotId(), contexts)
+        fun marks(name: String) = (obj?.get(name) as? JsonObject)?.mapNotNull { (k, v) -> v.jsonPrimitive.longOrNull?.let { k to it } }?.toMap()
+        val contexts = marks("contexts").orEmpty()
+        // Saved before "own" existed: those marks count as this installation's own, once.
+        val own = marks("own") ?: contexts
+        val state = StoredReadState(clientId ?: ReadStateBlob.newSlotId(), slotId ?: ReadStateBlob.newSlotId(), contexts, own)
         if (clientId == null || slotId == null) save(state)
         return state
     }
@@ -306,6 +309,7 @@ internal class PrefsReadStateStore(private val prefs: SharedPreferences, private
             put("client_id", state.clientId)
             put("slot_id", state.slotId)
             putJsonObject("contexts") { state.contexts.forEach { (k, v) -> put(k, v) } }
+            putJsonObject("own") { state.own.forEach { (k, v) -> put(k, v) } }
         }
         prefs.edit().putString(key, json.toString()).apply()
     }

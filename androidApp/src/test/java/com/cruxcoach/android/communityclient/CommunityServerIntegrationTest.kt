@@ -214,10 +214,9 @@ class CommunityServerIntegrationTest {
             withTimeout(10_000) { joiner.unread.first { (it[streamId] ?: 0) >= 1 } }
             joiner.markRead(streamId, latest.createdAt)
             withTimeout(10_000) { joiner.unread.first { it[streamId] == 0L } }
-            // Both Buzz apps' marks: the room mark (desktop) and the catch-up mark (phone).
-            withTimeout(10_000) {
-                joiner.readState.readAt.first { (it[streamId] ?: 0) >= latest.createdAt && (it[ReadStateBlob.activityKey(streamId)] ?: 0) >= latest.createdAt }
-            }
+            // The room mark only; never the legacy catch-up mark (Buzz frontier-only profile).
+            withTimeout(10_000) { joiner.readState.readAt.first { (it[streamId] ?: 0) >= latest.createdAt } }
+            assertEquals(null, joiner.readState.readAt.value[ReadStateBlob.legacyActivityKey(streamId)])
             joiner.refreshUnread()
             delay(500)
             assertEquals(0L, joiner.unread.value[streamId], "nothing newer than the read time")

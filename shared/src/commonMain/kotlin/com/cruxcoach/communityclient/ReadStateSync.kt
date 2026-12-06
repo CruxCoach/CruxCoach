@@ -13,8 +13,9 @@ import kotlinx.coroutines.sync.withLock
 /**
  * How far the user has read in each room and thread, on this device and, with a [cipher],
  * across the user's devices (NIP-RS, see [ReadStateBlob]). Times only move forward. Contexts
- * from other devices that this client does not read are not kept, and old thread and message
- * marks are pruned as the Buzz phone app prunes them, so the local store stays small.
+ * from other devices that this client does not read are not kept, and marks below the retention
+ * floor are dropped, so the local store stays small. It publishes this installation's own reads
+ * only; what other devices read reaches the merged view but is never republished.
  */
 class ReadStateSync(
     private val session: CommunitySession,
@@ -34,13 +35,17 @@ class ReadStateSync(
 
     private var publishJob: Job? = null
 
-    /** Marks the contexts [keys] read up to [at], a message's `created_at`. Never moves back. */
+    /**
+     * Marks the contexts [keys] read up to [at], a message's `created_at`. Never moves back. This
+     * installation's own mark moves even where another device read further: it publishes what it read.
+     */
     fun markRead(keys: Collection<String>, at: Long) {
         scope.launch {
             val changed = lock.withLock {
-                val moved = keys.filter { (stored.contexts[it] ?: -1) < at }
-                if (moved.isEmpty()) return@withLock false
-                update(stored.copy(contexts = stored.contexts + moved.associateWith { at }))
+                val ownMoved = keys.filter { (stored.own[it] ?: -1) < at }
+                if (ownMoved.isEmpty()) return@withLock false
+                val merged = keys.filter { (stored.contexts[it] ?: -1) < at }
+                update(stored.copy(contexts = stored.contexts + merged.associateWith { at }, own = stored.own + ownMoved.associateWith { at }))
                 true
             }
             if (changed) schedulePublish()
@@ -48,8 +53,8 @@ class ReadStateSync(
     }
 
     /**
-     * Takes in the blobs of the user's other devices from the last 7 days, then follows them
-     * live. Suspends until cancelled; call it once the session is ready.
+     * Takes in the blobs of the user's other devices from within the retention floor, then follows
+     * them live. Suspends until cancelled; call it once the session is ready.
      */
     suspend fun follow() {
         if (cipher == null) return
@@ -64,9 +69,13 @@ class ReadStateSync(
         lock.withLock {
             // Another installation at our coordinate: never write there again (NIP-RS conflict rule).
             val conflicted = slot == stored.slotId && blob.clientId != stored.clientId
-            val merged = mergeReadState(stored.contexts, blob.contexts.filterKeys { ReadStateBlob.isUsedContext(it) })
-            if (conflicted || merged != stored.contexts) {
-                update(stored.copy(slotId = if (conflicted) ReadStateBlob.newSlotId() else stored.slotId, contexts = merged))
+            val used = blob.contexts.filterKeys { ReadStateBlob.isUsedContext(it) }
+            val merged = mergeReadState(stored.contexts, used)
+            // Our own blob holds our own reads (e.g. from before a restart); anyone else's only feed the merged view.
+            val ownBlob = slot == stored.slotId && blob.clientId == stored.clientId
+            val own = if (ownBlob) mergeReadState(stored.own, used) else stored.own
+            if (conflicted || merged != stored.contexts || own != stored.own) {
+                update(stored.copy(slotId = if (conflicted) ReadStateBlob.newSlotId() else stored.slotId, contexts = merged, own = own))
             }
         }
     }
@@ -102,7 +111,7 @@ class ReadStateSync(
             absorb(event)
         }
         val (slotNow, blob) = lock.withLock {
-            stored.slotId to ReadStateBlob(stored.clientId, ReadStateBlob.forPublishing(stored.contexts, MAX_PUBLISHED))
+            stored.slotId to ReadStateBlob(stored.clientId, ReadStateBlob.forPublishing(stored.own))
         }
         // A conflict found just now moved us to a fresh slot, which has nothing to be newer than.
         val createdAt = if (slotNow == slot) maxOf(clock.nowSeconds(), newestAt + 1) else clock.nowSeconds()
@@ -123,14 +132,10 @@ class ReadStateSync(
     }
 
     private fun update(next: StoredReadState) {
-        val kept = next.copy(contexts = ReadStateBlob.prune(next.contexts, clock.nowSeconds()))
+        val now = clock.nowSeconds()
+        val kept = next.copy(contexts = ReadStateBlob.prune(next.contexts, now), own = ReadStateBlob.prune(next.own, now))
         stored = kept
         store.save(kept)
         _readAt.value = kept.contexts
-    }
-
-    private companion object {
-        /** Marks in one published blob, well inside the size NIP-44 can encrypt. */
-        const val MAX_PUBLISHED = 500
     }
 }

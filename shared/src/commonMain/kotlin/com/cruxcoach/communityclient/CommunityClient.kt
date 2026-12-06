@@ -164,7 +164,7 @@ class CommunityClient(
                             // An open room shows its timeline, not the replies inside its threads.
                             if (room in openRooms.value && !unreadItem.inThread) return@collect
                             unreadIds.update { all ->
-                                if (!UnreadRules.isUnread(unreadItem, room, readState.readAt.value)) all
+                                if (!UnreadRules.isUnread(unreadItem, room, readState.readAt.value, ReadStateBlob.floor(clock.nowSeconds()))) all
                                 else all + (room to (all[room].orEmpty() + (unreadItem.id to unreadItem)).newest())
                             }
                         }
@@ -183,36 +183,32 @@ class CommunityClient(
     }
 
     /**
-     * The user read [channelId]'s timeline up to [at], the newest top-level message (in a forum:
-     * topic or comment) on screen. Written as the Buzz phone app's catch-up mark and as the room
-     * mark, which the Buzz desktop app reads. The room mark reads everything older, so it stops
-     * before the first unread reply that shows only inside a thread: opening the room does not
-     * read those. Never past now: one message dated ahead must not mark the next minutes read
-     * on every device.
+     * The user caught up with [channelId]'s timeline up to [at], the newest top-level message (in
+     * a forum: topic or comment) on screen. Moves the room mark only (NIP-RS write discipline, Buzz
+     * frontier-only profile). Like in the Buzz apps it also reads thread replies older than [at];
+     * newer replies stay unread until their thread is read. Never past now: one message dated ahead
+     * must not mark the next minutes read on every device.
      */
     fun markRead(channelId: String, at: Long) {
-        val upTo = minOf(at, clock.nowSeconds())
-        val firstInThread = unreadIds.value[channelId]?.values?.filter { it.inThread }?.minOfOrNull { it.createdAt }
-        mark(mapOf(ReadStateBlob.activityKey(channelId) to upTo, channelId to minOf(upTo, (firstInThread ?: Long.MAX_VALUE) - 1)))
+        mark(channelId, minOf(at, clock.nowSeconds()))
     }
 
-    /** The user read a thread's replies up to [at]: `thread:<root>` (NIP-RS) and the phone app's `thread-activity:<root>`. */
+    /** The user read a thread's replies up to [at]: moves `thread:<root>` only. */
     fun markThreadRead(rootId: String, at: Long) {
-        val upTo = minOf(at, clock.nowSeconds())
-        mark(mapOf(ReadStateBlob.threadKey(rootId) to upTo, ReadStateBlob.threadActivityKey(rootId) to upTo))
+        mark(ReadStateBlob.threadKey(rootId), minOf(at, clock.nowSeconds()))
     }
 
-    private fun mark(marks: Map<String, Long>) {
-        marks.forEach { (key, at) -> readState.markRead(listOf(key), at) }
+    private fun mark(key: String, at: Long) {
+        readState.markRead(listOf(key), at)
         // Cleared at once, not only when the stored marks catch up.
         val now = readState.readAt.value
-        val next = now + marks.mapValues { (key, at) -> maxOf(at, now[key] ?: -1) }
+        val next = now + (key to maxOf(at, now[key] ?: -1))
         unreadIds.update { all -> all.readAgainst(next) }
     }
 
     /**
      * Loads, per member room, the messages by others since its room mark (a room never read
-     * looks back 7 days, as NIP-RS treats unknown as unread), and which threads the user is in.
+     * looks back to the 30-day retention floor), and which threads the user is in.
      * Over HTTP like the Buzz phone app's batch: a large answer on the socket could fill the
      * relay's send buffer for this connection and hold up the live events.
      */
@@ -220,7 +216,7 @@ class CommunityClient(
         val rooms = _rooms.value.rooms.filter { it.isMember }
         if (rooms.isEmpty()) return
         val startedAt = clock.nowSeconds()
-        val floor = startedAt - ReadStateBlob.HORIZON_SECONDS
+        val floor = ReadStateBlob.floor(startedAt)
         val roomIds = rooms.map { it.channel.id }
         suspend fun query(filters: List<RelayFilter>): List<CommunityEvent>? = try {
             api.query(filters)
@@ -261,8 +257,10 @@ class CommunityClient(
         }
     }
 
-    private fun Map<String, Map<String, UnreadRules.Item>>.readAgainst(marks: Map<String, Long>): Map<String, Map<String, UnreadRules.Item>> =
-        mapValues { (room, items) -> items.filterValues { UnreadRules.isUnread(it, room, marks) } }
+    private fun Map<String, Map<String, UnreadRules.Item>>.readAgainst(marks: Map<String, Long>): Map<String, Map<String, UnreadRules.Item>> {
+        val floor = ReadStateBlob.floor(clock.nowSeconds())
+        return mapValues { (room, items) -> items.filterValues { UnreadRules.isUnread(it, room, marks, floor) } }
+    }
 
     private fun Map<String, UnreadRules.Item>.newest(): Map<String, UnreadRules.Item> =
         if (size <= UNREAD_LIMIT) this else values.sortedByDescending { it.createdAt }.take(UNREAD_LIMIT).associateBy { it.id }
