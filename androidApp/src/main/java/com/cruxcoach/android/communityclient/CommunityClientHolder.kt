@@ -33,14 +33,20 @@ import com.vitorpamplona.quartz.nip01Core.signers.NostrSigner as QuartzSigner
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -125,6 +131,36 @@ class CommunityClientHolder @Inject constructor(
 
     private val _setup = MutableStateFlow(readSetup())
     val setup: StateFlow<CommunitySetup> = _setup.asStateFlow()
+
+    private val roomPrefsStore = RoomPrefsStore(prefs)
+
+    /** Favourites and muted rooms of the key and community in use, on this device. */
+    val roomPrefs: Flow<RoomPrefs> = combine(setup, roomPrefsStore.changes) { current, _ ->
+        RoomPrefsStore.scopeOf(current)?.let(roomPrefsStore::load) ?: RoomPrefs()
+    }.distinctUntilChanged()
+
+    fun setFavorite(channelId: String, on: Boolean) {
+        RoomPrefsStore.scopeOf(_setup.value)?.let { roomPrefsStore.setFavorite(it, channelId, on) }
+    }
+
+    fun setMuted(channelId: String, on: Boolean) {
+        RoomPrefsStore.scopeOf(_setup.value)?.let { roomPrefsStore.setMuted(it, channelId, on) }
+    }
+
+    /**
+     * The dot at Settings → Community: a room the user is in and did not mute has unread
+     * messages. Like the community screens, it runs the client while someone looks, once the
+     * feature is on and a community joined.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val unreadDot: Flow<Boolean> = setup.flatMapLatest { current ->
+        val running = if (current.enabled && current.joined != null) client() else null
+        if (running == null) {
+            flowOf(false)
+        } else {
+            combine(running.rooms, running.unreadRooms, roomPrefs) { rooms, unread, chosen -> hasUnreadForDot(rooms.rooms, unread, chosen.muted) }
+        }
+    }.distinctUntilChanged()
 
     private var client: CommunityClient? = null
     private var clientScope: CoroutineScope? = null

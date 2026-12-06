@@ -36,7 +36,7 @@ class SettingsNavigationTest {
 
     private var trainingOpened = 0
 
-    private fun render(startPage: SettingsPage? = null, withTraining: Boolean = false): StateRestorationTester {
+    private fun render(startPage: SettingsPage? = null, withTraining: Boolean = false, dots: Map<SettingsPage, String> = emptyMap()): StateRestorationTester {
         val restoration = StateRestorationTester(compose)
         restoration.setContent {
             backDispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
@@ -51,6 +51,7 @@ class SettingsNavigationTest {
                         onNavigateToPaintBox = { paintBoxOpens++ },
                         banners = { Text("Connection status", Modifier.testTag("banner")) },
                         externalPages = if (withTraining) mapOf(SettingsPage.TRAINING to { trainingOpened++ }) else emptyMap(),
+                        dots = dots,
                     ) { page ->
                         Text(page.name, Modifier.testTag("page_${page.name}"))
                         Spacer(Modifier.height(1000.dp))
@@ -60,6 +61,21 @@ class SettingsNavigationTest {
             }
         }
         return restoration
+    }
+
+    @Test fun `a row shows its dot only when asked, and says what it means`() {
+        render(dots = mapOf(SettingsPage.COMMUNITY to "Neue Nachrichten"))
+        compose.onNodeWithTag("settings_open_COMMUNITY").performScrollTo()
+        compose.onNode(hasTestTag("settings_dot") and hasContentDescription("Neue Nachrichten"), useUnmergedTree = true)
+            .assertExists()
+        compose.onAllNodesWithTag("settings_dot", useUnmergedTree = true).assertCountEquals(1)
+        compose.onNode(hasTestTag("settings_open_COMMUNITY") and hasAnyDescendant(hasTestTag("settings_dot")), useUnmergedTree = true)
+            .assertExists()
+    }
+
+    @Test fun `no dot without unread messages`() {
+        render()
+        compose.onAllNodesWithTag("settings_dot", useUnmergedTree = true).assertCountEquals(0)
     }
 
     @Test fun `the training row is hidden when the caller gives it no place to go`() {

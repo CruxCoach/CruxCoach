@@ -1012,6 +1012,12 @@ fun CruxCoachNavHost(
                     val paymentViewModel: PaymentViewModel = hiltViewModel()
                     val paymentState by paymentViewModel.state.collectAsStateWithLifecycle()
                     val context = LocalContext.current
+                    // A constant per build, so the composition keeps its shape.
+                    val communityDot = if (com.cruxcoach.android.communityclient.CommunityClientHolder.isAvailable) {
+                        hiltViewModel<com.cruxcoach.android.communityclient.CommunityDotViewModel>().dot.collectAsStateWithLifecycle().value
+                    } else {
+                        false
+                    }
 
                     SettingsScreen(
                         startPage = when (settingsRoute) {
@@ -1055,6 +1061,7 @@ fun CruxCoachNavHost(
                         } else {
                             null
                         },
+                        communityDot = communityDot,
                         onDonateClick = {
                             paymentViewModel.initForDonation(NostrConfig.DEV_PUBKEY)
                             showPaymentSheet = true

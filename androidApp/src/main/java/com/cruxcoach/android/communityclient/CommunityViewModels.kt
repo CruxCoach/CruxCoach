@@ -18,7 +18,6 @@ import com.cruxcoach.communityclient.Mentions
 import com.cruxcoach.communityclient.ProfileBase
 import com.cruxcoach.communityclient.PublishResult
 import com.cruxcoach.communityclient.RoomListItem
-import com.cruxcoach.communityclient.RoomsState
 import com.cruxcoach.communityclient.SessionState
 import com.cruxcoach.communityclient.StreamTimeline
 import com.cruxcoach.communityclient.ThreadRef
@@ -62,22 +61,17 @@ enum class JoinError { BAD_LINK, EXPIRED, USED_UP, INVALID, RATE_LIMITED, SIGN_R
 /** Why a message, a room join or a name was not saved; the screen maps them to strings. */
 enum class PublishError { SIGN_REFUSED, NETWORK, RATE_LIMITED, NOT_ALLOWED, REFUSED, PROFILE_UNAVAILABLE }
 
-/** State of the community home: off, joining, or the room list. */
+/** State of the community home: off, joining, the account. The room list has its own ([CommunityListViewModel]). */
 data class CommunityHomeState(
     val enabled: Boolean,
     val joined: Boolean,
     val join: JoinStep = JoinStep.EnterInvite(),
     val session: SessionState = SessionState.Idle,
-    val rooms: RoomsState = RoomsState(),
     val pubkey: String = "",
     val npub: String = "",
     val usesAmber: Boolean = false,
-    /** Why the last room join failed, until the next try. */
-    val joinRoomError: PublishError? = null,
     /** Just joined: ask for the name people see. */
     val askName: Boolean = false,
-    /** Room id → new messages since the user last read it. */
-    val unread: Map<String, Long> = emptyMap(),
     /** The user's display name on the community, if set. */
     val myName: String? = null,
     val name: NameEdit = NameEdit(),
@@ -121,7 +115,6 @@ class CommunityHomeViewModel @Inject constructor(
     private val holder: CommunityClientHolder,
 ) : ViewModel() {
     private val join = MutableStateFlow<JoinStep>(JoinStep.EnterInvite())
-    private val joinRoomError = MutableStateFlow<PublishError?>(null)
     private val nameEdit = MutableStateFlow(NameEdit())
     private val account = MutableStateFlow(AccountEdit())
     private var suggestionJob: Job? = null
@@ -143,10 +136,8 @@ class CommunityHomeViewModel @Inject constructor(
             combine(join, nameEdit, account) { step, name, edit -> base.copy(join = step, name = name, account = edit) }
         } else {
             client.requestProfiles(listOf(client.me))
-            val roomsAndUnread = combine(client.rooms, client.unread) { rooms, unread -> rooms to unread }
-            val edits = combine(nameEdit, account) { name, edit -> name to edit }
-            combine(client.session.state, roomsAndUnread, joinRoomError, client.profiles, edits) { session, (rooms, unread), joinError, profiles, (name, edit) ->
-                base.copy(session = session, rooms = rooms, unread = unread, joinRoomError = joinError, myName = profiles[client.me]?.label, name = name, account = edit)
+            combine(client.session.state, client.profiles, nameEdit, account) { session, profiles, name, edit ->
+                base.copy(session = session, myName = profiles[client.me]?.label, name = name, account = edit)
             }
         }
     }.stateIn(
@@ -276,11 +267,6 @@ class CommunityHomeViewModel @Inject constructor(
         runCatching { holder.useEarlierAccount() }
     }
 
-    fun refreshRooms() {
-        val client = holder.client() ?: return
-        viewModelScope.launch { client.refreshRooms() }
-    }
-
     /** Looks up the name to suggest in the public profile, once per screen (again after a miss). */
     fun loadSuggestion() {
         if (suggestionJob?.isActive == true || nameEdit.value.suggested.isNotEmpty()) return
@@ -313,12 +299,6 @@ class CommunityHomeViewModel @Inject constructor(
 
     fun clearNameError() {
         nameEdit.update { it.copy(error = null) }
-    }
-
-    fun joinRoom(channelId: String) {
-        val client = holder.client() ?: return
-        joinRoomError.value = null
-        viewModelScope.launch { joinRoomError.value = publishError { client.joinRoom(channelId) } }
     }
 }
 

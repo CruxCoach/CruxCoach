@@ -95,17 +95,22 @@ internal fun AlreadyMemberRow(state: CommunityHomeState, viewModel: CommunityHom
     }
 }
 
-/** The account, folded away: back up the own key, or use the CruxCoach identity instead. */
+/**
+ * The account: back up the own key, or use the CruxCoach identity instead. Folded away under
+ * "Account" where it is one thing among others ([foldable]); open on the account page.
+ */
 @Composable
-internal fun AccountSection(state: CommunityHomeState, viewModel: CommunityHomeViewModel) {
+internal fun AccountSection(state: CommunityHomeState, viewModel: CommunityHomeViewModel, foldable: Boolean = true) {
     var open by rememberSaveable { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
     var switchTo by remember { mutableStateOf<CommunityAccountMode?>(null) }
-    TextButton(onClick = { open = !open }, modifier = Modifier.testTag("community_account_toggle")) {
-        Text(stringResource(R.string.community_account_section))
-        Icon(if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, contentDescription = null)
+    if (foldable) {
+        TextButton(onClick = { open = !open }, modifier = Modifier.testTag("community_account_toggle")) {
+            Text(stringResource(R.string.community_account_section))
+            Icon(if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, contentDescription = null)
+        }
+        if (!open) return
     }
-    if (!open) return
     if (state.mode == CommunityAccountMode.OWN && state.pubkey.isNotEmpty()) {
         OutlinedButton(onClick = { exporting = true }, modifier = Modifier.testTag("community_account_export")) {
             Text(stringResource(R.string.community_account_export))

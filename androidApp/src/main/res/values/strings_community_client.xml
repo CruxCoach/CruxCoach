@@ -93,7 +93,7 @@
     </plurals>
     <!-- Display name at joining and in the room list -->
     <string name="community_client_name_title">Your name in the community</string>
-    <string name="community_client_name_body">Every member sees this name next to your messages. It belongs to your key, not to this phone. You can change it later at the end of the room list.</string>
+    <string name="community_client_name_body">Every member sees this name next to your messages. It belongs to your key, not to this phone. You can change it later under Account.</string>
     <string name="community_client_name_from_profile">Taken from your public profile.</string>
     <string name="community_client_name_label">Name</string>
     <string name="community_client_name_save">Save name</string>
@@ -112,7 +112,6 @@
     <string name="community_client_publish_not_allowed">The community does not allow this.</string>
     <string name="community_client_publish_refused">The community did not accept it.</string>
     <string name="community_client_publish_profile_unavailable">Your public profile could not be loaded. Try again.</string>
-    <string name="community_client_rooms_failed">The rooms could not be loaded. Tap refresh to try again.</string>
 
     <!-- Message menu: reactions, edit, delete, remove, report -->
     <string name="community_client_action_copy">Copy text</string>
@@ -175,4 +174,32 @@
         <item quantity="one">%s new message</item>
         <item quantity="other">%s new messages</item>
     </plurals>
+
+    <!-- Room list: sections, filter, long-press menu, one-line messages -->
+    <string name="community_list_favorites">Favourites</string>
+    <string name="community_list_more">More rooms</string>
+    <string name="community_list_filter_all">All</string>
+    <string name="community_list_filter_unread">Unread</string>
+    <string name="community_list_mark_all_read">Mark all read</string>
+    <string name="community_list_retry">Retry</string>
+    <string name="community_list_rooms_failed">Rooms not loaded</string>
+    <string name="community_list_nothing_unread">Nothing unread</string>
+    <string name="community_list_favorite">Favourite</string>
+    <string name="community_list_mute">Mute</string>
+    <string name="community_list_leave">Leave</string>
+    <string name="community_list_leave_title">Leave #%1$s?</string>
+    <string name="community_list_leave_private">You can only come back if someone adds you again.</string>
+    <string name="community_list_join_failed">Join: %1$s</string>
+    <string name="community_list_leave_failed">Leave: %1$s</string>
+    <string name="community_list_reason_network">no connection</string>
+    <string name="community_list_reason_rate_limited">too many tries</string>
+    <string name="community_list_reason_sign_refused">signature refused</string>
+    <string name="community_list_reason_not_allowed">not allowed</string>
+    <string name="community_list_reason_refused">refused</string>
+    <string name="community_list_mentioned">Mentions you</string>
+    <string name="community_list_muted">Muted</string>
+    <string name="community_list_options">Options</string>
+    <string name="community_list_info">\@ next to a room: someone mentioned you.\n\nCrossed-out bell: muted. The room keeps its count but no longer lights the dot in Settings.\n\nPress and hold a room for Favourite, Mute and Leave. Favourites and muted rooms are kept on this phone only. Pull the list down to load it again.</string>
+    <!-- The dot at Settings, Community -->
+    <string name="community_settings_unread">New messages</string>
 </resources>
