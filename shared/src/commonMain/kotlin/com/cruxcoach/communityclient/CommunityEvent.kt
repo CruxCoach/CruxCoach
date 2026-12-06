@@ -81,6 +81,8 @@ object CommunityKinds {
     const val STREAM_MESSAGE_V2 = 40002
     const val STREAM_MESSAGE_EDIT = 40003
     const val SYSTEM_MESSAGE = 40099
+    /** A room's canvas: Markdown, newest wins, empty means removed (Buzz NIP-CL, mobile nostr_filters.dart). */
+    const val CANVAS = 40100
     const val MEMBER_ADDED = 44100
     const val MEMBER_REMOVED = 44101
     const val FORUM_POST = 45001

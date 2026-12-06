@@ -11,6 +11,11 @@ data class CommunityProfile(
     val name: String?,
     val picture: String?,
     val updatedAt: Long,
+    /**
+     * The profile names an owner in a NIP-OA `auth` tag: an agent acting for someone. The
+     * owner's signature is not checked; the client only keeps the agent's joins quiet.
+     */
+    val isAgent: Boolean = false,
 ) {
     /** What to call this person: display name, then name, else null (the UI shows a short key). */
     val label: String? get() = displayName?.takeIf { it.isNotBlank() } ?: name?.takeIf { it.isNotBlank() }
@@ -26,6 +31,7 @@ data class CommunityProfile(
                 name = str("name"),
                 picture = (obj["picture"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.startsWith("https://") },
                 updatedAt = event.createdAt,
+                isAgent = event.tags.any { it.size >= 4 && it[0] == "auth" && it[1].isHex(64) && it[3].isHex(128) },
             )
         }
     }
