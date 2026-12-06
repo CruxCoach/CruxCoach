@@ -75,6 +75,7 @@ The following are out of scope:
 ### Backup Exclusions
 - SQLCipher key material is excluded from Android cloud backup and device transfer
 - Nostr keys are excluded from backup
+- The community account key is excluded from backup and device transfer
 
 ### Encrypted Cloud Backup (FEAT-002, 0.1.3+)
 
@@ -115,6 +116,38 @@ Implementation references: [BackupRepository](androidApp/src/main/java/com/cruxc
   held in `EncryptedSharedPreferences` (Android Keystore-backed). Push
   failures retry on a 6-hour periodic worker; the token is refreshed on
   401/expired-token responses.
+
+### Community Account (preview, feature and development builds only)
+- **A second key, apart from the CruxCoach Account key.** The in-app
+  community client (Buzz, community.cruxcoach.org) signs with its own
+  community account by default, so the community does not learn the
+  public profile, zaps or shared climbs of a member.
+  - With the app's own key it is derived once:
+    `HKDF-SHA256(ikm = app secret key, salt = "cruxcoach-community-key",
+    info = "v1")`. An output that is no valid secp256k1 key is not
+    reduced; the next try uses info `v1|1`, `v1|2`, and so on. Restoring
+    the app key brings the same community account back.
+  - With Amber it is random, because Amber does not hand out key material.
+    It is not part of the encrypted cloud backup; its way to another phone
+    is the export below.
+  - A key brought from the Buzz app ("Already a member?") replaces it, and
+    only before joining.
+- **Storage.** EncryptedSharedPreferences (`community_account_secure`,
+  AES-256-GCM, key in Android Keystore), excluded from cloud backup and
+  device transfer. Importing another app key, switching to Amber and
+  deleting the local key never touch it. A stored key that cannot be read
+  is an error and is never replaced.
+- **No link through public relays.** The app never asks public relays about
+  the community key; the first community profile holds only the name the
+  user types. Using the CruxCoach identity instead is an explicit switch
+  that warns that the link cannot be undone.
+- **Export.** By default as ncryptsec (NIP-49) with a password of at least
+  8 characters. As a plain nsec only after an extra tap, because the Buzz
+  app reads nothing else. Both appear only in dialogs that block
+  screenshots; the copy is marked sensitive and cleared after 60 seconds.
+  Nothing is written to a file.
+- Leakage of the community key from `CommunityAccounts`,
+  `EncryptedCommunityKeyVault` or the export dialogs is in scope.
 
 ### Shiny Wall Account Import (0.2.5+)
 - **Shiny Wall account import (read-only).** When the user connects a Shiny

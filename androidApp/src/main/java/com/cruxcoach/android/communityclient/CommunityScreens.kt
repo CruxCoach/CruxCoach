@@ -147,6 +147,7 @@ fun CommunityHomeScreen(
                 )
                 else -> RoomListPane(
                     state,
+                    viewModel,
                     onOpenRoom,
                     onJoin = { viewModel.joinRoom(it) },
                     onTurnOff = { viewModel.setEnabled(false) },
@@ -191,14 +192,15 @@ private fun IntroPane(state: CommunityHomeState, onTurnOn: () -> Unit) {
 @Composable
 private fun JoinPane(state: CommunityHomeState, viewModel: CommunityHomeViewModel) {
     when (val step = state.join) {
-        is JoinStep.EnterInvite -> EnterInvitePane(step, state, onUse = viewModel::useInvite, onMember = viewModel::connectAsMember)
+        is JoinStep.EnterInvite -> EnterInvitePane(step, state, viewModel)
         JoinStep.LoadingRules, JoinStep.Joining -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         is JoinStep.Rules -> RulesPane(step, onAccept = viewModel::acceptAndJoin, onCancel = viewModel::backToInvite)
     }
 }
 
 @Composable
-private fun EnterInvitePane(step: JoinStep.EnterInvite, identity: CommunityHomeState, onUse: (String) -> Unit, onMember: () -> Unit) {
+private fun EnterInvitePane(step: JoinStep.EnterInvite, identity: CommunityHomeState, viewModel: CommunityHomeViewModel) {
+    val onUse: (String) -> Unit = viewModel::useInvite
     var link by rememberSaveable { mutableStateOf("") }
     val clipboard = LocalClipboardManager.current
     Column(
@@ -226,8 +228,8 @@ private fun EnterInvitePane(step: JoinStep.EnterInvite, identity: CommunityHomeS
             }
         }
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
-        Text(stringResource(R.string.community_client_already_member), style = MaterialTheme.typography.bodyMedium)
-        TextButton(onClick = onMember) { Text(stringResource(R.string.community_client_connect_member)) }
+        AlreadyMemberRow(identity, viewModel)
+        AccountSection(identity, viewModel)
     }
 }
 
@@ -386,6 +388,7 @@ private fun NotMemberPane(onUseInvite: () -> Unit) {
 @Composable
 private fun RoomListPane(
     state: CommunityHomeState,
+    viewModel: CommunityHomeViewModel,
     onOpenRoom: (String, String) -> Unit,
     onJoin: (String) -> Unit,
     onTurnOff: () -> Unit,
@@ -430,6 +433,7 @@ private fun RoomListPane(
                 }
                 NameRow(state.myName, state.name, onLoadSuggestion, onSaveName, onClearNameError)
                 IdentityRow(state)
+                AccountSection(state, viewModel)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.community_client_enabled_switch), modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                     Switch(checked = true, onCheckedChange = { if (!it) onTurnOff() })
@@ -982,10 +986,14 @@ private fun IdentityRow(state: CommunityHomeState) {
     val clipboard = LocalClipboardManager.current
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
-            stringResource(
-                if (state.usesAmber) R.string.community_client_identity_amber else R.string.community_client_identity_local,
-                shortNpub(state.npub),
-            ),
+            when {
+                state.mode == CommunityAccountMode.APP_IDENTITY -> stringResource(
+                    if (state.usesAmber) R.string.community_client_identity_amber else R.string.community_client_identity_local,
+                    shortNpub(state.npub),
+                )
+                state.npub.isEmpty() -> stringResource(R.string.community_client_identity_new)
+                else -> stringResource(R.string.community_client_identity_own, shortNpub(state.npub))
+            },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f),
@@ -994,8 +1002,10 @@ private fun IdentityRow(state: CommunityHomeState) {
         if (state.usesAmber) {
             InfoButton(stringResource(R.string.community_client_amber_title), stringResource(R.string.community_client_amber_body))
         }
-        TextButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(state.npub)) }, modifier = Modifier.testTag("community_copy_npub")) {
-            Text(stringResource(R.string.community_client_copy_key))
+        if (state.npub.isNotEmpty()) {
+            TextButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(state.npub)) }, modifier = Modifier.testTag("community_copy_npub")) {
+                Text(stringResource(R.string.community_client_copy_key))
+            }
         }
     }
 }
