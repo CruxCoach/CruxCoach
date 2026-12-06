@@ -153,6 +153,41 @@ class CommunitySessionTest {
     }
 
     @Test
+    fun retryNow_connectsAtOnceWhileOffline_andDoesNothingWhileConnected() = runTest {
+        val factory = FakeSocketFactory()
+        val signer = FakeSigner()
+        val (session, scope) = newSession(factory, signer)
+        session.start()
+        runCurrent()
+        // Connecting: nothing to retry.
+        session.retryNow()
+        runCurrent()
+        assertEquals(1, factory.sockets.size)
+        factory.last.listener.onClosed(RuntimeException("network down"))
+        runCurrent()
+        assertIs<SessionState.Offline>(session.state.value)
+        // Waiting for the next try; the user taps "Retry".
+        session.retryNow()
+        runCurrent()
+        assertEquals(2, factory.sockets.size)
+        assertEquals(SessionState.Connecting, session.state.value)
+        // The timer of the try before must not open a third socket.
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(2, factory.sockets.size)
+        factory.last.listener.onOpen()
+        factory.last.listener.onMessage("""["AUTH","c"]""")
+        runCurrent()
+        factory.last.listener.onMessage("""["OK","${signer.signed.last().id}",true,""]""")
+        runCurrent()
+        assertEquals(SessionState.Ready, session.state.value)
+        session.retryNow()
+        runCurrent()
+        assertEquals(2, factory.sockets.size, "connected: nothing to retry")
+        scope.cancel()
+    }
+
+    @Test
     fun rateLimited_eventsAndRequests_areSentAgainAfterTheWait() = runTest {
         val factory = FakeSocketFactory()
         val signer = FakeSigner()

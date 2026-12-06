@@ -100,6 +100,11 @@ class CommunityClient(
         .map { rooms -> rooms.mapValues { (_, items) -> items.size.toLong() } }
         .stateIn(scope, SharingStarted.Eagerly, emptyMap())
 
+    /** The same counts as [unread], each with whether an unread message names the user (the list's `@`). */
+    val unreadRooms: StateFlow<Map<String, RoomUnread>> = unreadIds
+        .map { rooms -> rooms.mapValues { (_, items) -> UnreadRules.summary(items.values) } }
+        .stateIn(scope, SharingStarted.Eagerly, emptyMap())
+
     /** Rooms on screen: new messages there are read, not counted. */
     private val openRooms = MutableStateFlow<Set<String>>(emptySet())
 
@@ -370,6 +375,8 @@ class CommunityClient(
             val list = buildRoomList(metas, mine, emptyMap(), roles)
             val first = _rooms.value.firstListAfterSeconds ?: ((elapsedMillis() - startedAt) / 1000.0)
             _rooms.value = RoomsState(list, loading = false, error = null, firstListAfterSeconds = first)
+            // A room the user left (or was removed from) no longer counts.
+            unreadIds.update { all -> all.filterKeys { it in mine } }
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) {
                 // The caller left (e.g. a screen's scope); the list must not keep spinning.
@@ -433,6 +440,19 @@ class CommunityClient(
         if (result.accepted) refreshRooms()
         return result
     }
+
+    /**
+     * Leaves a room (kind:9022). The relay removes the membership (a room's only owner cannot
+     * leave), then the list follows: an open room moves to the rooms the user may join.
+     */
+    suspend fun leaveRoom(channelId: String): PublishResult {
+        val result = session.publish(CommunityEventTemplates.leaveRequest(channelId, clock.nowSeconds()))
+        if (result.accepted) refreshRooms()
+        return result
+    }
+
+    /** Offline: tries to connect now instead of waiting for the next retry. */
+    fun retryNow() = session.retryNow()
 
     /** Sends a message, or a thread reply when [replyTo] is set. */
     suspend fun sendMessage(channelId: String, text: String, replyTo: ThreadRef? = null, mentions: List<String> = emptyList()): PublishResult =

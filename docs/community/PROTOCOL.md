@@ -49,7 +49,7 @@ authenticated WebSocket, "HTTP" a NIP-98 request.
 | Room directory | REQ kind 39000 without `#d` (relay filters by access; open rooms and mine) | WS | Paging over 1000 rooms; private and DM rooms must stay out. | ✅ |
 | Room metadata | kind 39000: `d`, `name`, first `t` = type (`stream`, `forum`, `dm`, `workflow`; `system` only on request), later `t` = labels, `P` creator, `created_at`, `join_role`, `public`/`private`, `restricted`, `closed`, `hidden`, `about`, `topic`, `archived` | WS | Live 39000 updates are not fanned out; refresh on membership notices. | ✅ |
 | Membership changes | kinds 44100 / 44101, `#p:[me]` required | WS | Live refresh of the room list. | ✅ |
-| Join / leave a room | kind 9021 / 9022 with `["h", room]` | WS | Join gives the room's `join_role`; `guest` rooms are announce rooms. | Join ✅, leave — |
+| Join / leave a room | kind 9021 / 9022 with `["h", room]`, empty content | WS | Join gives the room's `join_role`; `guest` rooms are announce rooms. Leave: any member except a room's only owner (`invalid: cannot remove the last owner`); the relay then sends `member_left` (40099), new 39002 lists and a 44101 notice, so the list refreshes. Favourites and mute stay on the device for now (no Buzz sync yet). | ✅ |
 | Create / edit rooms | kind 9007 (`h`, `name`, `visibility`, `channel_type`), 9002 partial edit, 9008 delete | WS | Admin features, phase 2+. | — |
 | Forum topics | kind 45001 with `h`; list by REQ `#h` | WS | First line as title. | ✅ |
 | Forum comments | kind 45003 with `h` and `["e", parent, "", "reply"]` | WS | Comment counts per topic. | ✅ |

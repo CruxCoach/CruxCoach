@@ -94,6 +94,7 @@ class CommunitySession(
         data class AuthSignFailed(val gen: Int, val reason: String) : Msg
         data class AuthTimeout(val gen: Int) : Msg
         data class Retry(val gen: Int) : Msg
+        data object RetryNow : Msg
         data class Subscribe(val id: String, val filters: List<RelayFilter>, val out: (SubscriptionItem) -> Unit) : Msg
         data class Unsubscribe(val id: String) : Msg
         data class Publish(val event: CommunityEvent, val result: CompletableDeferred<PublishResult>, val deadline: TimeMark) : Msg
@@ -127,6 +128,12 @@ class CommunitySession(
     fun start() {
         ensureActor()
         inbox.trySend(Msg.Start)
+    }
+
+    /** While offline: connects now instead of waiting for the next retry. Nothing otherwise. */
+    fun retryNow() {
+        ensureActor()
+        inbox.trySend(Msg.RetryNow)
     }
 
     /** Disconnects; [start] connects again and resends the open subscriptions. */
@@ -224,6 +231,12 @@ class CommunitySession(
                 scheduleRetry("no authentication from the relay")
             }
             is Msg.Retry -> if (msg.gen == generation && running) connect()
+            // The user asked: start the waits from the shortest again.
+            Msg.RetryNow -> if (running && _state.value is SessionState.Offline) {
+                timerJob?.cancel()
+                attempt = 0
+                connect()
+            }
             is Msg.Subscribe -> {
                 subs[msg.id] = Sub(msg.filters, msg.out)
                 if (_state.value == SessionState.Ready) socket?.send(ClientFrames.req(msg.id, msg.filters))
