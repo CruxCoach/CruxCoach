@@ -78,6 +78,11 @@ class CommunityClient(
     // deletion must not count them again.
     private val liveDeleted = MutableStateFlow<Set<String>>(emptySet())
 
+    // One recount at a time (Ready, a pull to refresh and a membership notice can each ask for
+    // one), and the HTTP requests of a recount share these permits.
+    private val recountLock = Mutex()
+    private val unreadGate = Semaphore(UNREAD_PARALLEL_QUERIES)
+
     /** Threads the user started or answered: replies there count as unread ([UnreadRules]). */
     private val myThreads = MutableStateFlow<Set<String>>(emptySet())
 
@@ -154,11 +159,7 @@ class CommunityClient(
                     .distinctUntilChanged()
                     .collectLatest { mine ->
                         if (mine.isEmpty()) return@collectLatest
-                        val kinds = UnreadRules.KINDS + CommunityKinds.DELETION + CommunityKinds.GROUP_DELETE_EVENT
-                        // Live only (limit 0): after a reconnect the session sends this filter again, and
-                        // stored events would come in bulk on the socket; the recount on Ready covers the gap.
-                        val filter = RelayFilter(kinds = kinds, tags = mapOf('h' to mine.toList()), since = clock.nowSeconds(), limit = 0)
-                        session.subscribe(listOf(filter)).collect { item ->
+                        session.subscribe(listOf(UnreadRecount.liveFilter(mine, clock.nowSeconds()))).collect { item ->
                             val event = (item as? SubscriptionItem.Event)?.event ?: return@collect
                             if (event.kind == CommunityKinds.DELETION || event.kind == CommunityKinds.GROUP_DELETE_EVENT) {
                                 // A deleted message no longer counts (the relay checked who may delete it).
@@ -219,68 +220,49 @@ class CommunityClient(
      * Loads, per member room, the messages by others since its room mark (a room never read
      * looks back to the 30-day retention floor), and which threads the user is in.
      * Over HTTP like the Buzz phone app's batch: a large answer on the socket could fill the
-     * relay's send buffer for this connection and hold up the live events. At most
-     * [UNREAD_PARALLEL_QUERIES] requests run at once, and each answer becomes small items before
-     * the next is read. A room whose messages could not be loaded keeps the count it had.
+     * relay's send buffer for this connection and hold up the live events. One recount runs at
+     * a time, with at most [UNREAD_PARALLEL_QUERIES] requests at once; a request's answer becomes
+     * small items before its permit goes back, so at most that many answers are held. A room
+     * whose messages could not be loaded keeps the count it had.
      */
-    suspend fun refreshUnread() {
+    suspend fun refreshUnread() = recountLock.withLock {
         val rooms = _rooms.value.rooms.filter { it.isMember }
-        if (rooms.isEmpty()) return
+        if (rooms.isEmpty()) return@withLock
         val startedAt = clock.nowSeconds()
         val floor = ReadStateBlob.floor(startedAt)
         val roomIds = rooms.map { it.channel.id }
-        val gate = Semaphore(UNREAD_PARALLEL_QUERIES)
+        val types = rooms.associate { it.channel.id to it.channel.type }
+        fun filter(room: String, limit: Int): RelayFilter {
+            // Only the room mark reads everything older; the narrower marks are checked per message.
+            val since = maxOf(floor, (readState.readAt.value[room] ?: floor) + 1)
+            return RelayFilter(kinds = unreadKinds(types.getValue(room)), tags = mapOf('h' to listOf(room)), since = since, limit = limit)
+        }
         val found = coroutineScope {
             // The user's own messages tell which threads they are in; threads stay inside one room.
-            val mine = async {
-                val events = gate.withPermit {
+            // Started undispatched, it holds its permit before the rooms ask, so they, waiting for
+            // it while holding theirs, can never take all permits.
+            val mine = async(start = CoroutineStart.UNDISPATCHED) {
+                val events = unreadGate.withPermit {
                     unreadQuery(listOf(RelayFilter(kinds = UnreadRules.KINDS, authors = listOf(me), tags = mapOf('h' to roomIds), since = floor, limit = UNREAD_QUERY_LIMIT)))
                 }.orEmpty()
                 myThreads.update { it + UnreadRules.threadsOf(events, me) }
             }
-            rooms.chunked(UNREAD_ROOMS_PER_QUERY).map { chunk ->
+            roomIds.chunked(UNREAD_ROOMS_PER_QUERY).map { chunk ->
                 async {
-                    val perRoom = gate.withPermit { unreadEvents(chunk, floor) }
-                    mine.await()
-                    perRoom.map { (id, events) ->
-                        myThreads.update { it + UnreadRules.threadsOf(events, me) }
-                        id to events.mapNotNull { UnreadRules.item(it, me, myThreads.value) }
+                    unreadGate.withPermit {
+                        val perRoom = UnreadRecount.eventsByRoom(chunk, UNREAD_QUERY_LIMIT, UNREAD_SMALL_QUERY_LIMIT, ::filter, ::unreadQuery)
+                        mine.await()
+                        perRoom.map { (id, events) ->
+                            myThreads.update { it + UnreadRules.threadsOf(events, me) }
+                            id to events.mapNotNull { UnreadRules.item(it, me, myThreads.value) }
+                        }
                     }
                 }
             }.awaitAll().flatten()
         }
-        // Each answered room gets what the relay has now (a message deleted since is gone), plus what
-        // was counted live while the queries ran; then all is checked against the marks of now, not
-        // of when the queries left, so a room read meanwhile stays read.
+        // Checked against the marks of now, not of when the queries left, so a room read meanwhile stays read.
         unreadIds.update { all ->
-            val deleted = liveDeleted.value
-            val counted = all + found.associate { (id, items) ->
-                val fresh = items.filter { (id !in openRooms.value || it.inThread) && it.id !in deleted }.associateBy { it.id }
-                val liveSince = all[id].orEmpty().filterValues { it.createdAt >= startedAt - LIVE_OVERLAP_SECONDS }
-                id to (fresh + liveSince).newest()
-            }
-            counted.readAgainst(readState.readAt.value)
-        }
-    }
-
-    /**
-     * The messages of [chunk] since each room's mark, in one request. If that fails (an answer
-     * over the HTTP size cap, say), each room alone, then with a smaller limit. A room that still
-     * fails is left out, so it keeps its count instead of showing none.
-     */
-    private suspend fun unreadEvents(chunk: List<RoomListItem>, floor: Long): List<Pair<String, List<CommunityEvent>>> {
-        fun filter(room: RoomListItem, limit: Int): RelayFilter {
-            // Only the room mark reads everything older; the narrower marks are checked per message.
-            val since = maxOf(floor, (readState.readAt.value[room.channel.id] ?: floor) + 1)
-            return RelayFilter(kinds = unreadKinds(room.channel.type), tags = mapOf('h' to listOf(room.channel.id)), since = since, limit = limit)
-        }
-        unreadQuery(chunk.map { filter(it, UNREAD_QUERY_LIMIT) })?.let { events ->
-            val byRoom = events.groupBy { it.channelId }
-            return chunk.map { room -> room.channel.id to byRoom[room.channel.id].orEmpty() }
-        }
-        return chunk.mapNotNull { room ->
-            val alone = if (chunk.size > 1) unreadQuery(listOf(filter(room, UNREAD_QUERY_LIMIT))) else null
-            (alone ?: unreadQuery(listOf(filter(room, UNREAD_SMALL_QUERY_LIMIT))))?.let { room.channel.id to it }
+            UnreadRecount.merge(all, found, liveDeleted.value, openRooms.value, startedAt, UNREAD_LIMIT).readAgainst(readState.readAt.value)
         }
     }
 
@@ -297,8 +279,7 @@ class CommunityClient(
         return mapValues { (room, items) -> items.filterValues { UnreadRules.isUnread(it, room, marks, floor) } }
     }
 
-    private fun Map<String, UnreadRules.Item>.newest(): Map<String, UnreadRules.Item> =
-        if (size <= UNREAD_LIMIT) this else values.sortedByDescending { it.createdAt }.take(UNREAD_LIMIT).associateBy { it.id }
+    private fun Map<String, UnreadRules.Item>.newest(): Map<String, UnreadRules.Item> = UnreadRecount.newest(this, UNREAD_LIMIT)
 
     /** Ends the client for good: the socket closes and the session's coroutine ends. */
     fun stop() {
@@ -720,9 +701,6 @@ private const val UNREAD_PARALLEL_QUERIES = 3
 
 /** Live deletions remembered for recounts. */
 private const val MAX_LIVE_DELETED = 2_000
-
-/** Live counts from this long before a recount began are kept: the recount may have missed them. */
-private const val LIVE_OVERLAP_SECONDS = 2L
 
 /** How long a user action waits for the connection before it gives up. */
 private const val READY_TIMEOUT_MS = 15_000L

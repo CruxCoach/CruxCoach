@@ -2,6 +2,7 @@ package com.cruxcoach.communityclient
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -54,14 +55,21 @@ class ReadStateSync(
 
     /**
      * Takes in the blobs of the user's other devices, then follows them live. Own marks that never
-     * reached the relay (a failed publish, or the app ended within the debounce) are published
+     * reached the relay (a failed publish, the relay away for longer than the retries, or the app
+     * ended within the debounce) are published again, now and each time the session is ready
      * again. Suspends until cancelled; call it once the session is ready.
      */
     suspend fun follow() {
         if (cipher == null) return
-        if (lock.withLock { stored.unpublished }) schedulePublish()
-        session.subscribe(listOf(CommunityFilters.readStates(me))).collect { item ->
-            if (item is SubscriptionItem.Event) absorb(item.event)
+        coroutineScope {
+            launch {
+                session.state.collect { state ->
+                    if (state == SessionState.Ready && lock.withLock { stored.unpublished }) schedulePublish()
+                }
+            }
+            session.subscribe(listOf(CommunityFilters.readStates(me))).collect { item ->
+                if (item is SubscriptionItem.Event) absorb(item.event)
+            }
         }
     }
 
@@ -98,7 +106,7 @@ class ReadStateSync(
                 if (accepted) return@launch
                 delay(PUBLISH_RETRY_MS * (attempt + 1))
             }
-            // Still not taken: the marks stay unpublished, and the next change or start tries again.
+            // Still not taken: the marks stay unpublished; the next change, reconnect or start tries again.
         }
     }
 

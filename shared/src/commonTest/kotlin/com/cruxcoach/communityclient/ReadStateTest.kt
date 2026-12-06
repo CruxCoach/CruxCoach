@@ -168,6 +168,58 @@ class ReadStateTest {
     }
 
     /** A mark the relay did not take stays unpublished, and the next start publishes it. */
+    /**
+     * The relay was away longer than the retries (or refused them): the marks go out as soon as the
+     * session is ready again, not only at the next start of the app.
+     */
+    @Test
+    fun ownMarks_areSentAgain_whenTheSessionIsReadyAgain() = runTest {
+        val factory = FakeSocketFactory()
+        val signer = FakeSigner(BOB)
+        val (session, scope) = readySession(factory, signer)
+        val t0 = 1_700_001_000L
+        val store = MemoryReadStateStore(StoredReadState("client-A", "aaa111aaa111aaa111aaa111aaa111aa", emptyMap()))
+        fun answerOwnQuery() {
+            val req = factory.last.frames("REQ").last { it.contains("\"#d\"") }
+            factory.last.listener.onMessage("""["EOSE","${req.substringAfter("[\"REQ\",\"").substringBefore('"')}"]""")
+        }
+        val sync = ReadStateSync(session, BOB, MarkingCipher, store, { t0 + 200 }, scope, debounceMs = 1_000)
+        scope.launch { sync.follow() }
+        runCurrent()
+        sync.markRead(listOf("room-1"), t0 + 100)
+        advanceTimeBy(1_001)
+        runCurrent()
+        answerOwnQuery()
+        runCurrent()
+        factory.last.listener.onMessage("""["OK","${signer.signed.last().id}",false,"error: try again later"]""")
+        runCurrent()
+        assertTrue(store.load().unpublished)
+        val signedBefore = signer.signed.size
+
+        // The connection drops and comes back within seconds; the next retry would only be a minute later.
+        factory.last.listener.onClosed(RuntimeException("network down"))
+        runCurrent()
+        advanceTimeBy(1_001)
+        runCurrent()
+        factory.last.listener.onOpen()
+        factory.last.listener.onMessage("""["AUTH","c2"]""")
+        runCurrent()
+        factory.last.listener.onMessage("""["OK","${signer.signed.last().id}",true,""]""")
+        runCurrent()
+        assertEquals(SessionState.Ready, session.state.value)
+        advanceTimeBy(1_001)
+        runCurrent()
+        answerOwnQuery()
+        runCurrent()
+        val published = signer.signed.last()
+        assertTrue(signer.signed.size > signedBefore + 1, "the sign-in, then the read state")
+        assertEquals(CommunityKinds.APP_DATA, published.kind)
+        factory.last.listener.onMessage("""["OK","${published.id}",true,""]""")
+        runCurrent()
+        assertFalse(store.load().unpublished)
+        scope.cancel()
+    }
+
     @Test
     fun ownMarks_thatNeverReachedTheRelay_arePublishedAtTheNextStart() = runTest {
         val factory = FakeSocketFactory()
