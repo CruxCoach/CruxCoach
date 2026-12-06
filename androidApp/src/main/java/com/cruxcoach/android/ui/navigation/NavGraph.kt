@@ -1113,19 +1113,19 @@ fun CruxCoachNavHost(
                     arguments = listOf(navArgument("invite") { type = NavType.StringType; nullable = true; defaultValue = null }),
                 ) { entry ->
                     com.cruxcoach.android.communityclient.CommunityHomeScreen(
-                        onNavigateBack = { navController.popBackStack() },
+                        onNavigateBack = { navController.goBack() },
                         onOpenRoom = { id, type -> navController.navigate(Routes.communityRoom(id, type)) },
                         initialInvite = entry.arguments?.getString("invite"),
                     )
                 }
                 composable(Routes.COMMUNITY_ROOM) {
                     com.cruxcoach.android.communityclient.CommunityRoomScreen(
-                        onNavigateBack = { navController.popBackStack() },
+                        onNavigateBack = { navController.goBack() },
                         onOpenThread = { id, type, root -> navController.navigate(Routes.communityThread(id, type, root)) },
                     )
                 }
                 composable(Routes.COMMUNITY_THREAD) {
-                    com.cruxcoach.android.communityclient.CommunityThreadScreen(onNavigateBack = { navController.popBackStack() })
+                    com.cruxcoach.android.communityclient.CommunityThreadScreen(onNavigateBack = { navController.goBack() })
                 }
             }
 

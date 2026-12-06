@@ -876,8 +876,11 @@ private fun shortNpubOf(pubkey: String): String = npubs.getOrPut(pubkey) {
 
 /** Links in the brand colour, readable on the dark surface. */
 @Composable
-private fun linkStyle(): RichTextStyle = remember {
-    RichTextStyle(stringStyle = RichTextStringStyle(linkStyle = SpanStyle(color = OrangeAccent, textDecoration = TextDecoration.Underline)))
+private fun linkStyle(): RichTextStyle {
+    val accent = OrangeAccent
+    return remember(accent) {
+        RichTextStyle(stringStyle = RichTextStringStyle(linkStyle = SpanStyle(color = accent, textDecoration = TextDecoration.Underline)))
+    }
 }
 
 private fun formatTime(unixSeconds: Long): String =

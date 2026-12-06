@@ -39,6 +39,15 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: gradle
+      # As in pr-ci.yml: the repository keeps Gradle and the Kotlin daemon at 2 GB for
+      # small servers; on the runner the app's Kotlin compile needs 4 GB.
+      - name: Give Gradle and the Kotlin daemon 4 GB
+        run: |
+          mkdir -p ~/.gradle
+          cat >> ~/.gradle/gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8
+          kotlin.daemon.jvmargs=-Xmx4g
+          EOF
 
       - name: Fetch the pinned Buzz compose bundle
         run: |
