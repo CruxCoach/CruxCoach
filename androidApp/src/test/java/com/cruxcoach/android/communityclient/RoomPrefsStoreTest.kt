@@ -73,6 +73,25 @@ class RoomPrefsStoreTest {
     }
 
     /** Forgetting the community removes the prefs of that key and host, and only those. */
+    /** "Hide person" holds for every room of the key and community, survives a restart and leaving a room, and goes with the community. */
+    @Test
+    fun hiddenPeople_perKeyAndCommunity_untilShownAgain() {
+        val store = RoomPrefsStore(prefs)
+        val scope = "$me@community.example"
+        store.setHidden(scope, other, true)
+        store.setFavorite(scope, "room-1", true)
+        assertEquals(RoomPrefs(favorites = setOf("room-1"), hidden = setOf(other)), store.load(scope))
+        assertEquals(RoomPrefs(), store.load("$me@other.example"))
+        store.forgetRoom(scope, "room-1")
+        assertEquals(setOf(other), RoomPrefsStore(prefs).load(scope).hidden)
+        store.setHidden(scope, other, false)
+        assertEquals(emptySet<String>(), store.load(scope).hidden)
+        store.setHidden(scope, other, true)
+        store.clear(scope)
+        assertEquals(RoomPrefs(), store.load(scope))
+        assertTrue(prefs.all.keys.none { it.endsWith(scope) }, "nothing of the scope stays in the file")
+    }
+
     @Test
     fun clear_removesTheScopeOnly() {
         val store = RoomPrefsStore(prefs)

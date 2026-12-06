@@ -135,7 +135,7 @@ class CommunityClientHolder @Inject constructor(
 
     private val roomPrefsStore = RoomPrefsStore(prefs)
 
-    /** Favourites and muted rooms of the key and community in use, on this device. */
+    /** Favourites, muted rooms and hidden people of the key and community in use, on this device. */
     val roomPrefs: Flow<RoomPrefs> = combine(setup, roomPrefsStore.changes) { current, _ ->
         RoomPrefsStore.scopeOf(current)?.let(roomPrefsStore::load) ?: RoomPrefs()
     }.distinctUntilChanged()
@@ -146,6 +146,11 @@ class CommunityClientHolder @Inject constructor(
 
     fun setMuted(channelId: String, on: Boolean) {
         RoomPrefsStore.scopeOf(_setup.value)?.let { roomPrefsStore.setMuted(it, channelId, on) }
+    }
+
+    /** Hides [pubkey]'s messages in every room on this device ("Hide person"), or shows them again. */
+    fun setHidden(pubkey: String, on: Boolean) {
+        RoomPrefsStore.scopeOf(_setup.value)?.let { roomPrefsStore.setHidden(it, pubkey, on) }
     }
 
     /** The user left [channelId]: its favourite and mute go, so a rejoin starts plain. */
@@ -395,6 +400,8 @@ class CommunityClientHolder @Inject constructor(
                     runCatching { accounts.confirmMember(pubkey) }
                     _setup.value = readSetup()
                 }
+                // Hidden people never count as unread, in the list and at the dot alike.
+                ownScope.launch { roomPrefs.collect { started.setHiddenAuthors(it.hidden) } }
                 if (!foreground) schedulePause(started)
                 // Time to the first room list, for the spike report (logcat only, no content).
                 ownScope.launch {

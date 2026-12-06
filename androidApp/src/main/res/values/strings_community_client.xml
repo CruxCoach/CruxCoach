@@ -118,14 +118,10 @@
     <string name="community_client_action_edit">Edit</string>
     <string name="community_client_action_delete">Delete</string>
     <string name="community_client_action_remove">Remove message</string>
-    <string name="community_client_action_report_message">Report message</string>
-    <string name="community_client_action_report_person">Report person</string>
     <string name="community_client_action_failed">That did not work: %1$s</string>
     <string name="community_client_edit_title">Edit message</string>
     <string name="community_client_delete_title">Delete this message?</string>
-    <string name="community_client_delete_body">It disappears for everyone in the room.</string>
     <string name="community_client_remove_title">Remove this message?</string>
-    <string name="community_client_remove_body">As an admin you remove it for everyone in the room.</string>
     <string name="community_client_report_message_title">Report message</string>
     <string name="community_client_report_person_title">Report person</string>
     <string name="community_client_report_body">Your report goes only to the community\'s moderators. Nobody else sees it.</string>
@@ -232,4 +228,25 @@
     <string name="community_room_restore">Back to the composer</string>
     <string name="community_room_follow">Follow</string>
     <string name="community_room_link_unsupported">This link does not open here.</string>
+
+    <!-- Action sheet (S6b): report, hide, the honest delete line, report target -->
+    <string name="community_client_action_report">Report</string>
+    <string name="community_client_action_hide">Hide person</string>
+    <string name="community_client_delete_effect">Hidden for everyone. Stays stored on the server; attachments stay reachable.</string>
+    <string name="community_client_report_target_message">Message</string>
+    <string name="community_client_report_target_person">Person</string>
+
+    <!-- People: who reacted, role and agent chips, agent names, hidden people -->
+    <string name="community_reactors_title">Who reacted</string>
+    <string name="community_chip_owner">Owner</string>
+    <string name="community_chip_admin">Admin</string>
+    <string name="community_chip_agent">Agent</string>
+    <string name="community_chip_bot">Bot</string>
+    <string name="community_agent_info">AI agent – an external AI service processes messages to it</string>
+    <string name="community_agent_info_owner">AI agent of %1$s – an external AI service processes messages to it</string>
+    <string name="community_agent_name_of_owner">%1$s’s %2$s</string>
+    <string name="community_agent_name_marked">%1$s (agent)</string>
+    <string name="community_hidden_run">Hidden</string>
+    <string name="community_hidden_show">Show</string>
+    <string name="community_hidden_people">Hidden people</string>
 </resources>

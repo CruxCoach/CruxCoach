@@ -60,7 +60,6 @@ import com.cruxcoach.android.R
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
 import com.cruxcoach.android.ui.theme.OrangeAccent
 import com.cruxcoach.communityclient.CommunityMessage
-import com.cruxcoach.communityclient.CommunityProfile
 import com.cruxcoach.communityclient.OutgoingMessage
 import com.cruxcoach.communityclient.OutgoingState
 import com.cruxcoach.communityclient.SystemNotice
@@ -78,14 +77,15 @@ import java.time.format.DateTimeFormatter
 private val AVATAR = 32.dp
 
 /**
- * A message: initials, name and time where a run of one author starts; then the text, the
- * reactions and "↩ 3" for a thread. A tap opens the thread, a long press the message menu.
+ * A message: initials, name (with a short key where two share one), role and agent chips and
+ * time where a run of one author starts; then the text, the reactions and "↩ 3" for a thread. A
+ * tap opens the thread, a long press the action sheet, a long press on a reaction who reacted.
  * A message that names the user has an orange edge and tint.
  */
 @Composable
 internal fun MessageRow(
     message: CommunityMessage,
-    profiles: Map<String, CommunityProfile>,
+    people: RoomPeople,
     me: String,
     thread: ThreadSummary?,
     onOpenThread: (() -> Unit)?,
@@ -94,9 +94,11 @@ internal fun MessageRow(
     indent: Boolean = false,
     /** Thread screen: no day rows there, so the time carries the date. */
     withDate: Boolean = false,
-    /** Long press: reactions, copy, edit, delete, report. Null where the user cannot act. */
+    /** Long press: the action sheet. Null where the user cannot act. */
     onMenu: (() -> Unit)? = null,
     onToggleReaction: ((String) -> Unit)? = null,
+    /** Long press on a reaction: who reacted with it. */
+    onShowReactors: ((String) -> Unit)? = null,
 ) {
     val accent = OrangeAccent
     Row(
@@ -116,21 +118,22 @@ internal fun MessageRow(
             .testTag(if (mentionsMe) "community_message_mention" else "community_message"),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        if (showHeader) Avatar(message.author, profiles) else Spacer(Modifier.width(AVATAR))
+        if (showHeader) Avatar(message.author, people) else Spacer(Modifier.width(AVATAR))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             if (showHeader) {
                 HeaderLine(
-                    authorName(message.author, profiles, me),
+                    authorName(message.author, people, me),
+                    people.suffix(message.author),
                     rememberTimeFormat(withDate).ofSeconds(message.createdAt),
                     own = message.author == me,
                     edited = message.editedContent != null,
-                )
+                ) { PersonChips(message.author, people) }
             }
             if (message.isDeleted) {
                 Text(stringResource(R.string.community_client_deleted), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
                 RichText(style = linkStyle()) { CommunityMarkdown(message.displayContent) }
-                ReactionChips(message, me, onToggleReaction)
+                ReactionChips(message, me, onToggleReaction, onShowReactors)
             }
             val replies = thread?.let { maxOf(it.replyCount, it.descendantCount) } ?: 0
             if (replies > 0 && onOpenThread != null) ThreadChip(replies, onOpenThread)
@@ -139,18 +142,18 @@ internal fun MessageRow(
 }
 
 @Composable
-private fun HeaderLine(name: String, time: String, own: Boolean, edited: Boolean) {
+private fun HeaderLine(name: String, suffix: String?, time: String, own: Boolean, edited: Boolean, chips: @Composable () -> Unit = {}) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(
+        NameText(
             name,
+            suffix,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.Bold,
             color = if (own) OrangeAccent else MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false),
         )
-        Text(time, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        chips()
+        Text(time, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
         if (edited) {
             Icon(
                 Icons.Outlined.Edit,
@@ -164,8 +167,8 @@ private fun HeaderLine(name: String, time: String, own: Boolean, edited: Boolean
 
 /** Initials on a colour from the key; a person symbol for a key without a name. Never a picture. */
 @Composable
-private fun Avatar(pubkey: String, profiles: Map<String, CommunityProfile>) {
-    val label = profiles[pubkey]?.label
+internal fun Avatar(pubkey: String, people: RoomPeople) {
+    val label = people.plain(pubkey)
     val color = AVATAR_COLORS[(pubkey.hashCode() and Int.MAX_VALUE) % AVATAR_COLORS.size]
     Box(Modifier.size(AVATAR).background(color, CircleShape), contentAlignment = Alignment.Center) {
         val initials = label?.let(::initialsOf).orEmpty()
@@ -225,7 +228,7 @@ private fun ThreadChip(count: Int, onOpen: () -> Unit) {
 internal fun OutgoingRow(
     item: OutgoingMessage,
     showHeader: Boolean,
-    profiles: Map<String, CommunityProfile>,
+    people: RoomPeople,
     me: String,
     onResend: () -> Unit,
     onRestore: () -> Unit,
@@ -234,9 +237,9 @@ internal fun OutgoingRow(
         Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = if (showHeader) 8.dp else 1.dp, bottom = 3.dp).testTag("community_outgoing"),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        if (showHeader) Avatar(me, profiles) else Spacer(Modifier.width(AVATAR))
+        if (showHeader) Avatar(me, people) else Spacer(Modifier.width(AVATAR))
         Column(Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            if (showHeader) HeaderLine(authorName(me, profiles, me), rememberTimeFormat().ofSeconds(item.createdAt), own = true, edited = false)
+            if (showHeader) HeaderLine(authorName(me, people, me), people.suffix(me), rememberTimeFormat().ofSeconds(item.createdAt), own = true, edited = false)
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(Modifier.weight(1f)) { RichText(style = linkStyle()) { CommunityMarkdown(item.text) } }
                 if (item.state == OutgoingState.SENDING) {
@@ -288,9 +291,9 @@ private fun FailedLine(item: OutgoingMessage, onResend: () -> Unit, onRestore: (
 
 /** A relay notice (someone joined, the topic changed) as one quiet line. */
 @Composable
-internal fun NoticeRow(notice: SystemNotice, createdAt: Long, profiles: Map<String, CommunityProfile>, me: String) {
-    val actor = notice.actor?.let { authorLabel(it, profiles) } ?: stringResource(R.string.community_client_notice_someone)
-    val target = notice.target?.let { authorLabel(it, profiles) } ?: stringResource(R.string.community_client_notice_someone)
+internal fun NoticeRow(notice: SystemNotice, createdAt: Long, people: RoomPeople, me: String) {
+    val actor = notice.actor?.let { authorLabel(it, people) } ?: stringResource(R.string.community_client_notice_someone)
+    val target = notice.target?.let { authorLabel(it, people) } ?: stringResource(R.string.community_client_notice_someone)
     val selfJoined = notice.target == null || notice.target == notice.actor
     val text = when (notice.type) {
         SystemNotice.Type.MEMBER_JOINED -> when {
@@ -384,13 +387,14 @@ private fun DividerWithLabel(modifier: Modifier, color: Color = MaterialTheme.co
     }
 }
 
-internal fun authorLabel(pubkey: String, profiles: Map<String, CommunityProfile>): String =
-    profiles[pubkey]?.label ?: shortNpubOf(pubkey)
+/** The name the room shows for [pubkey] (with a short key where two share one), else a short npub. */
+internal fun authorLabel(pubkey: String, people: RoomPeople): String =
+    people.name(pubkey) ?: shortNpubOf(pubkey)
 
 /** Like [authorLabel], but "You" for the user's own messages while they have no profile name. */
 @Composable
-internal fun authorName(pubkey: String, profiles: Map<String, CommunityProfile>, me: String): String =
-    profiles[pubkey]?.label ?: if (pubkey == me) stringResource(R.string.community_client_you) else shortNpubOf(pubkey)
+internal fun authorName(pubkey: String, people: RoomPeople, me: String): String =
+    people.name(pubkey) ?: if (pubkey == me) stringResource(R.string.community_client_you) else shortNpubOf(pubkey)
 
 internal fun shortNpub(npub: String): String = if (npub.length > 24) npub.take(12) + "…" + npub.takeLast(6) else npub
 
