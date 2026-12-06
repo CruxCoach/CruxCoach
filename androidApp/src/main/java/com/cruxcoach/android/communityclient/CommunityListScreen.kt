@@ -3,6 +3,7 @@ package com.cruxcoach.android.communityclient
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -378,8 +380,12 @@ private fun FailureLine(failure: RoomActionFailure, room: String, onRetry: () ->
     )
     val leave = failure.action == RoomAction.LEAVE
     val retryHelps = failure.error == PublishError.NETWORK || failure.error == PublishError.RATE_LIMITED || failure.error == PublishError.SIGN_REFUSED
+    val text = stringResource(R.string.community_list_room_failed, room, reason)
+    // Where it does not fit, the room's name gets short before the reason does.
+    val split = text.endsWith(reason) && text.length > reason.length
     MessageLine(
-        text = stringResource(R.string.community_list_room_failed, room, reason),
+        text = if (split) text.removeSuffix(reason).trimEnd() else text,
+        trailing = reason.takeIf { split },
         icon = if (leave) Icons.AutoMirrored.Outlined.Logout else Icons.Filled.Add,
         iconDescription = stringResource(if (leave) R.string.community_list_leave_failed else R.string.community_list_join_failed),
         button = stringResource(if (retryHelps) R.string.community_list_retry else R.string.action_ok),
@@ -391,11 +397,13 @@ private fun FailureLine(failure: RoomActionFailure, room: String, onRetry: () ->
 
 /**
  * One message in one line (cut short with "…" where it does not fit), with the button that deals
- * with it next to it. TalkBack reads it when it appears or changes.
+ * with it next to it. [trailing], the message's end, keeps up to two thirds of the line, so it
+ * stays readable where [text] has to be cut. TalkBack reads it when it appears or changes.
  */
 @Composable
 private fun MessageLine(
     text: String,
+    trailing: String? = null,
     icon: ImageVector,
     iconDescription: String?,
     button: String,
@@ -412,16 +420,32 @@ private fun MessageLine(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Icon(icon, iconDescription, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
-        Text(
-            text,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.error,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
+        if (trailing == null) {
+            LineText(text, Modifier.weight(1f))
+        } else {
+            BoxWithConstraints(Modifier.weight(1f)) {
+                val most = maxWidth * 2 / 3
+                // Measured first (it has no weight), so the start gets what is left.
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    LineText(text, Modifier.weight(1f, fill = false))
+                    LineText(trailing, Modifier.padding(start = 4.dp).widthIn(max = most))
+                }
+            }
+        }
         LineButton(button, buttonIcon, onClick)
     }
+}
+
+@Composable
+private fun LineText(text: String, modifier: Modifier) {
+    Text(
+        text,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.error,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier,
+    )
 }
 
 /** The button of a status line: its word, or at large font sizes its symbol alone, so the line keeps room for its text. */
