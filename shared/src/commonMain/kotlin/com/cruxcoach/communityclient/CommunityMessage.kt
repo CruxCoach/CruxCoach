@@ -48,7 +48,7 @@ data class CommunityMessage(
     val reactionIds: Map<String, Map<String, String>> = emptyMap(),
     /** Set for a relay notice (kind:40099); [content] is then its raw JSON. */
     val notice: SystemNotice? = null,
-    /** The `imeta`, `mention` and `emoji` tags of the newest version, which an edit repeats. */
+    /** The `imeta`, `mention` and `emoji` tags as the newest edit leaves them (Buzz desktop's overlay), which an edit repeats. */
     val carriedTags: List<List<String>> = emptyList(),
 ) {
     val isReply: Boolean get() = thread != null
@@ -241,8 +241,8 @@ fun applyAux(rows: Collection<CommunityMessage>, aux: Collection<CommunityEvent>
         val mine = reactions[row.id]
         row.copy(
             editedContent = edits[row.id]?.content ?: row.editedContent,
-            // The newest edit supplies the attachments, as in the Buzz apps.
-            carriedTags = edits[row.id]?.let { edit -> edit.tags.filter { it.firstOrNull() in EDIT_CARRIED_TAGS } } ?: row.carriedTags,
+            // The newest edit supplies the attachments, as in the Buzz apps; names follow desktop's overlay.
+            carriedTags = edits[row.id]?.let { edit -> overlayCarriedTags(row.carriedTags, edit.tags) } ?: row.carriedTags,
             // A name added in an edit mentions too; one taken out stays (the Buzz apps differ here).
             mentions = edits[row.id]?.let { edit -> (row.mentions + edit.tagValues("p").filter { it.isHex(64) }).distinct() } ?: row.mentions,
             isDeleted = row.isDeleted || row.id in deleted,
