@@ -63,8 +63,17 @@ interface SelfCipher {
     suspend fun decryptFromSelf(ciphertext: String): String
 }
 
-/** This installation's read state as it is kept between runs. */
-data class StoredReadState(val clientId: String, val slotId: String, val contexts: Map<String, Long>)
+/**
+ * This installation's read state as it is kept between runs: [contexts] is the merged view of all
+ * the user's devices, [own] what this installation read itself, the only marks it publishes.
+ * State kept before [own] existed carries its marks over, as NIP-RS allows once.
+ */
+data class StoredReadState(
+    val clientId: String,
+    val slotId: String,
+    val contexts: Map<String, Long>,
+    val own: Map<String, Long> = contexts,
+)
 
 /** Where the client keeps its read state and installation ids between runs. */
 interface ReadStateStore {

@@ -11,15 +11,17 @@ import kotlinx.serialization.json.putJsonObject
 import kotlin.random.Random
 
 /**
- * Cross-device read state as NIP-RS (docs/nips/NIP-RS.md at the pinned version) defines it:
- * one encrypted kind:30078 per installation, a map from context to "read up to" time.
+ * Cross-device read state as NIP-RS defines it: one encrypted kind:30078 per installation, a
+ * map from context to "read up to" time.
  *
- * The two Buzz apps read different marks at the pinned version: the desktop app the room
- * (`<room>`), `thread:<root>` and `msg:<id>`; the phone app also its catch-up marks
- * (`activity:<room>`, `thread-activity:<root>`; mobile/lib/features/channels/reading_marks.dart).
- * So this client writes the room and the thread marks of both, reads all of them, and writes
- * frontier entries only. It neither reads nor writes the manual-unread override layer (`ov_*`),
- * so it fetches within the 7-day horizon.
+ * It follows the Buzz frontier-only retention profile (docs/nips/NIP-RS.md upstream, f6ed6aeec):
+ * - it writes only the room mark (`<room>`) and `thread:<root>`, the marks every Buzz app reads;
+ * - it never creates `msg:<id>` or the legacy catch-up marks (`activity:<room>`,
+ *   `thread-activity:<root>`), but reads them with their old meaning, because older Buzz phone
+ *   apps still write them;
+ * - every mark counts at least up to the 30-day retention floor;
+ * - it publishes its own reads only, never what it learned from the user's other devices.
+ * It neither reads nor writes the manual-unread override layer (`ov_*`).
  */
 data class ReadStateBlob(val clientId: String, val contexts: Map<String, Long>) {
 
@@ -33,7 +35,11 @@ data class ReadStateBlob(val clientId: String, val contexts: Map<String, Long>) 
     companion object {
         const val D_PREFIX = "read-state:"
         const val T_TAG = "read-state"
-        const val HORIZON_SECONDS = 7L * 24 * 60 * 60
+        /** The semantic retention floor of the Buzz profile: older messages count as read. */
+        const val RETENTION_SECONDS = 30L * 24 * 60 * 60
+
+        /** Plaintext bytes for the entries of one blob: the profile allows 40 KiB including the envelope. */
+        const val MAX_ENTRY_BYTES = 40 * 1024 - 256
         private const val MAX_CONTEXTS = 10_000
         private const val MAX_CONTEXT_BYTES = 256
         private const val MAX_TIMESTAMP = 4_294_967_295L
@@ -62,11 +68,14 @@ data class ReadStateBlob(val clientId: String, val contexts: Map<String, Long>) 
             return ReadStateBlob(clientId, out)
         }
 
-        /** Catch-up mark for a room's ordinary top-level messages (the Buzz phone app). */
-        fun activityKey(channelId: String): String = "activity:$channelId"
+        /** Everything at or before this time is read, whatever the marks say. */
+        fun floor(now: Long): Long = maxOf(0L, now - RETENTION_SECONDS)
 
-        /** Catch-up mark for a thread's replies (the Buzz phone app). */
-        fun threadActivityKey(rootId: String): String = "thread-activity:$rootId"
+        /** Legacy catch-up mark of older Buzz phone apps for a room's ordinary top-level messages. Read only. */
+        fun legacyActivityKey(channelId: String): String = "activity:$channelId"
+
+        /** Legacy catch-up mark of older Buzz phone apps for a thread's replies. Read only. */
+        fun legacyThreadActivityKey(rootId: String): String = "thread-activity:$rootId"
 
         /** NIP-RS thread context. */
         fun threadKey(rootId: String): String = "thread:$rootId"
@@ -76,7 +85,7 @@ data class ReadStateBlob(val clientId: String, val contexts: Map<String, Long>) 
 
         /**
          * The contexts this client reads: room marks, NIP-RS thread and message marks (only
-         * with a 64-hex id, as NIP-RS says), and the two catch-up marks.
+         * with a 64-hex id, as NIP-RS says), and the two legacy catch-up marks.
          */
         fun isUsedContext(key: String): Boolean =
             !key.contains(':') || key.startsWith("activity:") || key.startsWith("thread-activity:") ||
@@ -84,29 +93,34 @@ data class ReadStateBlob(val clientId: String, val contexts: Map<String, Long>) 
                 (key.startsWith("msg:") && key.removePrefix("msg:").isHex(64))
 
         /**
-         * What this device keeps, as the Buzz phone app prunes it: room and catch-up marks always;
-         * thread and message marks only from the last 7 days, the newest [maxPrunable] of them.
+         * What this device keeps: marks above the retention floor (below it, the floor reads the
+         * same messages). Legacy message marks from other devices: the newest [maxMessageMarks].
          */
-        fun prune(contexts: Map<String, Long>, now: Long, maxPrunable: Int = 1_000): Map<String, Long> {
-            val (prunable, kept) = contexts.entries.partition { it.key.startsWith("thread:") || it.key.startsWith("msg:") }
-            val fresh = prunable.filter { it.value >= now - HORIZON_SECONDS }
-                .sortedByDescending { it.value }
-                .take(maxPrunable)
-            return (kept + fresh).associate { it.key to it.value }
+        fun prune(contexts: Map<String, Long>, now: Long, maxMessageMarks: Int = 1_000): Map<String, Long> {
+            val floor = floor(now)
+            val (messages, kept) = contexts.entries.filter { it.value > floor }.partition { it.key.startsWith("msg:") }
+            val newestMessages = messages.sortedByDescending { it.value }.take(maxMessageMarks)
+            return (kept + newestMessages).associate { it.key to it.value }
         }
 
         /**
-         * The marks to publish, at most [max]: never message marks (this client does not write
-         * them, and like the Buzz phone app it does not republish other devices' ones); room marks
-         * first, then the most recent of the rest, so a new read always syncs.
+         * The marks to publish from this installation's own reads, within [maxEntryBytes] of
+         * plaintext: never message marks; room marks first, then the most recent of the rest.
+         * What does not fit stays on this device (the profile wants extra coordinates for it,
+         * which this client does not use yet).
          */
-        fun forPublishing(contexts: Map<String, Long>, max: Int): Map<String, Long> {
-            val candidates = contexts.filterKeys { !it.startsWith("msg:") }
-            if (candidates.size <= max) return candidates
-            return candidates.entries
+        fun forPublishing(own: Map<String, Long>, maxEntryBytes: Int = MAX_ENTRY_BYTES): Map<String, Long> {
+            val ordered = own.entries.filter { !it.key.startsWith("msg:") }
                 .sortedWith(compareBy<Map.Entry<String, Long>> { if (it.key.contains(':')) 1 else 0 }.thenByDescending { it.value }.thenBy { it.key })
-                .take(max)
-                .associate { it.key to it.value }
+            val out = LinkedHashMap<String, Long>()
+            var bytes = 0
+            for ((key, at) in ordered) {
+                // "key":123, as compact JSON writes it.
+                bytes += JsonPrimitive(escapeKey(key)).toString().encodeToByteArray().size + at.toString().length + 2
+                if (bytes > maxEntryBytes) break
+                out[key] = at
+            }
+            return out
         }
 
         /** NIP-RS escapes raw ids that start with the reserved `ov_` or `esc:`. */
@@ -150,12 +164,12 @@ fun CommunityEventTemplates.readState(slotId: String, ciphertext: String, create
     )
 }
 
-/** Every read-state blob of [me] from the last 7 days. */
+/** Every read-state blob of [me] from within the retention floor; older ones hold only read marks. */
 fun CommunityFilters.readStates(me: String, now: Long): RelayFilter = RelayFilter(
     kinds = listOf(CommunityKinds.APP_DATA),
     authors = listOf(me),
     tags = mapOf('t' to listOf(ReadStateBlob.T_TAG)),
-    since = now - ReadStateBlob.HORIZON_SECONDS,
+    since = ReadStateBlob.floor(now),
 )
 
 /** This installation's own blob, for read-before-write. */
@@ -216,15 +230,19 @@ object UnreadRules {
     fun threadsOf(events: Collection<CommunityEvent>, me: String): Set<String> =
         events.filter { it.pubkey == me && it.kind in KINDS }.mapTo(HashSet()) { ThreadRef.of(it)?.rootId ?: it.id }
 
-    /** The newest mark that reads [item] in [channelId]: the room, its own, its thread's, or the catch-up mark. */
-    fun readAt(item: Item, channelId: String, marks: Map<String, Long>): Long? = listOfNotNull(
+    /**
+     * How far [item] in [channelId] is read: the newest of the room mark, its own, its thread's,
+     * the legacy catch-up marks, and the retention [floor].
+     */
+    fun readAt(item: Item, channelId: String, marks: Map<String, Long>, floor: Long = 0): Long = listOfNotNull(
+        floor,
         marks[channelId],
         marks[ReadStateBlob.msgKey(item.id)],
         item.rootId?.let { marks[ReadStateBlob.threadKey(it)] },
-        item.rootId?.let { marks[ReadStateBlob.threadActivityKey(it)] },
-        if (item.channelCatchUp) marks[ReadStateBlob.activityKey(channelId)] else null,
-    ).maxOrNull()
+        item.rootId?.let { marks[ReadStateBlob.legacyThreadActivityKey(it)] },
+        if (item.channelCatchUp) marks[ReadStateBlob.legacyActivityKey(channelId)] else null,
+    ).max()
 
-    fun isUnread(item: Item, channelId: String, marks: Map<String, Long>): Boolean =
-        item.createdAt > (readAt(item, channelId, marks) ?: -1)
+    fun isUnread(item: Item, channelId: String, marks: Map<String, Long>, floor: Long = 0): Boolean =
+        item.createdAt > readAt(item, channelId, marks, floor)
 }

@@ -134,7 +134,8 @@ class ReadStateTest {
         val signer = FakeSigner(BOB)
         val (session, scope) = readySession(factory, signer)
         val slot = "aaa111aaa111aaa111aaa111aaa111aa"
-        val store = MemoryReadStateStore(StoredReadState("client-A", slot, mapOf("room-1" to 5L)))
+        // Read times near the clock: anything older than the 30-day floor is dropped as read anyway.
+        val store = MemoryReadStateStore(StoredReadState("client-A", slot, mapOf("room-1" to 1_700_000_005L)))
         val sync = ReadStateSync(session, BOB, MarkingCipher, store, { 1_700_001_200 }, scope)
 
         val result = async { sync.publish() }
@@ -143,7 +144,7 @@ class ReadStateTest {
         val foreign = CommunityTestEvents.event(
             CommunityKinds.APP_DATA,
             listOf(listOf("d", "read-state:$slot"), listOf("t", "read-state")),
-            "enc:" + """{"v":1,"client_id":"client-B","contexts":{"room-2":9}}""",
+            "enc:" + """{"v":1,"client_id":"client-B","contexts":{"room-2":1700000009}}""",
             pubkey = BOB,
             createdAt = 1_700_009_999,
         )
@@ -156,7 +157,7 @@ class ReadStateTest {
         assertEquals(newSlot, store.load().slotId)
         assertEquals(1_700_001_200, published.createdAt, "a fresh coordinate has nothing to be newer than")
         // client-B's read times are still merged in.
-        assertEquals(mapOf("room-1" to 5L, "room-2" to 9L), sync.readAt.value)
+        assertEquals(mapOf("room-1" to 1_700_000_005L, "room-2" to 1_700_000_009L), sync.readAt.value)
         factory.last.listener.onMessage("""["OK","${published.id}",true,""]""")
         runCurrent()
         result.await()
@@ -178,22 +179,74 @@ class ReadStateTest {
     }
 
     @Test
-    fun contexts_arePrunedAndPublishedAsTheBuzzPhoneAppDoes() {
+    fun contexts_areKeptAndPublishedAsTheBuzzFrontierOnlyProfileSays() {
         val root = CommunityTestEvents.id(1)
         val message = CommunityTestEvents.id(2)
+        val thread3 = "thread:${CommunityTestEvents.id(3)}"
         assertTrue(ReadStateBlob.isUsedContext("thread:$root") && ReadStateBlob.isUsedContext("msg:$message"))
         // NIP-RS: thread: and msg: without a 64-hex id are opaque, and this client does not read them.
         assertTrue(!ReadStateBlob.isUsedContext("thread:general") && !ReadStateBlob.isUsedContext("group:dev"))
 
-        // Kept: room and catch-up marks always; thread and message marks of the last 7 days, the newest first.
+        // Kept: every mark above the 30-day floor (at the floor, the floor itself reads the same); message marks capped.
         val now = 1_700_000_000L
-        val old = now - ReadStateBlob.HORIZON_SECONDS - 1
-        val marks = mapOf("msg:$message" to now - 5, "activity:room" to old, "thread:$root" to old, "room" to old, "thread:${CommunityTestEvents.id(3)}" to now - 9)
-        assertEquals(setOf("msg:$message", "activity:room", "room", "thread:${CommunityTestEvents.id(3)}"), ReadStateBlob.prune(marks, now).keys)
-        assertEquals(setOf("msg:$message", "activity:room", "room"), ReadStateBlob.prune(marks, now, maxPrunable = 1).keys)
-        // Published: never message marks; room marks first, then the most recent.
-        assertEquals(setOf("activity:room", "thread:$root", "room", "thread:${CommunityTestEvents.id(3)}"), ReadStateBlob.forPublishing(marks, 10).keys)
-        assertEquals(setOf("room", "thread:${CommunityTestEvents.id(3)}"), ReadStateBlob.forPublishing(marks, 2).keys)
+        val floor = ReadStateBlob.floor(now)
+        assertEquals(now - 30L * 24 * 60 * 60, floor)
+        val marks = mapOf("msg:$message" to now - 5, "activity:old" to floor, "thread:$root" to floor - 1, "room" to now - 10, thread3 to now - 9, "activity:room" to now - 3)
+        assertEquals(setOf("msg:$message", "room", thread3, "activity:room"), ReadStateBlob.prune(marks, now).keys)
+        assertEquals(setOf("room", thread3, "activity:room"), ReadStateBlob.prune(marks, now, maxMessageMarks = 0).keys)
+
+        // Published: never message marks; room marks first, then the most recent, within the byte budget.
+        assertEquals(setOf("room", thread3, "activity:room", "activity:old", "thread:$root"), ReadStateBlob.forPublishing(marks).keys)
+        val roomOnly = "\"room\":${now - 10},".length
+        assertEquals(setOf("room"), ReadStateBlob.forPublishing(marks, maxEntryBytes = roomOnly).keys)
+        assertEquals(emptyMap(), ReadStateBlob.forPublishing(marks, maxEntryBytes = roomOnly - 1))
+        // A full blob stays inside the profile's 40 KiB per plaintext.
+        val many = (0 until 2_000).associate { "thread:${CommunityTestEvents.id(10_000 + it)}" to now - it }
+        val published = ReadStateBlob("c".repeat(64), ReadStateBlob.forPublishing(many))
+        assertTrue(published.contexts.size in 1 until many.size)
+        assertTrue(published.toJson().encodeToByteArray().size <= 40 * 1024)
+    }
+
+    @Test
+    fun publish_sendsOwnReadsOnly_notWhatOtherDevicesRead() = runTest {
+        // The profile's vector: own 5, a peer 50, a local read to 10 -> the merged view says 50, the blob 10 (offsets to t0).
+        val factory = FakeSocketFactory()
+        val signer = FakeSigner(BOB)
+        val (session, scope) = readySession(factory, signer)
+        val slot = "aaa111aaa111aaa111aaa111aaa111aa"
+        val t0 = 1_700_000_000L
+        val store = MemoryReadStateStore(StoredReadState("client-A", slot, mapOf("room" to t0 + 5), own = mapOf("room" to t0 + 5)))
+        val sync = ReadStateSync(session, BOB, MarkingCipher, store, { 1_700_001_200 }, scope, debounceMs = Long.MAX_VALUE)
+        val following = scope.async { sync.follow() }
+        runCurrent()
+        val followId = factory.last.frames("REQ").last().substringAfter("[\"REQ\",\"").substringBefore('"')
+        val peer = CommunityTestEvents.event(
+            CommunityKinds.APP_DATA,
+            listOf(listOf("d", "read-state:bbb222bbb222bbb222bbb222bbb222bb"), listOf("t", "read-state")),
+            "enc:" + """{"v":1,"client_id":"client-B","contexts":{"room":${t0 + 50},"other":${t0 + 7}}}""",
+            pubkey = BOB,
+            createdAt = 1_700_001_100,
+        )
+        factory.last.listener.onMessage("""["EVENT","$followId",${peer.toJson()}]""")
+        factory.last.listener.onMessage("""["EOSE","$followId"]""")
+        runCurrent()
+        sync.markRead(listOf("room"), t0 + 10)
+        runCurrent()
+        assertEquals(mapOf("room" to t0 + 50, "other" to t0 + 7), sync.readAt.value)
+        assertEquals(mapOf("room" to t0 + 10), store.load().own)
+
+        val result = async { sync.publish() }
+        runCurrent()
+        val ownId = factory.last.frames("REQ").last().substringAfter("[\"REQ\",\"").substringBefore('"')
+        factory.last.listener.onMessage("""["EOSE","$ownId"]""")
+        runCurrent()
+        val blob = assertNotNull(ReadStateBlob.parse(signer.signed.last().content.removePrefix("enc:")))
+        assertEquals(mapOf("room" to t0 + 10), blob.contexts)
+        factory.last.listener.onMessage("""["OK","${signer.signed.last().id}",true,""]""")
+        runCurrent()
+        result.await()
+        following.cancel()
+        scope.cancel()
     }
 
     @Test
@@ -221,14 +274,16 @@ class ReadStateTest {
 
         fun unread(marks: Map<String, Long>) = items.filter { UnreadRules.isUnread(it, room, marks) }.map { it.id }
         assertEquals(items.map { it.id }, unread(emptyMap()))
-        // The phone app's catch-up mark reads ordinary top-level messages only.
-        assertEquals(listOf(inMyThread.id, namingMe.id, broadcast.id), unread(mapOf(ReadStateBlob.activityKey(room) to 2_000L)))
+        // The legacy catch-up mark of older phone apps reads ordinary top-level messages only.
+        assertEquals(listOf(inMyThread.id, namingMe.id, broadcast.id), unread(mapOf(ReadStateBlob.legacyActivityKey(room) to 2_000L)))
         // The room mark reads everything up to it; thread and message marks read their own.
         assertEquals(listOf(namingMe.id, broadcast.id), unread(mapOf(room to 1_004L)))
         assertEquals(listOf(topLevel.id, namingMe.id, broadcast.id), unread(mapOf(ReadStateBlob.threadKey(myRoot) to 2_000L)))
         assertEquals(listOf(topLevel.id, inMyThread.id, broadcast.id), unread(mapOf(ReadStateBlob.msgKey(namingMe.id) to namingMe.createdAt)))
         // A broadcast reply shows in the room, so like the phone app its thread's marks do not read it.
-        assertEquals(listOf(topLevel.id, broadcast.id), unread(mapOf(ReadStateBlob.threadActivityKey(myRoot) to 2_000L, ReadStateBlob.threadActivityKey(foreignRoot) to 2_000L)))
+        assertEquals(listOf(topLevel.id, broadcast.id), unread(mapOf(ReadStateBlob.legacyThreadActivityKey(myRoot) to 2_000L, ReadStateBlob.legacyThreadActivityKey(foreignRoot) to 2_000L)))
+        // The retention floor reads everything at or before it, with no mark at all.
+        assertEquals(listOf(namingMe.id, broadcast.id), items.filter { UnreadRules.isUnread(it, room, emptyMap(), floor = 1_004L) }.map { it.id })
         // Only replies that the room's timeline does not show are "in a thread".
         assertEquals(listOf(inMyThread.id, namingMe.id), items.filter { it.inThread }.map { it.id })
     }
