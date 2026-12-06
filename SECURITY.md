@@ -140,9 +140,10 @@ Implementation references: [BackupRepository](androidApp/src/main/java/com/cruxc
     device knowing. Own key and earlier keys are written in one commit.
     "Try an earlier key" takes them back one by one; the key derived from
     the current app key stays derived, any other key taken back stays until
-    the app key changes. An invite is always claimed with the derived key,
-    not with a key taken back, so a new membership belongs to the key a
-    restored app key brings back.
+    the app key changes. Without Amber, an invite is claimed with the key
+    derived from the app key, never with a key taken back, so a new
+    membership belongs to the key a restored app key brings back. With
+    Amber there is no app key to derive from, and the random key stays.
 - **Storage.** EncryptedSharedPreferences (`community_account_secure`,
   AES-256-GCM, key in Android Keystore), excluded from cloud backup and
   device transfer. Importing another app key, switching to Amber and
