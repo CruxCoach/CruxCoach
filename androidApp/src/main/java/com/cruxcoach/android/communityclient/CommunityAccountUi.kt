@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PersistableBundle
+import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -37,16 +38,19 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -66,14 +70,19 @@ private const val MIN_EXPORT_PASSWORD = 8
 private const val CLIPBOARD_CLEAR_SECONDS = 60
 private const val MAX_KEY_FILE_BYTES = 1024
 
-/** "Already a member?" next to joining: bring the key from the Buzz app, or connect with the own key. */
+/**
+ * "Already a member?" next to joining: bring the key from the Buzz app, or connect with the own key.
+ * An own key that is a member is never replaced, so then only connecting is offered.
+ */
 @Composable
 internal fun AlreadyMemberRow(state: CommunityHomeState, viewModel: CommunityHomeViewModel) {
     var importing by remember { mutableStateOf(false) }
     Text(stringResource(R.string.community_client_already_member), style = MaterialTheme.typography.bodyMedium)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        OutlinedButton(onClick = { importing = true }, modifier = Modifier.testTag("community_account_import")) {
-            Text(stringResource(R.string.community_account_member_import))
+        if (!state.ownIsMember) {
+            OutlinedButton(onClick = { importing = true }, modifier = Modifier.testTag("community_account_import")) {
+                Text(stringResource(R.string.community_account_member_import))
+            }
         }
         TextButton(onClick = viewModel::connectAsMember) { Text(stringResource(R.string.community_client_connect_member)) }
     }
@@ -146,10 +155,12 @@ private fun ImportAccountDialog(edit: AccountEdit, onImport: (String, String?) -
     var pasted by remember { mutableStateOf<String?>(null) }
     val doneAt = remember { edit.importedCount }
     LaunchedEffect(edit.importedCount) {
-        if (edit.importedCount > doneAt) {
-            pasted?.let { clearClipboardIf(context, it) }
-            onDismiss()
-        }
+        if (edit.importedCount > doneAt) onDismiss()
+    }
+    // Also when the dialog goes away without an import (cancelled, or the screen changed at once).
+    val pastedNow by rememberUpdatedState(pasted)
+    DisposableEffect(Unit) {
+        onDispose { pastedNow?.let { clearClipboardIf(context, it) } }
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) readSmallText(context, uri)?.let { input = it.trim(); onClearError() }
@@ -198,7 +209,11 @@ private fun ImportAccountDialog(edit: AccountEdit, onImport: (String, String?) -
                 CircularProgressIndicator(Modifier.size(24.dp))
             } else {
                 Button(
-                    onClick = { onImport(input, password.takeIf { needsPassword }) },
+                    onClick = {
+                        // Taken: off the clipboard now. The text stays in the field for another try.
+                        pasted?.let { clearClipboardIf(context, it) }
+                        onImport(input, password.takeIf { needsPassword })
+                    },
                     enabled = input.isNotBlank() && (!needsPassword || password.isNotEmpty()),
                     modifier = Modifier.testTag("community_account_import_confirm"),
                 ) { Text(stringResource(R.string.community_account_import_confirm)) }
@@ -311,6 +326,41 @@ private fun clearClipboardIf(context: Context, text: String) {
     if (clipboardText(context) == text) clipboard(context).clearPrimaryClip()
 }
 
+/**
+ * A copied key waiting to be cleared. Since Android 10 an app without window focus cannot read
+ * the clipboard, and the key is copied to paste it into another app: so the clear also runs when
+ * the app has focus again, and only if the clipboard still holds the key (by its label).
+ */
+private object PendingClipClear {
+    @Volatile private var label: String? = null
+    @Volatile private var dueAt = 0L
+
+    fun schedule(context: Context, clipLabel: String) {
+        label = clipLabel
+        dueAt = SystemClock.elapsedRealtime() + CLIPBOARD_CLEAR_SECONDS * 1000L
+        val app = context.applicationContext
+        Handler(Looper.getMainLooper()).postDelayed({ check(app) }, CLIPBOARD_CLEAR_SECONDS * 1000L)
+    }
+
+    fun check(context: Context) {
+        val wanted = label ?: return
+        if (SystemClock.elapsedRealtime() < dueAt) return
+        // Null without focus (or with an empty clipboard): try again when the app has focus.
+        val description = clipboard(context).primaryClipDescription ?: return
+        // Do not erase what the user copied after the key.
+        if (description.label == wanted) clipboard(context).clearPrimaryClip()
+        label = null
+    }
+}
+
+/** Clears a copied key that is due as soon as this screen's window has focus again. */
+@Composable
+internal fun ClearCopiedKeyOnFocus() {
+    val context = LocalContext.current
+    val focused = LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(focused) { if (focused) PendingClipClear.check(context) }
+}
+
 /** Copies a key marked as sensitive (hidden from clipboard previews) and clears it again after a minute. */
 private fun copySensitive(context: Context, text: String) {
     val manager = clipboard(context)
@@ -320,10 +370,7 @@ private fun copySensitive(context: Context, text: String) {
         putBoolean(if (Build.VERSION.SDK_INT >= 33) ClipDescription.EXTRA_IS_SENSITIVE else "android.content.extra.IS_SENSITIVE", true)
     }
     manager.setPrimaryClip(clip)
-    Handler(Looper.getMainLooper()).postDelayed({
-        // Do not erase what the user copied after the key.
-        if (manager.primaryClipDescription?.label == label) manager.clearPrimaryClip()
-    }, CLIPBOARD_CLEAR_SECONDS * 1000L)
+    PendingClipClear.schedule(context, label)
     Toast.makeText(context, context.getString(R.string.community_account_copied, CLIPBOARD_CLEAR_SECONDS), Toast.LENGTH_SHORT).show()
 }
 

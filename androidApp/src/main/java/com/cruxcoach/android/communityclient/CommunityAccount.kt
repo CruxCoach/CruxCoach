@@ -50,6 +50,10 @@ internal interface AccountModeStore {
 
     /** The key that joined in builds before the own account (it was always the CruxCoach identity). */
     fun legacyJoinedPubkey(): String?
+
+    /** The own key the server confirmed as a member, if any. Kept when the device forgets the community. */
+    fun loadOwnMember(): String?
+    fun saveOwnMember(pubkey: String)
 }
 
 /**
@@ -97,10 +101,13 @@ internal object CommunityKeyDerivation {
 /**
  * Which key the community sees, and the own community key.
  *
- * - The own key is made once, when a community step first needs it: derived from the app's key, or
- *   random with Amber, which cannot hand out key material. After that it is only read, so an app key
- *   import, a switch to Amber or deleting the app key changes nothing here.
- * - "Already a member?" replaces it with a key brought from the Buzz app, before joining only.
+ * - The own key is made when a community step first needs it: derived from the app's key, or
+ *   random with Amber, which cannot hand out key material.
+ * - Until the server confirmed it as a member, a derived key follows the app key: the first step
+ *   may come before the user restored their real key, and restoring it must bring the account
+ *   back. Once it is a member it is only read, so an app key import, a switch to Amber or
+ *   deleting the app key changes nothing here.
+ * - "Already a member?" replaces it with a key brought from the Buzz app, never a member key.
  * - With [CommunityAccountMode.OWN] nothing asks public relays about the community key.
  */
 internal class CommunityAccounts(
@@ -139,29 +146,47 @@ internal class CommunityAccounts(
         return OwnCommunityKey(secret, pubkeyOf(secret), stored.source).also { cached = it }
     }
 
-    /** The own key, made now if it is missing. */
+    /** The own key, made now if it is missing; a derived key that is no member yet follows the app key. */
     @Synchronized
     fun ensureOwn(): OwnCommunityKey {
-        own()?.let { return it }
         val local = if (app.usesAmber) null else app.localSecret()
-        val made = if (local != null) {
-            StoredCommunityKey(CommunityKeyDerivation.derive(local).toLowerHex(), CommunityKeySource.DERIVED)
+        val existing = own()
+        if (existing != null) {
+            if (existing.source != CommunityKeySource.DERIVED || local == null || ownIsMember()) return existing
+            val again = CommunityKeyDerivation.derive(local)
+            if (again.contentEquals(existing.secret)) return existing
+            vault.save(StoredCommunityKey(again.toLowerHex(), CommunityKeySource.DERIVED))
         } else {
-            StoredCommunityKey(newRandomSecret().toLowerHex(), CommunityKeySource.RANDOM)
+            val made = if (local != null) {
+                StoredCommunityKey(CommunityKeyDerivation.derive(local).toLowerHex(), CommunityKeySource.DERIVED)
+            } else {
+                StoredCommunityKey(newRandomSecret().toLowerHex(), CommunityKeySource.RANDOM)
+            }
+            vault.save(made)
         }
-        vault.save(made)
         cached = null
         return own() ?: error("the community key was not saved")
     }
 
-    /** Replaces the own key with [secret] ("already a member?"). The caller makes sure no membership is lost. */
+    /** Replaces the own key with [secret] ("already a member?"). Never a key the server confirmed as a member. */
     @Synchronized
     fun importOwn(secret: ByteArray): OwnCommunityKey {
         require(CommunityKeyDerivation.isValidSecret(secret)) { "not a secret key" }
+        check(!ownIsMember()) { "the community account is a member; it is not replaced" }
         vault.save(StoredCommunityKey(secret.toLowerHex(), CommunityKeySource.IMPORTED))
         cached = null
         return own() ?: error("the community key was not saved")
     }
+
+    /** The server let [pubkey] in as a member; if it is the own key, that key stays from now on. */
+    @Synchronized
+    fun confirmMember(pubkey: String) {
+        if (own()?.pubkey == pubkey && modes.loadOwnMember() != pubkey) modes.saveOwnMember(pubkey)
+    }
+
+    /** Whether the own key is a member, as far as this device saw. */
+    @Synchronized
+    fun ownIsMember(): Boolean = own()?.pubkey?.let { it == modes.loadOwnMember() } ?: false
 
     /** The key the community sees now, without making one. */
     @Synchronized
@@ -264,8 +289,16 @@ internal class PrefsAccountModeStore(
 
     override fun legacyJoinedPubkey(): String? = prefs.getString(joinedPubkeyKey, null)
 
+    override fun loadOwnMember(): String? = prefs.getString(KEY_OWN_MEMBER, null)
+
+    override fun saveOwnMember(pubkey: String) {
+        // commit: this decides whether the key may still be replaced.
+        prefs.edit().putString(KEY_OWN_MEMBER, pubkey).commit()
+    }
+
     private companion object {
         const val KEY_MODE = "account_mode"
+        const val KEY_OWN_MEMBER = "own_member_pubkey"
     }
 }
 

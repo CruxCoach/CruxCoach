@@ -56,27 +56,56 @@ class CommunityAccountsTest {
         assertFailsWith<IllegalArgumentException> { CommunityKeyDerivation.derive(ByteArray(32)) }
     }
 
-    /** Import, switch to Amber, another key, no key: the community account stays as it was made. */
+    /**
+     * The first community step can come before the user restored their real app key: until the
+     * server confirmed a membership, the derived key follows the app key. Then it stays, whatever
+     * happens to the app key (Amber, another key, a restart).
+     */
     @Test
-    fun ownKey_isMadeOnce_andSurvivesEveryChangeOfTheAppKey() {
+    fun derivedKey_followsTheAppKey_untilItIsAMember_thenStays() {
         val app = FakeApp(secret = "01".repeat(32).hexToBytes())
         val vault = FakeVault()
-        val accounts = accounts(app, vault)
+        val modes = FakeModes()
+        val accounts = accounts(app, vault, modes)
 
         assertNull(accounts.currentPubkey(), "showing the screen makes no key")
         val made = accounts.ensureOwn()
         assertEquals(CommunityKeySource.DERIVED, made.source)
         assertEquals("35eb79fb0a85ff726f8f608e2ccb67ae314cbc6bb098de7e0e1bfca61b062cca", made.pubkey)
+        assertEquals(made.pubkey, accounts.ensureOwn().pubkey, "same app key, same community key")
+
+        app.secret = "02".repeat(32).hexToBytes()
+        val restored = accounts.ensureOwn()
+        assertEquals(xOnly(CommunityKeyDerivation.derive("02".repeat(32).hexToBytes())), restored.pubkey)
+        assertFalse(accounts.ownIsMember())
+        accounts.confirmMember("e".repeat(64))
+        assertFalse(accounts.ownIsMember(), "another key's membership says nothing about this one")
+        accounts.confirmMember(restored.pubkey)
+        assertTrue(accounts.ownIsMember())
 
         app.usesAmber = true
         app.secret = null
         app.pubkey = "a".repeat(64)
-        assertEquals(made.pubkey, accounts.currentPubkey())
+        assertEquals(restored.pubkey, accounts.currentPubkey())
         app.usesAmber = false
-        app.secret = "02".repeat(32).hexToBytes()
-        assertEquals(made.pubkey, accounts.ensureOwn().pubkey)
-        assertEquals(made.pubkey, accounts(app, vault).currentPubkey(), "after a restart, too")
-        assertEquals(1, vault.saves)
+        app.secret = "03".repeat(32).hexToBytes()
+        assertEquals(restored.pubkey, accounts.ensureOwn().pubkey)
+        assertEquals(restored.pubkey, accounts(app, vault, modes).currentPubkey(), "after a restart, too")
+        assertEquals(2, vault.saves)
+    }
+
+    /** "Already a member?" never replaces an own key that is a member, whichever mode is on. */
+    @Test
+    fun import_neverReplacesAMemberKey() {
+        val vault = FakeVault()
+        val modes = FakeModes()
+        val accounts = accounts(FakeApp(secret = null, usesAmber = true), vault, modes, random = { "04".repeat(32).hexToBytes() })
+        val member = accounts.ensureOwn()
+        accounts.confirmMember(member.pubkey)
+        accounts.setMode(CommunityAccountMode.APP_IDENTITY)
+        assertFailsWith<IllegalStateException> { accounts.importOwn("05".repeat(32).hexToBytes()) }
+        assertEquals("04".repeat(32), vault.stored?.secretHex)
+        assertEquals(member.pubkey, accounts.own()?.pubkey)
     }
 
     @Test
@@ -166,11 +195,16 @@ class CommunityAccountsTest {
 
     private class FakeModes(var legacy: String? = null) : AccountModeStore {
         private var mode: String? = null
+        private var ownMember: String? = null
         override fun loadMode(): String? = mode
         override fun saveMode(mode: String) {
             this.mode = mode
         }
         override fun legacyJoinedPubkey(): String? = legacy
+        override fun loadOwnMember(): String? = ownMember
+        override fun saveOwnMember(pubkey: String) {
+            ownMember = pubkey
+        }
     }
 
     private companion object {

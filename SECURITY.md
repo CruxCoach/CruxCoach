@@ -125,13 +125,16 @@ Implementation references: [BackupRepository](androidApp/src/main/java/com/cruxc
   - With the app's own key it is derived once:
     `HKDF-SHA256(ikm = app secret key, salt = "cruxcoach-community-key",
     info = "v1")`. An output that is no valid secp256k1 key is not
-    reduced; the next try uses info `v1|1`, `v1|2`, and so on. Restoring
-    the app key brings the same community account back.
+    reduced; the next try uses info `v1|1`, `v1|2`, and so on. Until the
+    server confirmed it as a member (an accepted invite or a sign-in), it
+    follows the app key, so restoring the app key brings the same
+    community account back; after that it stays, whatever happens to the
+    app key.
   - With Amber it is random, because Amber does not hand out key material.
     It is not part of the encrypted cloud backup; its way to another phone
     is the export below.
   - A key brought from the Buzz app ("Already a member?") replaces it, and
-    only before joining.
+    only while it is no member.
 - **Storage.** EncryptedSharedPreferences (`community_account_secure`,
   AES-256-GCM, key in Android Keystore), excluded from cloud backup and
   device transfer. Importing another app key, switching to Amber and
@@ -144,7 +147,11 @@ Implementation references: [BackupRepository](androidApp/src/main/java/com/cruxc
 - **Export.** By default as ncryptsec (NIP-49) with a password of at least
   8 characters. As a plain nsec only after an extra tap, because the Buzz
   app reads nothing else. Both appear only in dialogs that block
-  screenshots; the copy is marked sensitive and cleared after 60 seconds.
+  screenshots; the copy is marked sensitive and cleared after 60 seconds,
+  or, if the app was in the background then (Android hides the clipboard
+  from it), as soon as the community screen is in front again, if the
+  clipboard still holds the key. A pasted key leaves the clipboard once it
+  is taken.
   Nothing is written to a file.
 - Leakage of the community key from `CommunityAccounts`,
   `EncryptedCommunityKeyVault` or the export dialogs is in scope.
