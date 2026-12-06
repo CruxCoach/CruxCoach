@@ -76,6 +76,9 @@ class CommunityProtocolTest {
         assertEquals(45003, CommunityEventTemplates.forumComment(CHANNEL, id(10), "c", 1).kind)
         assertEquals(listOf(listOf("h", CHANNEL), listOf("e", id(10), "", "reply")), CommunityEventTemplates.forumComment(CHANNEL, id(10), "c", 1).tags)
         assertEquals(UnsignedEvent(5, 9021, listOf(listOf("h", CHANNEL)), ""), CommunityEventTemplates.joinRequest(CHANNEL, 5))
+        // Leaving: kind 9022, the room's h tag and nothing else, as the Buzz phone app and the relay at d676c7b expect.
+        assertEquals(UnsignedEvent(6, 9022, listOf(listOf("h", CHANNEL)), ""), CommunityEventTemplates.leaveRequest(CHANNEL, 6))
+        assertEquals(CommunityKinds.GROUP_LEAVE_REQUEST, CommunityEventTemplates.leaveRequest(CHANNEL, 6).kind)
 
         // Anything but an event id would make the relay treat a reply as a top-level message.
         assertFailsWith<IllegalArgumentException> { CommunityEventTemplates.streamMessage(CHANNEL, "re", 100, ThreadRef("stream", "stream")) }

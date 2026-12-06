@@ -55,6 +55,14 @@ object CommunityEventTemplates {
     fun joinRequest(channelId: String, createdAt: Long): UnsignedEvent =
         UnsignedEvent(createdAt, CommunityKinds.GROUP_JOIN_REQUEST, listOf(listOf("h", channelId)), "")
 
+    /**
+     * Leave a room (NIP-29 kind:9022): only the room's `h` tag and empty content, as the Buzz
+     * phone app sends it (channel_management_actions.dart `leaveChannel`). The relay takes it from
+     * any member except a room's only owner and removes the membership.
+     */
+    fun leaveRequest(channelId: String, createdAt: Long): UnsignedEvent =
+        UnsignedEvent(createdAt, CommunityKinds.GROUP_LEAVE_REQUEST, listOf(listOf("h", channelId)), "")
+
     /** NIP-42 answer to the relay's challenge. [relayUrl] is the bare WebSocket origin. */
     fun auth(relayUrl: String, challenge: String, createdAt: Long): UnsignedEvent =
         UnsignedEvent(

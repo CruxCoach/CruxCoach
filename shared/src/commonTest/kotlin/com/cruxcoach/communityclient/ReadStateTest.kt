@@ -391,5 +391,25 @@ class ReadStateTest {
         assertEquals(listOf(namingMe.id, broadcast.id), items.filter { UnreadRules.isUnread(it, room, emptyMap(), floor = 1_004L) }.map { it.id })
         // Only replies that the room's timeline does not show are "in a thread".
         assertEquals(listOf(inMyThread.id, namingMe.id), items.filter { it.inThread }.map { it.id })
+        // Only a p tag for the user is a mention: a broadcast or a reply in the user's thread is not.
+        assertEquals(listOf(namingMe.id), items.filter { it.mentionsMe }.map { it.id })
+    }
+
+    @Test
+    fun unreadSummary_countsAndMarksMentionsOfTheUser() {
+        val room = CommunityTestEvents.CHANNEL
+        val me = BOB
+        fun message(n: Int, vararg tags: List<String>) = CommunityTestEvents.event(
+            CommunityKinds.STREAM_MESSAGE, listOf(listOf("h", room)) + tags, "m$n",
+            pubkey = CommunityTestEvents.ALICE, createdAt = 1_000L + n, id = CommunityTestEvents.id(n),
+        )
+        val plain = listOf(message(1), message(2, listOf("p", CommunityTestEvents.ALICE)), message(3, listOf("broadcast", "1")))
+            .mapNotNull { UnreadRules.item(it, me, emptySet()) }
+        assertEquals(RoomUnread(3, mentioned = false), UnreadRules.summary(plain))
+        val namingMe = UnreadRules.item(message(4, listOf("p", me)), me, emptySet())
+        assertNotNull(namingMe)
+        assertTrue(namingMe.mentionsMe)
+        assertEquals(RoomUnread(4, mentioned = true), UnreadRules.summary(plain + namingMe))
+        assertEquals(RoomUnread(0, mentioned = false), UnreadRules.summary(emptyList()))
     }
 }

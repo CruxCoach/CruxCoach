@@ -192,6 +192,9 @@ private fun String.codePointCount(): Int {
     return count
 }
 
+/** A room's unread messages as the room list shows them: the count, and `@` when one names the user. */
+data class RoomUnread(val count: Long, val mentioned: Boolean)
+
 /**
  * Which messages make a room unread, and which read marks cover them, as the Buzz phone app
  * decides it at the pinned version (mobile/lib/features/channels/unread_badge/).
@@ -202,9 +205,17 @@ object UnreadRules {
 
     /**
      * One unread message, with what is needed to check it against later read marks. [inThread]:
-     * a reply that shows only inside its thread, not in the room's timeline.
+     * a reply that shows only inside its thread, not in the room's timeline. [mentionsMe]: it
+     * names the user with a `p` tag (the room list marks the room with `@`).
      */
-    data class Item(val id: String, val createdAt: Long, val rootId: String?, val channelCatchUp: Boolean, val inThread: Boolean)
+    data class Item(
+        val id: String,
+        val createdAt: Long,
+        val rootId: String?,
+        val channelCatchUp: Boolean,
+        val inThread: Boolean,
+        val mentionsMe: Boolean = false,
+    )
 
     /**
      * The unread item for [event], or null if it does not count: it must be by someone other
@@ -226,8 +237,12 @@ object UnreadRules {
             rootId = thread?.rootId?.takeIf { !broadcast },
             channelCatchUp = thread == null && !highPriority,
             inThread = thread != null && !broadcast,
+            mentionsMe = namesMe,
         )
     }
+
+    /** What the room list shows for a room's unread [items]: how many, and whether one names the user. */
+    fun summary(items: Collection<Item>): RoomUnread = RoomUnread(items.size.toLong(), items.any { it.mentionsMe })
 
     /** The threads [me] started or answered, as far as [events] show. */
     fun threadsOf(events: Collection<CommunityEvent>, me: String): Set<String> =
