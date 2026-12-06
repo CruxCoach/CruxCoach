@@ -311,36 +311,6 @@ class NostrProfileManager @Inject constructor(
         }
     }
 
-    /**
-     * The event in [eventJson] if it is a valid Kind-0 of [pubkey]. Relay is
-     * untrusted: verify pubkey, kind, and Schnorr signature before trusting the
-     * profile content. Without this, any relay can return a forged kind:0 that
-     * overwrites the cached lud16 and redirects zaps to an attacker wallet.
-     */
-    private fun verifiedProfileEvent(pubkey: String, eventJson: String): Event? {
-        val event = runCatching { Event.fromJson(eventJson) }.getOrNull() ?: return null
-        val signatureValid = event.verifySignature()
-        val idValid = signatureValid && event.verifyId()
-        if (!NostrEventPolicy.accepts(
-                actualPubkey = event.pubKey,
-                actualKind = event.kind,
-                expectedPubkey = pubkey,
-                expectedKind = KIND_METADATA,
-                signatureValid = signatureValid,
-                idValid = idValid,
-            )
-        ) {
-            Log.w(TAG, "Profile event author/kind/signature/id invalid for ${pubkey.take(8)}")
-            return null
-        }
-        val nowSeconds = System.currentTimeMillis() / 1000
-        if (!NostrEventPolicy.isCreatedAtAcceptable(event.createdAt, nowSeconds)) {
-            Log.w(TAG, "Profile event timestamp too far in future for ${pubkey.take(8)}")
-            return null
-        }
-        return event
-    }
-
     private fun parseAndCacheProfile(pubkey: String, eventJson: String): NostrProfileData? {
         return try {
             val event = verifiedProfileEvent(pubkey, eventJson) ?: return null
@@ -471,3 +441,41 @@ class NostrProfileManager @Inject constructor(
         const val PROFILE_CACHE_TTL_SECONDS = 30L * 60L
     }
 }
+
+/**
+ * The event in [eventJson] if it is a valid Kind-0 of [pubkey]. Relay is
+ * untrusted: verify pubkey, kind, and Schnorr signature before trusting the
+ * profile content. Without this, any relay can return a forged kind:0 that
+ * overwrites the cached lud16 and redirects zaps to an attacker wallet.
+ *
+ * Outside the class on purpose: a member that names Quartz's [Event] in its
+ * signature makes mockk's inline mocking of [NostrProfileManager] load Event,
+ * which the unit-test JVM cannot (Quartz is built for a newer Java), and every
+ * test that mocks the class breaks.
+ */
+private fun verifiedProfileEvent(pubkey: String, eventJson: String): Event? {
+    val event = runCatching { Event.fromJson(eventJson) }.getOrNull() ?: return null
+    val signatureValid = event.verifySignature()
+    val idValid = signatureValid && event.verifyId()
+    if (!NostrEventPolicy.accepts(
+            actualPubkey = event.pubKey,
+            actualKind = event.kind,
+            expectedPubkey = pubkey,
+            expectedKind = PROFILE_KIND,
+            signatureValid = signatureValid,
+            idValid = idValid,
+        )
+    ) {
+        Log.w(PROFILE_LOG_TAG, "Profile event author/kind/signature/id invalid for ${pubkey.take(8)}")
+        return null
+    }
+    val nowSeconds = System.currentTimeMillis() / 1000
+    if (!NostrEventPolicy.isCreatedAtAcceptable(event.createdAt, nowSeconds)) {
+        Log.w(PROFILE_LOG_TAG, "Profile event timestamp too far in future for ${pubkey.take(8)}")
+        return null
+    }
+    return event
+}
+
+private const val PROFILE_LOG_TAG = "NostrProfileManager"
+private const val PROFILE_KIND = 0
