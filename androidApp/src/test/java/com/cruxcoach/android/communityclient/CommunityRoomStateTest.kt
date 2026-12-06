@@ -45,16 +45,21 @@ class CommunityRoomStateTest {
         threads: Map<String, ThreadSummary> = emptyMap(),
     ) = buildTimeline(messages, threads, outgoing, me, readMark, quiet, expanded) { it / 86_400 }
 
-    private fun List<TimelineItem>.shape(): List<String> = map {
-        when (it) {
-            is TimelineItem.Day -> "day${it.epochDay - day}"
-            TimelineItem.NewLine -> "new"
-            is TimelineItem.Message -> (if (it.showHeader) "M" else "m") + it.message.content.removePrefix("m")
-            is TimelineItem.Notice -> if (it.grouped) "n" else "N"
-            is TimelineItem.Joins -> "joins${it.count}" + if (it.expanded) "+" else ""
-            is TimelineItem.Outgoing -> (if (it.showHeader) "O" else "o") + it.outgoing.text
-        }
+    /** The rows as the screen draws them: a day label and the "New" line show above their row. */
+    private fun List<TimelineItem>.shape(): List<String> = flatMap {
+        listOfNotNull(
+            it.day?.let { d -> "day${d - day}" },
+            "new".takeIf { _ -> it is TimelineItem.Message && it.newLine },
+            when (it) {
+                is TimelineItem.Message -> (if (it.showHeader) "M" else "m") + it.message.content.removePrefix("m")
+                is TimelineItem.Notice -> if (it.grouped) "n" else "N"
+                is TimelineItem.Joins -> "joins${it.count}" + if (it.expanded) "+" else ""
+                is TimelineItem.Outgoing -> (if (it.showHeader) "O" else "o") + it.outgoing.text
+            },
+        )
     }
+
+    private fun List<TimelineItem>.hasNewLine() = any { it is TimelineItem.Message && it.newLine }
 
     @Test
     fun daySeparators_betweenYesterdayAndToday() {
@@ -77,9 +82,21 @@ class CommunityRoomStateTest {
     fun newLine_aboveTheFirstMessageByOthersAfterTheMark() {
         val messages = listOf(msg(1, mira, t0), msg(2, me, t0 + 10), msg(3, mira, t0 + 20), msg(4, jonas, t0 + 30))
         assertEquals(listOf("day0", "M1", "M2", "new", "M3", "M4"), build(messages, readMark = t0 + 5).shape())
-        assertFalse(build(messages, readMark = t0 + 30).contains(TimelineItem.NewLine))
-        assertFalse(build(messages, readMark = null).contains(TimelineItem.NewLine))
+        assertFalse(build(messages, readMark = t0 + 30).hasNewLine())
+        assertFalse(build(messages, readMark = null).hasNewLine())
         assertEquals("the line starts a new run", listOf("day0", "M1", "new", "M3"), build(listOf(msg(1, mira, t0), msg(3, mira, t0 + 20)), readMark = t0).shape())
+    }
+
+    @Test
+    fun anOlderPageOfTheSameDay_keepsEveryRowAMessage_andTheirKeys() {
+        val page = listOf(msg(3, mira, t0 + 600), msg(4, jonas, t0 + 700))
+        val before = build(page, readMark = t0 + 650)
+        val after = build(listOf(msg(1, jonas, t0), msg(2, mira, t0 + 60)) + page, readMark = t0 + 650)
+        // No row without content: the list keeps its place by a message, not by a date above it.
+        assertEquals(listOf(hex(3), hex(4)), before.map { it.key })
+        assertEquals(listOf(hex(1), hex(2), hex(3), hex(4)), after.map { it.key })
+        assertEquals("the date moves to the new first row", listOf(day, null, null, null), after.map { it.day })
+        assertEquals(listOf("day0", "M1", "M2", "M3", "new", "M4"), after.shape())
     }
 
     @Test
@@ -148,17 +165,24 @@ class CommunityRoomStateTest {
     @Test
     fun scrollHelpers() {
         val items = build(listOf(msg(1, mira, t0), msg(2, jonas, t0 + 10), msg(3, me, t0 + 20), msg(4, mira, t0 + 30)), readMark = t0 + 5)
-        // day0, M1, new, M2, M3, M4
-        assertEquals(2, initialIndex(items, focus = null))
-        assertEquals(4, initialIndex(items, focus = hex(3)))
-        assertEquals(2, initialIndex(items, focus = "gone"))
-        assertEquals(1, initialIndex(build(listOf(msg(1, mira, t0))), null))
-        assertEquals("the day row comes along", 0, initialIndex(items, focus = hex(1)))
-        assertEquals("M4 below; M3 is mine", 1, newerCount(items, lastVisible = 3, me = me))
-        assertEquals(0, newerCount(items, lastVisible = 5, me = me))
-        assertEquals(t0 + 10, newestReached(items, lastVisible = 3))
-        assertEquals(t0, newestReached(items, lastVisible = 2))
-        assertNull(newestReached(items, lastVisible = 0))
+        // M1 (with the day), M2 (with the "New" line), M3, M4
+        assertEquals("the first unread row, the line above it", 1, initialIndex(items, focus = null))
+        assertEquals(2, initialIndex(items, focus = hex(3)))
+        assertEquals(1, initialIndex(items, focus = "gone"))
+        assertEquals(0, initialIndex(build(listOf(msg(1, mira, t0))), null))
+        assertEquals("M4 below; M3 is mine", 1, newerCount(items, lastVisible = 1, me = me, readUpTo = t0 + 5))
+        assertEquals(0, newerCount(items, lastVisible = 3, me = me, readUpTo = t0 + 5))
+        assertEquals(t0 + 10, newestReached(items, lastVisible = 1))
+        assertEquals(t0, newestReached(items, lastVisible = 0))
+        assertNull(newestReached(items, lastVisible = -1))
+    }
+
+    @Test
+    fun toNewest_countsOnlyWhatWasNotRead() {
+        val read = build(listOf(msg(1, mira, t0), msg(2, jonas, t0 + 10), msg(3, mira, t0 + 20), msg(4, jonas, t0 + 30)))
+        assertEquals("read to the end, scrolled up: nothing new", 0, newerCount(read, lastVisible = 0, me = me, readUpTo = t0 + 30))
+        val more = build(listOf(msg(1, mira, t0), msg(2, jonas, t0 + 10), msg(3, mira, t0 + 20), msg(4, jonas, t0 + 30), msg(5, mira, t0 + 90)))
+        assertEquals("a new message while scrolled up", 1, newerCount(more, lastVisible = 0, me = me, readUpTo = t0 + 30))
     }
 
     @Test
@@ -187,9 +211,24 @@ class CommunityRoomStateTest {
         assertTrue("an announce room before joining", roomHeader(RoomListItem(channel("guest"), false, null), null, null, 0).readOnly)
         assertFalse("join to write", roomHeader(RoomListItem(channel(), false, null), null, null, 0).readOnly)
         assertNull(roomHeader(RoomListItem(channel(), true, null), emptyList(), null, 0).members)
-        assertEquals(RoomTimer(3_600, untilDeadline = true), roomTimer(channel(ttl = 86_400, deadline = 10_000), now = 6_400))
-        assertEquals(RoomTimer(0, untilDeadline = true), roomTimer(channel(deadline = 10), now = 50))
-        assertEquals(RoomTimer(86_400, untilDeadline = false), roomTimer(channel(ttl = 86_400), now = 0))
-        assertNull(roomTimer(channel(), now = 0))
+        assertEquals("the stored deadline is the later one", RoomTimer(3_600, untilDeadline = true), roomTimer(channel(ttl = 3_600, deadline = 10_000), now = 6_400, newestActivity = 5_000))
+        assertEquals(RoomTimer(86_400, untilDeadline = false), roomTimer(channel(ttl = 86_400), now = 0, newestActivity = null))
+        assertNull(roomTimer(channel(), now = 0, newestActivity = 0))
+        assertNull("no TTL: no timer", roomTimer(channel(deadline = 10), now = 50, newestActivity = 40))
+    }
+
+    @Test
+    fun timer_countsFromTheNewestMessage_whenTheStoredDeadlineIsBehind() {
+        val day = 86_400L
+        // The stored deadline passed long ago, but a message came an hour ago: a day after it, less one hour.
+        val stale = channel(ttl = day, deadline = 1_000)
+        assertEquals(RoomTimer(day - 3_600, untilDeadline = true), roomTimer(stale, now = 10 * day, newestActivity = 10 * day - 3_600))
+        // Neither the deadline nor the newest message is ahead: the TTL, never "1 min".
+        assertEquals(RoomTimer(day, untilDeadline = false), roomTimer(stale, now = 10 * day, newestActivity = 8 * day))
+        assertEquals(RoomTimer(day, untilDeadline = false), roomTimer(stale, now = 10 * day, newestActivity = null))
+        // The header takes the newest loaded message, else the room list's last activity.
+        val room = RoomListItem(stale, isMember = true, lastActivityAt = 10 * day - 7_200)
+        assertEquals(RoomTimer(day - 7_200, untilDeadline = true), roomHeader(room, null, null, 10 * day).timer)
+        assertEquals(RoomTimer(day - 60, untilDeadline = true), roomHeader(room, null, null, 10 * day, newestActivity = 10 * day - 60).timer)
     }
 }

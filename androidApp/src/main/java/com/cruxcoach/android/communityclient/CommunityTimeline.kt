@@ -1,0 +1,285 @@
+package com.cruxcoach.android.communityclient
+
+import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListLayoutInfo
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ArrowDownward
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.cruxcoach.android.R
+import com.cruxcoach.android.ui.theme.CruxCoachDesign
+import com.cruxcoach.android.ui.theme.OrangeAccent
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+
+/**
+ * Where the timeline holds, and which scrolls are the screen's own. [anchor] is a row kept at the
+ * top, [BOTTOM] for the newest row in view, or null once the user scrolled away. Scrolls the
+ * screen runs itself (opening, holding, "↓", a link to a message) count in [ownScrolls]; any
+ * other scroll (a drag, TalkBack, Switch Access, a mouse wheel, the keyboard) releases the anchor.
+ */
+@Stable
+class TimelineScroll(positioned: Boolean = false, anchor: String? = null) {
+    /** The timeline opened at its first row (a link's message, the first unread one or the newest). */
+    var positioned by mutableStateOf(positioned)
+    var anchor by mutableStateOf(anchor)
+    var ownScrolls by mutableIntStateOf(0)
+        private set
+
+    /** Runs a scroll of the screen's own; a scroll that starts while none runs is the user's. */
+    suspend fun own(block: suspend () -> Unit) {
+        ownScrolls++
+        try {
+            block()
+        } finally {
+            ownScrolls--
+        }
+    }
+
+    /** A link to a loaded message: scrolls there and keeps it at the top while rows grow. */
+    suspend fun showMessage(listState: LazyListState, index: Int, key: String) {
+        anchor = key
+        own { listState.animateScrollToItem(index) }
+    }
+
+    companion object {
+        val Saver: Saver<TimelineScroll, Any> = listSaver<TimelineScroll, Any>(
+            save = { listOf(it.positioned, it.anchor.orEmpty()) },
+            restore = { TimelineScroll(it[0] as Boolean, (it[1] as String).ifEmpty { null }) },
+        )
+    }
+}
+
+@Composable
+fun rememberTimelineScroll(): TimelineScroll = rememberSaveable(saver = TimelineScroll.Saver) { TimelineScroll() }
+
+/**
+ * The timeline, oldest at the top. It opens once at the message from a link, the first unread
+ * message or the newest row; follows new rows while the user is at the bottom; loads older pages
+ * near the top; tells the view model how far the user got; and shows "↓" while the newest is out
+ * of sight, with the number of unread messages below.
+ *
+ * Rows grow after their first frame (Markdown is laid out in the background), and a lazy list
+ * keeps its first row in place, so the start would slide away. The list therefore holds the
+ * anchor of [scroll] until the user scrolls.
+ */
+@Composable
+internal fun Timeline(state: RoomScreenState, actions: RoomActions, listState: LazyListState, scroll: TimelineScroll) {
+    val items = state.items
+    if (items.isEmpty()) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            if (state.loading) CircularProgressIndicator()
+            else Text(state.error ?: stringResource(R.string.community_client_no_messages), textAlign = TextAlign.Center, modifier = Modifier.padding(32.dp))
+        }
+        return
+    }
+    val rows by rememberUpdatedState(items)
+    val onReached by rememberUpdatedState(actions.onReached)
+    LaunchedEffect(state.loading) {
+        if (!scroll.positioned && !state.loading) {
+            val start = initialIndex(items, state.focus)
+            scroll.anchor = if (start == items.lastIndex) BOTTOM else items[start].key
+            scroll.own { listState.scrollToItem(start) }
+            scroll.positioned = true
+        }
+    }
+    LaunchedEffect(listState, scroll) {
+        listState.interactionSource.interactions.collect { if (it is DragInteraction.Start) scroll.anchor = null }
+    }
+    // A scroll the screen did not start is the user's: it releases the anchor. One that stops at
+    // the bottom follows new rows again.
+    LaunchedEffect(listState, scroll) {
+        snapshotFlow { listState.isScrollInProgress to (scroll.ownScrolls == 0) }.collect { (scrolling, notOwn) ->
+            if (scrolling && notOwn) scroll.anchor = null
+            else if (!scrolling && scroll.positioned && scroll.anchor == null && !listState.canScrollForward) scroll.anchor = BOTTOM
+        }
+    }
+    LaunchedEffect(listState, scroll) {
+        // Again whenever rows come, go or change their height, or a scroll stops.
+        snapshotFlow {
+            if (!scroll.positioned) null
+            else ListShape(scroll.anchor, listState.layoutInfo.totalItemsCount, listState.layoutInfo.visibleItemsInfo.sumOf { it.size }, listState.isScrollInProgress)
+        }.collect { shape -> shape?.let { holdAnchor(listState, scroll, rows, it.anchor) } }
+    }
+    // How far the user got, once the list has settled: no scroll runs and no row changed for a
+    // moment (rows are empty in their first frame, until their Markdown is parsed), and a row
+    // counts only once its lower edge is on screen.
+    LaunchedEffect(listState, scroll) {
+        snapshotFlow {
+            if (!scroll.positioned || listState.isScrollInProgress || scroll.ownScrolls > 0) null
+            else listState.layoutInfo.let { Reach(lastFullyShown(it), it.visibleItemsInfo.sumOf { row -> row.size }, it.totalItemsCount) }
+        }.collectLatest { reach ->
+            if (reach == null || reach.index < 0) return@collectLatest
+            delay(SETTLE_MS)
+            newestReached(rows, reach.index)?.let { onReached(it) }
+        }
+    }
+    val lastKey = items.last().key
+    var shownLast by remember { mutableStateOf(lastKey) }
+    LaunchedEffect(lastKey) {
+        val before = shownLast
+        shownLast = lastKey
+        if (!scroll.positioned || before == lastKey || scroll.anchor == BOTTOM) return@LaunchedEffect
+        val beforeIndex = items.indexOfFirst { it.key == before }
+        val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+        // Follow new rows only for a user at the bottom (or who just wrote); others get the "↓".
+        val follow = items.last() is TimelineItem.Outgoing || lastVisible >= items.lastIndex - 1 ||
+            (beforeIndex >= 0 && lastVisible >= beforeIndex)
+        if (follow) scroll.anchor = BOTTOM
+    }
+    val lastVisible by remember { derivedStateOf { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 } }
+    val nearTop by remember { derivedStateOf { listState.firstVisibleItemIndex <= 2 } }
+    LaunchedEffect(scroll.positioned, nearTop, state.hasMore, state.loadingOlder, items.size) {
+        if (scroll.positioned && nearTop && state.hasMore && !state.loadingOlder) actions.onLoadOlder()
+    }
+    val canScrollDown by remember { derivedStateOf { listState.canScrollForward } }
+    val coroutines = rememberCoroutineScope()
+    val member = state.room?.isMember == true
+    val writer = state.room?.canWrite == true
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(
+            Modifier.fillMaxSize().testTag("community_timeline"),
+            state = listState,
+            contentPadding = PaddingValues(vertical = 8.dp),
+            // Few rows sit at the bottom, above the composer, as in every chat.
+            verticalArrangement = Arrangement.Bottom,
+        ) {
+            items(items, key = { it.key }, contentType = { it.javaClass }) { item ->
+                Column(Modifier.fillMaxWidth()) {
+                    item.day?.let { DayRow(it, state.today) }
+                    if (item is TimelineItem.Message && item.newLine) NewLineRow()
+                    TimelineRow(item, state, actions, member, writer)
+                }
+            }
+        }
+        if (state.loadingOlder) {
+            CircularProgressIndicator(Modifier.align(Alignment.TopCenter).padding(8.dp).size(24.dp), strokeWidth = 2.dp)
+        }
+        if (canScrollDown) {
+            val newer = newerCount(items, lastVisible, state.me, state.readUpTo)
+            ToNewest(newer, Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
+                scroll.anchor = BOTTOM
+                coroutines.launch { scroll.own { listState.animateScrollToItem(items.lastIndex) } }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TimelineRow(item: TimelineItem, state: RoomScreenState, actions: RoomActions, member: Boolean, writer: Boolean) {
+    when (item) {
+        is TimelineItem.Message -> {
+            val message = item.message
+            MessageRow(
+                message = message,
+                profiles = state.profiles,
+                me = state.me,
+                thread = item.thread,
+                // A reply also sent to the room belongs to its thread: open that thread.
+                onOpenThread = { actions.onOpenThread(message.thread?.rootId ?: message.id) },
+                showHeader = item.showHeader,
+                mentionsMe = item.mentionsMe,
+                onMenu = if (member) ({ actions.onMenu(message) }) else null,
+                onToggleReaction = if (writer) ({ emoji: String -> actions.onToggleReaction(message, emoji) }) else null,
+            )
+        }
+        is TimelineItem.Notice -> NoticeRow(item.message.notice!!, item.message.createdAt, state.profiles, state.me)
+        is TimelineItem.Joins -> JoinsRow(item.count, item.expanded) { actions.onToggleJoins(item.id) }
+        is TimelineItem.Outgoing -> OutgoingRow(
+            item.outgoing, item.showHeader, state.profiles, state.me,
+            onResend = { actions.onResend(item.outgoing.localId) },
+            onRestore = { actions.onRestore(item.outgoing.localId) },
+        )
+    }
+}
+
+/** The last row whose lower edge is on screen, or -1. */
+private fun lastFullyShown(info: LazyListLayoutInfo): Int =
+    info.visibleItemsInfo.lastOrNull { it.offset + it.size <= info.viewportEndOffset }?.index ?: -1
+
+/** What "how far the user got" waits on to settle. */
+private data class Reach(val index: Int, val height: Int, val rows: Int)
+
+/** What the anchor is checked again on. */
+private data class ListShape(val anchor: String?, val rows: Int, val height: Int, val scrolling: Boolean)
+
+/** The anchor that keeps the newest row of the timeline in view. */
+internal const val BOTTOM = "timeline-bottom"
+
+/** How long the list must stay still before the rows on screen count as read. */
+internal const val SETTLE_MS = 300L
+
+/** Puts the list back at [key]: that row at the top (if the rows below fill the screen), or the newest row for [BOTTOM]. */
+private suspend fun holdAnchor(listState: LazyListState, scroll: TimelineScroll, rows: List<TimelineItem>, key: String?) {
+    // Never against a scroll that runs; the next change in the rows comes back here.
+    if (key == null || rows.isEmpty() || listState.isScrollInProgress) return
+    if (key == BOTTOM) {
+        // Past the last row: the list stops with that row's lower edge at the screen's.
+        if (listState.canScrollForward) scroll.own { listState.scrollToItem(rows.lastIndex, PAST_LAST_ROW) }
+        return
+    }
+    val index = rows.indexOfFirst { it.key == key }.takeIf { it >= 0 } ?: return
+    val shown = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
+    if (shown == null || (shown.offset > 0 && listState.canScrollForward)) scroll.own { listState.scrollToItem(index) }
+}
+
+private const val PAST_LAST_ROW = 100_000
+
+/** "↓" to the newest message, with how many unread messages by others are below; none: a plain arrow. */
+@Composable
+private fun ToNewest(newer: Int, modifier: Modifier, onClick: () -> Unit) {
+    BadgedBox(
+        modifier = modifier.testTag("community_to_newest"),
+        badge = {
+            if (newer > 0) {
+                Badge(containerColor = OrangeAccent, contentColor = CruxCoachDesign.colors.onBrandAccent, modifier = Modifier.testTag("community_to_newest_count")) {
+                    Text(if (newer > 99) "99+" else newer.toString(), maxLines = 1)
+                }
+            }
+        },
+    ) {
+        val description = if (newer > 0) pluralStringResource(R.plurals.community_client_unread, newer, newer.toString()) else stringResource(R.string.community_room_to_newest)
+        SmallFloatingActionButton(onClick = onClick, containerColor = MaterialTheme.colorScheme.surfaceVariant) {
+            Icon(Icons.Outlined.ArrowDownward, description)
+        }
+    }
+}

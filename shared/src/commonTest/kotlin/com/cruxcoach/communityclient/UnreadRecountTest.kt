@@ -55,7 +55,7 @@ class UnreadRecountTest {
 
         // Merged, r3 keeps what it had, r2 gets what the relay has now.
         val before = mapOf("r2" to mapOf(id(9) to item(9)), "r3" to mapOf(id(8) to item(8)))
-        val merged = UnreadRecount.merge(before, listOf("r2" to listOf(item(2))), emptySet(), emptySet(), startedAt = 1_000, limit = 1_000)
+        val merged = UnreadRecount.merge(before, listOf("r2" to listOf(item(2))), emptySet(), startedAt = 1_000, limit = 1_000)
         assertEquals(setOf(id(2)), merged.getValue("r2").keys, "older counts of an answered room go")
         assertEquals(setOf(id(8)), merged.getValue("r3").keys)
     }
@@ -69,22 +69,23 @@ class UnreadRecountTest {
     }
 
     @Test
-    fun merge_dropsLiveDeletions_keepsLiveCounts_andOpenRoomsShowOnlyThreads() {
+    fun merge_dropsLiveDeletions_keepsLiveCounts_andCountsTimelineAndThreads() {
         val before = mapOf("r1" to mapOf(id(5) to item(5, at = 999), id(6) to item(6, at = 900)))
         val found = listOf(
             "r1" to listOf(item(1), item(2)),
-            "open" to listOf(item(3), item(4, inThread = true)),
+            "r2" to listOf(item(3), item(4, inThread = true)),
         )
-        val merged = UnreadRecount.merge(before, found, deleted = setOf(id(2)), open = setOf("open"), startedAt = 1_000, limit = 1_000)
+        val merged = UnreadRecount.merge(before, found, deleted = setOf(id(2)), startedAt = 1_000, limit = 1_000)
         // id(2) was deleted while the recount ran; id(5) came live within the overlap, id(6) before it.
         assertEquals(setOf(id(1), id(5)), merged.getValue("r1").keys)
-        assertEquals(setOf(id(4)), merged.getValue("open").keys)
+        // A room on screen counts like any other: the mark it moved clears what the user read.
+        assertEquals(setOf(id(3), id(4)), merged.getValue("r2").keys)
     }
 
     @Test
     fun merge_keepsTheNewest_upToTheLimit() {
         val found = listOf("r1" to (1..5).map { item(it, at = it.toLong()) })
-        val merged = UnreadRecount.merge(emptyMap(), found, emptySet(), emptySet(), startedAt = 1_000, limit = 3)
+        val merged = UnreadRecount.merge(emptyMap(), found, emptySet(), startedAt = 1_000, limit = 3)
         assertEquals(setOf(id(3), id(4), id(5)), merged.getValue("r1").keys)
         assertFalse(id(1) in merged.getValue("r1"))
     }

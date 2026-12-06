@@ -105,9 +105,6 @@ class CommunityClient(
         .map { rooms -> rooms.mapValues { (_, items) -> UnreadRules.summary(items.values) } }
         .stateIn(scope, SharingStarted.Eagerly, emptyMap())
 
-    /** Rooms on screen: new messages there are read, not counted. */
-    private val openRooms = MutableStateFlow<Set<String>>(emptySet())
-
     val me: String get() = signer.pubkey
 
     /** Own room messages from send until the room shows them; they outlive room screens. */
@@ -188,8 +185,6 @@ class CommunityClient(
                             val room = event.channelId?.takeIf { it in mine } ?: return@collect
                             myThreads.update { it + UnreadRules.threadsOf(listOf(event), me) }
                             val unreadItem = UnreadRules.item(event, me, myThreads.value) ?: return@collect
-                            // An open room shows its timeline, not the replies inside its threads.
-                            if (room in openRooms.value && !unreadItem.inThread) return@collect
                             unreadIds.update { all ->
                                 if (!UnreadRules.isUnread(unreadItem, room, readState.readAt.value, ReadStateBlob.floor(clock.nowSeconds()))) all
                                 else all + (room to (all[room].orEmpty() + (unreadItem.id to unreadItem)).newest())
@@ -198,15 +193,6 @@ class CommunityClient(
                     }
             }
         }
-    }
-
-    /** A room screen opened: its new messages are read as they come. */
-    fun roomOpened(channelId: String) {
-        openRooms.value = openRooms.value + channelId
-    }
-
-    fun roomClosed(channelId: String) {
-        openRooms.value = openRooms.value - channelId
     }
 
     /**
@@ -304,7 +290,7 @@ class CommunityClient(
         }
         // Checked against the marks of now, not of when the queries left, so a room read meanwhile stays read.
         unreadIds.update { all ->
-            UnreadRecount.merge(all, found, liveDeleted.value, openRooms.value, startedAt, UNREAD_LIMIT).readAgainst(readState.readAt.value)
+            UnreadRecount.merge(all, found, liveDeleted.value, startedAt, UNREAD_LIMIT).readAgainst(readState.readAt.value)
         }
     }
 

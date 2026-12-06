@@ -24,6 +24,7 @@ import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PersonAdd
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -227,7 +228,7 @@ internal fun OutgoingRow(
     profiles: Map<String, CommunityProfile>,
     me: String,
     onResend: () -> Unit,
-    onDiscard: () -> Unit,
+    onRestore: () -> Unit,
 ) {
     Row(
         Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = if (showHeader) 8.dp else 1.dp, bottom = 3.dp).testTag("community_outgoing"),
@@ -247,13 +248,17 @@ internal fun OutgoingRow(
                     )
                 }
             }
-            if (item.state == OutgoingState.FAILED) FailedLine(item, onResend, onDiscard)
+            if (item.state == OutgoingState.FAILED) FailedLine(item, onResend, onRestore)
         }
     }
 }
 
+/**
+ * Why a message did not go, with "Retry" (only its symbol at large font sizes) and "×", which
+ * puts the text back into the composer: nothing the user wrote is lost.
+ */
 @Composable
-private fun FailedLine(item: OutgoingMessage, onResend: () -> Unit, onDiscard: () -> Unit) {
+private fun FailedLine(item: OutgoingMessage, onResend: () -> Unit, onRestore: () -> Unit) {
     val error = MaterialTheme.colorScheme.error
     Row(Modifier.fillMaxWidth().testTag("community_outgoing_failed"), verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Outlined.ErrorOutline, null, tint = error, modifier = Modifier.size(16.dp))
@@ -265,11 +270,18 @@ private fun FailedLine(item: OutgoingMessage, onResend: () -> Unit, onDiscard: (
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f).padding(start = 4.dp),
         )
-        TextButton(onClick = onResend, modifier = Modifier.testTag("community_outgoing_retry")) {
-            Text(stringResource(R.string.community_list_retry), maxLines = 1)
+        val retry = stringResource(R.string.community_list_retry)
+        if (LocalDensity.current.fontScale > COMPACT_FONT_SCALE) {
+            IconButton(onClick = onResend, modifier = Modifier.size(40.dp).testTag("community_outgoing_retry")) {
+                Icon(Icons.Outlined.Refresh, retry, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+            }
+        } else {
+            TextButton(onClick = onResend, modifier = Modifier.testTag("community_outgoing_retry")) {
+                Text(retry, maxLines = 1)
+            }
         }
-        IconButton(onClick = onDiscard, modifier = Modifier.size(40.dp)) {
-            Icon(Icons.Outlined.Close, stringResource(R.string.community_room_discard), tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+        IconButton(onClick = onRestore, modifier = Modifier.size(40.dp).testTag("community_outgoing_restore")) {
+            Icon(Icons.Outlined.Close, stringResource(R.string.community_room_restore), tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
         }
     }
 }

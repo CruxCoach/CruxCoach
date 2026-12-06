@@ -24,8 +24,10 @@ class RoomOutboxTest {
         }
     }
 
+    private var now = 1_000L
+
     private fun TestScope.outbox(signer: FakeSigner, relay: Relay, failSigning: () -> Boolean = { false }) =
-        RoomOutbox(this, { if (failSigning()) error("refused") else signer.sign(it) }, relay::publish, { 1_000 })
+        RoomOutbox(this, { if (failSigning()) error("refused") else signer.sign(it) }, relay::publish, { now })
 
     @Test
     fun showsAtOnce_thenSentWhenTheRelayTakesIt() = runTest {
@@ -48,7 +50,7 @@ class RoomOutboxTest {
     }
 
     @Test
-    fun refusal_keepsTheText_andResendSendsTheSameEvent() = runTest {
+    fun refusal_keepsTheText_andResendSignsAnew_withTheCurrentTime() = runTest {
         val relay = Relay()
         relay.next().complete(false to "rate-limited: slow down")
         val signer = FakeSigner()
@@ -60,13 +62,83 @@ class RoomOutboxTest {
         assertEquals("rate-limited: slow down", failed.error)
         assertEquals("keep me", failed.text)
 
-        relay.next().complete(false to "duplicate: already have this event")
+        now += 30
+        relay.next().complete(true to "")
         box.resend(id)
         runCurrent()
         assertEquals(2, relay.sent.size)
-        assertEquals(relay.sent[0], relay.sent[1], "the same signed event goes again")
-        assertEquals(1, signer.count, "no new signature")
+        assertEquals(2, signer.count, "a refused event is signed anew")
+        assertEquals(now, relay.sent[1].createdAt)
+        assertTrue(relay.sent[0].id != relay.sent[1].id)
+        assertEquals(OutgoingState.SENT, box.items.value.single().state)
+    }
+
+    @Test
+    fun unknownOutcome_resendsTheSameEvent_whileItIsYoung() = runTest {
+        val relay = Relay()
+        relay.next().complete(false to "timeout: no answer from the relay")
+        val signer = FakeSigner()
+        val box = outbox(signer, relay)
+        val id = box.send(CHANNEL, "maybe there", emptyList())
+        runCurrent()
+
+        now += RoomOutbox.SAME_EVENT_SECONDS
+        relay.next().complete(false to "duplicate: already have this event")
+        box.resend(id)
+        runCurrent()
+        assertEquals(relay.sent[0], relay.sent[1], "the relay may have it: the same id goes again")
+        assertEquals(1, signer.count)
         assertEquals(OutgoingState.SENT, box.items.value.single().state, "a duplicate means the relay has it")
+    }
+
+    @Test
+    fun unknownOutcome_ofAnOldEvent_andNeverSent_signAnew() = runTest {
+        val relay = Relay()
+        relay.next().complete(false to "offline: connection closed")
+        relay.next().complete(false to "$PUBLISH_NOT_SENT, not connected to the community")
+        val signer = FakeSigner()
+        val box = outbox(signer, relay)
+        val dropped = box.send(CHANNEL, "went out, then the line dropped", emptyList())
+        runCurrent()
+        val offline = box.send(CHANNEL, "never left the phone", emptyList())
+        runCurrent()
+        assertEquals(2, signer.count)
+
+        // Twenty minutes later: the relay would refuse the old time (900 s), so both are signed anew.
+        now += 20 * 60
+        relay.next().complete(true to "")
+        relay.next().complete(true to "")
+        box.resend(dropped)
+        box.resend(offline)
+        runCurrent()
+        assertEquals(4, signer.count)
+        assertEquals(listOf(now, now), relay.sent.drop(2).map { it.createdAt })
+        assertEquals(listOf(OutgoingState.SENT, OutgoingState.SENT), box.items.value.map { it.state })
+
+        assertTrue(RoomOutbox.outcomeUnknown("timeout: no answer from the relay"))
+        assertTrue(RoomOutbox.outcomeUnknown("offline: connection closed"))
+        assertTrue(!RoomOutbox.outcomeUnknown("$PUBLISH_NOT_SENT, not connected to the community"))
+        assertTrue(!RoomOutbox.outcomeUnknown("invalid: event timestamp too far from server time"))
+    }
+
+    @Test
+    fun restore_addsSavedMessagesOnce_asFailed_toBeSignedAnew() = runTest {
+        val relay = Relay()
+        val box = outbox(FakeSigner(), relay)
+        val saved = OutgoingMessage("local-saved", CHANNEL, "saved text", listOf(CommunityTestEvents.ALICE), 900)
+        box.restore(listOf(saved))
+        box.restore(listOf(saved.copy(text = "again")))
+        val back = box.items.value.single()
+        assertEquals("saved text", back.text)
+        assertEquals(OutgoingState.FAILED, back.state)
+        assertNull(back.event)
+        assertTrue(!back.signFailed, "not a refused signature: the app was closed")
+
+        relay.next().complete(true to "")
+        box.resend("local-saved")
+        runCurrent()
+        assertEquals(listOf(listOf("h", CHANNEL), listOf("p", CommunityTestEvents.ALICE)), relay.sent.single().tags)
+        assertEquals(OutgoingState.SENT, box.items.value.single().state)
     }
 
     @Test

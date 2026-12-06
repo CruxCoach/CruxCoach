@@ -227,9 +227,9 @@
         <item quantity="one">+%d joined</item>
         <item quantity="other">+%d joined</item>
     </plurals>
-    <string name="community_room_to_newest">Newest message</string>
+    <string name="community_room_to_newest">To the newest</string>
     <string name="community_room_sending">Sending</string>
-    <string name="community_room_discard">Discard</string>
+    <string name="community_room_restore">Back to the composer</string>
     <string name="community_room_follow">Follow</string>
     <string name="community_room_link_unsupported">This link does not open here.</string>
 </resources>
