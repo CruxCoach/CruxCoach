@@ -84,12 +84,15 @@ internal fun Composer(
         value = TextFieldValue(text, selection = TextRange(text.length))
         chosen = (chosen + draft.mentions).distinct()
     }
+    // Clears only when the count goes up. After process death the view model starts again at 0
+    // while the text (also one put back from a failed message) and [clearedAt] are restored:
+    // keep the text and count from there.
     LaunchedEffect(sentCount) {
-        if (sentCount != clearedAt) {
+        if (sentCount > clearedAt) {
             value = TextFieldValue("")
             chosen = emptyList()
-            clearedAt = sentCount
         }
+        clearedAt = sentCount
     }
     val query = if (value.selection.collapsed) Mentions.queryAt(value.text, value.selection.start) else null
     val suggestions = query?.let { Mentions.candidates(mentionable, it.query) }.orEmpty()

@@ -24,7 +24,9 @@ enum class OutgoingState {
  * An own room message on its way. The signed [event] is kept while it may still go as it is
  * (see [RoomOutbox.resend]). [error] is the relay's or the connection's reason (NIP-01 prefix);
  * a failure with no [event] means signing failed (e.g. refused in Amber) or the message is to be
- * signed anew, and sending again signs it.
+ * signed anew, and sending again signs it. [priorIds]: every event id this message went out as
+ * whose fate is unknown (no answer, or the line dropped after it went out): the relay may store
+ * any of them, so the timeline showing one of them means the message is there.
  */
 data class OutgoingMessage(
     val localId: String,
@@ -35,8 +37,12 @@ data class OutgoingMessage(
     val event: CommunityEvent? = null,
     val state: OutgoingState = OutgoingState.SENDING,
     val error: String? = null,
+    val priorIds: List<String> = emptyList(),
 ) {
     val signFailed: Boolean get() = state == OutgoingState.FAILED && event == null && error == null
+
+    /** The timeline shows this message under one of [eventIds]: the current event or one the relay may have stored. */
+    fun shownIn(eventIds: Set<String>): Boolean = event?.id in eventIds || priorIds.any { it in eventIds }
 }
 
 /**
@@ -65,9 +71,10 @@ class RoomOutbox(
     }
 
     /**
-     * Sends a failed message again. The same signed event goes only while the first try's outcome
-     * is unknown (no answer in time, or the connection dropped after it went out) and the event is
-     * at most [SAME_EVENT_SECONDS] old: the relay stores an id once, so it cannot show twice. In
+     * Sends a failed message again. The same signed event goes only while the relay may have it
+     * (an earlier try of it got no answer in time, or the connection dropped after it went out;
+     * a later "not sent" does not change that) and it is at most [SAME_EVENT_SECONDS] old: the
+     * relay stores an id once, so it cannot show twice. In
      * every other case the text is signed anew with the current time: Buzz refuses an event more
      * than 900 s off its clock (and checks that before duplicates, ingest.rs), and a new time puts
      * the message where the room is now, inside a reopened room's live subscription.
@@ -79,7 +86,7 @@ class RoomOutbox(
             all.map { item ->
                 if (item.localId != localId || item.state != OutgoingState.FAILED) return@map item
                 again = true
-                val same = item.event?.takeIf { outcomeUnknown(item.error) && now - it.createdAt <= SAME_EVENT_SECONDS }
+                val same = item.event?.takeIf { (outcomeUnknown(item.error) || it.id in item.priorIds) && now - it.createdAt <= SAME_EVENT_SECONDS }
                 item.copy(state = OutgoingState.SENDING, error = null, event = same)
             }
         }
@@ -102,10 +109,13 @@ class RoomOutbox(
         _items.update { all -> all.filterNot { it.localId == localId && it.state == OutgoingState.FAILED } }
     }
 
-    /** The room's timeline shows these event ids: their outbox entries are done, whatever their state. */
+    /**
+     * The room's timeline shows these event ids: their outbox entries are done, whatever their
+     * state, also when it shows an earlier try the text was signed again after ([OutgoingMessage.priorIds]).
+     */
     fun delivered(channelId: String, eventIds: Set<String>) {
-        if (_items.value.none { it.channelId == channelId && it.event?.id in eventIds }) return
-        _items.update { all -> all.filterNot { it.channelId == channelId && it.event?.id in eventIds } }
+        if (_items.value.none { it.channelId == channelId && it.shownIn(eventIds) }) return
+        _items.update { all -> all.filterNot { it.channelId == channelId && it.shownIn(eventIds) } }
     }
 
     private suspend fun deliver(localId: String) {
@@ -128,8 +138,11 @@ class RoomOutbox(
         }
         // `duplicate:` answers a second try of an event the relay already stored.
         val taken = result.accepted || relayReasonPrefix(result.message) == "duplicate"
+        val mayBeStored = outcomeUnknown(result.message)
         change(localId) {
-            if (taken) it.copy(state = OutgoingState.SENT, error = null) else it.copy(state = OutgoingState.FAILED, error = result.message)
+            val prior = if (mayBeStored && signed.id !in it.priorIds) it.priorIds + signed.id else it.priorIds
+            if (taken) it.copy(state = OutgoingState.SENT, error = null, priorIds = prior)
+            else it.copy(state = OutgoingState.FAILED, error = result.message, priorIds = prior)
         }
     }
 

@@ -250,7 +250,8 @@ class CommunityRoomUiReviewTest(
     /** The same 30 joins unfolded. */
     @Test
     fun joinsOpen() = shoot("joins-open", waitFor = "Willkommen an alle") {
-        Room(state(boulder, joinMessages, members(44), expanded = setOf(joinMessages[1].id), focus = joinMessages[0].id))
+        // A run is known by its newest join.
+        Room(state(boulder, joinMessages, members(44), expanded = setOf(joinMessages[30].id), focus = joinMessages[0].id))
     }
 
     /** welcome-everyone: the greeter's join shows here, the own join does not; the welcome text with a buzz:// and an https link. */

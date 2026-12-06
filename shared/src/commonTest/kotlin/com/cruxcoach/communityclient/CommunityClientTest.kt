@@ -213,6 +213,24 @@ class CommunityClientTest {
         scope.cancel()
     }
 
+    /** A message dated a little ahead of this phone's clock is read once the clock got there, also with no screen left. */
+    @Test
+    fun markRead_aheadOfTheClock_marksNow_andTheRestOnceTheClockGotThere() = runTest {
+        http.messages = listOf(message(1, JOINED, now - 60), message(2, JOINED, now + 2))
+        val (client, scope) = startedClient()
+        client.markRead(JOINED, now + 2)
+        runCurrent()
+        assertEquals(now, client.readState.readAt.value[JOINED], "never past now")
+        assertEquals(RoomUnread(1, mentioned = false, oldestAt = now + 2), client.unreadRooms.value[JOINED])
+        now += 3
+        testScheduler.advanceTimeBy(3_000)
+        runCurrent()
+        assertEquals(now - 1, client.readState.readAt.value[JOINED])
+        assertEquals(0L, client.unreadRooms.value[JOINED]?.count ?: 0L)
+        client.stop()
+        scope.cancel()
+    }
+
     private companion object {
         const val OWNED = "11111111-0000-4000-8000-000000000001"
         const val SHARED = "11111111-0000-4000-8000-000000000002"

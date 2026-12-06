@@ -14,6 +14,7 @@ import com.cruxcoach.communityclient.OutgoingMessage
 import com.cruxcoach.communityclient.OutgoingState
 import com.cruxcoach.communityclient.StreamTimeline
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,8 +38,13 @@ private data class RoomLocal(
     /** Null until the relay's member list came (or failed: then empty). */
     val members: List<ChannelMember>? = null,
     val canvas: String? = null,
-    /** The read mark when the room opened, taken once with the first page: the "New" line does not jump. */
+    /**
+     * The read mark when the room opened, taken once with the first page: the "New" line does
+     * not jump. Moved to the oldest loaded row if the catch-up stopped before the first unread one.
+     */
     val readMark: Long? = null,
+    /** Older pages load before the list is placed, until the first unread message is in (see [needsOlderBeforePlacing]). */
+    val catchingUp: Boolean = false,
     val expanded: Set<String> = emptySet(),
     val infoOpen: Boolean = false,
     val sending: Boolean = false,
@@ -78,6 +84,13 @@ class CommunityRoomViewModel @Inject constructor(
     /** Messages put back from the saved state: the relay may have them after all (see [onContent]). */
     private val restoredFromSaved = HashMap<String, UnsentDraft>()
 
+    // The catch-up before the list is placed: done, pages asked for, and the count of ended
+    // older-page loads when the last one was asked for (its end raises it).
+    private var caughtUp = false
+    private var catchUpPages = 0
+    private var catchUpAskedAt: Int? = null
+    private var latestStream = StreamTimeline()
+
     init {
         client?.let { c ->
             if (!isForum) keepUnsent(c)
@@ -114,8 +127,9 @@ class CommunityRoomViewModel @Inject constructor(
                 channelId = channelId,
                 room = room,
                 isForum = isForum,
-                header = roomHeader(room, l.members, l.canvas, now, newestActivity = if (isForum) forum.newestAt else stream.messages.maxOfOrNull { it.createdAt }),
-                items = if (isForum) emptyList() else buildTimeline(
+                header = roomHeader(room, l.members, l.canvas, now, newestActivity = if (isForum) forum.newestAt else newestActivity(stream.messages, stream.threads)),
+                // While the catch-up runs the screen shows its spinner, not rows it would place wrong.
+                items = if (isForum || l.catchingUp) emptyList() else buildTimeline(
                     messages = stream.messages,
                     threads = stream.threads,
                     outgoing = outbox.filter { it.channelId == channelId },
@@ -125,7 +139,7 @@ class CommunityRoomViewModel @Inject constructor(
                     expanded = l.expanded,
                     dayOf = ::dayOf,
                 ),
-                loading = if (isForum) forum.loading else stream.loading,
+                loading = if (isForum) forum.loading else stream.loading || l.catchingUp,
                 loadingOlder = stream.loadingOlder,
                 hasMore = stream.hasMore,
                 error = if (isForum) forum.error else stream.error,
@@ -166,6 +180,8 @@ class CommunityRoomViewModel @Inject constructor(
             val mark = openReadMark(c.readState.readAt.value, channelId, System.currentTimeMillis() / 1000)
             local.update { if (it.readMark == null) it.copy(readMark = mark) else it }
         }
+        latestStream = stream
+        catchUp(stream)
         // Own messages the timeline now has are done.
         c.outbox.delivered(channelId, stream.messages.mapTo(HashSet()) { it.id })
         // A message put back from the saved state has no event id: it went out before the app
@@ -178,6 +194,39 @@ class CommunityRoomViewModel @Inject constructor(
                     c.outbox.discard(draft.localId)
                 }
         }
+    }
+
+    /**
+     * Before the list is placed: loads older pages while the first unread message is not in yet,
+     * one at a time, at most [CATCH_UP_PAGES] and [CATCH_UP_ROWS] rows, and places the list
+     * anyway after [CATCH_UP_TIMEOUT_MS]. Upstream Buzz loads up to the oldest unread message
+     * before positioning too (channel_detail_page.dart `_loadDeepLinkEvents`).
+     */
+    private fun catchUp(stream: StreamTimeline) {
+        if (caughtUp || stream.loading) return
+        val mark = local.value.readMark ?: return
+        // The page asked for is still on its way (a load that ends, also a failed one, raises the count).
+        val asked = catchUpAskedAt
+        if (asked != null && stream.olderLoads <= asked) return
+        if (catchUpPages < CATCH_UP_PAGES && needsOlderBeforePlacing(stream.messages, mark, stream.hasMore)) {
+            if (catchUpPages == 0) {
+                viewModelScope.launch {
+                    delay(CATCH_UP_TIMEOUT_MS)
+                    if (!caughtUp) placeNow(latestStream)
+                }
+            }
+            catchUpPages++
+            catchUpAskedAt = stream.olderLoads
+            local.update { it.copy(catchingUp = true) }
+            olderRequests.tryEmit(Unit)
+            return
+        }
+        placeNow(stream)
+    }
+
+    private fun placeNow(stream: StreamTimeline) {
+        caughtUp = true
+        local.update { l -> l.copy(catchingUp = false, readMark = l.readMark?.let { placedReadMark(stream.messages, it) }) }
     }
 
     /**
@@ -281,6 +330,12 @@ class CommunityRoomViewModel @Inject constructor(
         return routeBuzzLink(link, channelId, loaded) { id -> rooms.firstOrNull { it.channel.id == id }?.channel?.type }
     }
 }
+
+/** Older pages the room loads at most before its list is placed (with the first page, [CATCH_UP_ROWS] rows). */
+private const val CATCH_UP_PAGES = 3
+
+/** The list is placed after this long even if an older page has not come. */
+private const val CATCH_UP_TIMEOUT_MS = 15_000L
 
 /** Saved-state key of the room's unsent messages. */
 private const val UNSENT_KEY = "unsentMessages"

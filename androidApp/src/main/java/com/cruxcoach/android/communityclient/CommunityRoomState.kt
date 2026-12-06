@@ -39,14 +39,20 @@ sealed interface TimelineItem {
         override val key: String get() = message.id
     }
 
-    /** A relay notice: joined, left, topic, … [grouped]: one of an unfolded run of joins. */
-    data class Notice(val message: CommunityMessage, val grouped: Boolean = false, override val day: Long? = null) : TimelineItem {
-        override val key: String get() = message.id
+    /**
+     * A relay notice: joined, left, topic, … [grouped]: one of an unfolded run of joins. A join on
+     * its own is keyed like a run of joins ([joinsKey]), so it keeps its key when it becomes one.
+     */
+    data class Notice(val message: CommunityMessage, val grouped: Boolean = false, override val day: Long? = null, val single: Boolean = false) : TimelineItem {
+        override val key: String get() = if (single) joinsKey(message.id) else message.id
     }
 
-    /** A run of joins folded into "+12 joined"; unfolded, its notices follow it. */
+    /**
+     * A run of joins folded into "+12 joined"; unfolded, its notices follow it. [id] is the run's
+     * newest join: an older page only adds joins in front, so the key and the unfolding stay.
+     */
     data class Joins(val id: String, val count: Int, val newestAt: Long, val expanded: Boolean, override val day: Long? = null) : TimelineItem {
-        override val key: String get() = "joins-$id"
+        override val key: String get() = joinsKey(id)
     }
 
     /** An own message the relay has not shown back yet. */
@@ -54,6 +60,9 @@ sealed interface TimelineItem {
         override val key: String get() = outgoing.localId
     }
 }
+
+/** The key of a run of joins (or a single join) whose newest join is [newestJoinId]. */
+fun joinsKey(newestJoinId: String): String = "joins-$newestJoinId"
 
 /** A failed message's text on its way back into the composer; [id] is the message's local id, so it goes in once. */
 data class RestoredDraft(val id: String, val text: String, val mentions: List<MentionCandidate>)
@@ -167,9 +176,9 @@ fun buildTimeline(
     fun flushJoins() {
         when (joins.size) {
             0 -> return
-            1 -> items += TimelineItem.Notice(joins.single(), day = takeDay())
+            1 -> items += TimelineItem.Notice(joins.single(), day = takeDay(), single = true)
             else -> {
-                val id = joins.first().id
+                val id = joins.last().id
                 val open = id in expanded
                 items += TimelineItem.Joins(id, joins.size, joins.maxOf { it.createdAt }, open, day = takeDay())
                 if (open) joins.forEach { items += TimelineItem.Notice(it, grouped = true) }
@@ -211,7 +220,7 @@ fun buildTimeline(
     }
     flushJoins()
     val shown = messages.mapTo(HashSet()) { it.id }
-    outgoing.filter { it.event?.id !in shown }.sortedBy { it.createdAt }.forEach { item ->
+    outgoing.filterNot { it.shownIn(shown) }.sortedBy { it.createdAt }.forEach { item ->
         // A message written before the newest one shown still goes at the end: it has not been posted yet.
         startDay(item.createdAt)
         items += TimelineItem.Outgoing(item, header(me, maxOf(item.createdAt, runAt)), takeDay())
@@ -281,7 +290,7 @@ fun newestReached(items: List<TimelineItem>, lastVisible: Int): Long? {
 
 /**
  * The bar above the timeline: name, member count, read-only and the cleanup timer. [newestActivity]
- * is the newest event time the screen knows (newest loaded message, else the room list's).
+ * is the newest event time the screen knows ([newestActivity] of the timeline, a forum's newest post or comment).
  */
 fun roomHeader(room: RoomListItem?, members: List<ChannelMember>?, canvas: String?, now: Long, newestActivity: Long? = null): RoomHeader {
     val channel = room?.channel
@@ -289,11 +298,43 @@ fun roomHeader(room: RoomListItem?, members: List<ChannelMember>?, canvas: Strin
         name = channel?.name.orEmpty(),
         members = members?.size?.takeIf { it > 0 },
         readOnly = room != null && ((room.isMember && !room.canWrite) || (!room.isMember && room.channel.isReadOnlyOnJoin)),
-        timer = channel?.let { roomTimer(it, now, newestActivity ?: room.lastActivityAt) },
+        timer = channel?.let { roomTimer(it, now, newestActivity) },
         canvas = canvas,
         about = channel?.about?.takeIf { it.isNotBlank() } ?: channel?.topic.orEmpty(),
     )
 }
+
+/**
+ * The newest event of a stream room the screen knows: its newest top-level row or thread reply.
+ * Reactions and edits also move the relay's deadline but carry no time here, so a timer from this
+ * can only show less time than the room has.
+ */
+fun newestActivity(messages: List<CommunityMessage>, threads: Map<String, ThreadSummary>): Long? =
+    listOfNotNull(messages.maxOfOrNull { it.createdAt }, threads.values.mapNotNull { it.lastReplyAt }.maxOrNull()).maxOrNull()
+
+/**
+ * Whether the room needs an older page before its list is placed: every loaded row is newer than
+ * [readMark] (the first unread message is not in yet), there are older ones, and fewer than
+ * [CATCH_UP_ROWS] rows are loaded. Placed earlier, the next page would move the "New" line above
+ * the screen, and the unread rows in between would count as read without being shown.
+ */
+fun needsOlderBeforePlacing(messages: List<CommunityMessage>, readMark: Long, hasMore: Boolean): Boolean {
+    val oldest = messages.minOfOrNull { it.createdAt } ?: return false
+    return oldest > readMark && hasMore && messages.size < CATCH_UP_ROWS
+}
+
+/**
+ * The mark the "New" line goes by once the rows before placing are in. If the cap stopped the
+ * loading before the first unread message, the line stays at the oldest loaded one, also when
+ * the user loads older pages later.
+ */
+fun placedReadMark(messages: List<CommunityMessage>, readMark: Long): Long {
+    val oldest = messages.minOfOrNull { it.createdAt } ?: return readMark
+    return if (oldest > readMark) oldest - 1 else readMark
+}
+
+/** About four pages: a room is placed after at most this many rows, as far as they reach. */
+const val CATCH_UP_ROWS = 200
 
 /**
  * An ephemeral room's timer; null for a room that is not ephemeral. The relay moves the deadline
