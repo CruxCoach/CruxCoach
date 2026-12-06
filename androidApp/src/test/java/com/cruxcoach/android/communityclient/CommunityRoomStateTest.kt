@@ -56,7 +56,7 @@ class CommunityRoomStateTest {
                 is TimelineItem.Notice -> if (it.grouped) "n" else "N"
                 is TimelineItem.Joins -> "joins${it.count}" + if (it.expanded) "+" else ""
                 is TimelineItem.Outgoing -> (if (it.showHeader) "O" else "o") + it.outgoing.text
-                is TimelineItem.Hidden -> "hidden${it.count}"
+                is TimelineItem.Hidden -> "hidden${it.count}" + (it.thread?.let { t -> "+${t.replyCount}" } ?: "")
             },
         )
     }
@@ -71,14 +71,37 @@ class CommunityRoomStateTest {
         val items = build(messages, readMark = t0 + 5, hidden = setOf(jonas))
         // Jonas wrote first after the mark, but the line waits for Mira; Mira's rows after a hidden line start a new run.
         assertEquals(listOf("day0", "M1", "hidden2", "new", "M4", "hidden1", "M6"), items.shape())
-        assertEquals(TimelineItem.Hidden(jonas, hex(2), 2, t0 + 20), items[1])
-        assertEquals("hidden-${hex(2)}", items[1].key)
+        assertEquals(TimelineItem.Hidden(jonas, hex(3), 2, t0 + 20), items[1])
+        assertEquals("keyed by the run's newest message", "hidden-${hex(3)}", items[1].key)
         assertEquals("hidden people never count as newer", 1, newerCount(items, lastVisible = 1, me = me, readUpTo = t0 + 5))
         assertEquals("reading past a hidden line reads it", t0 + 40, newestReached(items, lastVisible = 3))
         val overNight = build(listOf(msg(7, jonas, t0), msg(8, jonas, t0 + 86_400)), hidden = setOf(jonas))
         assertEquals("a new day starts a new line, with its date", listOf("day0", "hidden1", "day1", "hidden1"), overNight.shape())
         assertEquals("the user is never hidden", build(messages.take(1) + msg(6, me, t0 + 50)).shape(), build(messages.take(1) + msg(6, me, t0 + 50), hidden = setOf(me)).shape())
         assertEquals("without anyone hidden nothing changes", listOf("day0", "M1", "M2", "m3", "M4", "M5", "M6"), build(messages).shape())
+    }
+
+    @Test
+    fun aHiddenHeadWithReplies_endsItsRun_andKeepsTheThreadChip() {
+        val thread = ThreadSummary(hex(2), 3, 3, t0 + 90, listOf(mira, me))
+        val messages = listOf(msg(1, jonas, t0), msg(2, jonas, t0 + 10), msg(3, jonas, t0 + 20), msg(4, mira, t0 + 30))
+        val items = build(messages, threads = mapOf(hex(2) to thread), hidden = setOf(jonas))
+        // The thread (maybe the user's own conversation) stays one tap away; Jonas's next message starts a new line.
+        assertEquals(listOf("day0", "hidden2+3", "hidden1", "M4"), items.shape())
+        assertEquals(thread, (items[0] as TimelineItem.Hidden).thread)
+        val empty = ThreadSummary(hex(2), 0, 0, null, emptyList())
+        assertEquals("a thread without replies changes nothing", listOf("day0", "hidden3", "M4"), build(messages, threads = mapOf(hex(2) to empty), hidden = setOf(jonas)).shape())
+    }
+
+    @Test
+    fun anOlderPageEndingWithTheSameHiddenPerson_keepsTheFirstRowsKey() {
+        val page = listOf(msg(5, jonas, t0 + 50), msg(6, jonas, t0 + 60), msg(7, mira, t0 + 70))
+        val before = build(page, hidden = setOf(jonas))
+        val older = listOf(msg(1, mira, t0), msg(2, jonas, t0 + 10), msg(3, jonas, t0 + 20))
+        val after = build(older + page, hidden = setOf(jonas))
+        // The run grows at its old end; the list keeps its place by the same key.
+        assertEquals(listOf("day0", "M1", "hidden4", "M7"), after.shape())
+        assertEquals(before.first().key, after[1].key)
     }
 
     @Test

@@ -3,7 +3,6 @@ package com.cruxcoach.android.communityclient
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.cruxcoach.communityclient.AgentWording
 import com.cruxcoach.communityclient.BuzzLink
 import com.cruxcoach.communityclient.ChannelMember
 import com.cruxcoach.communityclient.ChannelType
@@ -76,7 +75,7 @@ class CommunityRoomViewModel @Inject constructor(
     private val focus: String? = savedState.get<String>("focus")?.takeIf { it.isNotBlank() }
     private val client: CommunityClient? = holder.client()
     private val local = MutableStateFlow(RoomLocal())
-    private val wording = MutableStateFlow(AgentWording.BUZZ)
+    private val wording = MutableStateFlow(PeopleWording())
     val actions = CommunityMessageActions(client, channelId, viewModelScope)
     private val olderRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private val zone: ZoneId = ZoneId.systemDefault()
@@ -152,6 +151,7 @@ class CommunityRoomViewModel @Inject constructor(
                 error = if (isForum) forum.error else stream.error,
                 forum = forum,
                 people = roomPeople(profiles, members, shown, c.me, words),
+                hidden = hidden,
                 me = c.me,
                 today = dayOf(now),
                 roomNames = list.associate { it.channel.id to it.channel.name },
@@ -335,7 +335,7 @@ class CommunityRoomViewModel @Inject constructor(
     }
 
     /** How agents' names read in the app's language; the screen passes it from the resources. */
-    fun setWording(words: AgentWording) {
+    fun setWording(words: PeopleWording) {
         wording.value = words
     }
 

@@ -15,13 +15,14 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import com.cruxcoach.android.data.DarkModeSetting
 import com.cruxcoach.android.ui.theme.CruxCoachTheme
-import com.cruxcoach.communityclient.AgentWording
 import com.cruxcoach.communityclient.ChannelMember
 import com.cruxcoach.communityclient.ChannelType
 import com.cruxcoach.communityclient.CommunityChannel
 import com.cruxcoach.communityclient.CommunityMessage
 import com.cruxcoach.communityclient.CommunityProfile
+import com.cruxcoach.communityclient.ForumView
 import com.cruxcoach.communityclient.RoomListItem
+import com.cruxcoach.communityclient.ThreadSummary
 import org.junit.Assume
 import org.junit.Rule
 import org.junit.Test
@@ -72,9 +73,12 @@ class CommunityPeopleUiReviewTest(
         val TOM_A = "a".repeat(64)
         val TOM_B = "b".repeat(64)
         val HELPER = "c".repeat(64)
+        // A member without a name, and one who took that member's short key as a name ("…hyj388").
+        val NAMELESS = "7".repeat(64)
+        val COPYCAT = "8".repeat(64)
         val PROFILES = listOf(
             ME to "Kai Weber", MIRA to "Mira Stein", JONAS to "Jonas Berg", LENA to "Lena Kraft", TOBI to "Tobi Hahn",
-            BOT to "Welcome Bot", TOM_A to "Tom Berger", TOM_B to "Tom Berger",
+            BOT to "Welcome Bot", TOM_A to "Tom Berger", TOM_B to "Tom Berger", COPYCAT to shortNpubOf(NAMELESS),
         ).associate { (key, name) -> key to CommunityProfile(key, name, null, null, 1) } +
             // An agent of Lena's (NIP-OA `auth` tag).
             (HELPER to CommunityProfile(HELPER, "Routenhelfer", null, null, 1, isAgent = true, owner = LENA))
@@ -173,19 +177,31 @@ class CommunityPeopleUiReviewTest(
         ChannelMember(BOT, "bot"),
     )
 
-    private fun state(messages: List<CommunityMessage>, wording: AgentWording, myRole: String = "member", hidden: Set<String> = emptySet(), focus: String? = null): RoomScreenState {
+    private fun state(
+        messages: List<CommunityMessage>,
+        wording: PeopleWording,
+        myRole: String = "member",
+        hidden: Set<String> = emptySet(),
+        focus: String? = null,
+        threads: Map<String, ThreadSummary> = emptyMap(),
+    ): RoomScreenState {
         val room = room(myRole)
-        val items = buildTimeline(messages, emptyMap(), emptyList(), ME, null, emptySet(), emptySet(), hidden, ::dayOf)
+        val items = buildTimeline(messages, threads, emptyList(), ME, null, emptySet(), emptySet(), hidden, ::dayOf)
         return RoomScreenState(
             channelId = ROOM, room = room, header = roomHeader(room, members, null, at(12, 0)), items = items, loading = false,
-            people = roomPeople(PROFILES, members, shownPeople(messages), ME, wording), me = ME, today = dayOf(at(12, 0)),
+            people = roomPeople(PROFILES, members, shownPeople(messages), ME, wording), hidden = hidden, me = ME, today = dayOf(at(12, 0)),
             roomNames = mapOf(ROOM to "boulder-treff"), members = members.map { it.pubkey }, focus = focus ?: items.lastOrNull()?.key,
         )
     }
 
     @Composable
-    private fun Room(messages: List<CommunityMessage>, myRole: String = "member", hidden: Set<String> = emptySet(), focus: String? = null) =
-        CommunityRoomContent(state(messages, rememberAgentWording(), myRole, hidden, focus), RoomActions())
+    private fun Room(
+        messages: List<CommunityMessage>,
+        myRole: String = "member",
+        hidden: Set<String> = emptySet(),
+        focus: String? = null,
+        threads: Map<String, ThreadSummary> = emptyMap(),
+    ) = CommunityRoomContent(state(messages, rememberPeopleWording(), myRole, hidden, focus, threads), RoomActions())
 
     private val evening by lazy {
         listOf(
@@ -227,7 +243,7 @@ class CommunityPeopleUiReviewTest(
     @Test
     fun reactors() = shoot("reactors", waitFor = "rcaj") {
         Room(evening)
-        WhoReactedSheet(evening[0], "👍", roomPeople(PROFILES, members, shownPeople(evening), ME, rememberAgentWording()), ME, onDismiss = {})
+        WhoReactedSheet(evening[0], "👍", roomPeople(PROFILES, members, shownPeople(evening), ME, rememberPeopleWording()), ME, onDismiss = {})
     }
 
     /** Two members called Tom Berger: "Tom Berger · rcaj" in the rows and in the mention picker. */
@@ -271,5 +287,44 @@ class CommunityPeopleUiReviewTest(
     fun hiddenList() = shoot("hidden-list", waitFor = "Tobi Hahn") {
         Room(evening)
         HiddenPeopleDialog(listOf(TOBI, TOM_B), PROFILES, onShow = {}, onDismiss = {})
+    }
+
+    /** Tobi is hidden, but his question has replies: the quiet line keeps "↩ 3", which opens the thread. */
+    @Test
+    fun hiddenThread() {
+        val question = msg(TOBI, at(18, 0), "Kennt jemand die neue Route am Pfeiler?")
+        val messages = listOf(
+            question,
+            msg(TOBI, at(18, 1), "Die gelbe meine ich."),
+            msg(MIRA, at(18, 2), "Wer kommt heute Abend zum Bouldern?"),
+            msg(TOM_B, at(18, 12), "Ich auch, bringe Tape mit."),
+        )
+        val threads = mapOf(question.id to ThreadSummary(question.id, 3, 3, at(18, 30), listOf(MIRA, ME)))
+        shoot("hidden-thread", waitFor = "Tape") { Room(messages, hidden = setOf(TOBI), threads = threads) }
+    }
+
+    /** A forum room: Tobi's topic shows no title and no name, only the eye, "Hidden" (not at a large font), "Show" and its comments. */
+    @Test
+    fun forumHidden() {
+        val posts = listOf(
+            msg(LENA, at(17, 0), "Hallenregeln für den Winter"),
+            msg(TOBI, at(16, 0), "Verkaufe Kletterschuhe, Größe 42"),
+            msg(MIRA, at(15, 0), "Neue Routen im Überhang"),
+        )
+        val forum = ForumView(posts = posts, commentCounts = mapOf(posts[0].id to 4, posts[1].id to 2), loading = false)
+        shoot("forum-hidden", waitFor = t("Zeigen", "Show")) {
+            CommunityRoomContent(state(emptyList(), rememberPeopleWording(), hidden = setOf(TOBI)).copy(isForum = true, forum = forum), RoomActions())
+        }
+    }
+
+    /** A member without a name and one who took that member's short key as a name: both show the key's end. */
+    @Test
+    fun nameless() {
+        val messages = listOf(
+            msg(NAMELESS, at(18, 0), "Ist die Halle morgen offen?"),
+            msg(COPYCAT, at(18, 4), "Ja, ab 10 Uhr."),
+            msg(MIRA, at(18, 6), "Bis morgen!"),
+        )
+        shoot("nameless", waitFor = "j388") { Room(messages) }
     }
 }

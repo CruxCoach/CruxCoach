@@ -111,9 +111,9 @@ internal fun MessageSheetsHost(
     actions: CommunityMessageActions,
     onReply: ((CommunityMessage) -> Unit)?,
     onHide: (String) -> Unit,
-    onWording: (com.cruxcoach.communityclient.AgentWording) -> Unit,
+    onWording: (PeopleWording) -> Unit,
 ) {
-    val wording = rememberAgentWording()
+    val wording = rememberPeopleWording()
     LaunchedEffect(wording) { onWording(wording) }
     sheets.menuFor?.let(find)?.let { message ->
         MessageActionsHost(
@@ -236,13 +236,15 @@ internal fun MessageActionSheet(
 
 /** Six emoji in one row; the size is in dp, so a large font does not push them onto two lines. */
 @Composable
-private fun QuickReactions(mine: Set<String>, onReact: (String) -> Unit) {
+internal fun QuickReactions(mine: Set<String>, onReact: (String) -> Unit) {
     val emojiSize = with(LocalDensity.current) { 24.dp.toSp() }
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).testTag("community_quick_reactions")) {
         QUICK_REACTIONS.forEach { emoji ->
             val selected = emoji in mine
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                // Selected: the user's own reaction, which a tap takes back.
                 Surface(
+                    selected = selected,
                     onClick = { onReact(emoji) },
                     shape = CircleShape,
                     color = if (selected) CruxCoachDesign.colors.brandAccentContainer else Color.Transparent,
