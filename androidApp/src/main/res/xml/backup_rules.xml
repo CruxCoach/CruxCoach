@@ -24,6 +24,9 @@
     <!-- Amber signer config: pubkey hex + Amber package name. Would
          cross-device-leak the user's npub on a Google-Drive restore. -->
     <exclude domain="sharedpref" path="amber_config.xml"/>
+    <!-- Community client: the pubkey that joined, the community and its read times.
+         Identity-scoped like amber_config; restored elsewhere it would leak the npub. -->
+    <exclude domain="sharedpref" path="community_client.xml"/>
     <!-- Installation-scoped Quantum layer user UUIDs and physical-board
          binding. Restoring these would claim another installation's users. -->
     <exclude domain="sharedpref" path="board_layer_identity.xml"/>
