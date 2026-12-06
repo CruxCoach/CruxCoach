@@ -77,7 +77,6 @@ import com.cruxcoach.communityclient.RoomListItem
 import com.cruxcoach.communityclient.SessionState
 import com.cruxcoach.communityclient.SystemNotice
 import com.cruxcoach.communityclient.ThreadSummary
-import com.halilibo.richtext.markdown.Markdown
 import com.halilibo.richtext.ui.RichTextStyle
 import com.halilibo.richtext.ui.material3.RichText
 import com.halilibo.richtext.ui.string.RichTextStringStyle
@@ -665,7 +664,7 @@ private fun MessageRow(
         if (message.isDeleted) {
             Text(stringResource(R.string.community_client_deleted), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
-            RichText(style = linkStyle()) { Markdown(content = message.displayContent) }
+            RichText(style = linkStyle()) { CommunityMarkdown(message.displayContent) }
         }
         if (message.reactions.isNotEmpty()) {
             Text(
@@ -827,7 +826,7 @@ private fun MarkdownCard(title: String, markdown: String, onShown: () -> Unit = 
         Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
         // The library parses in the background, so the text has no height until it is there.
         RichText(style = linkStyle(), modifier = Modifier.onSizeChanged { if (it.height > 0) onShown() }) {
-            Markdown(content = markdown)
+            CommunityMarkdown(markdown)
         }
     }
 }
