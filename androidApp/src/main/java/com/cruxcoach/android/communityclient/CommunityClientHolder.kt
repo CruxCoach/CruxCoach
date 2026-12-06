@@ -73,6 +73,8 @@ data class CommunitySetup(
     val pubkey: String? = null,
     /** The own key is a member: "Already a member?" may not replace it. */
     val ownIsMember: Boolean = false,
+    /** Keys that were the own key before, to try when the server does not know the current one. */
+    val earlierKeys: Int = 0,
 )
 
 /** The user's public profile, as the app's relays hold it. */
@@ -217,6 +219,19 @@ class CommunityClientHolder @Inject constructor(
         accounts.setMode(CommunityAccountMode.OWN)
         closeClient()
         markJoined(DEFAULT_COMMUNITY)
+    }
+
+    /**
+     * The server does not know the own key: takes the key this device used before back and connects
+     * with it, at the community joined last (or the CruxCoach community).
+     */
+    @Synchronized
+    fun useEarlierAccount() {
+        val endpoint = prefs.getString(KEY_HOST, null)?.let { CommunityEndpoint(it, prefs.getBoolean(KEY_SECURE, true)) } ?: DEFAULT_COMMUNITY
+        accounts.useEarlier() ?: return
+        accounts.setMode(CommunityAccountMode.OWN)
+        closeClient()
+        markJoined(endpoint)
     }
 
     /** The own community key as ncryptsec with [password]; null without an own key. */
@@ -366,6 +381,7 @@ class CommunityClientHolder @Inject constructor(
             mode = mode,
             pubkey = current,
             ownIsMember = runCatching { accounts.ownIsMember() }.getOrDefault(false),
+            earlierKeys = runCatching { accounts.earlierCount() }.getOrDefault(0),
         )
     }
 
@@ -379,7 +395,8 @@ class CommunityClientHolder @Inject constructor(
         private const val TAG = "CommunityClient"
         private const val CLOSE_GRACE_MS = 2_000L
         private const val BACKGROUND_GRACE_MS = 60_000L
-        private const val PREFS = "community_client"
+        /** The feature's preferences file, excluded from backup and device transfer. */
+        internal const val PREFS = "community_client"
         private const val KEY_ENABLED = "enabled"
         private const val KEY_HOST = "host"
         private const val KEY_SECURE = "secure"

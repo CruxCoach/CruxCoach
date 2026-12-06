@@ -28,10 +28,15 @@ internal data class StoredCommunityKey(val secretHex: String, val source: Commun
 /** The own community key with its public key, ready to sign. */
 internal class OwnCommunityKey(val secret: ByteArray, val pubkey: String, val source: CommunityKeySource)
 
-/** Keeps the own community key. Key import, signer switch and key deletion in the app never touch it. */
+/**
+ * Keeps the own community key, and every key that was the own key before ([loadEarlier], newest
+ * last): a key is never deleted, because it may be a member this device does not know of.
+ */
 internal interface CommunityKeyVault {
     fun load(): StoredCommunityKey?
     fun save(key: StoredCommunityKey)
+    fun loadEarlier(): List<StoredCommunityKey>
+    fun saveEarlier(keys: List<StoredCommunityKey>)
 }
 
 /** The user's CruxCoach identity, as far as the community account needs it. */
@@ -107,6 +112,9 @@ internal object CommunityKeyDerivation {
  *   may come before the user restored their real key, and restoring it must bring the account
  *   back. Once it is a member it is only read, so an app key import, a switch to Amber or
  *   deleting the app key changes nothing here.
+ * - A key that is replaced (by following the app key, or by an import) is kept among the earlier
+ *   keys, never deleted: an admin may have added it as a member without this device seeing it.
+ *   [useEarlier] takes it back.
  * - "Already a member?" replaces it with a key brought from the Buzz app, never a member key.
  * - With [CommunityAccountMode.OWN] nothing asks public relays about the community key.
  */
@@ -136,46 +144,93 @@ internal class CommunityAccounts(
     @Synchronized
     fun setMode(mode: CommunityAccountMode) = modes.saveMode(mode.name)
 
-    /** The own key, if it was made. A stored key that does not read back is an error, never replaced. */
+    /**
+     * The own key, if it was made, as the next step would use it: a derived key that is no member
+     * yet follows the app key here already, so the key the screen shows is the one that signs.
+     * A stored key that does not read back is an error, never replaced.
+     */
     @Synchronized
     fun own(): OwnCommunityKey? {
-        cached?.let { return it }
+        val current = cached ?: readStored() ?: return null
+        cached = current
+        return followAppKey(current)
+    }
+
+    private fun readStored(): OwnCommunityKey? {
         val stored = vault.load() ?: return null
         val secret = stored.secretHex.hexToBytesOrNull()?.takeIf(CommunityKeyDerivation::isValidSecret)
             ?: error("the stored community key is not readable")
-        return OwnCommunityKey(secret, pubkeyOf(secret), stored.source).also { cached = it }
+        return OwnCommunityKey(secret, pubkeyOf(secret), stored.source)
     }
 
-    /** The own key, made now if it is missing; a derived key that is no member yet follows the app key. */
+    /** A derived key that is no member yet, derived again from the app key of now; the old one is kept. */
+    private fun followAppKey(current: OwnCommunityKey): OwnCommunityKey {
+        if (current.source != CommunityKeySource.DERIVED || modes.loadOwnMember() == current.pubkey) return current
+        // An app key store that does not open keeps the community key as it is.
+        val local = runCatching { if (app.usesAmber) null else app.localSecret() }.getOrNull() ?: return current
+        val again = runCatching { CommunityKeyDerivation.derive(local) }.getOrNull() ?: return current
+        if (again.contentEquals(current.secret)) return current
+        keepEarlier(StoredCommunityKey(current.secret.toLowerHex(), current.source))
+        vault.save(StoredCommunityKey(again.toLowerHex(), CommunityKeySource.DERIVED))
+        return OwnCommunityKey(again, pubkeyOf(again), CommunityKeySource.DERIVED).also { cached = it }
+    }
+
+    /** The own key, made now if it is missing. */
     @Synchronized
     fun ensureOwn(): OwnCommunityKey {
+        own()?.let { return it }
         val local = if (app.usesAmber) null else app.localSecret()
-        val existing = own()
-        if (existing != null) {
-            if (existing.source != CommunityKeySource.DERIVED || local == null || ownIsMember()) return existing
-            val again = CommunityKeyDerivation.derive(local)
-            if (again.contentEquals(existing.secret)) return existing
-            vault.save(StoredCommunityKey(again.toLowerHex(), CommunityKeySource.DERIVED))
+        val made = if (local != null) {
+            StoredCommunityKey(CommunityKeyDerivation.derive(local).toLowerHex(), CommunityKeySource.DERIVED)
         } else {
-            val made = if (local != null) {
-                StoredCommunityKey(CommunityKeyDerivation.derive(local).toLowerHex(), CommunityKeySource.DERIVED)
-            } else {
-                StoredCommunityKey(newRandomSecret().toLowerHex(), CommunityKeySource.RANDOM)
-            }
-            vault.save(made)
+            StoredCommunityKey(newRandomSecret().toLowerHex(), CommunityKeySource.RANDOM)
         }
+        vault.save(made)
         cached = null
         return own() ?: error("the community key was not saved")
     }
 
-    /** Replaces the own key with [secret] ("already a member?"). Never a key the server confirmed as a member. */
+    /**
+     * Replaces the own key with [secret] ("already a member?"). Never a key the server confirmed as
+     * a member; the replaced key is kept among the earlier keys.
+     */
     @Synchronized
     fun importOwn(secret: ByteArray): OwnCommunityKey {
         require(CommunityKeyDerivation.isValidSecret(secret)) { "not a secret key" }
         check(!ownIsMember()) { "the community account is a member; it is not replaced" }
+        own()?.let { keepEarlier(StoredCommunityKey(it.secret.toLowerHex(), it.source)) }
         vault.save(StoredCommunityKey(secret.toLowerHex(), CommunityKeySource.IMPORTED))
         cached = null
         return own() ?: error("the community key was not saved")
+    }
+
+    /** How many keys were the own key before. */
+    @Synchronized
+    fun earlierCount(): Int = vault.loadEarlier().size
+
+    /**
+     * Takes the newest earlier key back as the own key, for an own key the server does not know.
+     * The current key goes to the front of the earlier keys, so trying again goes through all of
+     * them. A key taken back no longer follows the app key.
+     */
+    @Synchronized
+    fun useEarlier(): OwnCommunityKey? {
+        check(!ownIsMember()) { "the community account is a member; it is not replaced" }
+        // own() first: following the app key may add to the earlier keys, read after it.
+        val current = own()
+        val earlier = vault.loadEarlier().toMutableList()
+        val next = earlier.removeLastOrNull() ?: return null
+        current?.let { earlier.add(0, StoredCommunityKey(it.secret.toLowerHex(), it.source)) }
+        vault.saveEarlier(earlier)
+        val source = if (next.source == CommunityKeySource.DERIVED) CommunityKeySource.IMPORTED else next.source
+        vault.save(StoredCommunityKey(next.secretHex, source))
+        cached = null
+        return own()
+    }
+
+    private fun keepEarlier(key: StoredCommunityKey) {
+        val earlier = vault.loadEarlier().filter { it.secretHex != key.secretHex } + key
+        vault.saveEarlier(earlier.takeLast(MAX_EARLIER_KEYS))
     }
 
     /** The server let [pubkey] in as a member; if it is the own key, that key stays from now on. */
@@ -208,6 +263,7 @@ internal class CommunityAccounts(
 
     private companion object {
         const val MAX_RANDOM_TRIES = 64
+        const val MAX_EARLIER_KEYS = 8
     }
 }
 
@@ -227,6 +283,18 @@ internal class EncryptedCommunityKeyVault(private val context: Context) : Commun
         // commit, not apply: the key is on disk before anything signs with it.
         check(prefs.edit().putString(KEY_SECRET, key.secretHex).putString(KEY_SOURCE, key.source.name).commit()) {
             "the community key was not saved"
+        }
+    }
+
+    override fun loadEarlier(): List<StoredCommunityKey> =
+        prefs.getString(KEY_EARLIER, null).orEmpty().lines().mapNotNull { line ->
+            val source = CommunityKeySource.entries.firstOrNull { it.name == line.substringBefore(':') } ?: return@mapNotNull null
+            line.substringAfter(':', "").takeIf { it.isNotEmpty() }?.let { StoredCommunityKey(it, source) }
+        }
+
+    override fun saveEarlier(keys: List<StoredCommunityKey>) {
+        check(prefs.edit().putString(KEY_EARLIER, keys.joinToString("\n") { "${it.source.name}:${it.secretHex}" }).commit()) {
+            "the earlier community keys were not saved"
         }
     }
 
@@ -265,6 +333,7 @@ internal class EncryptedCommunityKeyVault(private val context: Context) : Commun
         private const val TAG = "CommunityAccount"
         private const val KEY_SECRET = "secret"
         private const val KEY_SOURCE = "source"
+        private const val KEY_EARLIER = "earlier"
         private const val OPEN_TRIES = 3
         private const val RETRY_MS = 200L
     }

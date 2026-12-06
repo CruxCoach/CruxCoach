@@ -122,7 +122,7 @@ Implementation references: [BackupRepository](androidApp/src/main/java/com/cruxc
   community client (Buzz, community.cruxcoach.org) signs with its own
   community account by default, so the community does not learn the
   public profile, zaps or shared climbs of a member.
-  - With the app's own key it is derived once:
+  - With the app's own key it is derived:
     `HKDF-SHA256(ikm = app secret key, salt = "cruxcoach-community-key",
     info = "v1")`. An output that is no valid secp256k1 key is not
     reduced; the next try uses info `v1|1`, `v1|2`, and so on. Until the
@@ -135,11 +135,15 @@ Implementation references: [BackupRepository](androidApp/src/main/java/com/cruxc
     is the export below.
   - A key brought from the Buzz app ("Already a member?") replaces it, and
     only while it is no member.
+  - A replaced key is never deleted: it stays among the earlier keys in the
+    same file (up to eight), because an admin may have added it as a member
+    without this device knowing. "Try an earlier key" takes it back.
 - **Storage.** EncryptedSharedPreferences (`community_account_secure`,
   AES-256-GCM, key in Android Keystore), excluded from cloud backup and
   device transfer. Importing another app key, switching to Amber and
-  deleting the local key never touch it. A stored key that cannot be read
-  is an error and is never replaced.
+  deleting the local key never touch a key that is a member; a derived key
+  that is not yet one follows the app key, as above. A stored key that
+  cannot be read is an error and is never replaced.
 - **No link through public relays.** The app never asks public relays about
   the community key; the first community profile holds only the name the
   user types. Using the CruxCoach identity instead is an explicit switch
@@ -149,9 +153,10 @@ Implementation references: [BackupRepository](androidApp/src/main/java/com/cruxc
   app reads nothing else. Both appear only in dialogs that block
   screenshots; the copy is marked sensitive and cleared after 60 seconds,
   or, if the app was in the background then (Android hides the clipboard
-  from it), as soon as the community screen is in front again, if the
-  clipboard still holds the key. A pasted key leaves the clipboard once it
-  is taken.
+  from it), as soon as a community screen or the key dialog is in front
+  again, if the clipboard still holds the key; this also holds after
+  Android ended the app meanwhile. A key brought into the import field
+  from the clipboard leaves it once it is taken or the dialog closes.
   Nothing is written to a file.
 - Leakage of the community key from `CommunityAccounts`,
   `EncryptedCommunityKeyVault` or the export dialogs is in scope.

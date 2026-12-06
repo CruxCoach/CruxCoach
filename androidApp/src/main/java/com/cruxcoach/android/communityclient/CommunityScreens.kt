@@ -138,7 +138,12 @@ fun CommunityHomeScreen(
             when {
                 !state.enabled -> IntroPane(state, onTurnOn = { viewModel.setEnabled(true) })
                 !state.joined -> JoinPane(state, viewModel)
-                state.session is SessionState.NotMember -> NotMemberPane(onUseInvite = viewModel::forgetCommunity)
+                state.session is SessionState.NotMember -> NotMemberPane(
+                    onUseInvite = viewModel::forgetCommunity,
+                    onTryEarlier = viewModel::useEarlierAccount.takeIf {
+                        state.earlierKeys > 0 && state.mode == CommunityAccountMode.OWN && !state.ownIsMember
+                    },
+                )
                 state.askName -> NamePane(
                     state.myName,
                     state.name,
@@ -379,10 +384,12 @@ private fun NameRow(
 private const val RULES_RENDER_FALLBACK_MS = 3_000L
 
 @Composable
-private fun NotMemberPane(onUseInvite: () -> Unit) {
+private fun NotMemberPane(onUseInvite: () -> Unit, onTryEarlier: (() -> Unit)?) {
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(stringResource(R.string.community_client_not_member), style = MaterialTheme.typography.bodyLarge)
         Button(onClick = onUseInvite) { Text(stringResource(R.string.community_client_use_invite)) }
+        // The key may have changed with the app key; an earlier one may be the member.
+        onTryEarlier?.let { OutlinedButton(onClick = it) { Text(stringResource(R.string.community_account_try_earlier)) } }
     }
 }
 
