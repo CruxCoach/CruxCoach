@@ -57,7 +57,49 @@ class SafeMarkdownTest {
         for (input in inputs) assertFalse(SafeMarkdown.withoutImages(input).contains("!["), input)
     }
 
-    /** Every short string over the characters that matter: no `![` comes out. */
+    /** Code spans close at a run of the same length, also after a longer run (as in CommonMark). */
+    @Test
+    fun codeSpans_closeAtARunOfTheSameLength() {
+        val code = "`a ``` ![x](u)`"
+        assertEquals(code, SafeMarkdown.withoutImages(code).replace(J, ""))
+        assertEquals("``x``` ![y](u) ``", SafeMarkdown.withoutImages("``x``` ![y](u) ``").replace(J, ""))
+    }
+
+    /**
+     * A message may hold 256 KB in one line, and the rewrite runs while its row is composed: the
+     * time and the output grow with the length, not its square (the old scanner took seconds
+     * here, and many `![](` before one `)` made gigabytes of output).
+     */
+    @Test
+    fun longLines_takeLinearTime() {
+        val inputs = listOf(
+            "![x]" + "`a``a".repeat(200_000),
+            "![x]" + "`a".repeat(500_000),
+            "![](a".repeat(200_000),
+            "![](a".repeat(50_000) + ")",
+            "![](a ".repeat(50_000) + ")",
+            "![](  ".repeat(50_000) + ")",
+        )
+        for (input in inputs) {
+            val (output, took) = kotlin.time.measureTimedValue { SafeMarkdown.withoutImages(input) }
+            assertTrue(took.inWholeMilliseconds < 2_000, "${input.take(12)}…: $took")
+            assertTrue(output.length <= 3 * input.length, "${input.take(12)}…: ${output.length} chars out of ${input.length}")
+        }
+    }
+
+    /** The target of an `![](` is its first word, also when another `![](` follows before the `)`. */
+    @Test
+    fun imageTargets_stopAtTheNextImage() {
+        assertEquals("[a](a [b](b)", SafeMarkdown.withoutImages("![](a ![](b)"))
+        assertEquals("[u](<u>)", SafeMarkdown.withoutImages("![](<u>)"))
+        assertEquals("[u](  u  )", SafeMarkdown.withoutImages("![](  u  )"))
+    }
+
+    /**
+     * Every short string over the characters that matter: no `![` comes out. This guards the
+     * final step (without it, `!![` already fails); that CommonMark sees no image is the job of
+     * the regression inputs above.
+     */
     @Test
     fun noImageSurvives_inAnyShortInput() {
         val alphabet = listOf('!', '[', ']', '(', ')', '`', '~', '\\', '\n', '\r', '<', 'a')
