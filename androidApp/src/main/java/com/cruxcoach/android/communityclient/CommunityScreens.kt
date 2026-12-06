@@ -495,7 +495,6 @@ fun CommunityRoomScreen(
     menuFor?.let { id -> state.stream.messages.firstOrNull { it.id == id } }?.let { message ->
         MessageMenu(
             message, state.me, canModerate(room?.myRole), viewModel.actions,
-            mentionsIn = { text -> Mentions.recipients(text, mentionCandidates(state.members, state.profiles, state.me), state.members.toSet()) },
             onDismiss = { menuFor = null },
         )
     }
@@ -636,7 +635,6 @@ fun CommunityThreadScreen(
     menuFor?.let { id -> (listOfNotNull(state.thread.root) + state.thread.replies).firstOrNull { it.id == id } }?.let { message ->
         MessageMenu(
             message, state.me, canModerate(room?.myRole), viewModel.actions,
-            mentionsIn = { text -> Mentions.recipients(text, mentionCandidates(state.members, state.profiles, state.me), state.members.toSet()) },
             onDismiss = { menuFor = null },
         )
     }
@@ -978,7 +976,7 @@ private fun joinErrorText(error: JoinError): String = stringResource(
 )
 
 @Composable
-private fun publishErrorText(error: PublishError): String = stringResource(
+internal fun publishErrorText(error: PublishError): String = stringResource(
     when (error) {
         PublishError.SIGN_REFUSED -> R.string.community_client_publish_sign_refused
         PublishError.NETWORK -> R.string.community_client_error_network
@@ -997,9 +995,9 @@ private fun authorLabel(pubkey: String, profiles: Map<String, CommunityProfile>)
 private fun authorName(pubkey: String, profiles: Map<String, CommunityProfile>, me: String): String =
     profiles[pubkey]?.label ?: if (pubkey == me) stringResource(R.string.community_client_you) else shortNpubOf(pubkey)
 
-/** Room members as mention suggestions, named as the timeline names them. */
+/** Room members as mention suggestions, named as the timeline names them, minus what Markdown would read. */
 private fun mentionCandidates(members: List<String>, profiles: Map<String, CommunityProfile>, me: String): List<MentionCandidate> =
-    members.filter { it != me }.map { MentionCandidate(it, authorLabel(it, profiles)) }
+    members.filter { it != me }.map { MentionCandidate(it, Mentions.safeLabel(authorLabel(it, profiles)).ifEmpty { shortNpubOf(it) }) }
 
 private val npubs = java.util.concurrent.ConcurrentHashMap<String, String>()
 

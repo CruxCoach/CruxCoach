@@ -47,9 +47,27 @@ class MentionsTest {
         assertEquals(emptyList(), Mentions.recipients("@Stranger", listOf(stranger), members))
         // A shorter name inside a longer one does not count.
         assertEquals(listOf(BOB), Mentions.recipients("@Bobby and @Bob.", listOf(MentionCandidate(ALICE, "Bobb"), bob), members))
+        // An `@` inside a word is no mention: an address names no one.
+        assertEquals(emptyList(), Mentions.recipients("write to info@Bob.de", listOf(bob), members))
+        assertEquals(listOf(BOB), Mentions.recipients("(\n@Bob", listOf(bob), members))
         val many = (1..40).map { MentionCandidate(it.toString(16).padStart(64, '0'), "p$it") }
         val text = many.joinToString(" ") { "@" + it.label }
         assertEquals(MAX_MENTIONS, Mentions.recipients(text, many, many.map { it.pubkey }.toSet()).size)
+    }
+
+    /** A display name is inserted as plain words: no link, no formatting, no second line, no `@`. */
+    @Test
+    fun safeLabel_dropsWhatMarkdownOrAutolinksWouldRead() {
+        assertEquals("Modshttpsphishexample", Mentions.safeLabel("[Mods](https://phish.example)"))
+        assertEquals("wwwphishexample", Mentions.safeLabel("www.phish.example"))
+        assertEquals("Anna Berg", Mentions.safeLabel("  **Anna**\n\n# Berg  "))
+        assertEquals("J O'Neil-Smith", Mentions.safeLabel("J. O'Neil-Smith"))
+        assertEquals("ab", Mentions.safeLabel("a@b"))
+        assertEquals("", Mentions.safeLabel("`*_~"))
+        assertEquals("evil", Mentions.safeLabel("\u202Eevil"))
+        assertEquals(40, Mentions.safeLabel("x".repeat(100)).length)
+        assertEquals("Zoë 🧗", Mentions.safeLabel("Zoë 🧗"))
+        assertEquals("x".repeat(39), Mentions.safeLabel("x".repeat(39) + "🧗"), "half an emoji is dropped")
     }
 
     @Test
@@ -61,6 +79,12 @@ class MentionsTest {
         val broadcastEdit = CommunityEventTemplates.edit(CHANNEL, target, "x", 1_000, broadcast = true)
         assertEquals(listOf("broadcast", "1"), broadcastEdit.tags.last())
 
+        // Attachments, reference-only mentions and custom emoji come along, other tags do not.
+        val imeta = listOf("imeta", "url https://community.cruxcoach.org/media/${"a".repeat(64)}.jpg", "m image/jpeg")
+        val carried = listOf(imeta, listOf("mention", ALICE), listOf("emoji", "crux", "https://x.example/e.png"), listOf("e", id(12)), listOf("h", "other"))
+        val keeping = CommunityEventTemplates.edit(CHANNEL, target, "x", 1_000, carried = carried)
+        assertEquals(listOf(listOf("h", CHANNEL), listOf("e", target), imeta, listOf("mention", ALICE), listOf("emoji", "crux", "https://x.example/e.png")), keeping.tags)
+
         // A name added in an edit counts as a mention of the message; one in the original stays.
         val message = CommunityMessage.fromEvent(event(9, listOf(listOf("h", CHANNEL), listOf("p", ALICE)), "hi @Alice", id = target))!!
         val applied = applyAux(
@@ -69,5 +93,20 @@ class MentionsTest {
         ).single()
         assertEquals(listOf(ALICE, BOB), applied.mentions)
         assertEquals("hi @Alice and @Bob", applied.displayContent)
+    }
+
+    /** A row keeps the tags an edit must repeat, from the newest version: the newest edit supplies the attachments. */
+    @Test
+    fun rows_keepTheTagsAnEditRepeats() {
+        val target = id(20)
+        val photo = listOf("imeta", "url https://community.cruxcoach.org/media/${"b".repeat(64)}.png", "m image/png")
+        val message = CommunityMessage.fromEvent(event(9, listOf(listOf("h", CHANNEL), photo, listOf("p", BOB)), "look", id = target))!!
+        assertEquals(listOf(photo), message.carriedTags)
+        val other = listOf("imeta", "url https://community.cruxcoach.org/media/${"c".repeat(64)}.png", "m image/png")
+        val edited = applyAux(
+            listOf(message),
+            listOf(event(40003, listOf(listOf("h", CHANNEL), listOf("e", target), other), "look again", id = id(21), createdAt = message.createdAt + 1)),
+        ).single()
+        assertEquals(listOf(other), edited.carriedTags)
     }
 }

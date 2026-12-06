@@ -45,18 +45,52 @@ object Mentions {
             .distinct()
             .take(MAX_MENTIONS)
 
-    /** Whether [text] has `@label` as a whole name ("@Al" is not in "@Alice"). */
+    /**
+     * A display name as the composer inserts it after `@`, in a message the user signs: one
+     * line of at most [MAX_LABEL_LENGTH] characters, letters, digits, `-`, `'` and non-ASCII
+     * symbols such as emoji. Without other ASCII punctuation nothing in it reads as Markdown, a
+     * link (`https://`, `www.`, an address) or another mention, so someone named
+     * `[Mods](https://…)` cannot put a link into other people's messages. Invisible format
+     * characters (direction overrides) go too. Empty if nothing is left; the caller then uses
+     * the short npub.
+     */
+    fun safeLabel(label: String): String {
+        val kept = buildString {
+            for (c in label) {
+                when {
+                    c.isWhitespace() -> append(' ')
+                    c.isLetterOrDigit() || c == '-' || c == '\'' -> append(c)
+                    c.code < 128 -> Unit
+                    c == ZERO_WIDTH_JOINER -> append(c)
+                    c.category == CharCategory.FORMAT || c.category == CharCategory.CONTROL -> Unit
+                    else -> append(c)
+                }
+            }
+        }
+        val words = kept.split(' ').filter { it.isNotEmpty() }.joinToString(" ").take(MAX_LABEL_LENGTH).trim()
+        return if (words.lastOrNull()?.isHighSurrogate() == true) words.dropLast(1).trim() else words
+    }
+
+    /**
+     * Whether [text] has `@label` as a whole name: the `@` starts the text or follows a space
+     * (`info@Bob.de` names no one), and the name ends there ("@Al" is not in "@Alice").
+     */
     private fun names(text: String, label: String): Boolean {
         val needle = "@$label"
         var from = 0
         while (true) {
             val at = text.indexOf(needle, from)
             if (at < 0) return false
+            val before = text.getOrNull(at - 1)
             val next = text.getOrNull(at + needle.length)
-            if (next == null || !next.isLetterOrDigit()) return true
+            if ((before == null || before.isWhitespace()) && (next == null || !next.isLetterOrDigit())) return true
             from = at + 1
         }
     }
+
+    private const val MAX_LABEL_LENGTH = 40
+    private const val ZERO_WIDTH_JOINER = '\u200D'
+
 }
 
 /** An `@` the user is typing: where it starts and what follows it so far. */

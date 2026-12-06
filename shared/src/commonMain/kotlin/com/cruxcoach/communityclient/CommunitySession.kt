@@ -10,6 +10,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.first
@@ -93,7 +96,7 @@ class CommunitySession(
         data class Retry(val gen: Int) : Msg
         data class Subscribe(val id: String, val filters: List<RelayFilter>, val out: (SubscriptionItem) -> Unit) : Msg
         data class Unsubscribe(val id: String) : Msg
-        data class Publish(val event: CommunityEvent, val result: CompletableDeferred<PublishResult>) : Msg
+        data class Publish(val event: CommunityEvent, val result: CompletableDeferred<PublishResult>, val deadline: TimeMark) : Msg
         data class Resend(val gen: Int, val eventId: String) : Msg
         data class Forget(val eventId: String) : Msg
         data class Resubscribe(val gen: Int, val id: String) : Msg
@@ -113,6 +116,8 @@ class CommunitySession(
     private val subs = LinkedHashMap<String, Sub>()
     private val pendingOk = HashMap<String, CompletableDeferred<PublishResult>>()
     private val pendingEvents = HashMap<String, CommunityEvent>()
+    // When each pending event's sender stops waiting.
+    private val pendingDeadlines = HashMap<String, TimeMark>()
     // Rate-limited sends so far, per event id and per subscription id.
     private val eventRetries = HashMap<String, Int>()
     private val subRetries = HashMap<String, Int>()
@@ -170,7 +175,7 @@ class CommunitySession(
         ensureActor()
         val signed = signer.sign(event)
         val result = CompletableDeferred<PublishResult>()
-        inbox.trySend(Msg.Publish(signed, result))
+        inbox.trySend(Msg.Publish(signed, result, TimeSource.Monotonic.markNow() + timeoutMs.milliseconds))
         return withTimeoutOrNull(timeoutMs) { result.await() }
             ?: PublishResult(signed, false, "timeout: no answer from the relay").also { inbox.trySend(Msg.Forget(signed.id)) }
     }
@@ -234,6 +239,7 @@ class CommunitySession(
             is Msg.Forget -> {
                 pendingOk.remove(msg.eventId)
                 pendingEvents.remove(msg.eventId)
+                pendingDeadlines.remove(msg.eventId)
                 eventRetries.remove(msg.eventId)
             }
             is Msg.Resubscribe -> if (msg.gen == generation && _state.value == SessionState.Ready) {
@@ -245,6 +251,7 @@ class CommunitySession(
                 } else {
                     pendingOk[msg.event.id] = msg.result
                     pendingEvents[msg.event.id] = msg.event
+                    pendingDeadlines[msg.event.id] = msg.deadline
                 }
             }
         }
@@ -304,6 +311,7 @@ class CommunitySession(
         }
         pendingOk.clear()
         pendingEvents.clear()
+        pendingDeadlines.clear()
         eventRetries.clear()
         subRetries.clear()
     }
@@ -338,8 +346,13 @@ class CommunitySession(
                     }
                     return
                 }
-                if (!frame.accepted && retryLater(frame.message, eventRetries, frame.eventId, MAX_EVENT_RETRY_WAIT_SECONDS) { gen -> Msg.Resend(gen, frame.eventId) }) return
+                if (!frame.accepted &&
+                    retryLater(frame.message, eventRetries, frame.eventId, MAX_EVENT_RETRY_WAIT_SECONDS, pendingDeadlines[frame.eventId]) { gen -> Msg.Resend(gen, frame.eventId) }
+                ) {
+                    return
+                }
                 eventRetries.remove(frame.eventId)
+                pendingDeadlines.remove(frame.eventId)
                 val deferred = pendingOk.remove(frame.eventId) ?: return
                 val event = pendingEvents.remove(frame.eventId) ?: return
                 deferred.complete(PublishResult(event, frame.accepted, frame.message))
@@ -365,18 +378,28 @@ class CommunitySession(
 
     /**
      * For a `rate-limited:` answer, schedules [again] after the wait the relay names, unless that
-     * wait is longer than [maxWaitSeconds] or [key] was retried [MAX_RATE_LIMIT_RETRIES] times.
+     * wait is longer than [maxWaitSeconds], [key] was retried [MAX_RATE_LIMIT_RETRIES] times, or
+     * the resend and the relay's answer would come after [deadline], when the sender stops waiting.
      * A random extra second spreads the requests the relay refused together.
      */
-    private fun retryLater(reason: String, retries: HashMap<String, Int>, key: String, maxWaitSeconds: Long, again: (Int) -> Msg): Boolean {
+    private fun retryLater(
+        reason: String,
+        retries: HashMap<String, Int>,
+        key: String,
+        maxWaitSeconds: Long,
+        deadline: TimeMark? = null,
+        again: (Int) -> Msg,
+    ): Boolean {
         if (relayReasonPrefix(reason) != "rate-limited") return false
         val tries = retries[key] ?: 0
         val seconds = RETRY_IN.find(reason)?.groupValues?.get(1)?.toLongOrNull() ?: 1
         if (tries >= MAX_RATE_LIMIT_RETRIES || seconds > maxWaitSeconds || !pendingOrOpen(key)) return false
+        val waitMs = seconds.coerceAtLeast(1) * 1000 + Random.nextLong(1_000)
+        if (deadline != null && (deadline - (waitMs + ANSWER_MARGIN_MS).milliseconds).hasPassedNow()) return false
         retries[key] = tries + 1
         val gen = generation
         scope.launch {
-            delay(seconds.coerceAtLeast(1) * 1000 + Random.nextLong(1_000))
+            delay(waitMs)
             inbox.trySend(again(gen))
         }
         return true
@@ -404,4 +427,7 @@ private const val MAX_RATE_LIMIT_WAIT_SECONDS = 10L
 
 /** Two retries of this wait still fit in [CommunitySession.publish]'s 15 seconds. */
 private const val MAX_EVENT_RETRY_WAIT_SECONDS = 5L
+
+/** Time left for the relay's answer to a resent event before its sender stops waiting. */
+private const val ANSWER_MARGIN_MS = 2_000L
 private val RETRY_IN = Regex("""retry in (\d+)\s*s""")
