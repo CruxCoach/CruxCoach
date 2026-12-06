@@ -136,8 +136,13 @@ Implementation references: [BackupRepository](androidApp/src/main/java/com/cruxc
   - A key brought from the Buzz app ("Already a member?") replaces it, and
     only while it is no member.
   - A replaced key is never deleted: it stays among the earlier keys in the
-    same file (up to eight), because an admin may have added it as a member
-    without this device knowing. "Try an earlier key" takes it back.
+    same file, because an admin may have added it as a member without this
+    device knowing. Own key and earlier keys are written in one commit.
+    "Try an earlier key" takes them back one by one; the key derived from
+    the current app key stays derived, any other key taken back stays until
+    the app key changes. An invite is always claimed with the derived key,
+    not with a key taken back, so a new membership belongs to the key a
+    restored app key brings back.
 - **Storage.** EncryptedSharedPreferences (`community_account_secure`,
   AES-256-GCM, key in Android Keystore), excluded from cloud backup and
   device transfer. Importing another app key, switching to Amber and
@@ -156,7 +161,9 @@ Implementation references: [BackupRepository](androidApp/src/main/java/com/cruxc
   from it), as soon as a community screen or the key dialog is in front
   again, if the clipboard still holds the key; this also holds after
   Android ended the app meanwhile. A key brought into the import field
-  from the clipboard leaves it once it is taken or the dialog closes.
+  from the clipboard (the Paste button, or a paste from the text menu or
+  keyboard) leaves it once it is taken or the dialog closes. The clipboard
+  is read only then, and only if it holds plain text.
   Nothing is written to a file.
 - Leakage of the community key from `CommunityAccounts`,
   `EncryptedCommunityKeyVault` or the export dialogs is in scope.

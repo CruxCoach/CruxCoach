@@ -152,19 +152,22 @@ private fun ImportAccountDialog(edit: AccountEdit, onImport: (String, String?) -
     var input by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var pasted by remember { mutableStateOf<String?>(null) }
+    // Set when the key may have come from the clipboard (Paste button, or many characters at once
+    // from the text menu or the keyboard's clipboard); only then is the clipboard looked at again.
+    var maybeFromClipboard by remember { mutableStateOf(false) }
     val doneAt = remember { edit.importedCount }
     LaunchedEffect(edit.importedCount) {
         if (edit.importedCount > doneAt) onDismiss()
     }
     // Also when the dialog goes away without an import (cancelled, or the screen changed at once).
-    // However the key got into the field (Paste button, the text menu, the keyboard's clipboard).
     val inputNow by rememberUpdatedState(input)
     val pastedNow by rememberUpdatedState(pasted)
+    val fromClipboardNow by rememberUpdatedState(maybeFromClipboard)
     DisposableEffect(Unit) {
-        onDispose { clearClipboardIfKey(context, inputNow, pastedNow) }
+        onDispose { if (fromClipboardNow) clearClipboardIfKey(context, inputNow, pastedNow) }
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) readSmallText(context, uri)?.let { input = it.trim(); onClearError() }
+        if (uri != null) readSmallText(context, uri)?.let { input = it.trim(); maybeFromClipboard = false; onClearError() }
     }
     val needsPassword = input.trim().lowercase().startsWith("ncryptsec1")
     AlertDialog(
@@ -176,7 +179,12 @@ private fun ImportAccountDialog(edit: AccountEdit, onImport: (String, String?) -
                 Text(stringResource(R.string.community_account_import_body), style = MaterialTheme.typography.bodyMedium)
                 OutlinedTextField(
                     value = input,
-                    onValueChange = { input = it; onClearError() },
+                    onValueChange = {
+                        // Typing adds a character or two; a paste adds the whole key at once.
+                        if (it.length - input.length >= PASTE_MIN_CHARS) maybeFromClipboard = true
+                        input = it
+                        onClearError()
+                    },
                     label = { Text(stringResource(R.string.community_account_import_key)) },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
@@ -184,7 +192,7 @@ private fun ImportAccountDialog(edit: AccountEdit, onImport: (String, String?) -
                     modifier = Modifier.fillMaxWidth().testTag("community_account_import_field"),
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { clipboardText(context)?.let { input = it.trim(); pasted = it; onClearError() } }) {
+                    OutlinedButton(onClick = { clipboardText(context)?.let { input = it.trim(); pasted = it; maybeFromClipboard = true; onClearError() } }) {
                         Text(stringResource(R.string.community_client_paste))
                     }
                     OutlinedButton(onClick = { picker.launch(arrayOf("*/*")) }) { Text(stringResource(R.string.community_account_import_file)) }
@@ -212,7 +220,7 @@ private fun ImportAccountDialog(edit: AccountEdit, onImport: (String, String?) -
                 Button(
                     onClick = {
                         // Taken: off the clipboard now. The text stays in the field for another try.
-                        clearClipboardIfKey(context, input, pasted)
+                        if (maybeFromClipboard) clearClipboardIfKey(context, input, pasted)
                         onImport(input, password.takeIf { needsPassword })
                     },
                     enabled = input.isNotBlank() && (!needsPassword || password.isNotEmpty()),
@@ -321,11 +329,23 @@ private fun qrBitmap(text: String): Bitmap? = runCatching {
 
 private fun clipboard(context: Context): ClipboardManager = context.getSystemService(ClipboardManager::class.java)
 
-private fun clipboardText(context: Context): String? =
-    clipboard(context).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()
+/**
+ * The clipboard's text, if it holds plain text. The description is read first: that shows no
+ * "pasted from your clipboard" note, and a clip with a file or link is never opened.
+ */
+private fun clipboardText(context: Context): String? {
+    val manager = clipboard(context)
+    val description = manager.primaryClipDescription ?: return null
+    if (!description.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) && !description.hasMimeType(ClipDescription.MIMETYPE_TEXT_HTML)) return null
+    return manager.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
+}
+
+/** A paste adds at least this many characters at once; typing never does. */
+private const val PASTE_MIN_CHARS = 16
 
 /** Clears the clipboard if it still holds the key in the field ([input]) or the one pasted, so it does not stay there. */
 private fun clearClipboardIfKey(context: Context, input: String, pasted: String?) {
+    if (input.isBlank() && pasted == null) return
     val held = clipboardText(context)?.trim()?.takeIf { it.isNotEmpty() } ?: return
     if (held == input.trim() || held == pasted?.trim()) clipboard(context).clearPrimaryClip()
 }
@@ -355,7 +375,14 @@ private object PendingClipClear {
     fun check(context: Context) {
         val prefs = prefs(context)
         val wanted = prefs.getString(KEY_LABEL, null) ?: return
-        if (System.currentTimeMillis() < prefs.getLong(KEY_DUE, 0L)) return
+        val left = prefs.getLong(KEY_DUE, 0L) - System.currentTimeMillis()
+        // Not due yet (also after Android ended the app, which dropped the timer): check again then.
+        // More than the whole wait left means the clock moved back: due now.
+        if (left in 1..CLIPBOARD_CLEAR_SECONDS * 1000L) {
+            val app = context.applicationContext
+            Handler(Looper.getMainLooper()).postDelayed({ check(app) }, left)
+            return
+        }
         // Null without focus (or with an empty clipboard): try again when the app has focus.
         val description = clipboard(context).primaryClipDescription ?: return
         // Do not erase what the user copied after the key.
