@@ -938,7 +938,7 @@ internal fun publishErrorText(error: PublishError): String = stringResource(
         PublishError.NETWORK -> R.string.community_client_error_network
         PublishError.RATE_LIMITED -> R.string.community_client_error_rate_limited
         PublishError.NOT_ALLOWED -> R.string.community_client_publish_not_allowed
-        PublishError.REFUSED -> R.string.community_client_publish_refused
+        PublishError.REFUSED, PublishError.ONLY_OWNER -> R.string.community_client_publish_refused
         PublishError.PROFILE_UNAVAILABLE -> R.string.community_client_publish_profile_unavailable
     },
 )

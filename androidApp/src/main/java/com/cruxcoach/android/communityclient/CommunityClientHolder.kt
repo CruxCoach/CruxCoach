@@ -47,6 +47,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -147,20 +148,40 @@ class CommunityClientHolder @Inject constructor(
         RoomPrefsStore.scopeOf(_setup.value)?.let { roomPrefsStore.setMuted(it, channelId, on) }
     }
 
+    /** The user left [channelId]: its favourite and mute go, so a rejoin starts plain. */
+    fun forgetRoom(channelId: String) {
+        RoomPrefsStore.scopeOf(_setup.value)?.let { roomPrefsStore.forgetRoom(it, channelId) }
+    }
+
+    private val _running = MutableStateFlow<CommunityClient?>(null)
+
+    /** The client while one runs ([client] starts it, a switch of key or community ends it). */
+    val running: StateFlow<CommunityClient?> = _running.asStateFlow()
+
     /**
-     * The dot at Settings → Community: a room the user is in and did not mute has unread
-     * messages. Like the community screens, it runs the client while someone looks, once the
-     * feature is on and a community joined.
+     * The dot at Settings → Community: a room the user is in has unread messages, and it is not
+     * muted or one of them mentions the user ([hasUnreadForDot]). Opening Settings starts the
+     * client only when the community key signs without the user: the own community account, or
+     * the CruxCoach identity with its key on this phone, never Amber. It connects then and, as
+     * after a visit to the community, stays connected while the app is in the foreground. With
+     * Amber the dot follows a client that already runs.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
-    val unreadDot: Flow<Boolean> = setup.flatMapLatest { current ->
-        val running = if (current.enabled && current.joined != null) client() else null
-        if (running == null) {
-            flowOf(false)
-        } else {
-            combine(running.rooms, running.unreadRooms, roomPrefs) { rooms, unread, chosen -> hasUnreadForDot(rooms.rooms, unread, chosen.muted) }
+    val unreadDot: Flow<Boolean> = setup
+        .flatMapLatest { current ->
+            if (current.enabled && current.joined != null && !usesAmber) client()
+            running
         }
-    }.distinctUntilChanged()
+        .flatMapLatest { live ->
+            if (live == null) {
+                flowOf(false)
+            } else {
+                combine(live.rooms, live.unreadRooms, roomPrefs) { rooms, unread, chosen -> hasUnreadForDot(rooms.rooms, unread, chosen.muted) }
+            }
+        }
+        .distinctUntilChanged()
+        // Reading the setup and building the client stay off the main thread.
+        .flowOn(Dispatchers.Default)
 
     private var client: CommunityClient? = null
     private var clientScope: CoroutineScope? = null
@@ -329,6 +350,8 @@ class CommunityClientHolder @Inject constructor(
 
     /** Forgets the joined community on this device (membership on the server stays). */
     fun forgetCommunity() {
+        // Favourites and muted rooms of this key and community go with it.
+        RoomPrefsStore.scopeOf(readSetup())?.let(roomPrefsStore::clear)
         prefs.edit().remove(KEY_HOST).remove(KEY_SECURE).remove(KEY_JOINED_PUBKEY).remove(KEY_ASK_NAME_PUBKEY).apply()
         closeClient()
         _setup.value = readSetup()
@@ -380,6 +403,7 @@ class CommunityClientHolder @Inject constructor(
                 }
             }
             clientKey = key
+            _running.value = client
         }
         return client
     }
@@ -407,6 +431,7 @@ class CommunityClientHolder @Inject constructor(
         client = null
         clientScope = null
         clientKey = null
+        _running.value = null
     }
 
     private fun readSetup(): CommunitySetup {

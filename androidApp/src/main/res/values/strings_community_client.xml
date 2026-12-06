@@ -189,17 +189,21 @@
     <string name="community_list_leave">Leave</string>
     <string name="community_list_leave_title">Leave #%1$s?</string>
     <string name="community_list_leave_private">You can only come back if someone adds you again.</string>
-    <string name="community_list_join_failed">Join: %1$s</string>
-    <string name="community_list_leave_failed">Leave: %1$s</string>
+    <string name="community_list_room_failed">#%1$s: %2$s</string>
+    <string name="community_list_join_failed">Not joined</string>
+    <string name="community_list_leave_failed">Not left</string>
     <string name="community_list_reason_network">no connection</string>
     <string name="community_list_reason_rate_limited">too many tries</string>
     <string name="community_list_reason_sign_refused">signature refused</string>
     <string name="community_list_reason_not_allowed">not allowed</string>
     <string name="community_list_reason_refused">refused</string>
+    <string name="community_list_reason_only_owner">only owner</string>
     <string name="community_list_mentioned">Mentions you</string>
     <string name="community_list_muted">Muted</string>
     <string name="community_list_options">Options</string>
-    <string name="community_list_info">\@ next to a room: someone mentioned you.\n\nCrossed-out bell: muted. The room keeps its count but no longer lights the dot in Settings.\n\nPress and hold a room for Favourite, Mute and Leave. Favourites and muted rooms are kept on this phone only. Pull the list down to load it again.</string>
+    <string name="community_list_reload">Reload</string>
+    <string name="community_list_private">Private</string>
+    <string name="community_list_info">\@ next to a room: someone mentioned you.\n\nCrossed-out bell: muted. The room keeps its count; it lights the dot in Settings only when someone mentions you.\n\nPress and hold a room for Favourite, Mute and Leave. Favourites and muted rooms are kept on this phone only. Pull the list down to load it again.</string>
     <!-- The dot at Settings, Community -->
     <string name="community_settings_unread">New messages</string>
 </resources>

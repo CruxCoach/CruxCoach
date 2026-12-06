@@ -34,6 +34,8 @@ data class RoomRow(
     val mentioned: Boolean = false,
     val favorite: Boolean = false,
     val muted: Boolean = false,
+    /** The user is the room's only owner: the relay refuses the leave, so the menu does not offer it. */
+    val onlyOwner: Boolean = false,
 )
 
 /** A join or leave the relay did not take, until the user tries again or dismisses it. */
@@ -49,17 +51,21 @@ data class CommunityListState(
     val moreOpen: Boolean = false,
     val filter: RoomFilter = RoomFilter.ALL,
     val connection: ConnectionProblem? = null,
-    /** The first list is still on its way. */
+    /** A list came from the relay once: only then may the screen say there are no rooms. */
+    val listLoaded: Boolean = false,
+    /** The first list is on its way and no chip or message says why it is not there yet. */
     val loading: Boolean = false,
     /** The user pulled the list down and it is loading again. */
     val refreshing: Boolean = false,
     /** Loading the rooms failed while connected; "Retry" loads them again. */
     val loadFailed: Boolean = false,
-    /** A room the user is in has unread messages: "Mark all read" has something to do. */
+    /** A room the user is in has unread messages "Mark all read" may read: it has something to do. */
     val anyUnread: Boolean = false,
     /** Rooms with a join or leave on its way. */
     val busy: Set<String> = emptySet(),
     val failure: RoomActionFailure? = null,
+    /** The name of [failure]'s room, for its line. */
+    val failureRoom: String = "",
     /** The room whose long-press menu is open. */
     val menuFor: String? = null,
     /** The room the user is asked about before leaving it. */
@@ -83,7 +89,8 @@ data class RoomListChoices(
 /**
  * Sorts the client's rooms into the list's sections: favourites, rooms, forums, each by name
  * (case and accents aside), then the open rooms the user may join. With the unread filter only
- * rooms with unread messages show, muted ones included (they keep their count).
+ * rooms with unread messages show, muted ones included (they keep their count). [now]: the
+ * device's clock in unix seconds, for messages dated ahead of it.
  */
 internal fun buildListState(
     rooms: RoomsState,
@@ -91,6 +98,7 @@ internal fun buildListState(
     prefs: RoomPrefs,
     session: SessionState,
     choices: RoomListChoices = RoomListChoices(),
+    now: Long = System.currentTimeMillis() / 1000,
 ): CommunityListState {
     val collator = Collator.getInstance(Locale.ROOT).apply { strength = Collator.SECONDARY }
     val byName = Comparator<RoomRow> { a, b -> collator.compare(a.name, b.name) }.thenBy { it.id }
@@ -98,23 +106,40 @@ internal fun buildListState(
     val mine = rows.filter { it.isMember }
     val shown = mine.filter { choices.filter == RoomFilter.ALL || it.unread > 0 }
     val connection = connectionProblem(session)
+    val listLoaded = rooms.firstListAfterSeconds != null
+    // Offline, the chip says it all, and the list loads again once connected.
+    val loadFailed = rooms.error != null && !rooms.loading && connection == null
+    // A failure the list already settled goes: the room was left, or joined, after all.
+    val failure = choices.failure?.takeIf { f ->
+        when (f.action) {
+            RoomAction.LEAVE -> mine.any { it.id == f.roomId }
+            RoomAction.JOIN -> rows.any { it.id == f.roomId && !it.isMember }
+        }
+    }
+    val favorites = shown.filter { it.favorite }.sortedWith(byName)
+    val roomRows = shown.filter { !it.favorite && !it.isForum }.sortedWith(byName)
+    val forums = shown.filter { !it.favorite && it.isForum }.sortedWith(byName)
     return CommunityListState(
-        favorites = shown.filter { it.favorite }.sortedWith(byName),
-        rooms = shown.filter { !it.favorite && !it.isForum }.sortedWith(byName),
-        forums = shown.filter { !it.favorite && it.isForum }.sortedWith(byName),
+        favorites = favorites,
+        rooms = roomRows,
+        forums = forums,
         more = if (choices.filter == RoomFilter.ALL) rows.filter { !it.isMember }.sortedWith(byName) else emptyList(),
         moreOpen = choices.moreOpen,
         filter = choices.filter,
         connection = connection,
-        loading = rooms.loading && rooms.rooms.isEmpty(),
+        listLoaded = listLoaded,
+        // Under the Offline or Connecting chip, or "Rooms not loaded", no spinner as well.
+        loading = !listLoaded && rooms.rooms.isEmpty() && connection == null && !loadFailed,
         refreshing = choices.refreshing,
-        // Offline, the chip says it all, and the list loads again once connected.
-        loadFailed = rooms.error != null && !rooms.loading && connection == null,
-        anyUnread = mine.any { it.unread > 0 },
+        loadFailed = loadFailed,
+        // A room whose unread messages are all dated after now has nothing "Mark all read" may read yet.
+        anyUnread = mine.any { row -> unread[row.id]?.let { it.count > 0 && it.oldestAt <= now } == true },
         busy = choices.busy,
-        failure = choices.failure,
-        menuFor = choices.menuFor?.takeIf { id -> mine.any { it.id == id } },
-        confirmLeave = choices.confirmLeave?.let { id -> mine.firstOrNull { it.id == id } },
+        failure = failure,
+        failureRoom = failure?.let { f -> rows.first { it.id == f.roomId }.name }.orEmpty(),
+        // Only for a row on screen: with the unread filter a row can go while its menu is open.
+        menuFor = choices.menuFor?.takeIf { id -> listOf(favorites, roomRows, forums).any { section -> section.any { it.id == id } } },
+        confirmLeave = choices.confirmLeave?.let { id -> mine.firstOrNull { it.id == id && !it.onlyOwner } },
     )
 }
 
@@ -133,6 +158,7 @@ private fun RoomListItem.toRow(unread: RoomUnread?, prefs: RoomPrefs): RoomRow {
         mentioned = counted?.let { it.mentioned && it.count > 0 } ?: false,
         favorite = isMember && id in prefs.favorites,
         muted = isMember && id in prefs.muted,
+        onlyOwner = onlyOwner,
     )
 }
 
@@ -143,21 +169,12 @@ internal fun connectionProblem(session: SessionState): ConnectionProblem? = when
     SessionState.Idle, SessionState.Connecting, SessionState.Authenticating -> ConnectionProblem.CONNECTING
 }
 
-/** The dot at Settings → Community: a room the user is in and did not mute has unread messages. */
-internal fun hasUnreadForDot(rooms: List<RoomListItem>, unread: Map<String, RoomUnread>, muted: Set<String>): Boolean =
-    rooms.any { it.isMember && it.channel.id !in muted && (unread[it.channel.id]?.count ?: 0) > 0 }
-
 /**
- * "Mark all read": every room the user is in that has unread messages is read up to [now]
- * through [markRead] (the client's room mark). Returns those rooms.
+ * The dot at Settings → Community: a room the user is in has unread messages, and either it is
+ * not muted or one of them mentions the user. As in the Buzz apps, a mention gets past mute
+ * (should_notify_for_event.dart, unread_badge_provider at d676c7b).
  */
-internal fun markAllRoomsRead(
-    rooms: List<RoomListItem>,
-    unread: Map<String, RoomUnread>,
-    now: Long,
-    markRead: (channelId: String, at: Long) -> Unit,
-): List<String> {
-    val ids = rooms.filter { it.isMember && (unread[it.channel.id]?.count ?: 0) > 0 }.map { it.channel.id }
-    ids.forEach { markRead(it, now) }
-    return ids
-}
+internal fun hasUnreadForDot(rooms: List<RoomListItem>, unread: Map<String, RoomUnread>, muted: Set<String>): Boolean =
+    rooms.any { room ->
+        room.isMember && unread[room.channel.id]?.let { it.count > 0 && (room.channel.id !in muted || it.mentioned) } == true
+    }

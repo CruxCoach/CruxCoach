@@ -58,8 +58,11 @@ sealed interface JoinStep {
 /** User-facing join problems; the screen maps them to strings. */
 enum class JoinError { BAD_LINK, EXPIRED, USED_UP, INVALID, RATE_LIMITED, SIGN_REFUSED, NETWORK, SERVER, NOT_MEMBER }
 
-/** Why a message, a room join or a name was not saved; the screen maps them to strings. */
-enum class PublishError { SIGN_REFUSED, NETWORK, RATE_LIMITED, NOT_ALLOWED, REFUSED, PROFILE_UNAVAILABLE }
+/**
+ * Why a message, a room join or a name was not saved; the screen maps them to strings.
+ * [ONLY_OWNER]: a leave the relay refused because the user is the room's only owner.
+ */
+enum class PublishError { SIGN_REFUSED, NETWORK, RATE_LIMITED, NOT_ALLOWED, REFUSED, PROFILE_UNAVAILABLE, ONLY_OWNER }
 
 /** State of the community home: off, joining, the account. The room list has its own ([CommunityListViewModel]). */
 data class CommunityHomeState(
@@ -521,9 +524,16 @@ internal suspend fun publishError(block: suspend () -> PublishResult): PublishEr
     }
 
 /** The relay's machine-readable prefix (NIP-01) decides which text the user sees. */
-internal fun publishErrorOf(message: String): PublishError = when (relayReasonPrefix(message)) {
-    "offline", "timeout", "auth-required" -> PublishError.NETWORK
-    "rate-limited" -> PublishError.RATE_LIMITED
-    "restricted", "blocked" -> PublishError.NOT_ALLOWED
-    else -> PublishError.REFUSED
+internal fun publishErrorOf(message: String): PublishError = when {
+    // The Buzz relay's answer to a leave by a room's only owner (`invalid: cannot remove the last owner`).
+    relayReasonPrefix(message) == "invalid" && LAST_OWNER_REASON in message -> PublishError.ONLY_OWNER
+    else -> when (relayReasonPrefix(message)) {
+        "offline", "timeout", "auth-required" -> PublishError.NETWORK
+        "rate-limited" -> PublishError.RATE_LIMITED
+        "restricted", "blocked" -> PublishError.NOT_ALLOWED
+        else -> PublishError.REFUSED
+    }
 }
+
+/** What the Buzz relay says when the last owner tries to leave (at d676c7b). */
+private const val LAST_OWNER_REASON = "cannot remove the last owner"

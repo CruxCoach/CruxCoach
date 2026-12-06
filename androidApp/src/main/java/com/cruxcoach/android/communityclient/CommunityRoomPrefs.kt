@@ -31,6 +31,31 @@ internal class RoomPrefsStore(private val prefs: SharedPreferences) {
 
     fun setMuted(scope: String, channelId: String, on: Boolean) = toggle(KEY_MUTED + scope, channelId, on)
 
+    /** The user left [channelId]: neither favourite nor muted any more, so a rejoin starts plain. */
+    @Synchronized
+    fun forgetRoom(scope: String, channelId: String) {
+        val edit = prefs.edit()
+        var changed = false
+        for (key in listOf(KEY_FAVORITES + scope, KEY_MUTED + scope)) {
+            val current = prefs.getStringSet(key, null).orEmpty().toSet()
+            if (channelId !in current) continue
+            val next = current - channelId
+            if (next.isEmpty()) edit.remove(key) else edit.putStringSet(key, next)
+            changed = true
+        }
+        if (!changed) return
+        edit.apply()
+        _changes.value++
+    }
+
+    /** The community was forgotten on this device: its favourites and muted rooms go too. */
+    @Synchronized
+    fun clear(scope: String) {
+        if (!prefs.contains(KEY_FAVORITES + scope) && !prefs.contains(KEY_MUTED + scope)) return
+        prefs.edit().remove(KEY_FAVORITES + scope).remove(KEY_MUTED + scope).apply()
+        _changes.value++
+    }
+
     @Synchronized
     private fun toggle(key: String, channelId: String, on: Boolean) {
         // The set SharedPreferences returns must not be changed in place: copy it.

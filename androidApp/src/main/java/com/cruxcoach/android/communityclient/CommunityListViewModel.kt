@@ -53,7 +53,7 @@ class CommunityListViewModel @Inject constructor(
         closeMenu()
     }
 
-    /** On this device only: the room keeps its count but no longer lights the dot in Settings. */
+    /** On this device only: the room keeps its count but lights the dot in Settings only for a mention. */
     fun setMuted(channelId: String, on: Boolean) {
         holder.setMuted(channelId, on)
         closeMenu()
@@ -74,10 +74,9 @@ class CommunityListViewModel @Inject constructor(
 
     fun dismissFailure() = choices.update { it.copy(failure = null) }
 
-    /** Every room the user is in with unread messages counts as read up to now. */
+    /** Every room the user is in is read up to its newest unread message ([com.cruxcoach.communityclient.CommunityClient.markAllRead]). */
     fun markAllRead() {
-        val client = holder.client() ?: return
-        markAllRoomsRead(client.rooms.value.rooms, client.unreadRooms.value, System.currentTimeMillis() / 1000, client::markRead)
+        holder.client()?.markAllRead()
     }
 
     /** Offline: connects now instead of waiting for the next try. */
@@ -103,6 +102,7 @@ class CommunityListViewModel @Inject constructor(
         }
     }
 
+    /** Joins or leaves; the row's spinner turns until the relay answered, the list follows by itself. */
     private fun act(action: RoomAction, channelId: String) {
         val client = holder.client() ?: return
         if (channelId in choices.value.busy) return
@@ -114,6 +114,8 @@ class CommunityListViewModel @Inject constructor(
                     RoomAction.LEAVE -> client.leaveRoom(channelId)
                 }
             }
+            // Left: favourite and mute belonged to that membership.
+            if (error == null && action == RoomAction.LEAVE) holder.forgetRoom(channelId)
             choices.update { now ->
                 now.copy(busy = now.busy - channelId, failure = error?.let { RoomActionFailure(action, channelId, it) } ?: now.failure)
             }
