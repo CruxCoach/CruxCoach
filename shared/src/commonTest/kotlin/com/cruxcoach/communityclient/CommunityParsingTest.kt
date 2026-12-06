@@ -193,7 +193,7 @@ class CommunityParsingTest {
 
         val edit = CommunityEventTemplates.edit(CHANNEL, target, "new text", 1_000)
         assertEquals(CommunityKinds.STREAM_MESSAGE_EDIT, edit.kind)
-        assertEquals(listOf(listOf("h", CHANNEL), listOf("e", target)), edit.tags)
+        assertEquals(listOf(listOf("h", CHANNEL), listOf("e", target), listOf("buzz:mention-snapshot")), edit.tags)
         assertFailsWith<IllegalArgumentException> { CommunityEventTemplates.edit(CHANNEL, target, " ", 1_000) }
 
         val delete = CommunityEventTemplates.deleteOwn(CHANNEL, target, 1_000)

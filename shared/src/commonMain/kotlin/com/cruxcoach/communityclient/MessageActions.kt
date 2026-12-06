@@ -46,11 +46,18 @@ fun CommunityEventTemplates.removeReaction(reactionId: String, createdAt: Long):
 internal val EDIT_CARRIED_TAGS = setOf("imeta", "mention", "emoji")
 
 /**
+ * Marks an edit's `mention` tags as the full set (Buzz desktop): without it, desktop keeps the
+ * original's `mention` tags next to the edit's, and a name taken out in an edit comes back.
+ */
+internal const val MENTION_SNAPSHOT_TAG = "buzz:mention-snapshot"
+
+/**
  * New text for your own message (kind:40003). The Buzz apps read the newest edit's tags as the
  * message's (the phone app all of them, the desktop app its `imeta`), and a relay with
  * `BUZZ_MEDIA_READ_MODE=enforce` takes a message's attachments from its newest edit only. So the
  * edit repeats the message's [mentions] as `p` tags, its [broadcast] mark, and the [carried]
- * `imeta`, `mention` and `emoji` tags of the version it replaces.
+ * `imeta`, `mention` and `emoji` tags of the version it replaces. Since that is the whole
+ * `mention` set, it says so with [MENTION_SNAPSHOT_TAG], as Buzz desktop's edits do.
  */
 fun CommunityEventTemplates.edit(
     channelId: String,
@@ -66,7 +73,8 @@ fun CommunityEventTemplates.edit(
     val tags = listOf(listOf("h", channelId), listOf("e", messageId)) +
         mentions.distinct().map { listOf("p", it) } +
         listOfNotNull(listOf("broadcast", "1").takeIf { broadcast }) +
-        carried.filter { it.firstOrNull() in EDIT_CARRIED_TAGS }
+        carried.filter { it.firstOrNull() in EDIT_CARRIED_TAGS } +
+        listOf(listOf(MENTION_SNAPSHOT_TAG))
     return UnsignedEvent(createdAt, CommunityKinds.STREAM_MESSAGE_EDIT, tags, content)
 }
 

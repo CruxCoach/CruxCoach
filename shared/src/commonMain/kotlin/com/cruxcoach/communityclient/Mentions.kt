@@ -47,19 +47,23 @@ object Mentions {
 
     /**
      * A display name as the composer inserts it after `@`, in a message the user signs: one
-     * line of at most [MAX_LABEL_LENGTH] characters, letters, digits, `-`, `'` and non-ASCII
-     * symbols such as emoji. Without other ASCII punctuation nothing in it reads as Markdown, a
-     * link (`https://`, `www.`, an address) or another mention, so someone named
-     * `[Mods](https://…)` cannot put a link into other people's messages. Invisible format
+     * line of at most [MAX_LABEL_LENGTH] characters, letters, digits, `-`, `'`, `.`, `_` between
+     * letters, and non-ASCII symbols such as emoji. Nothing in it reads as Markdown, a link or
+     * another mention: no other ASCII punctuation (no `:` for `https://`, no `@` for an address),
+     * no `_` that could open emphasis, and no `www.`. So someone named
+     * `[Mods](https://…)` cannot put a link into other people's messages, while `J. Doe` and
+     * `anna_b` stay as they are and the Buzz apps still link the name. Invisible format
      * characters (direction overrides) go too. Empty if nothing is left; the caller then uses
      * the short npub.
      */
     fun safeLabel(label: String): String {
         val kept = buildString {
-            for (c in label) {
+            for ((i, c) in label.withIndex()) {
                 when {
                     c.isWhitespace() -> append(' ')
-                    c.isLetterOrDigit() || c == '-' || c == '\'' -> append(c)
+                    c.isLetterOrDigit() || c == '-' || c == '\'' || c == '.' -> append(c)
+                    // Inside a word only: an `_` between letters opens no emphasis.
+                    c == '_' -> if (label.getOrNull(i - 1)?.isLetterOrDigit() == true && label.getOrNull(i + 1)?.isLetterOrDigit() == true) append(c)
                     c.code < 128 -> Unit
                     c == ZERO_WIDTH_JOINER -> append(c)
                     c.category == CharCategory.FORMAT || c.category == CharCategory.CONTROL -> Unit
@@ -67,9 +71,13 @@ object Mentions {
                 }
             }
         }
-        val words = kept.split(' ').filter { it.isNotEmpty() }.joinToString(" ").take(MAX_LABEL_LENGTH).trim()
+        val words = kept.split(' ').filter { it.isNotEmpty() }.map(::withoutWebPrefix).filter { it.isNotEmpty() }
+            .joinToString(" ").take(MAX_LABEL_LENGTH).trim()
         return if (words.lastOrNull()?.isHighSurrogate() == true) words.dropLast(1).trim() else words
     }
+
+    /** `www.x.de` would become a link, also after `-`, `'` or `_`: the dots after any `www` go. */
+    private fun withoutWebPrefix(word: String): String = WWW_DOTS.replace(word) { it.value.take(3) }
 
     /**
      * Whether [text] has `@label` as a whole name: the `@` starts the text or follows a space
@@ -90,6 +98,7 @@ object Mentions {
 
     private const val MAX_LABEL_LENGTH = 40
     private const val ZERO_WIDTH_JOINER = '\u200D'
+    private val WWW_DOTS = Regex("www\\.+", RegexOption.IGNORE_CASE)
 
 }
 
