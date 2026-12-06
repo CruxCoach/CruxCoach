@@ -413,6 +413,23 @@ class ReadStateTest {
         assertEquals(RoomUnread(0, mentioned = false), UnreadRules.summary(emptyList()))
     }
 
+    /** A person the user hid counts nowhere: not in the number, not as `@`; shown again, they count again. */
+    @Test
+    fun hiddenPeople_doNotCount_mentionsIncluded() {
+        val room = CommunityTestEvents.CHANNEL
+        val me = BOB
+        val carol = "c3".repeat(32)
+        fun message(n: Int, by: String, vararg tags: List<String>) = CommunityTestEvents.event(
+            CommunityKinds.STREAM_MESSAGE, listOf(listOf("h", room)) + tags, "m$n", pubkey = by, createdAt = 1_000L + n, id = CommunityTestEvents.id(n),
+        )
+        val items = listOf(message(1, CommunityTestEvents.ALICE), message(2, carol), message(3, carol, listOf("p", me)))
+            .mapNotNull { UnreadRules.item(it, me, emptySet()) }
+        assertEquals(listOf(CommunityTestEvents.ALICE, carol, carol), items.map { it.author })
+        assertEquals(RoomUnread(3, mentioned = true, oldestAt = 1_001), UnreadRules.summary(UnreadRules.visible(items, emptySet())))
+        assertEquals(RoomUnread(1, mentioned = false, oldestAt = 1_001), UnreadRules.summary(UnreadRules.visible(items, setOf(carol))))
+        assertEquals(RoomUnread(0, mentioned = false), UnreadRules.summary(UnreadRules.visible(items, setOf(carol, CommunityTestEvents.ALICE))))
+    }
+
     /**
      * "Mark all read" marks each room at its newest unread message, a message time: with this
      * phone's clock ahead of the messages, not at the clock. A message dated after now stays

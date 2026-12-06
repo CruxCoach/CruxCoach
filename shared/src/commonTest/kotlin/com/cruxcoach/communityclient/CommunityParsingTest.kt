@@ -183,6 +183,8 @@ class CommunityParsingTest {
         val target = id(10)
         val reaction = CommunityEventTemplates.reaction(target, " 👍 ", 1_000)
         assertEquals(CommunityKinds.REACTION, reaction.kind)
+        // Exactly the target, as the Buzz phone app, desktop and buzz-sdk write it at d676c7b (and
+        // upstream main): no NIP-25 `p` tag of the author, no `h` (the relay derives the room).
         assertEquals(listOf(listOf("e", target)), reaction.tags)
         assertEquals("👍", reaction.content)
         assertFailsWith<IllegalArgumentException> { CommunityEventTemplates.reaction(target, "  ", 1_000) }

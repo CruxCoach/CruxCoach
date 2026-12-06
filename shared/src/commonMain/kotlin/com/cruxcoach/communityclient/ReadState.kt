@@ -210,7 +210,8 @@ object UnreadRules {
     /**
      * One unread message, with what is needed to check it against later read marks. [inThread]:
      * a reply that shows only inside its thread, not in the room's timeline. [mentionsMe]: it
-     * names the user with a `p` tag (the room list marks the room with `@`).
+     * names the user with a `p` tag (the room list marks the room with `@`). [author]: who wrote
+     * it, so people the user hid on this device can be left out ([visible]).
      */
     data class Item(
         val id: String,
@@ -219,6 +220,7 @@ object UnreadRules {
         val channelCatchUp: Boolean,
         val inThread: Boolean,
         val mentionsMe: Boolean = false,
+        val author: String = "",
     )
 
     /**
@@ -242,8 +244,17 @@ object UnreadRules {
             channelCatchUp = thread == null && !highPriority,
             inThread = thread != null && !broadcast,
             mentionsMe = namesMe,
+            author = event.pubkey,
         )
     }
+
+    /**
+     * [items] without the messages of [hidden] people ("Hide person" on this device): those
+     * neither count nor light the dot, mentions included. They stay in the counted set, so
+     * showing the person again brings their unread messages back.
+     */
+    fun visible(items: Collection<Item>, hidden: Set<String>): Collection<Item> =
+        if (hidden.isEmpty()) items else items.filter { it.author !in hidden }
 
     /** What the room list shows for a room's unread [items]: how many, whether one names the user, the oldest. */
     fun summary(items: Collection<Item>): RoomUnread =
