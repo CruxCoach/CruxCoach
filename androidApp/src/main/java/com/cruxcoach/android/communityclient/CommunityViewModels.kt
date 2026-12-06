@@ -289,8 +289,10 @@ class CommunityRoomViewModel @Inject constructor(
     }
 
     /**
-     * The room's timeline on screen counts as read up to its newest top-level message (in a
-     * forum: topic or comment). Thread replies are not covered: they are read in their thread.
+     * The room's timeline on screen counts as read up to its newest top-level message. A forum's
+     * topic list reads it through its last activity, comments included, as the Buzz phone app
+     * does (channel_detail_page.dart `_openReadTimestamp`). Newer thread replies are read in
+     * their thread.
      */
     private fun markRead(c: CommunityClient, stream: StreamTimeline, forum: ForumView) {
         val newest = if (isForum) {

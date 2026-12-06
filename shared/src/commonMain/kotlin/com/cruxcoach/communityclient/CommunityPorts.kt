@@ -66,13 +66,15 @@ interface SelfCipher {
 /**
  * This installation's read state as it is kept between runs: [contexts] is the merged view of all
  * the user's devices, [own] what this installation read itself, the only marks it publishes.
- * State kept before [own] existed carries its marks over, as NIP-RS allows once.
+ * State kept before [own] existed carries its marks over, as NIP-RS allows once. [unpublished]:
+ * own marks moved since the relay last took them, so the next start publishes them.
  */
 data class StoredReadState(
     val clientId: String,
     val slotId: String,
     val contexts: Map<String, Long>,
     val own: Map<String, Long> = contexts,
+    val unpublished: Boolean = false,
 )
 
 /** Where the client keeps its read state and installation ids between runs. */

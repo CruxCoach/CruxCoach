@@ -39,6 +39,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -299,7 +300,8 @@ internal class PrefsReadStateStore(private val prefs: SharedPreferences, private
         val contexts = marks("contexts").orEmpty()
         // Saved before "own" existed: those marks count as this installation's own, once.
         val own = marks("own") ?: contexts
-        val state = StoredReadState(clientId ?: ReadStateBlob.newSlotId(), slotId ?: ReadStateBlob.newSlotId(), contexts, own)
+        val unpublished = obj?.get("unpublished")?.jsonPrimitive?.booleanOrNull ?: false
+        val state = StoredReadState(clientId ?: ReadStateBlob.newSlotId(), slotId ?: ReadStateBlob.newSlotId(), contexts, own, unpublished)
         if (clientId == null || slotId == null) save(state)
         return state
     }
@@ -310,6 +312,7 @@ internal class PrefsReadStateStore(private val prefs: SharedPreferences, private
             put("slot_id", state.slotId)
             putJsonObject("contexts") { state.contexts.forEach { (k, v) -> put(k, v) } }
             putJsonObject("own") { state.own.forEach { (k, v) -> put(k, v) } }
+            put("unpublished", state.unpublished)
         }
         prefs.edit().putString(key, json.toString()).apply()
     }

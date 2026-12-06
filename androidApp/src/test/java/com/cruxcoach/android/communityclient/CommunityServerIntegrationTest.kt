@@ -227,6 +227,9 @@ class CommunityServerIntegrationTest {
             joiner.refreshUnread()
             delay(500)
             assertEquals(1L, joiner.unread.value[streamId], "only the reply that names the joiner: ${joiner.unread.value}")
+            // A new message counts live, without a recount (the live filter has limit 0: no stored events, only new ones).
+            assertAccepted(owner.sendMessage(streamId, "live one"))
+            withTimeout(10_000) { joiner.unread.first { it[streamId] == 2L } }
 
             // Forum: a topic from the joiner, a comment from the owner, seen live.
             val post = joiner.createForumPost(forumId, "Topic from the app\n\nDetails.").also { assertAccepted(it) }.event

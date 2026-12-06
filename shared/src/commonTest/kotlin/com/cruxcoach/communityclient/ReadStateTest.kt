@@ -6,12 +6,15 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -161,6 +164,54 @@ class ReadStateTest {
         factory.last.listener.onMessage("""["OK","${published.id}",true,""]""")
         runCurrent()
         result.await()
+        scope.cancel()
+    }
+
+    /** A mark the relay did not take stays unpublished, and the next start publishes it. */
+    @Test
+    fun ownMarks_thatNeverReachedTheRelay_arePublishedAtTheNextStart() = runTest {
+        val factory = FakeSocketFactory()
+        val signer = FakeSigner(BOB)
+        val (session, scope) = readySession(factory, signer)
+        val slot = "aaa111aaa111aaa111aaa111aaa111aa"
+        val t0 = 1_700_001_000L
+        val store = MemoryReadStateStore(StoredReadState("client-A", slot, mapOf("room-1" to t0), own = mapOf("room-1" to t0)))
+        fun answerOwnQuery() {
+            val req = factory.last.frames("REQ").last { it.contains("\"#d\"") }
+            factory.last.listener.onMessage("""["EOSE","${req.substringAfter("[\"REQ\",\"").substringBefore('"')}"]""")
+        }
+
+        val firstRun = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        val first = ReadStateSync(session, BOB, MarkingCipher, store, { t0 + 200 }, firstRun, debounceMs = 1_000)
+        first.markRead(listOf("room-1"), t0 + 100)
+        runCurrent()
+        assertTrue(store.load().unpublished)
+        advanceTimeBy(1_001)
+        runCurrent()
+        answerOwnQuery()
+        runCurrent()
+        factory.last.listener.onMessage("""["OK","${signer.signed.last().id}",false,"error: try again later"]""")
+        runCurrent()
+        assertTrue(store.load().unpublished, "refused: still to publish")
+        firstRun.cancel() // the app ends before its retry
+
+        val secondRun = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        val second = ReadStateSync(session, BOB, MarkingCipher, store, { t0 + 300 }, secondRun, debounceMs = 1_000)
+        secondRun.launch { second.follow() }
+        runCurrent()
+        advanceTimeBy(1_001)
+        runCurrent()
+        answerOwnQuery()
+        runCurrent()
+        val published = signer.signed.last()
+        assertEquals(CommunityKinds.APP_DATA, published.kind)
+        assertEquals(mapOf("room-1" to t0 + 100), assertNotNull(ReadStateBlob.parse(published.content.removePrefix("enc:"))).contexts)
+        factory.last.listener.onMessage("""["OK","${published.id}",true,""]""")
+        runCurrent()
+        assertFalse(store.load().unpublished)
+        // The follow request asks for blobs of any age.
+        assertFalse(factory.last.frames("REQ").first { it.contains("\"#t\"") }.contains("since"))
+        secondRun.cancel()
         scope.cancel()
     }
 
