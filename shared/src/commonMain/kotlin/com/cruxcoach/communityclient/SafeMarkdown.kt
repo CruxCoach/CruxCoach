@@ -14,9 +14,10 @@ object SafeMarkdown {
      * Turns every image (`![alt](url)`, `![alt][ref]`) into a link, so the renderer fetches
      * nothing until someone taps it: an image from any host would tell that host who reads the
      * room, and when. An image without words shows its address instead. Code the line scanner
-     * recognises (fences at the start of a line, code spans within one line) looks as written;
-     * in code it misses (a fence inside a quote, a code span over two lines) an image's `!` may
-     * go, which only changes how that code reads.
+     * recognises (fences at the start of a line, code spans within one line) looks as written.
+     * Code it misses (fences inside quotes or lists, indented code, code spans over two lines)
+     * may show images rewritten as links; where it misreads text as code, an image may show as
+     * `!` plus its link. Either only changes how the text reads.
      *
      * The rewrite below only makes the result read well; it does not decide safety. CommonMark
      * opens an image only at a literal `![`, so the last step breaks every one that is left,
@@ -55,6 +56,18 @@ object SafeMarkdown {
     private const val BROKEN_IMAGE_OPENER = "!\u2060["
 
 
+    private fun backtickRuns(line: String): Map<Int, ArrayDeque<Int>> {
+        val runs = HashMap<Int, ArrayDeque<Int>>()
+        var i = line.indexOf('`')
+        while (i >= 0) {
+            var j = i
+            while (j < line.length && line[j] == '`') j++
+            runs.getOrPut(j - i) { ArrayDeque() }.addLast(i)
+            i = line.indexOf('`', j)
+        }
+        return runs
+    }
+
     /** The run of three or more backticks or tildes that opens or closes a fenced code block, if any. */
     private fun fenceMarker(trimmed: String): String? {
         val c = trimmed.firstOrNull() ?: return null
@@ -63,7 +76,18 @@ object SafeMarkdown {
         return run.takeIf { it.length >= 3 }
     }
 
+    /**
+     * One line, in time and output linear in its length: a message may hold 256 KB in one line,
+     * and this runs while the row is composed. Closing backtick runs come from one pass over the
+     * line; the searches for `)` and for the next `![](` are not repeated; and the target of an
+     * `![](` is read only up to the next `![](`, so no two of them read the same characters.
+     */
     private fun appendWithoutImages(line: String, out: StringBuilder) {
+        // Maximal backtick runs by length, their starts ascending; read front to back only.
+        val runs = backtickRuns(line)
+        // The next `)` and the next `![](` at or after the last position asked for: -2 unknown, -1 none.
+        var closeParen = -2
+        var nextImage = -2
         var i = 0
         while (i < line.length) {
             val c = line[i]
@@ -74,21 +98,33 @@ object SafeMarkdown {
                 continue
             }
             if (c == '`') {
-                val run = line.substring(i).takeWhile { it == '`' }
-                val close = line.indexOf(run, i + run.length).takeIf { it >= 0 && !line.startsWith(run + "`", it) }
+                var j = i
+                while (j < line.length && line[j] == '`') j++
+                val length = j - i
+                // As in CommonMark: the span closes at the next run of exactly this length.
+                val starts = runs[length]
+                while (starts != null && starts.isNotEmpty() && starts.first() < j) starts.removeFirst()
+                val close = starts?.firstOrNull()
                 if (close != null) {
-                    out.append(line, i, close + run.length)
-                    i = close + run.length
+                    out.append(line, i, close + length)
+                    i = close + length
                 } else {
-                    out.append(run)
-                    i += run.length
+                    out.append(line, i, j)
+                    i = j
                 }
                 continue
             }
             if (c == '!' && line.startsWith("![", i)) {
                 if (line.startsWith("![](", i)) {
-                    val end = line.indexOf(')', i + 4)
-                    val target = if (end > 0) line.substring(i + 4, end).trim().substringBefore(' ').removeSurrounding("<", ">") else ""
+                    if (closeParen != -1 && closeParen < i + 4) closeParen = line.indexOf(')', i + 4)
+                    if (nextImage != -1 && nextImage < i + 4) nextImage = line.indexOf("![](", i + 4)
+                    // The first word after `![](`, before the `)` and never past the next `![](`.
+                    val limit = if (closeParen < 0) -1 else if (nextImage < 0) closeParen else minOf(closeParen, nextImage)
+                    var start = i + 4
+                    while (start < limit && line[start].isWhitespace()) start++
+                    var end = start
+                    while (end < limit && !line[end].isWhitespace()) end++
+                    val target = if (end > start) line.substring(start, end).removeSurrounding("<", ">") else ""
                     if (target.isNotEmpty()) {
                         out.append('[').append(target.replace("]", "\\]")).append("](")
                         i += 4
