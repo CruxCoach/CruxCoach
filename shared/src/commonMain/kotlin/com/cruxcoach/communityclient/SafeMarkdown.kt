@@ -14,7 +14,12 @@ object SafeMarkdown {
      * Turns every image (`![alt](url)`, `![alt][ref]`) into a link, so the renderer fetches
      * nothing until someone taps it: an image from any host would tell that host who reads the
      * room, and when. An image without words shows its address instead. Fenced code blocks and
-     * inline code stay as written.
+     * inline code look as written.
+     *
+     * The rewrite below only makes the result read well; it does not decide safety. CommonMark
+     * opens an image only at a literal `![`, so the last step breaks every one that is left,
+     * wherever it is (also in code, which a line scanner cannot always tell apart), with an
+     * invisible word joiner. No image can survive that, whatever the input.
      */
     fun withoutImages(markdown: String): String {
         if (!markdown.contains("![")) return markdown
@@ -41,8 +46,12 @@ object SafeMarkdown {
                 else -> appendWithoutImages(line, out)
             }
         }
-        return out.toString()
+        return out.toString().replace("![", BROKEN_IMAGE_OPENER)
     }
+
+    /** `!`, a word joiner (U+2060, invisible) and `[`: reads like `![`, opens no image. */
+    private const val BROKEN_IMAGE_OPENER = "!\u2060["
+
 
     /** The run of three or more backticks or tildes that opens or closes a fenced code block, if any. */
     private fun fenceMarker(trimmed: String): String? {
