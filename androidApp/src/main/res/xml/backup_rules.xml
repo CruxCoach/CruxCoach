@@ -24,8 +24,10 @@
     <!-- Amber signer config: pubkey hex + Amber package name. Would
          cross-device-leak the user's npub on a Google-Drive restore. -->
     <exclude domain="sharedpref" path="amber_config.xml"/>
-    <!-- Community client: the pubkey that joined, the community and its read times.
-         Identity-scoped like amber_config; restored elsewhere it would leak the npub. -->
+    <!-- Community client: the pubkey that joined, the community, and the read-state
+         installation ids that NIP-RS requires to be unique per installation.
+         Identity-scoped like amber_config; restored elsewhere it would leak the npub
+         and write over the old phone's read state. -->
     <exclude domain="sharedpref" path="community_client.xml"/>
     <!-- Installation-scoped Quantum layer user UUIDs and physical-board
          binding. Restoring these would claim another installation's users. -->
@@ -75,8 +77,4 @@
          Connect. The food log itself (database) is not restored by Auto
          Backup, so on another phone this list would be wrong. -->
     <exclude domain="sharedpref" path="health_connect_export.xml"/>
-    <!-- Community preview: the joined key, and the read-state installation ids that
-         NIP-RS requires to be unique per installation. A restored copy would write
-         over the old phone's read state. -->
-    <exclude domain="sharedpref" path="community_client.xml"/>
 </full-backup-content>
