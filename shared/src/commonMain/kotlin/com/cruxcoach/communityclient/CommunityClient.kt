@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -215,13 +216,37 @@ class CommunityClient(
      * newer replies stay unread until their thread is read. Never past now: one message dated ahead
      * must not mark the next minutes read on every device.
      */
-    fun markRead(channelId: String, at: Long) {
-        mark(channelId, minOf(at, clock.nowSeconds()))
-    }
+    fun markRead(channelId: String, at: Long) = markUpTo(channelId, at)
 
     /** The user read a thread's replies up to [at]: moves `thread:<root>` only. */
-    fun markThreadRead(rootId: String, at: Long) {
-        mark(ReadStateBlob.threadKey(rootId), minOf(at, clock.nowSeconds()))
+    fun markThreadRead(rootId: String, at: Long) = markUpTo(ReadStateBlob.threadKey(rootId), at)
+
+    /** Marks wanted ahead of this phone's clock, by key, and the job that writes each once the clock got there. */
+    private val laterMarks = MutableStateFlow<Map<String, Long>>(emptyMap())
+    private val laterJobs = MutableStateFlow<Map<String, Job>>(emptyMap())
+
+    /**
+     * Marks [key] up to [at], never past now. A message dated a little ahead of this phone's clock
+     * (the sender's clock runs ahead) is marked as far as now at once and the rest once the clock
+     * got there, on the client's scope, so it also happens after the screen is gone. One waiting
+     * job per key; a later [at] replaces it. It waits at most [LATER_MARK_MAX_SECONDS], the
+     * relay's clock tolerance.
+     */
+    private fun markUpTo(key: String, at: Long) {
+        val now = clock.nowSeconds()
+        mark(key, minOf(at, now))
+        if (at <= now) return
+        var later = false
+        laterMarks.update { wanted -> later = (wanted[key] ?: Long.MIN_VALUE) < at; if (later) wanted + (key to at) else wanted }
+        if (!later) return
+        val job = scope.launch {
+            delay(minOf(at - now + 1, LATER_MARK_MAX_SECONDS) * 1000)
+            if (laterMarks.value[key] != at) return@launch
+            laterMarks.update { if (it[key] == at) it - key else it }
+            mark(key, minOf(at, clock.nowSeconds()))
+        }
+        laterJobs.getAndUpdate { it + (key to job) }[key]?.cancel()
+        job.invokeOnCompletion { laterJobs.update { jobs -> if (jobs[key] === job) jobs - key else jobs } }
     }
 
     private fun mark(key: String, at: Long) {
@@ -561,10 +586,10 @@ class CommunityClient(
                     buffer.add(page.rows + page.aux)
                     buffer.addSummaries(page.summaries)
                     next = page.bounds.nextCursor
-                    emit { copy(loadingOlder = false, hasMore = page.bounds.hasMore && next != null, error = null) }
+                    emit { copy(loadingOlder = false, hasMore = page.bounds.hasMore && next != null, error = null, olderLoads = olderLoads + 1) }
                 } catch (e: Exception) {
                     if (e is kotlinx.coroutines.CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
-                    emit { copy(loadingOlder = false, error = e.message ?: "loading older messages failed") }
+                    emit { copy(loadingOlder = false, error = e.message ?: "loading older messages failed", olderLoads = olderLoads + 1) }
                 }
             }
         }
@@ -782,3 +807,6 @@ class CommunityJoin(private val api: CommunityApi) {
         return api.claimInvite(invite.code, receipt)
     }
 }
+
+/** How long a mark wanted ahead of the clock waits at most: the relay refuses events more than 900 s ahead. */
+private const val LATER_MARK_MAX_SECONDS = 900L

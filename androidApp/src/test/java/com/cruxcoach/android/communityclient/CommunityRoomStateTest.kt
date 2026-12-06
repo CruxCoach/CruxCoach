@@ -104,10 +104,51 @@ class CommunityRoomStateTest {
         val joins = (0 until 30).map { joined(100 + it, t0 + 10 + it, "%064x".format(1000 + it)) }
         val messages = listOf(msg(1, mira, t0)) + joins + listOf(msg(2, mira, t0 + 100))
         assertEquals(listOf("day0", "M1", "joins30", "M2"), build(messages).shape())
-        val open = build(messages, expanded = setOf(hex(100)))
+        // A run is known by its newest join.
+        val open = build(messages, expanded = setOf(hex(129)))
         assertEquals(listOf("day0", "M1", "joins30+") + List(30) { "n" } + "M2", open.shape())
         val single = build(listOf(msg(1, mira, t0), joins[0], msg(2, mira, t0 + 100)))
         assertEquals(listOf("day0", "M1", "N", "M2"), single.shape())
+    }
+
+    @Test
+    fun anOlderPageEndingInJoins_keepsTheFirstRowsKey_andItsUnfolding() {
+        val older = listOf(msg(1, mira, t0), joined(11, t0 + 100, "%064x".format(1)), joined(12, t0 + 200, "%064x".format(2)))
+        // The loaded timeline starts with a run of two joins.
+        val run = listOf(joined(13, t0 + 300, "%064x".format(3)), joined(14, t0 + 301, "%064x".format(4)), msg(5, jonas, t0 + 400))
+        val before = build(run, expanded = setOf(hex(14)))
+        val after = build(older + run, expanded = setOf(hex(14)))
+        assertEquals(joinsKey(hex(14)), before.first().key)
+        val grown = after.single { it.key == joinsKey(hex(14)) } as TimelineItem.Joins
+        assertEquals(4, grown.count)
+        assertTrue("still unfolded", grown.expanded)
+        // A single join keeps its key when it becomes a run.
+        val single = listOf(joined(13, t0 + 300, "%064x".format(3)), msg(5, jonas, t0 + 400))
+        assertEquals(joinsKey(hex(13)), build(single).first().key)
+        assertEquals(joinsKey(hex(13)), (build(older + single).single { it is TimelineItem.Joins } as TimelineItem.Joins).let { joinsKey(it.id) })
+    }
+
+    @Test
+    fun moreThanAPageUnread_loadsOlderPagesBeforePlacing_thenOpensAtTheFirstUnread() {
+        val all = (0 until 150).map { msg(1_000 + it, mira, t0 + it * 60L) }
+        val mark = all[40].createdAt
+        fun loaded(pages: Int) = all.takeLast(50 * pages)
+        assertTrue("only unread rows in", needsOlderBeforePlacing(loaded(1), mark, hasMore = true))
+        assertTrue(needsOlderBeforePlacing(loaded(2), mark, hasMore = true))
+        assertFalse("the row at the mark is in", needsOlderBeforePlacing(loaded(3), mark, hasMore = false))
+        assertFalse("nothing older", needsOlderBeforePlacing(loaded(1), mark, hasMore = false))
+        val items = build(loaded(3), readMark = placedReadMark(loaded(3), mark))
+        assertEquals("opens at the first unread message", all[41].id, items[initialIndex(items, focus = null)].key)
+
+        // A room read long ago: placed after four pages, at the oldest loaded row, and the line stays there.
+        val long = (0 until 260).map { msg(2_000 + it, mira, t0 + it * 60L) }
+        val capped = long.takeLast(200)
+        assertFalse("the cap", needsOlderBeforePlacing(capped, t0 - 1, hasMore = true))
+        val placed = placedReadMark(capped, t0 - 1)
+        val first = build(capped, readMark = placed)
+        assertEquals(long[60].id, first[initialIndex(first, null)].key)
+        val moreLater = build(long.takeLast(250), readMark = placed)
+        assertEquals("an older page later does not move the line", long[60].id, moreLater[initialIndex(moreLater, null)].key)
     }
 
     @Test
@@ -226,9 +267,21 @@ class CommunityRoomStateTest {
         // Neither the deadline nor the newest message is ahead: the TTL, never "1 min".
         assertEquals(RoomTimer(day, untilDeadline = false), roomTimer(stale, now = 10 * day, newestActivity = 8 * day))
         assertEquals(RoomTimer(day, untilDeadline = false), roomTimer(stale, now = 10 * day, newestActivity = null))
-        // The header takes the newest loaded message, else the room list's last activity.
-        val room = RoomListItem(stale, isMember = true, lastActivityAt = 10 * day - 7_200)
-        assertEquals(RoomTimer(day - 7_200, untilDeadline = true), roomHeader(room, null, null, 10 * day).timer)
+        val room = RoomListItem(stale, isMember = true, lastActivityAt = null)
         assertEquals(RoomTimer(day - 60, untilDeadline = true), roomHeader(room, null, null, 10 * day, newestActivity = 10 * day - 60).timer)
+        assertEquals(RoomTimer(day, untilDeadline = false), roomHeader(room, null, null, 10 * day).timer)
+    }
+
+    @Test
+    fun timer_countsFromAThreadReply_newerThanTheTopLevelMessages() {
+        val day = 86_400L
+        val now = 10 * day
+        val top = msg(1, mira, now - 22 * 3_600)
+        val threads = mapOf(top.id to ThreadSummary(top.id, 4, 4, now - 3_600, listOf(jonas)))
+        val activity = newestActivity(listOf(top), threads)
+        assertEquals(now - 3_600, activity)
+        assertEquals(RoomTimer(23 * 3_600, untilDeadline = true), roomTimer(channel(ttl = day, deadline = 1_000), now, activity))
+        assertEquals(top.createdAt, newestActivity(listOf(top), emptyMap()))
+        assertNull(newestActivity(emptyList(), emptyMap()))
     }
 }

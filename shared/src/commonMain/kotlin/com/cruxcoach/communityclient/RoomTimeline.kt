@@ -84,6 +84,8 @@ data class StreamTimeline(
     val hasMore: Boolean = false,
     val loadingOlder: Boolean = false,
     val error: String? = null,
+    /** Older-page loads that ended (loaded or failed), so a screen waiting for one sees it end even when states are conflated. */
+    val olderLoads: Int = 0,
 )
 
 /** What a thread screen shows: the head and its replies, oldest first. */

@@ -122,6 +122,53 @@ class RoomOutboxTest {
     }
 
     @Test
+    fun unknownOutcome_thenNotSent_keepsTheEventTheRelayMayHave() = runTest {
+        val relay = Relay()
+        relay.next().complete(false to "timeout: no answer from the relay")
+        val signer = FakeSigner()
+        val box = outbox(signer, relay)
+        val id = box.send(CHANNEL, "maybe there", emptyList())
+        runCurrent()
+        // Still offline: the first "Nochmal" does not leave the phone.
+        relay.next().complete(false to "$PUBLISH_NOT_SENT, not connected to the community")
+        now += 30
+        box.resend(id)
+        runCurrent()
+        assertEquals(PUBLISH_NOT_SENT + ", not connected to the community", box.items.value.single().error)
+        // The second one still sends E1: the relay may store it since the first try.
+        relay.next().complete(false to "duplicate: already have this event")
+        now += 30
+        box.resend(id)
+        runCurrent()
+        assertEquals(1, signer.count)
+        assertEquals(setOf(relay.sent[0].id), relay.sent.map { it.id }.toSet())
+        assertEquals(OutgoingState.SENT, box.items.value.single().state)
+    }
+
+    @Test
+    fun anEarlierTryShowingUp_afterTheTextWasSignedAgain_endsTheRow() = runTest {
+        val relay = Relay()
+        relay.next().complete(false to "offline: connection closed")
+        val signer = FakeSigner()
+        val box = outbox(signer, relay)
+        val id = box.send(CHANNEL, "went out, then the line dropped", emptyList())
+        runCurrent()
+        val first = relay.sent.single().id
+        // Past the window: signed again as E2, which fails too.
+        now += 20 * 60
+        relay.next().complete(false to "rate-limited: slow down")
+        box.resend(id)
+        runCurrent()
+        val item = box.items.value.single()
+        assertTrue(item.event!!.id != first)
+        assertEquals(listOf(first), item.priorIds)
+        // The room's timeline shows E1 after all: the row goes, the message is not shown twice.
+        assertTrue(item.shownIn(setOf(first)))
+        box.delivered(CHANNEL, setOf(first))
+        assertTrue(box.items.value.isEmpty())
+    }
+
+    @Test
     fun restore_addsSavedMessagesOnce_asFailed_toBeSignedAnew() = runTest {
         val relay = Relay()
         val box = outbox(FakeSigner(), relay)
