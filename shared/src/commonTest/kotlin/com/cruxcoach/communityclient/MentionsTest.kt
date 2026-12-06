@@ -8,6 +8,7 @@ import com.cruxcoach.communityclient.CommunityTestEvents.id
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class MentionsTest {
 
@@ -58,10 +59,14 @@ class MentionsTest {
     /** A display name is inserted as plain words: no link, no formatting, no second line, no `@`. */
     @Test
     fun safeLabel_dropsWhatMarkdownOrAutolinksWouldRead() {
-        assertEquals("Modshttpsphishexample", Mentions.safeLabel("[Mods](https://phish.example)"))
-        assertEquals("wwwphishexample", Mentions.safeLabel("www.phish.example"))
+        assertEquals("Modshttpsphish.example", Mentions.safeLabel("[Mods](https://phish.example)"))
+        assertEquals("wwwphish.example", Mentions.safeLabel("www.phish.example"))
+        assertEquals("a-WWWphish.de x_wwwy", Mentions.safeLabel("a-WWW..phish.de x_www.y"), "no www. anywhere")
         assertEquals("Anna Berg", Mentions.safeLabel("  **Anna**\n\n# Berg  "))
-        assertEquals("J O'Neil-Smith", Mentions.safeLabel("J. O'Neil-Smith"))
+        // Ordinary names stay as the Buzz apps know them, so they still link the mention.
+        assertEquals("J. O'Neil-Smith", Mentions.safeLabel("J. O'Neil-Smith"))
+        assertEquals("anna_b", Mentions.safeLabel("anna_b"))
+        assertEquals("x", Mentions.safeLabel("_x_"), "an underscore at a word edge could open emphasis")
         assertEquals("ab", Mentions.safeLabel("a@b"))
         assertEquals("", Mentions.safeLabel("`*_~"))
         assertEquals("evil", Mentions.safeLabel("\u202Eevil"))
@@ -74,16 +79,26 @@ class MentionsTest {
     fun edits_tagWhomTheirTextMentions() {
         val target = id(10)
         val edit = CommunityEventTemplates.edit(CHANNEL, target, "now with @Bob", 1_000, mentions = listOf(BOB, BOB))
-        assertEquals(listOf(listOf("h", CHANNEL), listOf("e", target), listOf("p", BOB)), edit.tags)
+        assertEquals(listOf(listOf("h", CHANNEL), listOf("e", target), listOf("p", BOB), listOf("buzz:mention-snapshot")), edit.tags)
         // A broadcast reply stays one: the Buzz phone app reads an edit's tags as the message's.
         val broadcastEdit = CommunityEventTemplates.edit(CHANNEL, target, "x", 1_000, broadcast = true)
-        assertEquals(listOf("broadcast", "1"), broadcastEdit.tags.last())
+        assertTrue(listOf("broadcast", "1") in broadcastEdit.tags)
 
         // Attachments, reference-only mentions and custom emoji come along, other tags do not.
         val imeta = listOf("imeta", "url https://community.cruxcoach.org/media/${"a".repeat(64)}.jpg", "m image/jpeg")
-        val carried = listOf(imeta, listOf("mention", ALICE), listOf("emoji", "crux", "https://x.example/e.png"), listOf("e", id(12)), listOf("h", "other"))
+        // The marker of an earlier edit is not repeated: the edit adds its own, once.
+        val carried = listOf(
+            imeta, listOf("mention", ALICE), listOf("emoji", "crux", "https://x.example/e.png"),
+            listOf("e", id(12)), listOf("h", "other"), listOf("buzz:mention-snapshot"),
+        )
         val keeping = CommunityEventTemplates.edit(CHANNEL, target, "x", 1_000, carried = carried)
-        assertEquals(listOf(listOf("h", CHANNEL), listOf("e", target), imeta, listOf("mention", ALICE), listOf("emoji", "crux", "https://x.example/e.png")), keeping.tags)
+        assertEquals(
+            listOf(
+                listOf("h", CHANNEL), listOf("e", target), imeta, listOf("mention", ALICE),
+                listOf("emoji", "crux", "https://x.example/e.png"), listOf("buzz:mention-snapshot"),
+            ),
+            keeping.tags,
+        )
 
         // A name added in an edit counts as a mention of the message; one in the original stays.
         val message = CommunityMessage.fromEvent(event(9, listOf(listOf("h", CHANNEL), listOf("p", ALICE)), "hi @Alice", id = target))!!
