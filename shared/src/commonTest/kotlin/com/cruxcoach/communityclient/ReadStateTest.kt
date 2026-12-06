@@ -167,10 +167,10 @@ class ReadStateTest {
         scope.cancel()
     }
 
-    /** A mark the relay did not take stays unpublished, and the next start publishes it. */
     /**
-     * The relay was away longer than the retries (or refused them): the marks go out as soon as the
-     * session is ready again, not only at the next start of the app.
+     * The relay refused and the connection dropped: the marks go out as soon as the session is
+     * ready again, not at the next retry a minute later (and, after the last retry, not only at
+     * the next start of the app).
      */
     @Test
     fun ownMarks_areSentAgain_whenTheSessionIsReadyAgain() = runTest {
@@ -209,6 +209,7 @@ class ReadStateTest {
         assertEquals(SessionState.Ready, session.state.value)
         advanceTimeBy(1_001)
         runCurrent()
+        assertNotNull(factory.last.frames("REQ").lastOrNull { it.contains("\"#d\"") }, "read-before-write after the reconnect")
         answerOwnQuery()
         runCurrent()
         val published = signer.signed.last()
@@ -220,6 +221,7 @@ class ReadStateTest {
         scope.cancel()
     }
 
+    /** A mark the relay did not take stays unpublished, and the next start publishes it. */
     @Test
     fun ownMarks_thatNeverReachedTheRelay_arePublishedAtTheNextStart() = runTest {
         val factory = FakeSocketFactory()
