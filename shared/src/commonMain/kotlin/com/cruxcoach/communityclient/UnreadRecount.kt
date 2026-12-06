@@ -41,20 +41,19 @@ internal object UnreadRecount {
 
     /**
      * The counts after a recount that began at [startedAt]: each answered room in [found] gets
-     * what the relay has now, without what was deleted live meanwhile ([deleted]) and, in an
-     * [open] room, without its timeline messages (the screen shows them); plus what was counted
-     * live from shortly before the recount on. Rooms not in [found] keep what they had. At most
+     * what the relay has now, without what was deleted live meanwhile ([deleted]), plus what was
+     * counted live from shortly before the recount on. An open room counts like any other: its
+     * screen moves the mark only as far as the user read, and the mark clears the rest. Rooms not in [found] keep what they had. At most
      * [limit] per room, the newest.
      */
     fun merge(
         all: Map<String, Map<String, UnreadRules.Item>>,
         found: List<Pair<String, List<UnreadRules.Item>>>,
         deleted: Set<String>,
-        open: Set<String>,
         startedAt: Long,
         limit: Int,
     ): Map<String, Map<String, UnreadRules.Item>> = all + found.associate { (id, items) ->
-        val fresh = items.filter { (id !in open || it.inThread) && it.id !in deleted }.associateBy { it.id }
+        val fresh = items.filter { it.id !in deleted }.associateBy { it.id }
         val liveSince = all[id].orEmpty().filterValues { it.createdAt >= startedAt - LIVE_OVERLAP_SECONDS }
         id to newest(fresh + liveSince, limit)
     }

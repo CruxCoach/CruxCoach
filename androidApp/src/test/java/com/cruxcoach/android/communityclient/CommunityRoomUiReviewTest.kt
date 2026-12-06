@@ -37,10 +37,11 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 /**
- * Design review of the room screen: day rows between yesterday and today, a run of one author,
- * the "New" line with "↓" and its count, reactions and "↩ 3", a mention, 30 joins folded and
- * unfolded, the welcome text with a buzz:// and an https link, an own message on its way and one
- * that failed, the header with members, "Read only" and the timer, and the canvas card. Every
+ * Design review of the room screen: the dates of yesterday and today in a read room with a plain
+ * "↓", a run of one author, the "New" line with "↓" and the count of unread messages, reactions
+ * and "↩ 3", a mention, 30 joins folded and unfolded, the welcome text with a buzz:// and an https
+ * link, an own message on its way and one that failed, the header with members, "Read only" and
+ * the timer counted from the newest message, and the canvas card. Every
  * screen dark and light, English and German, at 320 and 411 dp and font scale 1.0 and 2.0 into
  * `CRUXCOACH_UI_REVIEW_DIR`. Skipped unless that variable is set. Invented names, initials only.
  */
@@ -154,9 +155,10 @@ class CommunityRoomUiReviewTest(
         notice = SystemNotice(SystemNotice.Type.MEMBER_JOINED, who, who, null),
     )
 
-    private fun channel(id: String, joinRole: String = "member", about: String = "", ttlDeadline: Long? = null) = CommunityChannel(
+    private fun channel(id: String, joinRole: String = "member", about: String = "", ttlSeconds: Long? = null, ttlDeadline: Long? = null) = CommunityChannel(
         id = id, name = NAMES.getValue(id), type = ChannelType.STREAM, about = about, topic = null, isPrivate = false, isHidden = false,
-        isArchived = false, joinRole = joinRole, labels = emptyList(), creator = null, createdAt = null, revisionAt = 1, ttlDeadline = ttlDeadline,
+        isArchived = false, joinRole = joinRole, labels = emptyList(), creator = null, createdAt = null, revisionAt = 1,
+        ttlSeconds = ttlSeconds, ttlDeadline = ttlDeadline,
     )
 
     private fun members(count: Int, extra: List<ChannelMember> = emptyList()) =
@@ -167,6 +169,8 @@ class CommunityRoomUiReviewTest(
         messages: List<CommunityMessage>,
         members: List<ChannelMember>,
         readMark: Long? = null,
+        /** Read on this screen up to here; by default the read mark. */
+        readUpTo: Long? = null,
         outgoing: List<OutgoingMessage> = emptyList(),
         threads: Map<String, ThreadSummary> = emptyMap(),
         expanded: Set<String> = emptySet(),
@@ -177,9 +181,10 @@ class CommunityRoomUiReviewTest(
     ): RoomScreenState {
         val items = buildTimeline(messages, threads, outgoing, ME, readMark, quietJoiners(room.channel.name, members, PROFILES), expanded, ::dayOf)
         return RoomScreenState(
-            channelId = room.channel.id, room = room, header = roomHeader(room, members, canvas, now), items = items, loading = false,
+            channelId = room.channel.id, room = room, header = roomHeader(room, members, canvas, now, messages.maxOfOrNull { it.createdAt }), items = items, loading = false,
             profiles = PROFILES, me = ME, today = dayOf(now), roomNames = NAMES, members = members.map { it.pubkey },
             focus = focus?.let { f -> if (f == "last") items.last().key else f }, infoOpen = infoOpen,
+            readUpTo = readUpTo ?: readMark ?: 0L,
         )
     }
 
@@ -212,13 +217,13 @@ class CommunityRoomUiReviewTest(
     @Composable
     private fun Room(state: RoomScreenState) = CommunityRoomContent(state, RoomActions())
 
-    /** The top: yesterday, today, Mira's run of three, the "New" line, members chip in the header. */
+    /** The top of a room read to the end: yesterday, today, Mira's run of three, a plain "↓" (nothing unread), members chip. */
     @Test
     fun days() = shoot("days", waitFor = "Halle hat morgen") {
-        Room(state(boulder, dayMessages, members(14), readMark = readMark, threads = jonasThread, focus = dayMessages[0].id))
+        Room(state(boulder, dayMessages, members(14), readMark = dayMessages.last().createdAt, threads = jonasThread, focus = dayMessages[0].id))
     }
 
-    /** Opened with unread messages: at the "New" line, "↓" with the count of newer messages. */
+    /** Opened with unread messages: at the "New" line, "↓" with the count of unread messages below. */
     @Test
     fun newLine() = shoot("new", waitFor = "Bin dabei") {
         Room(state(boulder, dayMessages, members(14), readMark = readMark, threads = jonasThread))
@@ -267,11 +272,15 @@ class CommunityRoomUiReviewTest(
         Room(state(room, messages, members(9, listOf(ChannelMember(BOT, "bot"))), focus = "last"))
     }
 
-    /** An announce room as a guest: members, "Read only" and the cleanup timer in the header; the read-only bar. */
+    /**
+     * An announce room as a guest: members, "Read only" and the cleanup timer in the header; the
+     * read-only bar. The stored deadline is behind: the timer counts a day from today's 9:00 message (21 h).
+     */
     @Test
     fun readOnly() = shoot("read-only", waitFor = "Saisonstart") {
         val now = at(0, 12, 0)
-        val room = RoomListItem(channel(NEWS, joinRole = "guest", about = "Neuigkeiten der Halle", ttlDeadline = now + 3 * 3_600 + 600), isMember = true, lastActivityAt = null, myRole = "guest")
+        val channel = channel(NEWS, joinRole = "guest", about = "Neuigkeiten der Halle", ttlSeconds = 86_400, ttlDeadline = at(2, 10, 0))
+        val room = RoomListItem(channel, isMember = true, lastActivityAt = null, myRole = "guest")
         val messages = listOf(
             msg(MIRA, at(1, 17, 0), "Am Samstag ist Saisonstart mit neuen Routen."),
             msg(MIRA, at(0, 9, 0), "Die Halle schließt heute um 21 Uhr."),

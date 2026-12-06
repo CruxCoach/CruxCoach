@@ -21,10 +21,10 @@ enum class OutgoingState {
 }
 
 /**
- * An own room message on its way. The signed [event] is kept, so sending again sends exactly
- * the same event: the same id, which the relay stores only once even if the first try arrived
- * after all. [error] is the relay's or the connection's reason (NIP-01 prefix); a failure with
- * no [event] means signing failed (e.g. refused in Amber), and sending again signs anew.
+ * An own room message on its way. The signed [event] is kept while it may still go as it is
+ * (see [RoomOutbox.resend]). [error] is the relay's or the connection's reason (NIP-01 prefix);
+ * a failure with no [event] means signing failed (e.g. refused in Amber) or the message is to be
+ * signed anew, and sending again signs it.
  */
 data class OutgoingMessage(
     val localId: String,
@@ -36,7 +36,7 @@ data class OutgoingMessage(
     val state: OutgoingState = OutgoingState.SENDING,
     val error: String? = null,
 ) {
-    val signFailed: Boolean get() = state == OutgoingState.FAILED && event == null
+    val signFailed: Boolean get() = state == OutgoingState.FAILED && event == null && error == null
 }
 
 /**
@@ -64,16 +64,40 @@ class RoomOutbox(
         return localId
     }
 
-    /** Sends a failed message again: the same signed event, or a new signature if signing failed. */
+    /**
+     * Sends a failed message again. The same signed event goes only while the first try's outcome
+     * is unknown (no answer in time, or the connection dropped after it went out) and the event is
+     * at most [SAME_EVENT_SECONDS] old: the relay stores an id once, so it cannot show twice. In
+     * every other case the text is signed anew with the current time: Buzz refuses an event more
+     * than 900 s off its clock (and checks that before duplicates, ingest.rs), and a new time puts
+     * the message where the room is now, inside a reopened room's live subscription.
+     */
     fun resend(localId: String) {
+        val now = clock.nowSeconds()
         var again = false
         _items.update { all ->
-            all.map { if (it.localId == localId && it.state == OutgoingState.FAILED) it.copy(state = OutgoingState.SENDING, error = null).also { again = true } else it }
+            all.map { item ->
+                if (item.localId != localId || item.state != OutgoingState.FAILED) return@map item
+                again = true
+                val same = item.event?.takeIf { outcomeUnknown(item.error) && now - it.createdAt <= SAME_EVENT_SECONDS }
+                item.copy(state = OutgoingState.SENDING, error = null, event = same)
+            }
         }
         if (again) scope.launch { deliver(localId) }
     }
 
-    /** Drops a failed message the user does not want to send any more. */
+    /**
+     * Puts back messages a room screen saved before the app was closed, unless they are here
+     * already: failed, without a signed event, so sending again signs them anew.
+     */
+    fun restore(entries: List<OutgoingMessage>) {
+        val known = _items.value.mapTo(HashSet()) { it.localId }
+        val back = entries.filter { it.localId !in known }
+            .map { it.copy(event = null, state = OutgoingState.FAILED, error = it.error ?: PUBLISH_NOT_SENT) }
+        if (back.isNotEmpty()) _items.update { (it + back).capped() }
+    }
+
+    /** Drops a failed message (its text went back to the composer, or it went out after all). */
     fun discard(localId: String) {
         _items.update { all -> all.filterNot { it.localId == localId && it.state == OutgoingState.FAILED } }
     }
@@ -100,7 +124,7 @@ class RoomOutbox(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            PublishResult(signed, false, "offline: ${e.message ?: "not sent"}")
+            PublishResult(signed, false, "$PUBLISH_NOT_SENT: ${e.message.orEmpty()}")
         }
         // `duplicate:` answers a second try of an event the relay already stored.
         val taken = result.accepted || relayReasonPrefix(result.message) == "duplicate"
@@ -121,7 +145,20 @@ class RoomOutbox(
         return filterNot { it.localId in drop }
     }
 
-    private companion object {
-        const val MAX_ITEMS = 200
+    companion object {
+        private const val MAX_ITEMS = 200
+
+        /** How long a signed event may wait for a second try as it is; the relay allows 900 s of drift. */
+        const val SAME_EVENT_SECONDS = 600L
+
+        /** The relay may have the event after all: it did not answer in time, or the connection dropped after the event went out. */
+        fun outcomeUnknown(error: String?): Boolean {
+            val reason = error ?: return false
+            return when (relayReasonPrefix(reason)) {
+                "timeout" -> true
+                "offline" -> !reason.startsWith(PUBLISH_NOT_SENT)
+                else -> false
+            }
+        }
     }
 }

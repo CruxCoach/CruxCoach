@@ -56,6 +56,8 @@ import kotlinx.coroutines.launch
  * The text field with `@` suggestions and the send button. The text clears when [sentCount]
  * goes up; in a stream room that is at once, as the message waits in the timeline (with its
  * text) until the relay has it. [sending] and [error] are the forum's: a topic waits here.
+ * [restored] is a failed message taken back from the timeline: its text goes in once, after
+ * what is already written (a blank line between), with its mentions.
  */
 @Composable
 internal fun Composer(
@@ -66,12 +68,22 @@ internal fun Composer(
     onSend: (String, List<MentionCandidate>) -> Unit,
     /** Room members the user can mention with `@`, without the user. */
     mentionable: List<MentionCandidate> = emptyList(),
+    restored: RestoredDraft? = null,
 ) {
     var value by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
     // People picked from the suggestions; only those still named in the text are tagged.
     // Saved like the text, so a rotation does not send "@Name" without its tag.
     var chosen by rememberSaveable(stateSaver = mentionsSaver) { mutableStateOf(emptyList<MentionCandidate>()) }
     var clearedAt by rememberSaveable { mutableStateOf(sentCount) }
+    var restoredId by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(restored?.id) {
+        val draft = restored ?: return@LaunchedEffect
+        if (draft.id == restoredId) return@LaunchedEffect
+        restoredId = draft.id
+        val text = if (value.text.isBlank()) draft.text else value.text.trimEnd() + "\n\n" + draft.text
+        value = TextFieldValue(text, selection = TextRange(text.length))
+        chosen = (chosen + draft.mentions).distinct()
+    }
     LaunchedEffect(sentCount) {
         if (sentCount != clearedAt) {
             value = TextFieldValue("")

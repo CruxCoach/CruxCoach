@@ -227,9 +227,9 @@
         <item quantity="one">+%d beigetreten</item>
         <item quantity="other">+%d beigetreten</item>
     </plurals>
-    <string name="community_room_to_newest">Neueste Nachricht</string>
+    <string name="community_room_to_newest">Zum Neuesten</string>
     <string name="community_room_sending">Wird gesendet</string>
-    <string name="community_room_discard">Verwerfen</string>
+    <string name="community_room_restore">Zurück ins Eingabefeld</string>
     <string name="community_room_follow">Folgen</string>
     <string name="community_room_link_unsupported">Dieser Link öffnet sich hier nicht.</string>
 </resources>

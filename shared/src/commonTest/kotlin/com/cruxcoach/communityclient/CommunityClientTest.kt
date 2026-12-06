@@ -194,6 +194,25 @@ class CommunityClientTest {
         scope.cancel()
     }
 
+    /**
+     * The room screen marks a room only as far as the user read. A recount meanwhile (a reconnect
+     * while the room is on screen) keeps the messages above that mark.
+     */
+    @Test
+    fun recount_afterAPartialRead_keepsWhatTheUserDidNotReach() = runTest {
+        http.messages = listOf(message(1, JOINED, now - 600), message(2, JOINED, now - 300), message(3, JOINED, now - 60))
+        val (client, scope) = startedClient()
+        assertEquals(3L, client.unreadRooms.value[JOINED]?.count)
+        client.markRead(JOINED, now - 600)
+        runCurrent()
+        assertEquals(2L, client.unreadRooms.value[JOINED]?.count)
+        client.refreshUnread()
+        runCurrent()
+        assertEquals(RoomUnread(2, mentioned = false, oldestAt = now - 300), client.unreadRooms.value[JOINED])
+        client.stop()
+        scope.cancel()
+    }
+
     private companion object {
         const val OWNED = "11111111-0000-4000-8000-000000000001"
         const val SHARED = "11111111-0000-4000-8000-000000000002"

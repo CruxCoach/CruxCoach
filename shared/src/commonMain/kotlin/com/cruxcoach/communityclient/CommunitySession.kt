@@ -50,6 +50,13 @@ sealed interface SubscriptionItem {
 /** Outcome of publishing one event. */
 data class PublishResult(val event: CommunityEvent, val accepted: Boolean, val message: String)
 
+/**
+ * The start of [PublishResult.message] for an event that never left the phone (no connection when
+ * it was handed over): the relay cannot have it. Other `offline:` answers come from a connection
+ * that dropped after the event went out, so the relay may have it after all.
+ */
+const val PUBLISH_NOT_SENT = "offline: not sent"
+
 class CommunityException(message: String) : Exception(message)
 
 /**
@@ -268,7 +275,7 @@ class CommunitySession(
             }
             is Msg.Publish -> {
                 if (_state.value != SessionState.Ready || socket?.send(ClientFrames.event(msg.event)) != true) {
-                    msg.result.complete(PublishResult(msg.event, false, "offline: not connected to the community"))
+                    msg.result.complete(PublishResult(msg.event, false, "$PUBLISH_NOT_SENT, not connected to the community"))
                 } else {
                     pendingOk[msg.event.id] = msg.result
                     pendingEvents[msg.event.id] = msg.event
