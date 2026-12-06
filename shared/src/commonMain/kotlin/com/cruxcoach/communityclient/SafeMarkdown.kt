@@ -13,8 +13,10 @@ object SafeMarkdown {
     /**
      * Turns every image (`![alt](url)`, `![alt][ref]`) into a link, so the renderer fetches
      * nothing until someone taps it: an image from any host would tell that host who reads the
-     * room, and when. An image without words shows its address instead. Fenced code blocks and
-     * inline code look as written.
+     * room, and when. An image without words shows its address instead. Code the line scanner
+     * recognises (fences at the start of a line, code spans within one line) looks as written;
+     * in code it misses (a fence inside a quote, a code span over two lines) an image's `!` may
+     * go, which only changes how that code reads.
      *
      * The rewrite below only makes the result read well; it does not decide safety. CommonMark
      * opens an image only at a literal `![`, so the last step breaks every one that is left,
