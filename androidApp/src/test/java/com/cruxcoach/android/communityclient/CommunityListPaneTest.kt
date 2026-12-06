@@ -13,6 +13,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -103,7 +104,9 @@ class CommunityListPaneTest {
             .assertIsDisplayed()
             .assert(hasContentDescription("Nicht verlassen"))
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
-        compose.onNodeWithText("#Routensetzer: alleinige Inhaberschaft").assertIsDisplayed()
+            // "#Routensetzer: alleinige Inhaberschaft", the reason apart so it stays where the name is cut.
+            .assert(hasText("#Routensetzer:"))
+            .assert(hasText("alleinige Inhaberschaft"))
     }
 
     /** Switch and keyboard users cannot pull: the list offers "Neu laden" as an action. */

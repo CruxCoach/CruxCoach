@@ -192,7 +192,7 @@
     <string name="community_list_room_failed">#%1$s: %2$s</string>
     <string name="community_list_join_failed">Not joined</string>
     <string name="community_list_leave_failed">Not left</string>
-    <string name="community_list_reason_network">no connection</string>
+    <string name="community_list_reason_network">offline</string>
     <string name="community_list_reason_rate_limited">too many tries</string>
     <string name="community_list_reason_sign_refused">signature refused</string>
     <string name="community_list_reason_not_allowed">not allowed</string>
