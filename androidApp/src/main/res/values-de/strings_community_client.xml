@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Community client preview (issue #61). Kept in its own file while it is a spike. -->
 <resources>
-    <string name="settings_page_community">Community (Vorschau)</string>
-    <string name="settings_summary_community">Räume und Foren der CruxCoach-Community</string>
 
     <string name="community_client_title">Community</string>
     <string name="community_client_connecting">Verbinde …</string>

@@ -74,10 +74,10 @@ authenticated WebSocket, "HTTP" a NIP-98 request.
 
 | Capability | Events / endpoints | Auth | What our client needs | Spike |
 |---|---|---|---|---|
-| Upload | `PUT /upload` (or `/media/upload`), BUD-02, body = file; images JPEG/PNG/GIF/WebP, video MP4 (100 MB), audio M4A/AAC; no APK | Blossom kind 24242 `t=upload`, `x`=sha256, `expiration` (60 s) + `X-SHA-256` header | Strip metadata, transcode HEIC/video like the phone app does. | — |
+| Upload | `PUT /upload` (or `/media/upload`), BUD-02, body = file; images JPEG/PNG/GIF/WebP, video MP4 with H.264 (100 MB), generic files (PDF, Office, ZIP, text) as download; refused: any `audio/*`, an MP4 with only an audio track, SVG/JS, executables, APK (`buzz-media/src/validation.rs`) | Blossom kind 24242 `t=upload`, `x`=sha256, `expiration` (60 s) + `X-SHA-256` header | Strip metadata, transcode HEIC/video like the phone app does. | — |
 | Media in messages | `imeta` tag (`url`, `m`, `x`, `size`, `dim`, `blurhash`, `thumb`, `duration`, `image`, `filename`) + Markdown link in content | — | Render from `imeta`. | — |
-| Media download | `GET /media/<sha256>.<ext>` | Blossom kind 24242 `t=get`, **a fresh signature per request** | With Amber: one signature per image unless permanently allowed. Cache aggressively. | — |
-| Voice messages | an `audio/mp4` upload, `![audio](url)` + `imeta` with `duration`; waveform drawn client-side | as upload | Recorder + player. | — |
+| Media download | `GET /media/<sha256>.<ext>` | Blossom kind 24242 `t=get`. On a server without NIP-FI enforcement (ours) verification is permissive: a token with the matching `server` tag and no `x` covers every blob on the host, `created_at` may be up to 3600 s old (`buzz-media/src/auth.rs`). The Buzz apps still sign per request. | One read token per hour is enough, so Amber users approve at most one signature an hour. Cache aggressively. Reads check community membership only, not the room: any member with the hash can load a DM attachment. | — |
+| Voice messages | an MP4 with a 16×16 black H.264 video track (1 fps) plus the AAC audio, uploaded as `video/mp4`, `![audio](url)` + `imeta` with `duration`; waveform drawn client-side (the Buzz apps' `AndroidVoiceNotePackager`). Audio-only uploads are refused. | as upload | Recorder + MP4 envelope (MediaCodec + MediaMuxer) + player. | — |
 | Search | NIP-50: REQ with `search`, kinds 9/40002/45001/45003, optional `#h`; one-shot, relevance order. `POST /query` adds `search_sort: "newest"` and `page`. People: `POST /profiles/search` | WS / HTTP | | — |
 | Direct messages | kind 41010 command opens a DM room (relay answers `response:{channel_id}` in OK); then ordinary kind 9 in a `dm` room (readable by the relay). Hidden DMs: kind 30622. NIP-17 gift wraps (kind 1059, `#p:[me]`) are accepted too. | WS | Decide which DM model to offer (owner question). | — |
 | Canvases | kind 40100 with `h`, Markdown content, newest wins | WS | Read view first. | — |
@@ -150,3 +150,20 @@ NIP-98, invite claim, NIP-CW). The changes are additive flags and server-side be
 app moves fast; the protocol documents move slower but steadily (20 commits). Expected upkeep:
 a review of `NOSTR.md`/`docs/nips` and the relay routes before each server update, plus the CI
 integration test against the new image. See the spike report for the estimate in days.
+
+### Update 2026-12-06 (upstream `f6ed6aeec`, 805 commits after the pin)
+
+- The server still runs the pin (NIP-11 `version` 0.2.1). Upstream released relay 0.3.0 on 2026-11-11; the
+  compose template now pins it.
+- The phone app left this repository (`f6ed6aeec`, now `block/buzz-mobile`); shared client rules (e.g. identity
+  names) live in `block/buzz-app`. Upkeep reviews must cover all three repositories.
+- Still no anonymous or non-member reads: REQ needs NIP-42, NIP-42 needs relay membership.
+- Wire changes that matter for the client:
+  - NIP-RS: `activity:<room>` and `thread-activity:<root>` are legacy keys that clients must read but no longer
+    create; the "frontier-only retention profile" keeps 30 days (`890824f07`).
+  - Message pins are new commands 40010/40011 with a relay-kept list 30623; 40004 is not a pin. A pinned relay
+    refuses them as unknown kinds.
+  - Reactions and deletions whose `h` names another room are refused (`4bf7d8a9b`); our reactions carry no `h`.
+  - Invites: list and revoke, never-expiring invites, default TTL 30 days; claim request and response unchanged.
+  - Android push came with FCM only (`6b4a39882` ff.); UnifiedPush is explicitly not a conforming profile.
+- Assessment unchanged: compatible for what the client uses, but about 20 commits a day.

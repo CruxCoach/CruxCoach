@@ -71,7 +71,7 @@ internal fun SettingsScreen(
     onDonateClick: () -> Unit = {},
     /** The training area's settings; null hides the row. */
     onNavigateToTrainingSettings: (() -> Unit)? = null,
-    /** The community client preview; null hides the row. */
+    /** The community client preview; when set, the Community row opens it instead of the join page. */
     onNavigateToCommunity: (() -> Unit)? = null,
     viewModel: SettingsViewModel = hiltViewModel(),
     backupViewModel: BackupSettingsViewModel = hiltViewModel(),
@@ -166,8 +166,8 @@ internal fun SettingsScreen(
         ).toMap(),
     ) { page ->
         when (page) {
-            // Open their own screens; never a page here.
-            SettingsPage.TRAINING, SettingsPage.COMMUNITY -> Unit
+            // Opens the training area's settings screen; never a page here.
+            SettingsPage.TRAINING -> Unit
             SettingsPage.DISPLAY -> {
                 SettingsSectionCard {
                     LanguageSection()
