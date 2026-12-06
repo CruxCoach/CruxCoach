@@ -3,8 +3,12 @@ package com.cruxcoach.communityclient
 /** The most people one message may mention (the Buzz apps' limit). */
 const val MAX_MENTIONS = 32
 
-/** Someone the composer can mention: a room member and the name the user picked them by. */
-data class MentionCandidate(val pubkey: String, val label: String)
+/**
+ * Someone the composer can mention: a room member and the name the user picked them by, which
+ * goes into the text. [pickerLabel] is how the suggestions show them: with a short key where two
+ * share a name ("Tom · 3fa2"), as the Buzz apps' picker does; the text keeps the plain name.
+ */
+data class MentionCandidate(val pubkey: String, val label: String, val pickerLabel: String = label)
 
 /**
  * The members of one room (relay-signed kind:39002), newest list only.

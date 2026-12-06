@@ -92,19 +92,30 @@ class CommunityClient(
     /** Threads the user started or answered: replies there count as unread ([UnreadRules]). */
     private val myThreads = MutableStateFlow<Set<String>>(emptySet())
 
+    /** People the user hid on this device; their messages do not count ([setHiddenAuthors]). */
+    private val hiddenAuthors = MutableStateFlow<Set<String>>(emptySet())
+
     /**
      * Room id → unread messages by others (member rooms only), as the Buzz phone app counts
      * them: top-level messages and topics, mentions of the user, broadcasts, and replies in
-     * the user's threads. At most [UNREAD_LIMIT] per room.
+     * the user's threads; never those of people the user hid. At most [UNREAD_LIMIT] per room.
      */
-    val unread: StateFlow<Map<String, Long>> = unreadIds
-        .map { rooms -> rooms.mapValues { (_, items) -> items.size.toLong() } }
-        .stateIn(scope, SharingStarted.Eagerly, emptyMap())
+    val unread: StateFlow<Map<String, Long>> = combine(unreadIds, hiddenAuthors) { rooms, hidden ->
+        rooms.mapValues { (_, items) -> UnreadRules.visible(items.values, hidden).size.toLong() }
+    }.stateIn(scope, SharingStarted.Eagerly, emptyMap())
 
     /** The same counts as [unread], each with whether an unread message names the user (the list's `@`). */
-    val unreadRooms: StateFlow<Map<String, RoomUnread>> = unreadIds
-        .map { rooms -> rooms.mapValues { (_, items) -> UnreadRules.summary(items.values) } }
-        .stateIn(scope, SharingStarted.Eagerly, emptyMap())
+    val unreadRooms: StateFlow<Map<String, RoomUnread>> = combine(unreadIds, hiddenAuthors) { rooms, hidden ->
+        rooms.mapValues { (_, items) -> UnreadRules.summary(UnreadRules.visible(items.values, hidden)) }
+    }.stateIn(scope, SharingStarted.Eagerly, emptyMap())
+
+    /**
+     * The people the user hid on this device ("Hide person"): their messages leave [unread] and
+     * [unreadRooms] at once, and come back when they are shown again. Kept by the app, per key and host.
+     */
+    fun setHiddenAuthors(pubkeys: Set<String>) {
+        hiddenAuthors.value = pubkeys
+    }
 
     val me: String get() = signer.pubkey
 

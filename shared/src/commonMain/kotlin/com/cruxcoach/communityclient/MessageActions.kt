@@ -28,7 +28,12 @@ const val MAX_REPORT_REASON_LENGTH = 500
  * version (mobile/lib/features/channels/channel_management_actions.dart).
  */
 
-/** A reaction (kind:7). Only the target is tagged; the relay derives the room from it. */
+/**
+ * A reaction (kind:7). Only the target is tagged; the relay derives the room from it. No NIP-25
+ * `p` tag of the author: the Buzz phone app, desktop and buzz-sdk (`build_reaction`) send none at
+ * d676c7b, and the client writes what they write. Who reacted is read from the reaction events,
+ * with or without a `p` tag.
+ */
 fun CommunityEventTemplates.reaction(targetId: String, emoji: String, createdAt: Long): UnsignedEvent {
     requireEventId(targetId)
     val content = emoji.trim()

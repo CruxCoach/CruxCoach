@@ -231,6 +231,27 @@ class CommunityClientTest {
         scope.cancel()
     }
 
+    /** Hiding a person on this device takes their messages out of the counts at once; showing them brings them back. */
+    @Test
+    fun hiddenAuthors_leaveTheUnreadCount_untilShownAgain() = runTest {
+        val carol = "c3".repeat(32)
+        http.messages = listOf(
+            message(1, JOINED, now - 600),
+            CommunityTestEvents.event(CommunityKinds.STREAM_MESSAGE, listOf(listOf("h", JOINED), listOf("p", me)), "hi", pubkey = carol, createdAt = now - 300, id = CommunityTestEvents.id(2)),
+        )
+        val (client, scope) = startedClient()
+        assertEquals(RoomUnread(2, mentioned = true, oldestAt = now - 600), client.unreadRooms.value[JOINED])
+        client.setHiddenAuthors(setOf(carol))
+        runCurrent()
+        assertEquals(RoomUnread(1, mentioned = false, oldestAt = now - 600), client.unreadRooms.value[JOINED])
+        assertEquals(1L, client.unread.value[JOINED])
+        client.setHiddenAuthors(emptySet())
+        runCurrent()
+        assertEquals(2L, client.unread.value[JOINED])
+        client.stop()
+        scope.cancel()
+    }
+
     private companion object {
         const val OWNED = "11111111-0000-4000-8000-000000000001"
         const val SHARED = "11111111-0000-4000-8000-000000000002"

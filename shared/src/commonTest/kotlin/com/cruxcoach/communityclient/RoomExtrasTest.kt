@@ -47,9 +47,12 @@ class RoomExtrasTest {
     fun agentProfile_hasAnAuthTag() {
         val agent = event(kind = 0, tags = listOf(listOf("auth", "a1".repeat(32), "kind=9", "5a".repeat(64))), content = """{"name":"Helper"}""")
         assertTrue(CommunityProfile.fromEvent(agent)!!.isAgent)
+        assertEquals("a1".repeat(32), CommunityProfile.fromEvent(agent)!!.owner, "the owner, for \"Wes’s Honey\" and the agent line")
         val person = event(kind = 0, tags = emptyList(), content = """{"name":"Mira"}""")
         assertFalse(CommunityProfile.fromEvent(person)!!.isAgent)
+        assertNull(CommunityProfile.fromEvent(person)!!.owner)
         val broken = event(kind = 0, tags = listOf(listOf("auth", "nope")), content = """{"name":"X"}""")
         assertFalse(CommunityProfile.fromEvent(broken)!!.isAgent)
+        assertNull(CommunityProfile.fromEvent(broken)!!.owner)
     }
 }
