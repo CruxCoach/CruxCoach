@@ -114,14 +114,97 @@ class CommunityAccountsTest {
 
         val back = assertNotNull(accounts.useEarlier())
         assertEquals(first.pubkey, back.pubkey)
-        assertEquals(CommunityKeySource.IMPORTED, back.source, "taken back on purpose: it no longer follows the app key")
+        assertEquals(CommunityKeySource.EARLIER, back.source, "taken back on purpose: it stays while the app key stays")
         assertEquals(first.pubkey, accounts.ensureOwn().pubkey)
-        assertEquals(second.pubkey, assertNotNull(accounts.useEarlier()).pubkey)
+        val again = assertNotNull(accounts.useEarlier())
+        assertEquals(second.pubkey, again.pubkey)
+        assertEquals(CommunityKeySource.DERIVED, again.source, "the key of the app key of now stays derived")
         assertEquals(listOf(first.pubkey), vault.earlier.map { xOnly(it.secretHex.hexToBytes()) })
 
         // An import keeps the key it replaces, too.
         accounts.importOwn("05".repeat(32).hexToBytes())
         assertEquals(setOf(first.pubkey, second.pubkey), vault.earlier.map { xOnly(it.secretHex.hexToBytes()) }.toSet())
+    }
+
+    /** A key taken back follows the app key again once the app key changes. */
+    @Test
+    fun aKeyTakenBack_followsTheAppKey_afterTheAppKeyChanged() {
+        val app = FakeApp(secret = "01".repeat(32).hexToBytes())
+        val vault = FakeVault()
+        val accounts = accounts(app, vault)
+        val first = accounts.ensureOwn()
+        app.secret = "02".repeat(32).hexToBytes()
+        accounts.ensureOwn()
+        assertEquals(first.pubkey, assertNotNull(accounts.useEarlier()).pubkey)
+
+        app.secret = "03".repeat(32).hexToBytes()
+        app.pubkey = "c".repeat(64)
+        val followed = accounts.ensureOwn()
+        assertEquals(xOnly(CommunityKeyDerivation.derive("03".repeat(32).hexToBytes())), followed.pubkey)
+        assertTrue(first.pubkey in vault.earlier.map { xOnly(it.secretHex.hexToBytes()) }, "the taken-back key is kept")
+    }
+
+    /** An invite joins with the key a restored app key brings back, not with a key taken back. */
+    @Test
+    fun anInvite_usesTheDerivedKey_notOneTakenBack() {
+        val app = FakeApp(secret = "01".repeat(32).hexToBytes())
+        val vault = FakeVault()
+        val accounts = accounts(app, vault)
+        val first = accounts.ensureOwn()
+        app.secret = "02".repeat(32).hexToBytes()
+        val second = accounts.ensureOwn()
+        assertEquals(first.pubkey, assertNotNull(accounts.useEarlier()).pubkey)
+
+        accounts.prepareForInvite()
+        val own = accounts.ensureOwn()
+        assertEquals(second.pubkey, own.pubkey)
+        assertEquals(CommunityKeySource.DERIVED, own.source)
+        assertTrue(first.pubkey in vault.earlier.map { xOnly(it.secretHex.hexToBytes()) }, "the taken-back key is kept")
+    }
+
+    /** An imported key stays for an invite: it is the user's own Buzz identity. */
+    @Test
+    fun anInvite_keepsAnImportedKey() {
+        val app = FakeApp(secret = "01".repeat(32).hexToBytes())
+        val vault = FakeVault()
+        val accounts = accounts(app, vault)
+        accounts.ensureOwn()
+        val imported = accounts.importOwn("07".repeat(32).hexToBytes())
+        accounts.prepareForInvite()
+        assertEquals(imported.pubkey, accounts.ensureOwn().pubkey)
+    }
+
+    /** Own key and earlier keys change together: a write that fails loses neither. */
+    @Test
+    fun aFailedWrite_losesNoKey() {
+        val app = FakeApp(secret = "01".repeat(32).hexToBytes())
+        val vault = FakeVault()
+        val accounts = accounts(app, vault)
+        val first = accounts.ensureOwn()
+        app.secret = "02".repeat(32).hexToBytes()
+        val second = accounts.ensureOwn()
+        vault.failWrites = true
+        assertFailsWith<IllegalStateException> { accounts.useEarlier() }
+        val stored = (listOfNotNull(vault.stored) + vault.earlier).map { xOnly(it.secretHex.hexToBytes()) }
+        assertEquals(setOf(first.pubkey, second.pubkey), stored.toSet())
+        assertEquals(second.pubkey, xOnly(assertNotNull(vault.stored).secretHex.hexToBytes()))
+    }
+
+    /** No earlier key is ever dropped, however many there are, and none is kept twice. */
+    @Test
+    fun earlierKeys_haveNoLimit_andNoDuplicates() {
+        val app = FakeApp(secret = "01".repeat(32).hexToBytes())
+        val vault = FakeVault()
+        val accounts = accounts(app, vault)
+        val made = (1..12).map { n ->
+            app.secret = n.toString(16).padStart(2, '0').repeat(32).hexToBytes()
+            accounts.ensureOwn().pubkey
+        }
+        app.secret = "01".repeat(32).hexToBytes()
+        accounts.ensureOwn()
+        val earlier = vault.earlier.map { xOnly(it.secretHex.hexToBytes()) }
+        assertEquals(made.drop(1).toSet(), earlier.toSet(), "the key of the app key of now is the own key, not an earlier one")
+        assertEquals(earlier.size, earlier.toSet().size)
     }
 
     /** An app key store that does not open never blocks an imported key, nor replaces a derived one. */
@@ -231,14 +314,19 @@ class CommunityAccountsTest {
     private class FakeVault(var stored: StoredCommunityKey? = null) : CommunityKeyVault {
         var saves = 0
         var earlier: List<StoredCommunityKey> = emptyList()
+        var failWrites = false
         override fun load(): StoredCommunityKey? = stored
         override fun save(key: StoredCommunityKey) {
+            check(!failWrites) { "the community key was not saved" }
             saves++
             stored = key
         }
         override fun loadEarlier(): List<StoredCommunityKey> = earlier
-        override fun saveEarlier(keys: List<StoredCommunityKey>) {
-            earlier = keys
+        override fun replace(own: StoredCommunityKey, earlier: List<StoredCommunityKey>) {
+            check(!failWrites) { "the community keys were not saved" }
+            saves++
+            stored = own
+            this.earlier = earlier
         }
     }
 

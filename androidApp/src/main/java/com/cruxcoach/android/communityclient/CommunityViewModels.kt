@@ -177,7 +177,7 @@ class CommunityHomeViewModel @Inject constructor(
         val step = join.value as? JoinStep.Rules ?: return
         join.value = JoinStep.Joining
         viewModelScope.launch {
-            val result = runCatching { holder.joinSteps(step.invite.endpoint).join(step.invite, step.policy, ageConfirmed) }
+            val result = runCatching { holder.inviteSteps(step.invite.endpoint).join(step.invite, step.policy, ageConfirmed) }
             val error = result.fold(
                 onSuccess = { claim ->
                     when (claim) {

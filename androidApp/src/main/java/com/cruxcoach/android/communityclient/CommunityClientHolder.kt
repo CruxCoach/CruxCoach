@@ -352,6 +352,16 @@ class CommunityClientHolder @Inject constructor(
     fun joinSteps(endpoint: CommunityEndpoint): CommunityJoin =
         CommunityJoin(CommunityApi(endpoint, http, currentSigner(), QuartzEventVerifier, clock))
 
+    /**
+     * The steps for claiming an invite. A key taken back with "Try an earlier key" gives way to
+     * the derived key first ([CommunityAccounts.prepareForInvite]), so the new membership belongs
+     * to the key a restored app key brings back.
+     */
+    fun inviteSteps(endpoint: CommunityEndpoint): CommunityJoin {
+        if (accounts.mode() == CommunityAccountMode.OWN) accounts.prepareForInvite()
+        return joinSteps(endpoint)
+    }
+
     @Synchronized
     private fun closeClient() {
         client?.stop()
