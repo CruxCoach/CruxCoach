@@ -211,7 +211,7 @@ private fun TimelineRow(item: TimelineItem, state: RoomScreenState, actions: Roo
             val message = item.message
             MessageRow(
                 message = message,
-                profiles = state.profiles,
+                people = state.people,
                 me = state.me,
                 thread = item.thread,
                 // A reply also sent to the room belongs to its thread: open that thread.
@@ -220,12 +220,14 @@ private fun TimelineRow(item: TimelineItem, state: RoomScreenState, actions: Roo
                 mentionsMe = item.mentionsMe,
                 onMenu = if (member) ({ actions.onMenu(message) }) else null,
                 onToggleReaction = if (writer) ({ emoji: String -> actions.onToggleReaction(message, emoji) }) else null,
+                onShowReactors = { emoji -> actions.onShowReactors(message, emoji) },
             )
         }
-        is TimelineItem.Notice -> NoticeRow(item.message.notice!!, item.message.createdAt, state.profiles, state.me)
+        is TimelineItem.Hidden -> HiddenRow(onShow = { actions.onShowPerson(item.author) })
+        is TimelineItem.Notice -> NoticeRow(item.message.notice!!, item.message.createdAt, state.people, state.me)
         is TimelineItem.Joins -> JoinsRow(item.count, item.expanded) { actions.onToggleJoins(item.id) }
         is TimelineItem.Outgoing -> OutgoingRow(
-            item.outgoing, item.showHeader, state.profiles, state.me,
+            item.outgoing, item.showHeader, state.people, state.me,
             onResend = { actions.onResend(item.outgoing.localId) },
             onRestore = { actions.onRestore(item.outgoing.localId) },
         )

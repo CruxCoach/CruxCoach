@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -32,8 +31,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -62,8 +59,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cruxcoach.android.R
 import com.cruxcoach.android.ui.common.InfoButton
 import com.cruxcoach.android.ui.theme.OrangeAccent
-import com.cruxcoach.communityclient.CommunityMessage
-import com.cruxcoach.communityclient.CommunityProfile
 import com.cruxcoach.communityclient.ForumView
 import com.cruxcoach.communityclient.MAX_DISPLAY_NAME_LENGTH
 import com.cruxcoach.communityclient.SessionState
@@ -361,6 +356,7 @@ private fun AccountPane(state: CommunityHomeState, viewModel: CommunityHomeViewM
     ) {
         NameRow(state.myName, state.name, viewModel::loadSuggestion, viewModel::saveName, viewModel::clearNameError)
         IdentityRow(state)
+        HiddenPeopleRow(state.hidden, state.profiles, viewModel::showPerson)
         HorizontalDivider()
         AccountSection(state, viewModel, foldable = false)
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -373,7 +369,7 @@ private fun AccountPane(state: CommunityHomeState, viewModel: CommunityHomeViewM
 // ── Forum: the topic list (slice 7 replaces it) ─────────────────────────────
 
 @Composable
-internal fun ForumList(forum: ForumView, profiles: Map<String, CommunityProfile>, me: String, onOpen: (String) -> Unit) {
+internal fun ForumList(forum: ForumView, people: RoomPeople, me: String, onOpen: (String) -> Unit) {
     if (forum.posts.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             if (forum.loading) CircularProgressIndicator()
@@ -391,7 +387,7 @@ internal fun ForumList(forum: ForumView, profiles: Map<String, CommunityProfile>
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(post.displayContent.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty().trimStart('#', ' ').take(140), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(
-                        "${authorName(post.author, profiles, me)} · ${time.ofSeconds(post.createdAt)}",
+                        "${authorName(post.author, people, me)} · ${time.ofSeconds(post.createdAt)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -399,91 +395,6 @@ internal fun ForumList(forum: ForumView, profiles: Map<String, CommunityProfile>
                     Text(pluralStringResource(R.plurals.community_client_comments, count, count), style = MaterialTheme.typography.labelMedium, color = OrangeAccent)
                 }
             }
-        }
-    }
-}
-
-// ── Thread ──────────────────────────────────────────────────────────────────
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun CommunityThreadScreen(
-    onNavigateBack: () -> Unit,
-    viewModel: CommunityThreadViewModel = hiltViewModel(),
-) {
-    val state by viewModel.state.collectAsStateWithLifecycle()
-    val room = state.room
-    val snackbar = remember { SnackbarHostState() }
-    ActionFeedbackEffect(state.feedback, snackbar, viewModel.actions::clearFeedback)
-    var menuFor by rememberSaveable { mutableStateOf<String?>(null) }
-    menuFor?.let { id -> (listOfNotNull(state.thread.root) + state.thread.replies).firstOrNull { it.id == id } }?.let { message ->
-        MessageMenu(
-            message, state.me, canModerate(room?.myRole), viewModel.actions,
-            onDismiss = { menuFor = null },
-        )
-    }
-    val onMenu: ((CommunityMessage) -> Unit)? = { message: CommunityMessage -> menuFor = message.id }.takeIf { room?.isMember == true }
-    val onToggle: ((CommunityMessage, String) -> Unit)? =
-        { message: CommunityMessage, emoji: String -> viewModel.actions.toggleReaction(message, emoji) }.takeIf { room?.canWrite == true }
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbar) },
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(if (state.isForum) R.string.community_client_post_title else R.string.community_client_thread_title)) },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.action_back)) }
-                },
-            )
-        },
-        bottomBar = {
-            if (room?.canWrite == true) {
-                Composer(
-                    hint = stringResource(if (state.isForum) R.string.community_client_comment_hint else R.string.community_client_reply_hint),
-                    sending = state.sending,
-                    error = state.sendError,
-                    sentCount = state.sentCount,
-                    onSend = viewModel::reply,
-                    mentionable = mentionCandidates(state.members, state.profiles, state.me),
-                )
-            }
-        },
-    ) { padding ->
-        val thread = state.thread
-        LazyColumn(Modifier.fillMaxSize().padding(padding).testTag("community_thread"), contentPadding = PaddingValues(vertical = 8.dp)) {
-            thread.root?.let { root ->
-                item(key = root.id) {
-                    MessageRow(
-                        root, state.profiles, state.me, thread = null, onOpenThread = null, withDate = true,
-                        onMenu = onMenu?.let { { it(root) } },
-                        onToggleReaction = onToggle?.let { toggle -> { emoji: String -> toggle(root, emoji) } },
-                    )
-                }
-                item { HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
-            }
-            if (thread.hasOlder || thread.loadingOlder) {
-                item(key = "older") {
-                    Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
-                        if (thread.loadingOlder) {
-                            CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-                        } else {
-                            TextButton(onClick = viewModel::loadOlder, modifier = Modifier.testTag("community_older_replies")) {
-                                Text(stringResource(R.string.community_client_older_replies))
-                            }
-                        }
-                    }
-                }
-            }
-            if (thread.loading && thread.replies.isEmpty()) {
-                item { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp)) } }
-            }
-            items(thread.replies, key = { it.id }) { reply ->
-                MessageRow(
-                    reply, state.profiles, state.me, thread = null, onOpenThread = null, indent = true, withDate = true,
-                    onMenu = onMenu?.let { { it(reply) } },
-                    onToggleReaction = onToggle?.let { toggle -> { emoji: String -> toggle(reply, emoji) } },
-                )
-            }
-            thread.error?.let { item { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp)) } }
         }
     }
 }

@@ -59,6 +59,11 @@ sealed interface TimelineItem {
     data class Outgoing(val outgoing: OutgoingMessage, val showHeader: Boolean, override val day: Long? = null) : TimelineItem {
         override val key: String get() = outgoing.localId
     }
+
+    /** [count] messages in a row by [author], whom the user hid: one quiet line with "Show". */
+    data class Hidden(val author: String, val firstId: String, val count: Int, val newestAt: Long, override val day: Long? = null) : TimelineItem {
+        override val key: String get() = "hidden-$firstId"
+    }
 }
 
 /** The key of a run of joins (or a single join) whose newest join is [newestJoinId]. */
@@ -100,7 +105,8 @@ data class RoomScreenState(
     val hasMore: Boolean = false,
     val error: String? = null,
     val forum: ForumView = ForumView(),
-    val profiles: Map<String, CommunityProfile> = emptyMap(),
+    /** Names (with a short key where two share one), roles and agents of the room's people. */
+    val people: RoomPeople = RoomPeople(),
     val me: String = "",
     /** Today in the phone's zone, for "Today" and "Yesterday". */
     val today: Long = 0,
@@ -143,7 +149,8 @@ const val WELCOME_ROOM = "welcome-everyone"
  * from when it opened: the first later message by someone else gets the "New" line. Joins of [quietJoiners] (bots,
  * agents) and the user's own joins are left out; runs of two or more joins fold into one row
  * unless their id is in [expanded]. Outgoing messages the timeline already has are left out;
- * the rest follow the timeline in the order they were written.
+ * the rest follow the timeline in the order they were written. Messages of [hidden] people fold
+ * into one [TimelineItem.Hidden] per run; they never carry the "New" line (nor count as unread).
  */
 fun buildTimeline(
     messages: List<CommunityMessage>,
@@ -153,6 +160,7 @@ fun buildTimeline(
     readMark: Long?,
     quietJoiners: Set<String>,
     expanded: Set<String>,
+    hidden: Set<String> = emptySet(),
     dayOf: (Long) -> Long,
 ): List<TimelineItem> {
     val items = ArrayList<TimelineItem>(messages.size + outgoing.size + 8)
@@ -210,6 +218,16 @@ fun buildTimeline(
             continue
         }
         flushJoins()
+        if (message.author != me && message.author in hidden) {
+            val last = items.lastOrNull()
+            if (dayLabel == null && last is TimelineItem.Hidden && last.author == message.author) {
+                items[items.lastIndex] = last.copy(count = last.count + 1, newestAt = message.createdAt)
+            } else {
+                items += TimelineItem.Hidden(message.author, message.id, 1, message.createdAt, takeDay())
+            }
+            runAuthor = null
+            continue
+        }
         val newLine = !newLineDone && message.author != me && message.createdAt > readMark!!
         if (newLine) {
             newLineDone = true
@@ -282,6 +300,7 @@ fun newestReached(items: List<TimelineItem>, lastVisible: Int): Long? {
             is TimelineItem.Message -> return item.message.createdAt
             is TimelineItem.Notice -> return item.message.createdAt
             is TimelineItem.Joins -> return item.newestAt
+            is TimelineItem.Hidden -> return item.newestAt
             else -> Unit
         }
     }

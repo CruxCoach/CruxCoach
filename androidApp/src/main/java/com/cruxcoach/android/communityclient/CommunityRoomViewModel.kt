@@ -3,6 +3,7 @@ package com.cruxcoach.android.communityclient
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.cruxcoach.communityclient.AgentWording
 import com.cruxcoach.communityclient.BuzzLink
 import com.cruxcoach.communityclient.ChannelMember
 import com.cruxcoach.communityclient.ChannelType
@@ -59,14 +60,15 @@ private data class RoomLocal(
 /**
  * A room: the stream timeline with dates, runs, the "New" line, folded joins and the user's
  * messages on their way, or a forum's topics; the header with members, read-only and timer; the
- * canvas. Builds the whole [RoomScreenState]; the screen keeps only its scroll position.
+ * canvas; who is who (names, roles, agents) and the people the user hid. Builds the whole
+ * [RoomScreenState]; the screen keeps only its scroll position and open sheets.
  *
  * The timeline lives as long as the view model (a thread opened on top keeps it, however long),
  * and the user's unsent messages of this room are mirrored into the saved state.
  */
 @HiltViewModel
 class CommunityRoomViewModel @Inject constructor(
-    holder: CommunityClientHolder,
+    private val holder: CommunityClientHolder,
     private val savedState: SavedStateHandle,
 ) : ViewModel() {
     val channelId: String = checkNotNull(savedState["channelId"])
@@ -74,6 +76,7 @@ class CommunityRoomViewModel @Inject constructor(
     private val focus: String? = savedState.get<String>("focus")?.takeIf { it.isNotBlank() }
     private val client: CommunityClient? = holder.client()
     private val local = MutableStateFlow(RoomLocal())
+    private val wording = MutableStateFlow(AgentWording.BUZZ)
     val actions = CommunityMessageActions(client, channelId, viewModelScope)
     private val olderRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private val zone: ZoneId = ZoneId.systemDefault()
@@ -94,6 +97,7 @@ class CommunityRoomViewModel @Inject constructor(
     init {
         client?.let { c ->
             if (!isForum) keepUnsent(c)
+            c.loadAgentOwners(viewModelScope)
             viewModelScope.launch {
                 val members = runCatchingNotCancelled { c.roomMembers(channelId) }.orEmpty()
                 c.requestProfiles(members.map { it.pubkey })
@@ -118,11 +122,13 @@ class CommunityRoomViewModel @Inject constructor(
         // page again and lose the older pages and the place in the list.
         val content = source.onEach { (s, f) -> onContent(c, s, f) }.stateIn(viewModelScope, SharingStarted.Lazily, null).filterNotNull()
         val loaded = combine(content, rooms, c.profiles) { pair, list, profiles -> Triple(pair, list, profiles) }
-        combine(loaded, local, actions.feedback, c.outbox.items) { (pair, list, profiles), l, feedback, outbox ->
+        val view = combine(holder.roomPrefs.map { it.hidden }.distinctUntilChanged(), wording) { hidden, words -> hidden to words }
+        combine(loaded, local, actions.feedback, c.outbox.items, view) { (pair, list, profiles), l, feedback, outbox, (hidden, words) ->
             val (stream, forum) = pair
             val room = list.firstOrNull { it.channel.id == channelId }
             val now = System.currentTimeMillis() / 1000
             val members = l.members.orEmpty()
+            val shown = shownPeople(stream.messages) + stream.threads.values.flatMap { it.participants } + forum.posts.map { it.author }
             RoomScreenState(
                 channelId = channelId,
                 room = room,
@@ -138,13 +144,14 @@ class CommunityRoomViewModel @Inject constructor(
                     quietJoiners = quietJoiners(room?.channel?.name, members, profiles),
                     expanded = l.expanded,
                     dayOf = ::dayOf,
+                    hidden = hidden,
                 ),
                 loading = if (isForum) forum.loading else stream.loading || l.catchingUp,
                 loadingOlder = stream.loadingOlder,
                 hasMore = stream.hasMore,
                 error = if (isForum) forum.error else stream.error,
                 forum = forum,
-                profiles = profiles,
+                people = roomPeople(profiles, members, shown, c.me, words),
                 me = c.me,
                 today = dayOf(now),
                 roomNames = list.associate { it.channel.id to it.channel.name },
@@ -255,7 +262,7 @@ class CommunityRoomViewModel @Inject constructor(
     /** The mentions of an own message with the labels its text uses: as picked, else as the composer would offer them now. */
     private fun mentionsOf(c: CommunityClient, item: OutgoingMessage): List<MentionCandidate> {
         val picked = pickedMentions[item.localId].orEmpty()
-        val offered by lazy { mentionCandidates(item.mentions, c.profiles.value, c.me) }
+        val offered by lazy { mentionCandidates(item.mentions, RoomPeople(profiles = c.profiles.value), c.me) }
         return item.mentions.mapNotNull { pubkey -> picked.firstOrNull { it.pubkey == pubkey } ?: offered.firstOrNull { it.pubkey == pubkey } }
     }
 
@@ -321,6 +328,16 @@ class CommunityRoomViewModel @Inject constructor(
     fun openInfo() = local.update { it.copy(infoOpen = true) }
 
     fun closeInfo() = local.update { it.copy(infoOpen = false) }
+
+    /** "Hide person" from the action sheet, or "Show" on a hidden line: in every room on this device. */
+    fun setHidden(pubkey: String, on: Boolean) {
+        if (pubkey != client?.me) holder.setHidden(pubkey, on)
+    }
+
+    /** How agents' names read in the app's language; the screen passes it from the resources. */
+    fun setWording(words: AgentWording) {
+        wording.value = words
+    }
 
     /** Where a tapped buzz:// link goes, with the rooms and messages known now. */
     fun route(link: BuzzLink): LinkTarget {

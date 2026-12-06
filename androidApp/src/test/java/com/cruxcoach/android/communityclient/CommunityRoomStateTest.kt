@@ -43,7 +43,8 @@ class CommunityRoomStateTest {
         quiet: Set<String> = emptySet(),
         expanded: Set<String> = emptySet(),
         threads: Map<String, ThreadSummary> = emptyMap(),
-    ) = buildTimeline(messages, threads, outgoing, me, readMark, quiet, expanded) { it / 86_400 }
+        hidden: Set<String> = emptySet(),
+    ) = buildTimeline(messages, threads, outgoing, me, readMark, quiet, expanded, hidden) { it / 86_400 }
 
     /** The rows as the screen draws them: a day label and the "New" line show above their row. */
     private fun List<TimelineItem>.shape(): List<String> = flatMap {
@@ -55,11 +56,30 @@ class CommunityRoomStateTest {
                 is TimelineItem.Notice -> if (it.grouped) "n" else "N"
                 is TimelineItem.Joins -> "joins${it.count}" + if (it.expanded) "+" else ""
                 is TimelineItem.Outgoing -> (if (it.showHeader) "O" else "o") + it.outgoing.text
+                is TimelineItem.Hidden -> "hidden${it.count}"
             },
         )
     }
 
     private fun List<TimelineItem>.hasNewLine() = any { it is TimelineItem.Message && it.newLine }
+
+    @Test
+    fun aHiddenPersonsRuns_foldIntoOneLineEach_andNeverCarryTheNewLine() {
+        val messages = listOf(
+            msg(1, mira, t0), msg(2, jonas, t0 + 10), msg(3, jonas, t0 + 20), msg(4, mira, t0 + 30), msg(5, jonas, t0 + 40), msg(6, me, t0 + 50),
+        )
+        val items = build(messages, readMark = t0 + 5, hidden = setOf(jonas))
+        // Jonas wrote first after the mark, but the line waits for Mira; Mira's rows after a hidden line start a new run.
+        assertEquals(listOf("day0", "M1", "hidden2", "new", "M4", "hidden1", "M6"), items.shape())
+        assertEquals(TimelineItem.Hidden(jonas, hex(2), 2, t0 + 20), items[1])
+        assertEquals("hidden-${hex(2)}", items[1].key)
+        assertEquals("hidden people never count as newer", 1, newerCount(items, lastVisible = 1, me = me, readUpTo = t0 + 5))
+        assertEquals("reading past a hidden line reads it", t0 + 40, newestReached(items, lastVisible = 3))
+        val overNight = build(listOf(msg(7, jonas, t0), msg(8, jonas, t0 + 86_400)), hidden = setOf(jonas))
+        assertEquals("a new day starts a new line, with its date", listOf("day0", "hidden1", "day1", "hidden1"), overNight.shape())
+        assertEquals("the user is never hidden", build(messages.take(1) + msg(6, me, t0 + 50)).shape(), build(messages.take(1) + msg(6, me, t0 + 50), hidden = setOf(me)).shape())
+        assertEquals("without anyone hidden nothing changes", listOf("day0", "M1", "M2", "m3", "M4", "M5", "M6"), build(messages).shape())
+    }
 
     @Test
     fun daySeparators_betweenYesterdayAndToday() {

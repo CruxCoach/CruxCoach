@@ -39,10 +39,8 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,6 +83,10 @@ data class RoomActions(
     val onLink: (BuzzLink) -> Unit = {},
     val onMenu: (CommunityMessage) -> Unit = {},
     val onToggleReaction: (CommunityMessage, String) -> Unit = { _, _ -> },
+    /** Long press on a reaction: who reacted with it. */
+    val onShowReactors: (CommunityMessage, String) -> Unit = { _, _ -> },
+    /** "Show" on a hidden person's line: shows the person again everywhere. */
+    val onShowPerson: (String) -> Unit = {},
 )
 
 /** The room screen with its view model: navigation, the message menu and where links go. */
@@ -103,11 +105,13 @@ fun CommunityRoomScreen(
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     ActionFeedbackEffect(state.feedback, snackbar, viewModel.actions::clearFeedback)
-    // The id survives rotation, so a half-written edit or report stays open.
-    var menuFor by rememberSaveable { mutableStateOf<String?>(null) }
-    menuFor?.let { id -> state.items.firstNotNullOfOrNull { (it as? TimelineItem.Message)?.message?.takeIf { m -> m.id == id } } }?.let { message ->
-        MessageMenu(message, state.me, canModerate(state.room?.myRole), viewModel.actions, onDismiss = { menuFor = null })
-    }
+    val sheets = rememberMessageSheets()
+    MessageSheetsHost(
+        sheets, { id -> state.items.firstNotNullOfOrNull { (it as? TimelineItem.Message)?.message?.takeIf { m -> m.id == id } } },
+        state.me, state.room?.myRole, canReact = state.room?.canWrite == true, state.people, viewModel.actions,
+        onReply = { m: CommunityMessage -> onOpenThread(viewModel.channelId, type, m.thread?.rootId ?: m.id) }.takeIf { !state.isForum },
+        onHide = { viewModel.setHidden(it, true) }, onWording = viewModel::setWording,
+    )
     val actions = remember(viewModel, onNavigateBack, onOpenThread, onOpenRoom, type, scroll) {
         RoomActions(
             onBack = onNavigateBack,
@@ -134,8 +138,10 @@ fun CommunityRoomScreen(
                     LinkTarget.Unsupported -> Toast.makeText(context, R.string.community_room_link_unsupported, Toast.LENGTH_SHORT).show()
                 }
             },
-            onMenu = { message -> menuFor = message.id },
+            onMenu = sheets::openMenu,
             onToggleReaction = { message, emoji -> viewModel.actions.toggleReaction(message, emoji) },
+            onShowReactors = sheets::openReactors,
+            onShowPerson = { viewModel.setHidden(it, false) },
         )
     }
     CommunityRoomContent(state, actions, listState, snackbar, scroll)
@@ -184,7 +190,7 @@ fun CommunityRoomContent(
             bottomBar = { BottomBar(state, actions) },
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) {
-                if (state.isForum) ForumList(state.forum, state.profiles, state.me, onOpen = actions.onOpenThread)
+                if (state.isForum) ForumList(state.forum, state.people, state.me, onOpen = actions.onOpenThread)
                 else Timeline(state, actions, listState, scroll)
             }
         }
@@ -205,7 +211,7 @@ private fun BottomBar(state: RoomScreenState, actions: RoomActions) {
             error = state.sendError,
             sentCount = state.sentCount,
             onSend = actions.onSend,
-            mentionable = mentionCandidates(state.members, state.profiles, state.me),
+            mentionable = mentionCandidates(state.members, state.people, state.me),
             restored = state.restored,
         )
     }

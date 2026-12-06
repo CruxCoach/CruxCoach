@@ -178,11 +178,12 @@ class CommunityRoomUiReviewTest(
         focus: String? = null,
         infoOpen: Boolean = false,
         now: Long = at(0, 12, 0),
+        hidden: Set<String> = emptySet(),
     ): RoomScreenState {
-        val items = buildTimeline(messages, threads, outgoing, ME, readMark, quietJoiners(room.channel.name, members, PROFILES), expanded, ::dayOf)
+        val items = buildTimeline(messages, threads, outgoing, ME, readMark, quietJoiners(room.channel.name, members, PROFILES), expanded, hidden, ::dayOf)
         return RoomScreenState(
             channelId = room.channel.id, room = room, header = roomHeader(room, members, canvas, now, messages.maxOfOrNull { it.createdAt }), items = items, loading = false,
-            profiles = PROFILES, me = ME, today = dayOf(now), roomNames = NAMES, members = members.map { it.pubkey },
+            people = roomPeople(PROFILES, members, shownPeople(messages), ME), me = ME, today = dayOf(now), roomNames = NAMES, members = members.map { it.pubkey },
             focus = focus?.let { f -> if (f == "last") items.last().key else f }, infoOpen = infoOpen,
             readUpTo = readUpTo ?: readMark ?: 0L,
         )

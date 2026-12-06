@@ -1,0 +1,147 @@
+package com.cruxcoach.android.communityclient
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.cruxcoach.android.R
+import com.cruxcoach.android.ui.theme.CruxCoachDesign
+import com.cruxcoach.android.ui.theme.OrangeAccent
+import com.cruxcoach.communityclient.CommunityMessage
+
+/**
+ * The reactions under a message: a tap adds or takes back the user's own ([onToggle], null where
+ * the user may not write), a long press shows who reacted ([onShowReactors]).
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ReactionChips(message: CommunityMessage, me: String, onToggle: ((String) -> Unit)?, onShowReactors: ((String) -> Unit)?) {
+    if (message.reactions.isEmpty()) return
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier.padding(top = 2.dp),
+    ) {
+        message.reactions.entries.sortedByDescending { it.value.size }.forEach { (emoji, authors) ->
+            ReactionChip(
+                emoji, authors.size, selected = me in authors,
+                onClick = onToggle?.let { { it(emoji) } },
+                onLongClick = onShowReactors?.let { { it(emoji) } },
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ReactionChip(emoji: String, count: Int, selected: Boolean, onClick: (() -> Unit)?, onLongClick: (() -> Unit)?) {
+    val shape = RoundedCornerShape(50)
+    val colors = CruxCoachDesign.colors
+    Row(
+        Modifier.heightIn(min = 32.dp)
+            .clip(shape)
+            .background(if (selected) colors.brandAccentContainer else MaterialTheme.colorScheme.surfaceVariant)
+            .then(if (selected) Modifier.border(1.dp, OrangeAccent, shape) else Modifier)
+            .combinedClickable(
+                enabled = onClick != null || onLongClick != null,
+                role = Role.Button,
+                onLongClickLabel = stringResource(R.string.community_reactors_title),
+                onClick = { onClick?.invoke() },
+                onLongClick = onLongClick,
+            )
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .testTag("community_reaction_chip"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "$emoji $count",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = if (selected) colors.onBrandAccentContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
+    }
+}
+
+/**
+ * Who reacted to [message]: its emoji on top (the long-pressed one, [start], chosen), below the
+ * names with that emoji, the user first ([whoReacted]). From the reactions the timeline holds.
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+internal fun WhoReactedSheet(message: CommunityMessage, start: String, people: RoomPeople, me: String, onDismiss: () -> Unit) {
+    val emojis = message.reactions.entries.sortedByDescending { it.value.size }.map { it.key }
+    var chosen by rememberSaveable(message.id) { mutableStateOf(start) }
+    if (emojis.isEmpty()) {
+        LaunchedEffect(Unit) { onDismiss() }
+        return
+    }
+    val emoji = chosen.takeIf { it in message.reactions } ?: emojis.first()
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp).testTag("community_reactors")) {
+            FlowRow(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                emojis.forEach { e ->
+                    ReactionChip(e, message.reactions[e].orEmpty().size, selected = e == emoji, onClick = { chosen = e }, onLongClick = null)
+                }
+            }
+            whoReacted(message, emoji, people, me).forEach { key -> PersonLine(key, people, me) }
+        }
+    }
+}
+
+/** Initials, the name the room shows and the person's chips, in one line. */
+@Composable
+internal fun PersonLine(pubkey: String, people: RoomPeople, me: String, horizontal: Dp = 16.dp, trailing: @Composable () -> Unit = {}) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = horizontal, vertical = 4.dp).testTag("community_person_line"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Avatar(pubkey, people)
+        NameText(
+            authorName(pubkey, people, me),
+            people.suffix(pubkey),
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.weight(1f),
+        )
+        PersonChips(pubkey, people)
+        trailing()
+    }
+}

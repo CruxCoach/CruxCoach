@@ -3,6 +3,8 @@ package com.cruxcoach.android.communityclient
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.cruxcoach.communityclient.AgentWording
+import com.cruxcoach.communityclient.ChannelMember
 import com.cruxcoach.communityclient.ChannelType
 import com.cruxcoach.communityclient.ClaimRefusal
 import com.cruxcoach.communityclient.ClaimResult
@@ -82,6 +84,9 @@ data class CommunityHomeState(
     /** Keys this device used before, to try when the server does not know the current one. */
     val earlierKeys: Int = 0,
     val account: AccountEdit = AccountEdit(),
+    /** People hidden on this device ("Hide person"), with the profiles loaded for their names. */
+    val hidden: List<String> = emptyList(),
+    val profiles: Map<String, CommunityProfile> = emptyMap(),
 )
 
 /** "Already a member?" and the export, while their dialogs are open. */
@@ -136,8 +141,9 @@ class CommunityHomeViewModel @Inject constructor(
             combine(join, nameEdit, account) { step, name, edit -> base.copy(join = step, name = name, account = edit) }
         } else {
             client.requestProfiles(listOf(client.me))
-            combine(client.session.state, client.profiles, nameEdit, account) { session, profiles, name, edit ->
-                base.copy(session = session, myName = profiles[client.me]?.label, name = name, account = edit)
+            val hidden = holder.roomPrefs.map { it.hidden.sorted() }.distinctUntilChanged().onEach { client.requestProfiles(it) }
+            combine(client.session.state, client.profiles, nameEdit, account, hidden) { session, profiles, name, edit, people ->
+                base.copy(session = session, myName = profiles[client.me]?.label, name = name, account = edit, hidden = people, profiles = profiles)
             }
         }
     }.stateIn(
@@ -297,6 +303,9 @@ class CommunityHomeViewModel @Inject constructor(
 
     fun skipName() = holder.nameAsked()
 
+    /** Shows a hidden person's messages again, from the account's list. */
+    fun showPerson(pubkey: String) = holder.setHidden(pubkey, false)
+
     fun clearNameError() {
         nameEdit.update { it.copy(error = null) }
     }
@@ -307,7 +316,10 @@ data class CommunityThreadState(
     val thread: ThreadView = ThreadView(),
     val isForum: Boolean = false,
     val room: RoomListItem? = null,
-    val profiles: Map<String, CommunityProfile> = emptyMap(),
+    /** Names (with a short key where two share one), roles and agents of the thread's people. */
+    val people: RoomPeople = RoomPeople(),
+    /** People the user hid on this device: their replies fold into one line per run. */
+    val hidden: Set<String> = emptySet(),
     val me: String = "",
     val sending: Boolean = false,
     val sendError: PublishError? = null,
@@ -317,11 +329,13 @@ data class CommunityThreadState(
     val feedback: ActionFeedback? = null,
     /** Room members, for `@` mentions. */
     val members: List<String> = emptyList(),
+    /** The relay's member list with roles, for the chips. */
+    val roles: List<ChannelMember> = emptyList(),
 )
 
 @HiltViewModel
 class CommunityThreadViewModel @Inject constructor(
-    holder: CommunityClientHolder,
+    private val holder: CommunityClientHolder,
     savedState: SavedStateHandle,
 ) : ViewModel() {
     private val channelId: String = checkNotNull(savedState["channelId"])
@@ -331,6 +345,7 @@ class CommunityThreadViewModel @Inject constructor(
     private val local = MutableStateFlow(CommunityThreadState(isForum = isForum, me = client?.me.orEmpty()))
     val actions = CommunityMessageActions(client, channelId, viewModelScope)
     private val olderRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private val wording = MutableStateFlow(AgentWording.BUZZ)
 
     /** Loads earlier replies of a long thread. */
     fun loadOlder() {
@@ -341,16 +356,28 @@ class CommunityThreadViewModel @Inject constructor(
         // Read the state only after the members arrived: the load can take seconds, and a copy of
         // the state from before it would undo a send that finished meanwhile.
         client?.let { c ->
+            c.loadAgentOwners(viewModelScope)
             viewModelScope.launch {
                 val members = loadMembers(c, channelId)
-                local.update { it.copy(members = members) }
+                local.update { it.copy(members = members.map { m -> m.pubkey }, roles = members) }
             }
         }
+    }
+
+    /** "Hide person" from the action sheet, or "Show" on a hidden line: in every room on this device. */
+    fun setHidden(pubkey: String, on: Boolean) {
+        if (pubkey != client?.me) holder.setHidden(pubkey, on)
+    }
+
+    /** How agents' names read in the app's language; the screen passes it from the resources. */
+    fun setWording(words: AgentWording) {
+        wording.value = words
     }
 
     val state: StateFlow<CommunityThreadState> = run {
         val c = client ?: return@run local.asStateFlow()
         val room = c.rooms.map { s -> s.rooms.firstOrNull { it.channel.id == channelId } }.distinctUntilChanged()
+        val view = combine(c.profiles, holder.roomPrefs.map { it.hidden }.distinctUntilChanged(), wording) { p, h, w -> Triple(p, h, w) }
         combine(
             c.thread(channelId, rootId, older = olderRequests).onEach { t ->
                 c.requestProfiles(listOfNotNull(t.root?.author) + t.replies.map { it.author })
@@ -358,10 +385,13 @@ class CommunityThreadViewModel @Inject constructor(
                 if (!t.loading) t.replies.maxOfOrNull { it.createdAt }?.let { c.markThreadRead(rootId, it) }
             },
             room,
-            c.profiles,
+            view,
             local,
             actions.feedback,
-        ) { thread, item, profiles, l, feedback -> l.copy(thread = thread, room = item, profiles = profiles, feedback = feedback) }
+        ) { thread, item, (profiles, hidden, words), l, feedback ->
+            val shown = shownPeople(listOfNotNull(thread.root) + thread.replies)
+            l.copy(thread = thread, room = item, people = roomPeople(profiles, l.roles, shown, c.me, words), hidden = hidden, feedback = feedback)
+        }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), local.value)
     }
 
@@ -380,16 +410,16 @@ class CommunityThreadViewModel @Inject constructor(
     }
 }
 
-/** The room's members, with their profiles requested for the mention suggestions; empty on failure. */
-private suspend fun loadMembers(client: CommunityClient, channelId: String): List<String> {
+/** The room's members with their roles, their profiles requested for mentions and names; empty on failure. */
+private suspend fun loadMembers(client: CommunityClient, channelId: String): List<ChannelMember> {
     val members = try {
-        client.roomMembers(channelId).map { it.pubkey }
+        client.roomMembers(channelId)
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
     } catch (e: Exception) {
         emptyList()
     }
-    client.requestProfiles(members)
+    client.requestProfiles(members.map { it.pubkey })
     return members
 }
 

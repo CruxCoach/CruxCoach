@@ -118,14 +118,10 @@
     <string name="community_client_action_edit">Bearbeiten</string>
     <string name="community_client_action_delete">Löschen</string>
     <string name="community_client_action_remove">Nachricht entfernen</string>
-    <string name="community_client_action_report_message">Nachricht melden</string>
-    <string name="community_client_action_report_person">Person melden</string>
     <string name="community_client_action_failed">Das hat nicht geklappt: %1$s</string>
     <string name="community_client_edit_title">Nachricht bearbeiten</string>
     <string name="community_client_delete_title">Diese Nachricht löschen?</string>
-    <string name="community_client_delete_body">Sie verschwindet für alle im Raum.</string>
     <string name="community_client_remove_title">Diese Nachricht entfernen?</string>
-    <string name="community_client_remove_body">Als Admin entfernst du sie für alle im Raum.</string>
     <string name="community_client_report_message_title">Nachricht melden</string>
     <string name="community_client_report_person_title">Person melden</string>
     <string name="community_client_report_body">Deine Meldung geht nur an die Moderatoren der Community. Sonst sieht sie niemand.</string>
@@ -232,4 +228,25 @@
     <string name="community_room_restore">Zurück ins Eingabefeld</string>
     <string name="community_room_follow">Folgen</string>
     <string name="community_room_link_unsupported">Dieser Link öffnet sich hier nicht.</string>
+
+    <!-- Action sheet (S6b): report, hide, the honest delete line, report target -->
+    <string name="community_client_action_report">Melden</string>
+    <string name="community_client_action_hide">Person ausblenden</string>
+    <string name="community_client_delete_effect">Für alle ausgeblendet. Bleibt auf dem Server; Anhänge bleiben abrufbar.</string>
+    <string name="community_client_report_target_message">Nachricht</string>
+    <string name="community_client_report_target_person">Person</string>
+
+    <!-- People: who reacted, role and agent chips, agent names, hidden people -->
+    <string name="community_reactors_title">Wer reagiert hat</string>
+    <string name="community_chip_owner">Inhaber</string>
+    <string name="community_chip_admin">Admin</string>
+    <string name="community_chip_agent">Agent</string>
+    <string name="community_chip_bot">Bot</string>
+    <string name="community_agent_info">KI-Agent – Nachrichten an ihn verarbeitet ein externer KI-Dienst</string>
+    <string name="community_agent_info_owner">KI-Agent von %1$s – Nachrichten an ihn verarbeitet ein externer KI-Dienst</string>
+    <string name="community_agent_name_of_owner">%2$s von %1$s</string>
+    <string name="community_agent_name_marked">%1$s (Agent)</string>
+    <string name="community_hidden_run">Ausgeblendet</string>
+    <string name="community_hidden_show">Zeigen</string>
+    <string name="community_hidden_people">Ausgeblendete Personen</string>
 </resources>

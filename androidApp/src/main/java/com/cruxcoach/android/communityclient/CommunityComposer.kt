@@ -47,7 +47,6 @@ import androidx.compose.ui.unit.dp
 import com.cruxcoach.android.R
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
 import com.cruxcoach.android.ui.theme.OrangeAccent
-import com.cruxcoach.communityclient.CommunityProfile
 import com.cruxcoach.communityclient.MentionCandidate
 import com.cruxcoach.communityclient.Mentions
 import kotlinx.coroutines.launch
@@ -167,8 +166,15 @@ private fun MentionSuggestions(suggestions: List<MentionCandidate>, onPick: (Men
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text("@" + candidate.label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                Text(shortNpubOf(candidate.pubkey), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                // Two with one name show the short key in the name, as in the timeline; the text gets the plain name.
+                val key = candidate.pickerLabel.removePrefix(candidate.label + " \u00b7 ").takeIf { it != candidate.pickerLabel }
+                NameText(
+                    "@" + candidate.pickerLabel, key, MaterialTheme.typography.bodyMedium, MaterialTheme.colorScheme.onSurfaceVariant,
+                    Modifier.weight(1f), FontWeight.SemiBold,
+                )
+                if (candidate.pickerLabel == candidate.label) {
+                    Text(shortNpubOf(candidate.pubkey), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                }
             }
         }
     }
@@ -262,6 +268,12 @@ internal fun ActionFeedbackEffect(feedback: ActionFeedback?, snackbar: SnackbarH
     }
 }
 
-/** Room members as mention suggestions, named as the timeline names them, minus what Markdown would read. */
-internal fun mentionCandidates(members: List<String>, profiles: Map<String, CommunityProfile>, me: String): List<MentionCandidate> =
-    members.filter { it != me }.map { MentionCandidate(it, Mentions.safeLabel(authorLabel(it, profiles)).ifEmpty { shortNpubOf(it) }) }
+/**
+ * Room members as mention suggestions: the list shows the name the timeline shows (with a short
+ * key where two share one), the text gets the plain name minus what Markdown would read.
+ */
+internal fun mentionCandidates(members: List<String>, people: RoomPeople, me: String): List<MentionCandidate> =
+    members.filter { it != me }.map { key ->
+        val plain = Mentions.safeLabel(people.plain(key) ?: shortNpubOf(key)).ifEmpty { shortNpubOf(key) }
+        MentionCandidate(key, plain, people.name(key) ?: plain)
+    }
