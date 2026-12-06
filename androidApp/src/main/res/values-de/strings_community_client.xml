@@ -206,4 +206,30 @@
     <string name="community_list_info">\@ neben einem Raum: Jemand hat dich erwähnt.\n\nDurchgestrichene Glocke: stumm. Der Raum behält seine Zahl; den Punkt in den Einstellungen löst er nur noch aus, wenn dich jemand erwähnt.\n\nRaum lange drücken für Favorit, Stumm und Verlassen. Favoriten und stumme Räume gelten nur auf diesem Handy. Liste nach unten ziehen lädt sie neu.</string>
     <!-- Der Punkt bei Einstellungen, Community -->
     <string name="community_settings_unread">Neue Nachrichten</string>
+
+    <!-- Raum: Chips im Kopf, Zeilen der Zeitleiste, eigene Nachrichten unterwegs, Links -->
+    <string name="community_room_info">Raum-Info</string>
+    <string name="community_room_no_info">Keine Beschreibung</string>
+    <string name="community_room_read_only">Nur lesen</string>
+    <plurals name="community_room_members">
+        <item quantity="one">%d Mitglied</item>
+        <item quantity="other">%d Mitglieder</item>
+    </plurals>
+    <string name="community_room_timer_minutes">%d Min</string>
+    <string name="community_room_timer_hours">%d Std</string>
+    <string name="community_room_timer_days">%d T</string>
+    <string name="community_room_timer_left">Ohne neue Nachricht wird der Raum in %1$s archiviert.</string>
+    <string name="community_room_timer_ttl">Der Raum wird %1$s nach der letzten Nachricht archiviert.</string>
+    <string name="community_room_today">Heute</string>
+    <string name="community_room_yesterday">Gestern</string>
+    <string name="community_room_new">Neu</string>
+    <plurals name="community_room_joined">
+        <item quantity="one">+%d beigetreten</item>
+        <item quantity="other">+%d beigetreten</item>
+    </plurals>
+    <string name="community_room_to_newest">Neueste Nachricht</string>
+    <string name="community_room_sending">Wird gesendet</string>
+    <string name="community_room_discard">Verwerfen</string>
+    <string name="community_room_follow">Folgen</string>
+    <string name="community_room_link_unsupported">Dieser Link öffnet sich hier nicht.</string>
 </resources>

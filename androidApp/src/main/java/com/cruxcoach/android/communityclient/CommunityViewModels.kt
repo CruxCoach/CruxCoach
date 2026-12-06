@@ -10,7 +10,6 @@ import com.cruxcoach.communityclient.CommunityClient
 import com.cruxcoach.communityclient.CommunityException
 import com.cruxcoach.communityclient.CommunityInvite
 import com.cruxcoach.communityclient.CommunityProfile
-import com.cruxcoach.communityclient.ForumView
 import com.cruxcoach.communityclient.JoinPolicy
 import com.cruxcoach.communityclient.MAX_DISPLAY_NAME_LENGTH
 import com.cruxcoach.communityclient.MentionCandidate
@@ -19,7 +18,6 @@ import com.cruxcoach.communityclient.ProfileBase
 import com.cruxcoach.communityclient.PublishResult
 import com.cruxcoach.communityclient.RoomListItem
 import com.cruxcoach.communityclient.SessionState
-import com.cruxcoach.communityclient.StreamTimeline
 import com.cruxcoach.communityclient.ThreadRef
 import com.cruxcoach.communityclient.ThreadView
 import com.cruxcoach.communityclient.relayReasonPrefix
@@ -27,7 +25,6 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -302,115 +299,6 @@ class CommunityHomeViewModel @Inject constructor(
 
     fun clearNameError() {
         nameEdit.update { it.copy(error = null) }
-    }
-}
-
-/** A room screen: stream timeline or forum topics, plus what the user may do there. */
-data class CommunityRoomState(
-    val room: RoomListItem? = null,
-    val isForum: Boolean = false,
-    val stream: StreamTimeline = StreamTimeline(),
-    val forum: ForumView = ForumView(),
-    val profiles: Map<String, CommunityProfile> = emptyMap(),
-    val me: String = "",
-    val sending: Boolean = false,
-    val sendError: PublishError? = null,
-    /** Messages sent from this screen; the composer clears its text when this goes up. */
-    val sentCount: Int = 0,
-    val joining: Boolean = false,
-    /** The outcome of the last reaction, edit, deletion or report, until it was shown. */
-    val feedback: ActionFeedback? = null,
-    /** Room members, for `@` mentions. */
-    val members: List<String> = emptyList(),
-)
-
-@HiltViewModel
-class CommunityRoomViewModel @Inject constructor(
-    holder: CommunityClientHolder,
-    savedState: SavedStateHandle,
-) : ViewModel() {
-    val channelId: String = checkNotNull(savedState["channelId"])
-    private val isForum: Boolean = savedState.get<String>("type") == ChannelType.FORUM.wire
-    private val client: CommunityClient? = holder.client()
-    private val local = MutableStateFlow(CommunityRoomState(isForum = isForum, me = client?.me.orEmpty()))
-    val actions = CommunityMessageActions(client, channelId, viewModelScope)
-    private val olderRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-
-    /** Loads the next older page when the user scrolls to the oldest message. */
-    fun loadOlder() {
-        olderRequests.tryEmit(Unit)
-    }
-
-    init {
-        // Read the state only after the members arrived: the load can take seconds, and a copy of
-        // the state from before it would undo a send that finished meanwhile.
-        client?.let { c ->
-            c.roomOpened(channelId)
-            viewModelScope.launch {
-                val members = loadMembers(c, channelId)
-                local.update { it.copy(members = members) }
-            }
-        }
-    }
-
-    override fun onCleared() {
-        client?.roomClosed(channelId)
-    }
-
-    /**
-     * The room's timeline on screen counts as read up to its newest top-level message. A forum's
-     * topic list reads it through its last activity, comments included, as the Buzz phone app
-     * does (channel_detail_page.dart `_openReadTimestamp`). Newer thread replies are read in
-     * their thread.
-     */
-    private fun markRead(c: CommunityClient, stream: StreamTimeline, forum: ForumView) {
-        val newest = if (isForum) {
-            forum.newestAt.takeIf { !forum.loading }
-        } else {
-            stream.messages.maxOfOrNull { it.createdAt }.takeIf { !stream.loading }
-        }
-        newest?.let { c.markRead(channelId, it) }
-    }
-
-    val state: StateFlow<CommunityRoomState> = run {
-        val c = client ?: return@run local.asStateFlow()
-        val room = c.rooms.map { s -> s.rooms.firstOrNull { it.channel.id == channelId } }.distinctUntilChanged()
-        val content: Flow<Pair<StreamTimeline, ForumView>> =
-            if (isForum) c.forum(channelId).map { StreamTimeline(loading = false) to it }
-            else c.streamTimeline(channelId, older = olderRequests).map { it to ForumView(loading = false) }
-        combine(content.onEach { (s, f) -> requestAuthors(c, s, f); markRead(c, s, f) }, room, c.profiles, local, actions.feedback) { (s, f), item, profiles, l, feedback ->
-            l.copy(room = item, stream = s, forum = f, profiles = profiles, feedback = feedback)
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), local.value)
-    }
-
-    private fun requestAuthors(c: CommunityClient, stream: StreamTimeline, forum: ForumView) {
-        // A notice is signed by the relay; the people it names are actor and target.
-        val authors = stream.messages.flatMap { it.notice?.pubkeys ?: listOf(it.author) } +
-            stream.threads.values.flatMap { it.participants } + forum.posts.map { it.author }
-        c.requestProfiles(authors.distinct())
-    }
-
-    fun send(text: String, chosen: List<MentionCandidate>) {
-        val c = client ?: return
-        if (local.value.sending) return
-        val mentions = Mentions.recipients(text, chosen, local.value.members.toSet())
-        local.update { it.copy(sending = true, sendError = null) }
-        viewModelScope.launch {
-            val error = publishError {
-                if (isForum) c.createForumPost(channelId, text, mentions) else c.sendMessage(channelId, text, mentions = mentions)
-            }
-            local.update { it.copy(sending = false, sendError = error, sentCount = it.sentCount + if (error == null) 1 else 0) }
-        }
-    }
-
-    fun join() {
-        val c = client ?: return
-        if (local.value.joining) return
-        local.update { it.copy(joining = true, sendError = null) }
-        viewModelScope.launch {
-            val error = publishError { c.joinRoom(channelId) }
-            local.update { it.copy(joining = false, sendError = error) }
-        }
     }
 }
 

@@ -3,7 +3,6 @@ package com.cruxcoach.android.communityclient
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,18 +10,14 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -45,11 +40,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -61,12 +54,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -74,24 +62,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cruxcoach.android.R
 import com.cruxcoach.android.ui.common.InfoButton
 import com.cruxcoach.android.ui.theme.OrangeAccent
-import com.cruxcoach.communityclient.ChannelType
 import com.cruxcoach.communityclient.CommunityMessage
 import com.cruxcoach.communityclient.CommunityProfile
+import com.cruxcoach.communityclient.ForumView
 import com.cruxcoach.communityclient.MAX_DISPLAY_NAME_LENGTH
-import com.cruxcoach.communityclient.MentionCandidate
-import com.cruxcoach.communityclient.Mentions
 import com.cruxcoach.communityclient.SessionState
-import com.cruxcoach.communityclient.SystemNotice
-import com.cruxcoach.communityclient.ThreadSummary
-import com.halilibo.richtext.ui.RichTextStyle
 import com.halilibo.richtext.ui.material3.RichText
-import com.halilibo.richtext.ui.string.RichTextStringStyle
-import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
-import com.vitorpamplona.quartz.nip19Bech32.toNpub
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import java.text.DateFormat
-import java.util.Date
 
 // ── Home: turn on, join, room list ──────────────────────────────────────────
 
@@ -393,141 +370,10 @@ private fun AccountPane(state: CommunityHomeState, viewModel: CommunityHomeViewM
     }
 }
 
-// ── Room: stream timeline or forum topics ───────────────────────────────────
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun CommunityRoomScreen(
-    onNavigateBack: () -> Unit,
-    onOpenThread: (channelId: String, type: String, rootId: String) -> Unit,
-    viewModel: CommunityRoomViewModel = hiltViewModel(),
-) {
-    val state by viewModel.state.collectAsStateWithLifecycle()
-    val room = state.room
-    val type = if (state.isForum) ChannelType.FORUM.wire else ChannelType.STREAM.wire
-    val snackbar = remember { SnackbarHostState() }
-    ActionFeedbackEffect(state.feedback, snackbar, viewModel.actions::clearFeedback)
-    // The id survives rotation, so a half-written edit or report stays open.
-    var menuFor by rememberSaveable { mutableStateOf<String?>(null) }
-    menuFor?.let { id -> state.stream.messages.firstOrNull { it.id == id } }?.let { message ->
-        MessageMenu(
-            message, state.me, canModerate(room?.myRole), viewModel.actions,
-            onDismiss = { menuFor = null },
-        )
-    }
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbar) },
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(room?.let { "#" + it.channel.name } ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        val about = room?.channel?.topic?.takeIf { it.isNotBlank() } ?: room?.channel?.about
-                        if (!about.isNullOrBlank()) Text(about, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.action_back)) }
-                },
-            )
-        },
-        bottomBar = {
-            when {
-                room == null -> Unit
-                !room.isMember && room.channel.isReadOnlyOnJoin -> ReadOnlyBar(onJoin = viewModel::join, joining = state.joining, error = state.sendError)
-                !room.isMember -> JoinBar(onJoin = viewModel::join, joining = state.joining, error = state.sendError)
-                !room.canWrite -> ReadOnlyBar(onJoin = null)
-                else -> Composer(
-                    hint = stringResource(if (state.isForum) R.string.community_client_new_post_hint else R.string.community_client_message_hint, room.channel.name),
-                    sending = state.sending,
-                    error = state.sendError,
-                    sentCount = state.sentCount,
-                    onSend = viewModel::send,
-                    mentionable = mentionCandidates(state.members, state.profiles, state.me),
-                )
-            }
-        },
-    ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
-            if (state.isForum) ForumList(state, onOpen = { onOpenThread(viewModel.channelId, type, it) })
-            else StreamList(
-                state,
-                onOpenThread = { onOpenThread(viewModel.channelId, type, it) },
-                onLoadOlder = viewModel::loadOlder,
-                onMenu = { message: CommunityMessage -> menuFor = message.id }.takeIf { room?.isMember == true },
-                onToggleReaction = { message: CommunityMessage, emoji: String -> viewModel.actions.toggleReaction(message, emoji) }
-                    .takeIf { room?.canWrite == true },
-            )
-        }
-    }
-}
+// ── Forum: the topic list (slice 7 replaces it) ─────────────────────────────
 
 @Composable
-private fun StreamList(
-    state: CommunityRoomState,
-    onOpenThread: (String) -> Unit,
-    onLoadOlder: () -> Unit,
-    onMenu: ((CommunityMessage) -> Unit)?,
-    onToggleReaction: ((CommunityMessage, String) -> Unit)?,
-) {
-    val stream = state.stream
-    if (stream.messages.isEmpty()) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            if (stream.loading) CircularProgressIndicator()
-            else Text(stream.error ?: stringResource(R.string.community_client_no_messages), modifier = Modifier.padding(32.dp))
-        }
-        return
-    }
-    val listState = rememberLazyListState()
-    val newestFirst = remember(stream.messages) { stream.messages.asReversed() }
-    LaunchedEffect(newestFirst.firstOrNull()?.id) { listState.animateScrollToItem(0) }
-    // Near the oldest loaded message (the top, as the list is reversed): fetch the page before it.
-    val nearOldest by remember {
-        derivedStateOf {
-            val info = listState.layoutInfo
-            val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
-            info.totalItemsCount > 0 && last >= info.totalItemsCount - 3
-        }
-    }
-    LaunchedEffect(nearOldest, stream.hasMore, stream.messages.size) {
-        if (nearOldest && stream.hasMore && !stream.loadingOlder) onLoadOlder()
-    }
-    LazyColumn(
-        Modifier.fillMaxSize().testTag("community_timeline"),
-        state = listState,
-        reverseLayout = true,
-        contentPadding = PaddingValues(vertical = 8.dp),
-    ) {
-        items(newestFirst, key = { it.id }) { message ->
-            val notice = message.notice
-            if (notice != null) {
-                NoticeRow(notice, message.createdAt, state.profiles, state.me)
-            } else {
-                MessageRow(
-                    message = message,
-                    profiles = state.profiles,
-                    me = state.me,
-                    thread = stream.threads[message.id],
-                    // A reply also sent to the room belongs to its thread: open that thread.
-                    onOpenThread = { onOpenThread(message.thread?.rootId ?: message.id) },
-                    onMenu = onMenu?.let { { it(message) } },
-                    onToggleReaction = onToggleReaction?.let { toggle -> { emoji: String -> toggle(message, emoji) } },
-                )
-            }
-        }
-        if (stream.loadingOlder) {
-            item(key = "older") {
-                Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ForumList(state: CommunityRoomState, onOpen: (String) -> Unit) {
-    val forum = state.forum
+internal fun ForumList(forum: ForumView, profiles: Map<String, CommunityProfile>, me: String, onOpen: (String) -> Unit) {
     if (forum.posts.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             if (forum.loading) CircularProgressIndicator()
@@ -544,7 +390,7 @@ private fun ForumList(state: CommunityRoomState, onOpen: (String) -> Unit) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(post.displayContent.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty().trimStart('#', ' ').take(140), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(
-                        "${authorName(post.author, state.profiles, state.me)} · ${formatTime(post.createdAt)}",
+                        "${authorName(post.author, profiles, me)} · ${formatTime(post.createdAt)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -606,7 +452,7 @@ fun CommunityThreadScreen(
             thread.root?.let { root ->
                 item(key = root.id) {
                     MessageRow(
-                        root, state.profiles, state.me, thread = null, onOpenThread = null,
+                        root, state.profiles, state.me, thread = null, onOpenThread = null, withDate = true,
                         onMenu = onMenu?.let { { it(root) } },
                         onToggleReaction = onToggle?.let { toggle -> { emoji: String -> toggle(root, emoji) } },
                     )
@@ -631,7 +477,7 @@ fun CommunityThreadScreen(
             }
             items(thread.replies, key = { it.id }) { reply ->
                 MessageRow(
-                    reply, state.profiles, state.me, thread = null, onOpenThread = null, indent = true,
+                    reply, state.profiles, state.me, thread = null, onOpenThread = null, indent = true, withDate = true,
                     onMenu = onMenu?.let { { it(reply) } },
                     onToggleReaction = onToggle?.let { toggle -> { emoji: String -> toggle(reply, emoji) } },
                 )
@@ -642,229 +488,6 @@ fun CommunityThreadScreen(
 }
 
 // ── Shared pieces ───────────────────────────────────────────────────────────
-
-/** Shows the outcome of a message action once, then clears it. */
-@Composable
-private fun ActionFeedbackEffect(feedback: ActionFeedback?, snackbar: SnackbarHostState, onShown: () -> Unit) {
-    val text = when (feedback) {
-        null -> null
-        is ActionFeedback.Failed -> stringResource(R.string.community_client_action_failed, publishErrorText(feedback.reason))
-        ActionFeedback.Reported -> stringResource(R.string.community_client_report_sent)
-    }
-    // The snackbar outlives the key: clearing the feedback must not cancel it.
-    val scope = rememberCoroutineScope()
-    LaunchedEffect(feedback) {
-        if (text != null) {
-            onShown()
-            scope.launch { snackbar.showSnackbar(text) }
-        }
-    }
-}
-
-@Composable
-private fun MessageRow(
-    message: CommunityMessage,
-    profiles: Map<String, CommunityProfile>,
-    me: String,
-    thread: ThreadSummary?,
-    onOpenThread: (() -> Unit)?,
-    indent: Boolean = false,
-    /** Long press: reactions, copy, edit, delete, report. Null where the user cannot act. */
-    onMenu: (() -> Unit)? = null,
-    onToggleReaction: ((String) -> Unit)? = null,
-) {
-    Column(
-        Modifier.fillMaxWidth()
-            .then(if (me in message.mentions && message.author != me) Modifier.background(OrangeAccent.copy(alpha = 0.08f)) else Modifier)
-            .combinedClickable(
-                enabled = onOpenThread != null || onMenu != null,
-                onClick = { onOpenThread?.invoke() },
-                onLongClick = onMenu,
-            )
-            .padding(start = if (indent) 32.dp else 16.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                authorName(message.author, profiles, me),
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-                color = if (message.author == me) OrangeAccent else MaterialTheme.colorScheme.onSurface,
-            )
-            Text(formatTime(message.createdAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (message.editedContent != null) {
-                Text(stringResource(R.string.community_client_edited), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        if (message.isDeleted) {
-            Text(stringResource(R.string.community_client_deleted), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        } else {
-            RichText(style = linkStyle()) { CommunityMarkdown(message.displayContent) }
-        }
-        if (!message.isDeleted) ReactionChips(message, me, onToggleReaction)
-        if (thread != null && thread.replyCount + thread.descendantCount > 0 && onOpenThread != null) {
-            val count = maxOf(thread.replyCount, thread.descendantCount)
-            Text(
-                pluralStringResource(R.plurals.community_client_replies, count, count),
-                style = MaterialTheme.typography.labelMedium,
-                color = OrangeAccent,
-                fontWeight = FontWeight.SemiBold,
-            )
-        } else if (onOpenThread != null) {
-            Text(stringResource(R.string.community_client_reply_action), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-}
-
-/** A relay notice (someone joined, the topic changed) as one quiet line. */
-@Composable
-private fun NoticeRow(notice: SystemNotice, createdAt: Long, profiles: Map<String, CommunityProfile>, me: String) {
-    val actor = notice.actor?.let { authorLabel(it, profiles) } ?: stringResource(R.string.community_client_notice_someone)
-    val target = notice.target?.let { authorLabel(it, profiles) } ?: stringResource(R.string.community_client_notice_someone)
-    val selfJoined = notice.target == null || notice.target == notice.actor
-    val text = when (notice.type) {
-        SystemNotice.Type.MEMBER_JOINED -> when {
-            selfJoined && notice.actor == me -> stringResource(R.string.community_client_notice_you_joined)
-            selfJoined -> stringResource(R.string.community_client_notice_joined, actor)
-            notice.target == me -> stringResource(R.string.community_client_notice_added_you, actor)
-            else -> stringResource(R.string.community_client_notice_added, actor, target)
-        }
-        SystemNotice.Type.MEMBER_LEFT ->
-            if (notice.actor == me) stringResource(R.string.community_client_notice_you_left)
-            else stringResource(R.string.community_client_notice_left, actor)
-        SystemNotice.Type.MEMBER_REMOVED ->
-            if (notice.target == me) stringResource(R.string.community_client_notice_removed_you, actor)
-            else stringResource(R.string.community_client_notice_removed, actor, target)
-        SystemNotice.Type.TOPIC_CHANGED -> notice.text?.let { stringResource(R.string.community_client_notice_topic, actor, it) }
-            ?: stringResource(R.string.community_client_notice_topic_cleared, actor)
-        SystemNotice.Type.PURPOSE_CHANGED -> notice.text?.let { stringResource(R.string.community_client_notice_purpose, actor, it) }
-            ?: stringResource(R.string.community_client_notice_purpose_cleared, actor)
-        SystemNotice.Type.CHANNEL_CREATED -> stringResource(R.string.community_client_notice_created, actor)
-        SystemNotice.Type.CHANNEL_ARCHIVED -> stringResource(R.string.community_client_notice_archived, actor)
-        SystemNotice.Type.CHANNEL_UNARCHIVED -> stringResource(R.string.community_client_notice_unarchived, actor)
-    }
-    Text(
-        "$text · ${formatTime(createdAt)}",
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        textAlign = TextAlign.Center,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp).testTag("community_notice"),
-    )
-}
-
-@Composable
-private fun Composer(
-    hint: String,
-    sending: Boolean,
-    error: PublishError?,
-    sentCount: Int,
-    onSend: (String, List<MentionCandidate>) -> Unit,
-    /** Room members the user can mention with `@`, without the user. */
-    mentionable: List<MentionCandidate> = emptyList(),
-) {
-    var value by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
-    // People picked from the suggestions; only those still named in the text are tagged.
-    // Saved like the text, so a rotation does not send "@Name" without its tag.
-    var chosen by rememberSaveable(stateSaver = mentionsSaver) { mutableStateOf(emptyList<MentionCandidate>()) }
-    // The text stays until the relay took it, so a failed send can be retried.
-    var clearedAt by rememberSaveable { mutableStateOf(sentCount) }
-    LaunchedEffect(sentCount) {
-        if (sentCount != clearedAt) {
-            value = TextFieldValue("")
-            chosen = emptyList()
-            clearedAt = sentCount
-        }
-    }
-    val query = if (value.selection.collapsed) Mentions.queryAt(value.text, value.selection.start) else null
-    val suggestions = query?.let { Mentions.candidates(mentionable, it.query) }.orEmpty()
-    Column(Modifier.fillMaxWidth().imePadding()) {
-        error?.let {
-            Text(stringResource(R.string.community_client_send_failed, publishErrorText(it)), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp))
-        }
-        if (query != null && suggestions.isNotEmpty()) {
-            MentionSuggestions(suggestions) { picked ->
-                val before = value.text.substring(0, query.start)
-                val after = value.text.substring(value.selection.start)
-                val inserted = "@${picked.label} "
-                value = TextFieldValue(before + inserted + after, selection = TextRange(before.length + inserted.length))
-                chosen = chosen + picked
-            }
-        }
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            OutlinedTextField(
-                value = value,
-                onValueChange = { value = it },
-                modifier = Modifier.weight(1f).testTag("community_composer"),
-                // Read-only, not disabled, while sending: disabling would drop the focus and close the keyboard.
-                readOnly = sending,
-                placeholder = { Text(hint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                shape = RoundedCornerShape(24.dp),
-                maxLines = 5,
-            )
-            if (sending) {
-                CircularProgressIndicator(Modifier.size(24.dp), color = OrangeAccent, strokeWidth = 2.dp)
-            } else {
-                val text = value.text
-                IconButton(
-                    onClick = { onSend(text.trim(), chosen) },
-                    enabled = text.isNotBlank(),
-                    modifier = Modifier.testTag("community_send"),
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.Send, stringResource(R.string.action_send), tint = if (text.isNotBlank()) OrangeAccent else MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        }
-    }
-}
-
-private val mentionsSaver = androidx.compose.runtime.saveable.listSaver<List<MentionCandidate>, String>(
-    save = { list -> list.flatMap { listOf(it.pubkey, it.label) } },
-    restore = { flat -> flat.chunked(2).map { (pubkey, label) -> MentionCandidate(pubkey, label) } },
-)
-
-/** Members matching the `@` the user is typing; tapping one puts the name into the text. */
-@Composable
-private fun MentionSuggestions(suggestions: List<MentionCandidate>, onPick: (MentionCandidate) -> Unit) {
-    Card(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp).testTag("community_mention_suggestions"),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-    ) {
-        suggestions.forEach { candidate ->
-            Row(
-                Modifier.fillMaxWidth().clickable { onPick(candidate) }.padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text("@" + candidate.label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                Text(shortNpubOf(candidate.pubkey), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-    }
-}
-
-@Composable
-private fun JoinBar(onJoin: () -> Unit, joining: Boolean, error: PublishError?) {
-    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        error?.let { Text(stringResource(R.string.community_client_join_failed, publishErrorText(it)), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-        Button(onClick = onJoin, enabled = !joining, modifier = Modifier.fillMaxWidth().testTag("community_join_room")) { Text(stringResource(R.string.community_client_join_to_write)) }
-    }
-}
-
-/** An announce room: anyone may read, joiners are guests who cannot write. */
-@Composable
-private fun ReadOnlyBar(onJoin: (() -> Unit)?, joining: Boolean = false, error: PublishError? = null) {
-    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(stringResource(R.string.community_client_read_only), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        error?.let { Text(stringResource(R.string.community_client_join_failed, publishErrorText(it)), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-        if (onJoin != null) {
-            OutlinedButton(onClick = onJoin, enabled = !joining, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.community_client_follow_room)) }
-        }
-    }
-}
 
 /** Who signs, as an npub the user can copy and give to a community admin. */
 @Composable
@@ -896,7 +519,6 @@ private fun IdentityRow(state: CommunityHomeState) {
     }
 }
 
-private fun shortNpub(npub: String): String = if (npub.length > 24) npub.take(12) + "…" + npub.takeLast(6) else npub
 
 @Composable
 private fun InfoCard(content: @Composable () -> Unit) {
@@ -930,46 +552,3 @@ private fun joinErrorText(error: JoinError): String = stringResource(
         JoinError.NOT_MEMBER -> R.string.community_client_not_member
     },
 )
-
-@Composable
-internal fun publishErrorText(error: PublishError): String = stringResource(
-    when (error) {
-        PublishError.SIGN_REFUSED -> R.string.community_client_publish_sign_refused
-        PublishError.NETWORK -> R.string.community_client_error_network
-        PublishError.RATE_LIMITED -> R.string.community_client_error_rate_limited
-        PublishError.NOT_ALLOWED -> R.string.community_client_publish_not_allowed
-        PublishError.REFUSED, PublishError.ONLY_OWNER -> R.string.community_client_publish_refused
-        PublishError.PROFILE_UNAVAILABLE -> R.string.community_client_publish_profile_unavailable
-    },
-)
-
-private fun authorLabel(pubkey: String, profiles: Map<String, CommunityProfile>): String =
-    profiles[pubkey]?.label ?: shortNpubOf(pubkey)
-
-/** Like [authorLabel], but "You" for the user's own messages while they have no profile name. */
-@Composable
-private fun authorName(pubkey: String, profiles: Map<String, CommunityProfile>, me: String): String =
-    profiles[pubkey]?.label ?: if (pubkey == me) stringResource(R.string.community_client_you) else shortNpubOf(pubkey)
-
-/** Room members as mention suggestions, named as the timeline names them, minus what Markdown would read. */
-private fun mentionCandidates(members: List<String>, profiles: Map<String, CommunityProfile>, me: String): List<MentionCandidate> =
-    members.filter { it != me }.map { MentionCandidate(it, Mentions.safeLabel(authorLabel(it, profiles)).ifEmpty { shortNpubOf(it) }) }
-
-private val npubs = java.util.concurrent.ConcurrentHashMap<String, String>()
-
-/** A key without a profile, in the npub form people copy and share. */
-private fun shortNpubOf(pubkey: String): String = npubs.getOrPut(pubkey) {
-    runCatching { shortNpub(pubkey.hexToByteArray().toNpub()) }.getOrElse { pubkey.take(8) + "…" }
-}
-
-/** Links in the brand colour, readable on the dark surface. */
-@Composable
-private fun linkStyle(): RichTextStyle {
-    val accent = OrangeAccent
-    return remember(accent) {
-        RichTextStyle(stringStyle = RichTextStringStyle(linkStyle = SpanStyle(color = accent, textDecoration = TextDecoration.Underline)))
-    }
-}
-
-private fun formatTime(unixSeconds: Long): String =
-    DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(unixSeconds * 1000))

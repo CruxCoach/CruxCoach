@@ -206,4 +206,30 @@
     <string name="community_list_info">\@ next to a room: someone mentioned you.\n\nCrossed-out bell: muted. The room keeps its count; it lights the dot in Settings only when someone mentions you.\n\nPress and hold a room for Favourite, Mute and Leave. Favourites and muted rooms are kept on this phone only. Pull the list down to load it again.</string>
     <!-- The dot at Settings, Community -->
     <string name="community_settings_unread">New messages</string>
+
+    <!-- Room screen: header chips, timeline rows, own messages on their way, links -->
+    <string name="community_room_info">Room info</string>
+    <string name="community_room_no_info">No description</string>
+    <string name="community_room_read_only">Read only</string>
+    <plurals name="community_room_members">
+        <item quantity="one">%d member</item>
+        <item quantity="other">%d members</item>
+    </plurals>
+    <string name="community_room_timer_minutes">%d min</string>
+    <string name="community_room_timer_hours">%d h</string>
+    <string name="community_room_timer_days">%d d</string>
+    <string name="community_room_timer_left">Without a new message, the room is archived in %1$s.</string>
+    <string name="community_room_timer_ttl">The room is archived %1$s after its last message.</string>
+    <string name="community_room_today">Today</string>
+    <string name="community_room_yesterday">Yesterday</string>
+    <string name="community_room_new">New</string>
+    <plurals name="community_room_joined">
+        <item quantity="one">+%d joined</item>
+        <item quantity="other">+%d joined</item>
+    </plurals>
+    <string name="community_room_to_newest">Newest message</string>
+    <string name="community_room_sending">Sending</string>
+    <string name="community_room_discard">Discard</string>
+    <string name="community_room_follow">Follow</string>
+    <string name="community_room_link_unsupported">This link does not open here.</string>
 </resources>

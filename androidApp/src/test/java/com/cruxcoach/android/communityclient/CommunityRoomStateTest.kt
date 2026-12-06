@@ -1,0 +1,195 @@
+package com.cruxcoach.android.communityclient
+
+import com.cruxcoach.communityclient.ChannelMember
+import com.cruxcoach.communityclient.ChannelType
+import com.cruxcoach.communityclient.CommunityChannel
+import com.cruxcoach.communityclient.CommunityEvent
+import com.cruxcoach.communityclient.CommunityMessage
+import com.cruxcoach.communityclient.CommunityProfile
+import com.cruxcoach.communityclient.OutgoingMessage
+import com.cruxcoach.communityclient.OutgoingState
+import com.cruxcoach.communityclient.RoomListItem
+import com.cruxcoach.communityclient.SystemNotice
+import com.cruxcoach.communityclient.ThreadSummary
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CommunityRoomStateTest {
+    private val room = "9b353519-f4fe-4757-aef4-bec6cc0ae54c"
+    private val me = "b0".repeat(32)
+    private val mira = "a1".repeat(32)
+    private val jonas = "c2".repeat(32)
+    private val bot = "d3".repeat(32)
+    private val day = 20_000L
+    private val t0 = day * 86_400 + 36_000 // 10:00 UTC on day 20000
+
+    private fun msg(id: Int, author: String, at: Long, mentions: List<String> = emptyList()) =
+        CommunityMessage(hex(id), room, author, at, 9, "m$id", thread = null, isBroadcast = false, mentions = mentions)
+
+    private fun joined(id: Int, at: Long, who: String, by: String = who) = CommunityMessage(
+        hex(id), room, "aa".repeat(32), at, 40099, "{}", thread = null, isBroadcast = false, mentions = emptyList(),
+        notice = SystemNotice(SystemNotice.Type.MEMBER_JOINED, by, who, null),
+    )
+
+    private fun hex(n: Int) = n.toString(16).padStart(64, '0')
+
+    private fun build(
+        messages: List<CommunityMessage>,
+        outgoing: List<OutgoingMessage> = emptyList(),
+        readMark: Long? = null,
+        quiet: Set<String> = emptySet(),
+        expanded: Set<String> = emptySet(),
+        threads: Map<String, ThreadSummary> = emptyMap(),
+    ) = buildTimeline(messages, threads, outgoing, me, readMark, quiet, expanded) { it / 86_400 }
+
+    private fun List<TimelineItem>.shape(): List<String> = map {
+        when (it) {
+            is TimelineItem.Day -> "day${it.epochDay - day}"
+            TimelineItem.NewLine -> "new"
+            is TimelineItem.Message -> (if (it.showHeader) "M" else "m") + it.message.content.removePrefix("m")
+            is TimelineItem.Notice -> if (it.grouped) "n" else "N"
+            is TimelineItem.Joins -> "joins${it.count}" + if (it.expanded) "+" else ""
+            is TimelineItem.Outgoing -> (if (it.showHeader) "O" else "o") + it.outgoing.text
+        }
+    }
+
+    @Test
+    fun daySeparators_betweenYesterdayAndToday() {
+        val items = build(listOf(msg(1, mira, t0 - 86_400), msg(2, mira, t0)))
+        assertEquals(listOf("day-1", "M1", "day0", "M2"), items.shape())
+    }
+
+    @Test
+    fun runsOfOneAuthor_shareOneHeader_withinFiveMinutes() {
+        val items = build(
+            listOf(
+                msg(1, mira, t0), msg(2, mira, t0 + 60), msg(3, mira, t0 + 60 + GROUP_SECONDS),
+                msg(4, mira, t0 + 60 + GROUP_SECONDS + 301), msg(5, jonas, t0 + 1_000), msg(6, mira, t0 + 1_010),
+            ),
+        )
+        assertEquals(listOf("day0", "M1", "m2", "m3", "M4", "M5", "M6"), items.shape())
+    }
+
+    @Test
+    fun newLine_aboveTheFirstMessageByOthersAfterTheMark() {
+        val messages = listOf(msg(1, mira, t0), msg(2, me, t0 + 10), msg(3, mira, t0 + 20), msg(4, jonas, t0 + 30))
+        assertEquals(listOf("day0", "M1", "M2", "new", "M3", "M4"), build(messages, readMark = t0 + 5).shape())
+        assertFalse(build(messages, readMark = t0 + 30).contains(TimelineItem.NewLine))
+        assertFalse(build(messages, readMark = null).contains(TimelineItem.NewLine))
+        assertEquals("the line starts a new run", listOf("day0", "M1", "new", "M3"), build(listOf(msg(1, mira, t0), msg(3, mira, t0 + 20)), readMark = t0).shape())
+    }
+
+    @Test
+    fun thirtyJoins_foldIntoOneRow_andUnfold() {
+        val joins = (0 until 30).map { joined(100 + it, t0 + 10 + it, "%064x".format(1000 + it)) }
+        val messages = listOf(msg(1, mira, t0)) + joins + listOf(msg(2, mira, t0 + 100))
+        assertEquals(listOf("day0", "M1", "joins30", "M2"), build(messages).shape())
+        val open = build(messages, expanded = setOf(hex(100)))
+        assertEquals(listOf("day0", "M1", "joins30+") + List(30) { "n" } + "M2", open.shape())
+        val single = build(listOf(msg(1, mira, t0), joins[0], msg(2, mira, t0 + 100)))
+        assertEquals(listOf("day0", "M1", "N", "M2"), single.shape())
+    }
+
+    @Test
+    fun joinRuns_endAtAMessageAndAtANewDay() {
+        val messages = listOf(
+            joined(10, t0, mira), joined(11, t0 + 1, jonas), msg(1, mira, t0 + 2), joined(12, t0 + 3, "%064x".format(7)),
+            joined(13, t0 + 86_400, "%064x".format(8)), joined(14, t0 + 86_401, "%064x".format(9)),
+        )
+        assertEquals(listOf("day0", "joins2", "M1", "N", "day1", "joins2"), build(messages).shape())
+    }
+
+    @Test
+    fun ownJoins_andBotJoins_stayQuiet_butBeingAddedShows() {
+        val messages = listOf(joined(10, t0, me), joined(11, t0 + 1, bot), joined(12, t0 + 2, me, by = mira), msg(1, mira, t0 + 3))
+        val quiet = quietJoiners("general", listOf(ChannelMember(bot, "bot"), ChannelMember(mira, "member")), emptyMap())
+        assertEquals(setOf(bot), quiet)
+        assertEquals(listOf("day0", "N", "M1"), build(messages, quiet = quiet).shape())
+        val added = build(messages, quiet = quiet).filterIsInstance<TimelineItem.Notice>().single()
+        assertEquals(mira, added.message.notice?.actor)
+    }
+
+    @Test
+    fun botJoins_showInWelcomeEveryone_andAgentsCountAsBots() {
+        val agent = CommunityProfile(jonas, "Helper", null, null, 1, isAgent = true)
+        assertEquals(setOf(bot, jonas), quietJoiners("general", listOf(ChannelMember(bot, "bot")), mapOf(jonas to agent)))
+        assertTrue(quietJoiners(WELCOME_ROOM, listOf(ChannelMember(bot, "bot")), mapOf(jonas to agent)).isEmpty())
+    }
+
+    @Test
+    fun mentionsAndThreads_ride_onTheMessage() {
+        val summary = ThreadSummary(hex(1), 3, 3, t0 + 50, listOf(jonas))
+        val items = build(listOf(msg(1, mira, t0, mentions = listOf(me)), msg(2, me, t0 + 1, mentions = listOf(me))), threads = mapOf(hex(1) to summary))
+        val (first, second) = items.filterIsInstance<TimelineItem.Message>()
+        assertTrue(first.mentionsMe)
+        assertEquals(summary, first.thread)
+        assertFalse("naming yourself is no mention", second.mentionsMe)
+    }
+
+    private fun event(id: String, at: Long) = CommunityEvent(id, me, at, 9, listOf(listOf("h", room)), "x", "5a".repeat(64))
+
+    @Test
+    fun ownMessages_followTheTimeline_untilTheRelayShowsThem() {
+        val sent = OutgoingMessage("local-1", room, "sent", emptyList(), t0 + 20, event(hex(9), t0 + 20), OutgoingState.SENT)
+        val pending = OutgoingMessage("local-2", room, "pending", emptyList(), t0 + 30, event(hex(8), t0 + 30))
+        val failed = OutgoingMessage("local-3", room, "failed", emptyList(), t0 + 40, event(hex(7), t0 + 40), OutgoingState.FAILED, "rate-limited: x")
+        val before = build(listOf(msg(1, me, t0)), outgoing = listOf(failed, pending, sent))
+        assertEquals(listOf("day0", "M1", "osent", "opending", "ofailed"), before.shape())
+        val live = msg(9, me, t0 + 20).copy(id = hex(9))
+        val after = build(listOf(msg(1, me, t0), live), outgoing = listOf(failed, pending, sent))
+        assertEquals("the live message replaces the sent one", listOf("day0", "M1", "m9", "opending", "ofailed"), after.shape())
+        val alone = build(listOf(msg(1, mira, t0)), outgoing = listOf(pending))
+        assertEquals("after someone else, a new header", listOf("day0", "M1", "Opending"), alone.shape())
+    }
+
+    @Test
+    fun scrollHelpers() {
+        val items = build(listOf(msg(1, mira, t0), msg(2, jonas, t0 + 10), msg(3, me, t0 + 20), msg(4, mira, t0 + 30)), readMark = t0 + 5)
+        // day0, M1, new, M2, M3, M4
+        assertEquals(2, initialIndex(items, focus = null))
+        assertEquals(4, initialIndex(items, focus = hex(3)))
+        assertEquals(2, initialIndex(items, focus = "gone"))
+        assertEquals(1, initialIndex(build(listOf(msg(1, mira, t0))), null))
+        assertEquals("the day row comes along", 0, initialIndex(items, focus = hex(1)))
+        assertEquals("M4 below; M3 is mine", 1, newerCount(items, lastVisible = 3, me = me))
+        assertEquals(0, newerCount(items, lastVisible = 5, me = me))
+        assertEquals(t0 + 10, newestReached(items, lastVisible = 3))
+        assertEquals(t0, newestReached(items, lastVisible = 2))
+        assertNull(newestReached(items, lastVisible = 0))
+    }
+
+    @Test
+    fun openReadMark_takesTheNewestMark_andTheFloor() {
+        val now = 2_000_000_000L
+        assertEquals(now - 30 * 86_400, openReadMark(emptyMap(), room, now))
+        assertEquals(now - 10, openReadMark(mapOf(room to now - 10, "activity:$room" to now - 99), room, now))
+        assertEquals(now - 5, openReadMark(mapOf(room to now - 10, "activity:$room" to now - 5), room, now))
+    }
+
+    private fun channel(joinRole: String? = "member", ttl: Long? = null, deadline: Long? = null) = CommunityChannel(
+        id = room, name = "allgemein", type = ChannelType.STREAM, about = "Rund ums Bouldern", topic = null, isPrivate = false,
+        isHidden = false, isArchived = false, joinRole = joinRole, labels = emptyList(), creator = null, createdAt = null,
+        revisionAt = 1, ttlSeconds = ttl, ttlDeadline = deadline,
+    )
+
+    @Test
+    fun header_readOnly_members_timer() {
+        val members = listOf(ChannelMember(mira, "owner"), ChannelMember(me, "guest"))
+        val guest = roomHeader(RoomListItem(channel(), isMember = true, lastActivityAt = null, myRole = "guest"), members, "# Hi", 0)
+        assertTrue(guest.readOnly)
+        assertEquals(2, guest.members)
+        assertEquals("# Hi", guest.canvas)
+        assertEquals("Rund ums Bouldern", guest.about)
+        assertFalse(roomHeader(RoomListItem(channel(), true, null, "member"), members, null, 0).readOnly)
+        assertTrue("an announce room before joining", roomHeader(RoomListItem(channel("guest"), false, null), null, null, 0).readOnly)
+        assertFalse("join to write", roomHeader(RoomListItem(channel(), false, null), null, null, 0).readOnly)
+        assertNull(roomHeader(RoomListItem(channel(), true, null), emptyList(), null, 0).members)
+        assertEquals(RoomTimer(3_600, untilDeadline = true), roomTimer(channel(ttl = 86_400, deadline = 10_000), now = 6_400))
+        assertEquals(RoomTimer(0, untilDeadline = true), roomTimer(channel(deadline = 10), now = 50))
+        assertEquals(RoomTimer(86_400, untilDeadline = false), roomTimer(channel(ttl = 86_400), now = 0))
+        assertNull(roomTimer(channel(), now = 0))
+    }
+}

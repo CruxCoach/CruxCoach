@@ -207,11 +207,13 @@ object Routes {
     const val MESSAGE_THREAD = "message_thread/{eventId}"
     /** Community client preview (#61); `invite` is an opened invite link. */
     const val COMMUNITY = "community?invite={invite}"
-    const val COMMUNITY_ROOM = "community_room/{channelId}/{type}"
+    /** `focus`: a message to show first, opened from a buzz:// link. */
+    const val COMMUNITY_ROOM = "community_room/{channelId}/{type}?focus={focus}"
     const val COMMUNITY_THREAD = "community_thread/{channelId}/{type}/{rootId}"
     fun community(invite: String? = null) =
         if (invite == null) "community" else "community?invite=${android.net.Uri.encode(invite)}"
-    fun communityRoom(channelId: String, type: String) = "community_room/$channelId/$type"
+    fun communityRoom(channelId: String, type: String, focus: String? = null) =
+        "community_room/$channelId/$type" + (focus?.let { "?focus=$it" } ?: "")
     fun communityThread(channelId: String, type: String, rootId: String) = "community_thread/$channelId/$type/$rootId"
     fun sessionDetail(sessionId: Long) = "session_detail/$sessionId"
     fun activeWorkout(sessionId: Long) = "active_workout/$sessionId"
@@ -1125,10 +1127,14 @@ fun CruxCoachNavHost(
                         initialInvite = entry.arguments?.getString("invite"),
                     )
                 }
-                composable(Routes.COMMUNITY_ROOM) {
+                composable(
+                    Routes.COMMUNITY_ROOM,
+                    arguments = listOf(navArgument("focus") { type = NavType.StringType; nullable = true; defaultValue = null }),
+                ) {
                     com.cruxcoach.android.communityclient.CommunityRoomScreen(
                         onNavigateBack = { navController.goBack() },
                         onOpenThread = { id, type, root -> navController.navigate(Routes.communityThread(id, type, root)) },
+                        onOpenRoom = { id, type, focus -> navController.navigate(Routes.communityRoom(id, type, focus)) },
                     )
                 }
                 composable(Routes.COMMUNITY_THREAD) {

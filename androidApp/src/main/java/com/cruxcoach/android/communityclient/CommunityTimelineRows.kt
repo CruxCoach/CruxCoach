@@ -1,0 +1,392 @@
+package com.cruxcoach.android.communityclient
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Reply
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.PersonAdd
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.cruxcoach.android.R
+import com.cruxcoach.android.ui.theme.CruxCoachDesign
+import com.cruxcoach.android.ui.theme.OrangeAccent
+import com.cruxcoach.communityclient.CommunityMessage
+import com.cruxcoach.communityclient.CommunityProfile
+import com.cruxcoach.communityclient.OutgoingMessage
+import com.cruxcoach.communityclient.OutgoingState
+import com.cruxcoach.communityclient.SystemNotice
+import com.cruxcoach.communityclient.ThreadSummary
+import com.halilibo.richtext.ui.RichTextStyle
+import com.halilibo.richtext.ui.material3.RichText
+import com.halilibo.richtext.ui.string.RichTextStringStyle
+import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
+import com.vitorpamplona.quartz.nip19Bech32.toNpub
+import java.text.DateFormat
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Date
+
+private val AVATAR = 32.dp
+
+/**
+ * A message: initials, name and time where a run of one author starts; then the text, the
+ * reactions and "↩ 3" for a thread. A tap opens the thread, a long press the message menu.
+ * A message that names the user has an orange edge and tint.
+ */
+@Composable
+internal fun MessageRow(
+    message: CommunityMessage,
+    profiles: Map<String, CommunityProfile>,
+    me: String,
+    thread: ThreadSummary?,
+    onOpenThread: (() -> Unit)?,
+    showHeader: Boolean = true,
+    mentionsMe: Boolean = me in message.mentions && message.author != me,
+    indent: Boolean = false,
+    /** Thread screen: no day rows there, so the time carries the date. */
+    withDate: Boolean = false,
+    /** Long press: reactions, copy, edit, delete, report. Null where the user cannot act. */
+    onMenu: (() -> Unit)? = null,
+    onToggleReaction: ((String) -> Unit)? = null,
+) {
+    val accent = OrangeAccent
+    Row(
+        Modifier.fillMaxWidth()
+            .then(
+                if (mentionsMe) {
+                    Modifier.background(accent.copy(alpha = 0.10f)).drawBehind { drawRect(accent, size = Size(3.dp.toPx(), size.height)) }
+                } else Modifier,
+            )
+            .combinedClickable(
+                enabled = onOpenThread != null || onMenu != null,
+                onClickLabel = stringResource(R.string.community_client_reply_action),
+                onClick = { onOpenThread?.invoke() },
+                onLongClick = onMenu,
+            )
+            .padding(start = if (indent) 32.dp else 12.dp, end = 12.dp, top = if (showHeader) 8.dp else 1.dp, bottom = 3.dp)
+            .testTag(if (mentionsMe) "community_message_mention" else "community_message"),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (showHeader) Avatar(message.author, profiles) else Spacer(Modifier.width(AVATAR))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            if (showHeader) {
+                HeaderLine(
+                    authorName(message.author, profiles, me),
+                    if (withDate) formatTime(message.createdAt) else formatClock(message.createdAt),
+                    own = message.author == me,
+                    edited = message.editedContent != null,
+                )
+            }
+            if (message.isDeleted) {
+                Text(stringResource(R.string.community_client_deleted), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                RichText(style = linkStyle()) { CommunityMarkdown(message.displayContent) }
+                ReactionChips(message, me, onToggleReaction)
+            }
+            val replies = thread?.let { maxOf(it.replyCount, it.descendantCount) } ?: 0
+            if (replies > 0 && onOpenThread != null) ThreadChip(replies, onOpenThread)
+        }
+    }
+}
+
+@Composable
+private fun HeaderLine(name: String, time: String, own: Boolean, edited: Boolean) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            name,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            color = if (own) OrangeAccent else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        Text(time, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        if (edited) {
+            Icon(
+                Icons.Outlined.Edit,
+                contentDescription = stringResource(R.string.community_client_edited),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(12.dp),
+            )
+        }
+    }
+}
+
+/** Initials on a colour from the key; a person symbol for a key without a name. Never a picture. */
+@Composable
+private fun Avatar(pubkey: String, profiles: Map<String, CommunityProfile>) {
+    val label = profiles[pubkey]?.label
+    val color = AVATAR_COLORS[(pubkey.hashCode() and Int.MAX_VALUE) % AVATAR_COLORS.size]
+    Box(Modifier.size(AVATAR).background(color, CircleShape), contentAlignment = Alignment.Center) {
+        val initials = label?.let(::initialsOf).orEmpty()
+        if (initials.isEmpty()) {
+            Icon(Icons.Outlined.Person, null, tint = Color.White, modifier = Modifier.size(18.dp))
+        } else {
+            // In dp, not sp: the circle does not grow with the font size, so its letters must not either.
+            val size = with(LocalDensity.current) { 13.dp.toSp() }
+            Text(initials, color = Color.White, fontSize = size, fontWeight = FontWeight.Bold, maxLines = 1)
+        }
+    }
+}
+
+/** Dark enough for white letters (contrast 5:1 or more), light and dark theme alike. */
+private val AVATAR_COLORS = listOf(
+    Color(0xFF3949AB), Color(0xFF00796B), Color(0xFF6D4C41), Color(0xFF5E35B1),
+    Color(0xFF1565C0), Color(0xFF2E7D32), Color(0xFFAD1457), Color(0xFF455A64),
+)
+
+internal fun initialsOf(label: String): String =
+    label.split(' ', '-', '_', '.').filter { it.isNotBlank() }.take(2)
+        .mapNotNull { word -> word.firstOrNull { it.isLetterOrDigit() }?.uppercaseChar() }
+        .joinToString("")
+
+/** "↩ 3": the thread's replies; a tap opens the thread. */
+@Composable
+private fun ThreadChip(count: Int, onOpen: () -> Unit) {
+    val colors = CruxCoachDesign.colors
+    val label = pluralStringResource(R.plurals.community_client_replies, count, count)
+    Surface(
+        onClick = onOpen,
+        shape = RoundedCornerShape(50),
+        color = colors.brandAccentContainer,
+        contentColor = colors.onBrandAccentContainer,
+        modifier = Modifier.padding(top = 2.dp).heightIn(min = 32.dp).semantics { contentDescription = label }.testTag("community_thread_chip"),
+    ) {
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Icon(Icons.AutoMirrored.Outlined.Reply, null, modifier = Modifier.size(16.dp))
+            Text(count.toString(), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1)
+        }
+    }
+}
+
+/** An own message on its way: a clock until the relay takes it; refused, the reason and "Again" in one line. */
+@Composable
+internal fun OutgoingRow(
+    item: OutgoingMessage,
+    showHeader: Boolean,
+    profiles: Map<String, CommunityProfile>,
+    me: String,
+    onResend: () -> Unit,
+    onDiscard: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = if (showHeader) 8.dp else 1.dp, bottom = 3.dp).testTag("community_outgoing"),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (showHeader) Avatar(me, profiles) else Spacer(Modifier.width(AVATAR))
+        Column(Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            if (showHeader) HeaderLine(authorName(me, profiles, me), formatClock(item.createdAt), own = true, edited = false)
+            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(Modifier.weight(1f)) { RichText(style = linkStyle()) { CommunityMarkdown(item.text) } }
+                if (item.state == OutgoingState.SENDING) {
+                    Icon(
+                        Icons.Outlined.Schedule,
+                        contentDescription = stringResource(R.string.community_room_sending),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp).testTag("community_outgoing_pending"),
+                    )
+                }
+            }
+            if (item.state == OutgoingState.FAILED) FailedLine(item, onResend, onDiscard)
+        }
+    }
+}
+
+@Composable
+private fun FailedLine(item: OutgoingMessage, onResend: () -> Unit, onDiscard: () -> Unit) {
+    val error = MaterialTheme.colorScheme.error
+    Row(Modifier.fillMaxWidth().testTag("community_outgoing_failed"), verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Outlined.ErrorOutline, null, tint = error, modifier = Modifier.size(16.dp))
+        Text(
+            shortReason(if (item.signFailed) PublishError.SIGN_REFUSED else publishErrorOf(item.error.orEmpty())),
+            color = error,
+            style = MaterialTheme.typography.labelMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(start = 4.dp),
+        )
+        TextButton(onClick = onResend, modifier = Modifier.testTag("community_outgoing_retry")) {
+            Text(stringResource(R.string.community_list_retry), maxLines = 1)
+        }
+        IconButton(onClick = onDiscard, modifier = Modifier.size(40.dp)) {
+            Icon(Icons.Outlined.Close, stringResource(R.string.community_room_discard), tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+/** A relay notice (someone joined, the topic changed) as one quiet line. */
+@Composable
+internal fun NoticeRow(notice: SystemNotice, createdAt: Long, profiles: Map<String, CommunityProfile>, me: String) {
+    val actor = notice.actor?.let { authorLabel(it, profiles) } ?: stringResource(R.string.community_client_notice_someone)
+    val target = notice.target?.let { authorLabel(it, profiles) } ?: stringResource(R.string.community_client_notice_someone)
+    val selfJoined = notice.target == null || notice.target == notice.actor
+    val text = when (notice.type) {
+        SystemNotice.Type.MEMBER_JOINED -> when {
+            selfJoined && notice.actor == me -> stringResource(R.string.community_client_notice_you_joined)
+            selfJoined -> stringResource(R.string.community_client_notice_joined, actor)
+            notice.target == me -> stringResource(R.string.community_client_notice_added_you, actor)
+            else -> stringResource(R.string.community_client_notice_added, actor, target)
+        }
+        SystemNotice.Type.MEMBER_LEFT ->
+            if (notice.actor == me) stringResource(R.string.community_client_notice_you_left)
+            else stringResource(R.string.community_client_notice_left, actor)
+        SystemNotice.Type.MEMBER_REMOVED ->
+            if (notice.target == me) stringResource(R.string.community_client_notice_removed_you, actor)
+            else stringResource(R.string.community_client_notice_removed, actor, target)
+        SystemNotice.Type.TOPIC_CHANGED -> notice.text?.let { stringResource(R.string.community_client_notice_topic, actor, it) }
+            ?: stringResource(R.string.community_client_notice_topic_cleared, actor)
+        SystemNotice.Type.PURPOSE_CHANGED -> notice.text?.let { stringResource(R.string.community_client_notice_purpose, actor, it) }
+            ?: stringResource(R.string.community_client_notice_purpose_cleared, actor)
+        SystemNotice.Type.CHANNEL_CREATED -> stringResource(R.string.community_client_notice_created, actor)
+        SystemNotice.Type.CHANNEL_ARCHIVED -> stringResource(R.string.community_client_notice_archived, actor)
+        SystemNotice.Type.CHANNEL_UNARCHIVED -> stringResource(R.string.community_client_notice_unarchived, actor)
+    }
+    Text(
+        "$text · ${formatClock(createdAt)}",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp).testTag("community_notice"),
+    )
+}
+
+/** "+12 joined" for a run of joins; a tap folds the names out or in. */
+@Composable
+internal fun JoinsRow(count: Int, expanded: Boolean, onToggle: () -> Unit) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onToggle).heightIn(min = 40.dp).padding(horizontal = 24.dp).testTag("community_joins"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+    ) {
+        Icon(Icons.Outlined.PersonAdd, null, tint = muted, modifier = Modifier.size(16.dp))
+        Text(pluralStringResource(R.plurals.community_room_joined, count, count), style = MaterialTheme.typography.labelMedium, color = muted, maxLines = 1)
+        Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null, tint = muted, modifier = Modifier.size(18.dp))
+    }
+}
+
+/** "Today", "Yesterday" or the date, between two thin lines. */
+@Composable
+internal fun DayRow(epochDay: Long, today: Long) {
+    val locale = LocalConfiguration.current.locales[0]
+    val label = when (epochDay) {
+        today -> stringResource(R.string.community_room_today)
+        today - 1 -> stringResource(R.string.community_room_yesterday)
+        else -> remember(epochDay, today, locale) {
+            val date = LocalDate.ofEpochDay(epochDay)
+            val skeleton = if (date.year == LocalDate.ofEpochDay(today).year) "EEEdMMM" else "dMMMy"
+            DateTimeFormatter.ofPattern(android.text.format.DateFormat.getBestDateTimePattern(locale, skeleton), locale).format(date)
+        }
+    }
+    DividerWithLabel(Modifier.testTag("community_day")) {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+}
+
+/** The orange "New" line above the first message that was unread when the room opened. */
+@Composable
+internal fun NewLineRow() {
+    DividerWithLabel(Modifier.testTag("community_new_line"), color = OrangeAccent) {
+        Surface(shape = RoundedCornerShape(50), color = OrangeAccent, contentColor = CruxCoachDesign.colors.onBrandAccent) {
+            Text(
+                stringResource(R.string.community_room_new),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun DividerWithLabel(modifier: Modifier, color: Color = MaterialTheme.colorScheme.outlineVariant, label: @Composable () -> Unit) {
+    Row(
+        modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        HorizontalDivider(Modifier.weight(1f), color = color)
+        label()
+        HorizontalDivider(Modifier.weight(1f), color = color)
+    }
+}
+
+internal fun authorLabel(pubkey: String, profiles: Map<String, CommunityProfile>): String =
+    profiles[pubkey]?.label ?: shortNpubOf(pubkey)
+
+/** Like [authorLabel], but "You" for the user's own messages while they have no profile name. */
+@Composable
+internal fun authorName(pubkey: String, profiles: Map<String, CommunityProfile>, me: String): String =
+    profiles[pubkey]?.label ?: if (pubkey == me) stringResource(R.string.community_client_you) else shortNpubOf(pubkey)
+
+internal fun shortNpub(npub: String): String = if (npub.length > 24) npub.take(12) + "…" + npub.takeLast(6) else npub
+
+private val npubs = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+/** A key without a profile, in the npub form people copy and share. */
+internal fun shortNpubOf(pubkey: String): String = npubs.getOrPut(pubkey) {
+    runCatching { shortNpub(pubkey.hexToByteArray().toNpub()) }.getOrElse { pubkey.take(8) + "…" }
+}
+
+/** Links in the brand colour, readable on the dark surface. */
+@Composable
+internal fun linkStyle(): RichTextStyle {
+    val accent = OrangeAccent
+    return remember(accent) {
+        RichTextStyle(stringStyle = RichTextStringStyle(linkStyle = SpanStyle(color = accent, textDecoration = TextDecoration.Underline)))
+    }
+}
+
+internal fun formatTime(unixSeconds: Long): String =
+    DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(unixSeconds * 1000))
+
+/** The time of day only: the day rows carry the date. */
+internal fun formatClock(unixSeconds: Long): String =
+    DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(unixSeconds * 1000))
