@@ -192,8 +192,12 @@ private fun String.codePointCount(): Int {
     return count
 }
 
-/** A room's unread messages as the room list shows them: the count, and `@` when one names the user. */
-data class RoomUnread(val count: Long, val mentioned: Boolean)
+/**
+ * A room's unread messages as the room list shows them: the count, and `@` when one names the
+ * user. [oldestAt]: the oldest one's `created_at`; while that is ahead of the device's clock,
+ * "Mark all read" has nothing it may read there yet.
+ */
+data class RoomUnread(val count: Long, val mentioned: Boolean, val oldestAt: Long = 0)
 
 /**
  * Which messages make a room unread, and which read marks cover them, as the Buzz phone app
@@ -241,8 +245,21 @@ object UnreadRules {
         )
     }
 
-    /** What the room list shows for a room's unread [items]: how many, and whether one names the user. */
-    fun summary(items: Collection<Item>): RoomUnread = RoomUnread(items.size.toLong(), items.any { it.mentionsMe })
+    /** What the room list shows for a room's unread [items]: how many, whether one names the user, the oldest. */
+    fun summary(items: Collection<Item>): RoomUnread =
+        RoomUnread(items.size.toLong(), items.any { it.mentionsMe }, items.minOfOrNull { it.createdAt } ?: 0)
+
+    /**
+     * Where "Mark all read" puts each room's mark, from the rooms' unread items: at the newest
+     * unread message not dated after [now]. A message time, as NIP-RS marks are, never the device
+     * clock: a clock that runs ahead would mark messages read on every device before they came.
+     * A message dated after [now] stays unread (no mark goes past now), and a room with only such
+     * messages is left out.
+     */
+    fun markAllTargets(unread: Map<String, Collection<Item>>, now: Long): Map<String, Long> =
+        unread.mapNotNull { (room, items) ->
+            items.filter { it.createdAt <= now }.maxOfOrNull { it.createdAt }?.let { room to it }
+        }.toMap()
 
     /** The threads [me] started or answered, as far as [events] show. */
     fun threadsOf(events: Collection<CommunityEvent>, me: String): Set<String> =

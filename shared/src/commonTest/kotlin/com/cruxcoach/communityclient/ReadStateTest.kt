@@ -405,11 +405,33 @@ class ReadStateTest {
         )
         val plain = listOf(message(1), message(2, listOf("p", CommunityTestEvents.ALICE)), message(3, listOf("broadcast", "1")))
             .mapNotNull { UnreadRules.item(it, me, emptySet()) }
-        assertEquals(RoomUnread(3, mentioned = false), UnreadRules.summary(plain))
+        assertEquals(RoomUnread(3, mentioned = false, oldestAt = 1_001), UnreadRules.summary(plain))
         val namingMe = UnreadRules.item(message(4, listOf("p", me)), me, emptySet())
         assertNotNull(namingMe)
         assertTrue(namingMe.mentionsMe)
-        assertEquals(RoomUnread(4, mentioned = true), UnreadRules.summary(plain + namingMe))
+        assertEquals(RoomUnread(4, mentioned = true, oldestAt = 1_001), UnreadRules.summary(plain + namingMe))
         assertEquals(RoomUnread(0, mentioned = false), UnreadRules.summary(emptyList()))
+    }
+
+    /**
+     * "Mark all read" marks each room at its newest unread message, a message time: with this
+     * phone's clock ahead of the messages, not at the clock. A message dated after now stays
+     * unread, and a room with only such messages gets no mark.
+     */
+    @Test
+    fun markAllTargets_areMessageTimes_neverPastNow() {
+        fun item(n: Int, at: Long) = UnreadRules.Item(CommunityTestEvents.id(n), at, rootId = null, channelCatchUp = true, inThread = false)
+        val now = 1_800_000_000L
+        val unread = mapOf(
+            // The phone's clock runs four minutes ahead of these messages.
+            "room-a" to listOf(item(1, now - 600), item(2, now - 240)),
+            // One message from a sender whose clock is ahead of this phone's.
+            "room-b" to listOf(item(3, now - 30), item(4, now + 120)),
+            "room-c" to listOf(item(5, now + 60)),
+            "room-d" to emptyList(),
+        )
+        assertEquals(mapOf("room-a" to now - 240, "room-b" to now - 30), UnreadRules.markAllTargets(unread, now))
+        // Once the clock passed it, the message ahead is read with the rest.
+        assertEquals(now + 120, UnreadRules.markAllTargets(unread, now + 120)["room-b"])
     }
 }

@@ -189,17 +189,21 @@
     <string name="community_list_leave">Verlassen</string>
     <string name="community_list_leave_title">#%1$s verlassen?</string>
     <string name="community_list_leave_private">Zurück nur, wenn dich jemand wieder hinzufügt.</string>
-    <string name="community_list_join_failed">Beitreten: %1$s</string>
-    <string name="community_list_leave_failed">Verlassen: %1$s</string>
+    <string name="community_list_room_failed">#%1$s: %2$s</string>
+    <string name="community_list_join_failed">Nicht beigetreten</string>
+    <string name="community_list_leave_failed">Nicht verlassen</string>
     <string name="community_list_reason_network">keine Verbindung</string>
     <string name="community_list_reason_rate_limited">zu viele Versuche</string>
     <string name="community_list_reason_sign_refused">Unterschrift abgelehnt</string>
     <string name="community_list_reason_not_allowed">nicht erlaubt</string>
     <string name="community_list_reason_refused">abgelehnt</string>
+    <string name="community_list_reason_only_owner">alleinige Inhaberschaft</string>
     <string name="community_list_mentioned">Erwähnt dich</string>
     <string name="community_list_muted">Stumm</string>
     <string name="community_list_options">Optionen</string>
-    <string name="community_list_info">\@ neben einem Raum: Jemand hat dich erwähnt.\n\nDurchgestrichene Glocke: stumm. Der Raum behält seine Zahl, löst aber den Punkt in den Einstellungen nicht mehr aus.\n\nRaum lange drücken für Favorit, Stumm und Verlassen. Favoriten und stumme Räume gelten nur auf diesem Handy. Liste nach unten ziehen lädt sie neu.</string>
+    <string name="community_list_reload">Neu laden</string>
+    <string name="community_list_private">Privat</string>
+    <string name="community_list_info">\@ neben einem Raum: Jemand hat dich erwähnt.\n\nDurchgestrichene Glocke: stumm. Der Raum behält seine Zahl; den Punkt in den Einstellungen löst er nur noch aus, wenn dich jemand erwähnt.\n\nRaum lange drücken für Favorit, Stumm und Verlassen. Favoriten und stumme Räume gelten nur auf diesem Handy. Liste nach unten ziehen lädt sie neu.</string>
     <!-- Der Punkt bei Einstellungen, Community -->
     <string name="community_settings_unread">Neue Nachrichten</string>
 </resources>

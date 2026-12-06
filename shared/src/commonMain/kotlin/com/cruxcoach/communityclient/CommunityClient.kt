@@ -207,6 +207,19 @@ class CommunityClient(
     }
 
     /**
+     * "Mark all read": every room the user is in is read up to its newest unread message
+     * ([UnreadRules.markAllTargets]), so the marks other devices and the Buzz apps get are message
+     * times, not this device's clock. Messages dated after now stay unread. Returns the rooms marked.
+     */
+    fun markAllRead(): List<String> {
+        val members = _rooms.value.rooms.filter { it.isMember }.mapTo(HashSet()) { it.channel.id }
+        val unread = unreadIds.value.filterKeys { it in members }.mapValues { (_, items) -> items.values }
+        val targets = UnreadRules.markAllTargets(unread, clock.nowSeconds())
+        targets.forEach { (room, at) -> markRead(room, at) }
+        return targets.keys.toList()
+    }
+
+    /**
      * The user caught up with [channelId]'s timeline up to [at], the newest top-level message (in
      * a forum: topic or comment) on screen. Moves the room mark only (NIP-RS write discipline, Buzz
      * frontier-only profile). Like in the Buzz apps it also reads thread replies older than [at];
@@ -372,7 +385,8 @@ class CommunityClient(
             }
             val mine = memberLists.values.filter { it.contains(me) }.map { it.channelId }.toSet()
             val roles = memberLists.filterKeys { it in mine }.mapValues { (_, list) -> list.roleOf(me) }
-            val list = buildRoomList(metas, mine, emptyMap(), roles)
+            val onlyOwner = memberLists.filter { (id, list) -> id in mine && list.isOnlyOwner(me) }.keys
+            val list = buildRoomList(metas, mine, emptyMap(), roles, onlyOwner)
             val first = _rooms.value.firstListAfterSeconds ?: ((elapsedMillis() - startedAt) / 1000.0)
             _rooms.value = RoomsState(list, loading = false, error = null, firstListAfterSeconds = first)
             // A room the user left (or was removed from) no longer counts.
@@ -434,20 +448,24 @@ class CommunityClient(
         return result
     }
 
-    /** Joins an open room (kind:9021). */
+    /**
+     * Joins an open room (kind:9021). Returns with the relay's answer; the list follows in the
+     * background (so does the relay's membership notice).
+     */
     suspend fun joinRoom(channelId: String): PublishResult {
         val result = session.publish(CommunityEventTemplates.joinRequest(channelId, clock.nowSeconds()))
-        if (result.accepted) refreshRooms()
+        if (result.accepted) scope.launch { refreshRooms() }
         return result
     }
 
     /**
      * Leaves a room (kind:9022). The relay removes the membership (a room's only owner cannot
-     * leave), then the list follows: an open room moves to the rooms the user may join.
+     * leave, see [RoomListItem.onlyOwner]). Returns with the relay's answer; the list follows in
+     * the background: an open room moves to the rooms the user may join.
      */
     suspend fun leaveRoom(channelId: String): PublishResult {
         val result = session.publish(CommunityEventTemplates.leaveRequest(channelId, clock.nowSeconds()))
-        if (result.accepted) refreshRooms()
+        if (result.accepted) scope.launch { refreshRooms() }
         return result
     }
 

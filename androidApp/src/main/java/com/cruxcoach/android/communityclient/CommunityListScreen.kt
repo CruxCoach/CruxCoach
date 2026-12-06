@@ -3,6 +3,7 @@ package com.cruxcoach.android.communityclient
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -22,12 +23,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.Logout
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.ManageAccounts
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -47,9 +52,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -112,7 +122,8 @@ internal fun rememberListActions(
  * The community's room list: favourites, rooms, forums and the open rooms to join, with the
  * unread filter on top and the account at the end. The legend of its marks sits at the info
  * button in the app bar (the only action there, so the title fits at 320 dp and twice the font
- * size); pulling the list down loads the rooms again.
+ * size); pulling the list down loads the rooms again (for switch and keyboard users, the list's
+ * "Reload" action does).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -142,28 +153,54 @@ fun CommunityListScreen(state: CommunityListState, actions: CommunityListActions
     }
 }
 
-/** The list itself, below the app bar. */
+/**
+ * The list itself, below the app bar. The connection chip and the messages stay on top, wherever
+ * the list is scrolled to; the rooms scroll under them.
+ */
 @Composable
 fun CommunityListPane(state: CommunityListState, actions: CommunityListActions, modifier: Modifier = Modifier) {
-    LazyColumn(modifier.testTag("community_room_list"), contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp)) {
-        state.connection?.let { problem -> item(key = "connection") { ConnectionLine(problem, actions.onRetryConnection) } }
-        state.failure?.let { failure -> item(key = "failure") { FailureLine(failure, actions.onRetryFailed, actions.onDismissFailure) } }
-        if (state.loadFailed) {
-            item(key = "load_failed") {
-                MessageLine(
-                    text = stringResource(R.string.community_list_rooms_failed),
-                    icon = Icons.Outlined.ErrorOutline,
-                    button = stringResource(R.string.community_list_retry),
-                    onClick = actions.onRefresh,
-                    tag = "community_rooms_failed",
-                )
-            }
-        }
+    Column(modifier) {
+        StatusLines(state, actions)
+        RoomList(state, actions, Modifier.weight(1f).fillMaxWidth())
+    }
+    state.confirmLeave?.let { LeaveDialog(it, actions) }
+}
+
+/** Not connected, a join or leave that failed, rooms not loaded: one line each, with its button. */
+@Composable
+private fun StatusLines(state: CommunityListState, actions: CommunityListActions) {
+    state.connection?.let { ConnectionLine(it, actions.onRetryConnection) }
+    state.failure?.let { FailureLine(it, state.failureRoom, actions.onRetryFailed, actions.onDismissFailure) }
+    if (state.loadFailed) {
+        MessageLine(
+            text = stringResource(R.string.community_list_rooms_failed),
+            icon = Icons.Outlined.ErrorOutline,
+            iconDescription = null,
+            button = stringResource(R.string.community_list_retry),
+            buttonIcon = Icons.Outlined.Refresh,
+            onClick = actions.onRefresh,
+            tag = "community_rooms_failed",
+        )
+    }
+}
+
+@Composable
+private fun RoomList(state: CommunityListState, actions: CommunityListActions, modifier: Modifier) {
+    val reload = stringResource(R.string.community_list_reload)
+    LazyColumn(
+        modifier
+            .testTag("community_room_list")
+            // Pulling down is a gesture only: switch and keyboard users reload with this action.
+            .semantics { customActions = listOf(CustomAccessibilityAction(reload) { actions.onRefresh(); true }) },
+        contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
+    ) {
         item(key = "filters") { FilterLine(state.filter, state.anyUnread, actions) }
         when {
             state.loading && state.isEmpty -> item(key = "loading") {
                 Box(Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             }
+            // Before the first list, or when loading failed, the chip or the line on top says why.
+            !state.listLoaded || state.loadFailed -> Unit
             state.isEmpty && state.filter == RoomFilter.UNREAD -> item(key = "nothing_unread") {
                 EmptyLine(stringResource(R.string.community_list_nothing_unread), Icons.Outlined.DoneAll)
             }
@@ -180,7 +217,6 @@ fun CommunityListPane(state: CommunityListState, actions: CommunityListActions, 
         }
         item(key = "account") { AccountRow(actions.onOpenAccount) }
     }
-    state.confirmLeave?.let { LeaveDialog(it, actions) }
 }
 
 private fun LazyListScope.section(key: String, title: Int, rows: List<RoomRow>, state: CommunityListState, actions: CommunityListActions) {
@@ -253,6 +289,8 @@ private fun FilterLine(filter: RoomFilter, anyUnread: Boolean, actions: Communit
     FlowRow(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
+        // Wrapped at large font sizes: "Mark all read" keeps its distance from the chips.
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(Modifier.align(Alignment.CenterVertically).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(
@@ -312,57 +350,87 @@ private fun ConnectionLine(problem: ConnectionProblem, onRetry: () -> Unit) {
             }
         }
         if (offline) {
-            TextButton(onClick = onRetry, modifier = Modifier.align(Alignment.CenterVertically).testTag("community_connection_retry")) {
-                Text(stringResource(R.string.community_list_retry))
-            }
+            LineButton(
+                stringResource(R.string.community_list_retry),
+                Icons.Outlined.Refresh,
+                onRetry,
+                Modifier.align(Alignment.CenterVertically).testTag("community_connection_retry"),
+            )
         }
     }
 }
 
-/** A join or leave that did not go through, with "Retry" where trying again can help. */
+/**
+ * A join or leave of the room named [room] that did not go through: the action's symbol (as in
+ * the menu and on the Join chip), "#room: reason", and "Retry" where trying again can help.
+ */
 @Composable
-private fun FailureLine(failure: RoomActionFailure, onRetry: () -> Unit, onDismiss: () -> Unit) {
+private fun FailureLine(failure: RoomActionFailure, room: String, onRetry: () -> Unit, onDismiss: () -> Unit) {
     val reason = stringResource(
         when (failure.error) {
             PublishError.NETWORK -> R.string.community_list_reason_network
             PublishError.RATE_LIMITED -> R.string.community_list_reason_rate_limited
             PublishError.SIGN_REFUSED -> R.string.community_list_reason_sign_refused
             PublishError.NOT_ALLOWED -> R.string.community_list_reason_not_allowed
+            PublishError.ONLY_OWNER -> R.string.community_list_reason_only_owner
             PublishError.REFUSED, PublishError.PROFILE_UNAVAILABLE -> R.string.community_list_reason_refused
         },
     )
-    val text = stringResource(
-        if (failure.action == RoomAction.JOIN) R.string.community_list_join_failed else R.string.community_list_leave_failed,
-        reason,
-    )
+    val leave = failure.action == RoomAction.LEAVE
     val retryHelps = failure.error == PublishError.NETWORK || failure.error == PublishError.RATE_LIMITED || failure.error == PublishError.SIGN_REFUSED
     MessageLine(
-        text = text,
-        icon = Icons.Outlined.ErrorOutline,
+        text = stringResource(R.string.community_list_room_failed, room, reason),
+        icon = if (leave) Icons.AutoMirrored.Outlined.Logout else Icons.Filled.Add,
+        iconDescription = stringResource(if (leave) R.string.community_list_leave_failed else R.string.community_list_join_failed),
         button = stringResource(if (retryHelps) R.string.community_list_retry else R.string.action_ok),
+        buttonIcon = if (retryHelps) Icons.Outlined.Refresh else Icons.Outlined.Close,
         onClick = if (retryHelps) onRetry else onDismiss,
         tag = "community_room_failure",
     )
 }
 
-/** One message in one line, with the button that deals with it next to it. */
+/**
+ * One message in one line (cut short with "…" where it does not fit), with the button that deals
+ * with it next to it. TalkBack reads it when it appears or changes.
+ */
 @Composable
-private fun MessageLine(text: String, icon: ImageVector, button: String, onClick: () -> Unit, tag: String) {
+private fun MessageLine(
+    text: String,
+    icon: ImageVector,
+    iconDescription: String?,
+    button: String,
+    buttonIcon: ImageVector,
+    onClick: () -> Unit,
+    tag: String,
+) {
     Row(
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp).testTag(tag),
+        Modifier.fillMaxWidth()
+            .padding(start = 16.dp, end = 8.dp)
+            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
+            .testTag(tag),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Icon(icon, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
+        Icon(icon, iconDescription, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
         Text(
             text,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.error,
-            maxLines = 2,
+            maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        TextButton(onClick = onClick) { Text(button, maxLines = 1) }
+        LineButton(button, buttonIcon, onClick)
+    }
+}
+
+/** The button of a status line: its word, or at large font sizes its symbol alone, so the line keeps room for its text. */
+@Composable
+private fun LineButton(label: String, icon: ImageVector, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    if (LocalDensity.current.fontScale > COMPACT_FONT_SCALE) {
+        IconButton(onClick = onClick, modifier = modifier) { Icon(icon, contentDescription = label) }
+    } else {
+        TextButton(onClick = onClick, modifier = modifier) { Text(label, maxLines = 1) }
     }
 }
 

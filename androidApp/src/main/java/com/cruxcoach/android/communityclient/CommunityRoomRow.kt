@@ -8,13 +8,16 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.AlternateEmail
 import androidx.compose.material.icons.outlined.Forum
@@ -53,13 +56,15 @@ import com.cruxcoach.android.ui.theme.CruxCoachDesign
 import com.cruxcoach.android.ui.theme.OrangeAccent
 
 /**
- * One room: symbol, name, and on the right what is new (count, `@`) and whether it is muted.
- * A room the user is not in has "Join" there instead. Long press opens Favourite, Mute, Leave.
+ * One room: symbol (a lock for a private room, which TalkBack names), name, and on the right
+ * what is new (count, `@`) and whether it is muted. A room the user is not in has "Join" there
+ * instead. Long press opens Favourite, Mute, Leave.
  */
 @Composable
 internal fun RoomRowItem(row: RoomRow, busy: Boolean, menuOpen: Boolean, actions: CommunityListActions) {
     val options = stringResource(R.string.community_list_options)
     val lively = row.isMember && !row.muted && row.unread > 0
+    val large = LocalDensity.current.fontScale > COMPACT_FONT_SCALE
     Box {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 56.dp)
@@ -73,33 +78,57 @@ internal fun RoomRowItem(row: RoomRow, busy: Boolean, menuOpen: Boolean, actions
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Icon(
-                when {
-                    row.isForum -> Icons.Outlined.Forum
-                    row.isPrivate -> Icons.Outlined.Lock
-                    else -> Icons.Outlined.Tag
-                },
-                contentDescription = null,
-                tint = if (lively) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(24.dp),
-            )
+            RoomSymbol(row, tint = if (lively) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
             Text(
                 row.name,
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = if (lively) FontWeight.SemiBold else FontWeight.Normal,
                 color = if (row.isMember && !row.muted) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
+                // At large font sizes a long name gets a second line, so similar names stay apart.
+                maxLines = if (large) 2 else 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
             when {
                 busy -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                !row.isMember -> JoinChip(compact = LocalDensity.current.fontScale > COMPACT_FONT_SCALE, onClick = { actions.onJoin(row.id) })
+                !row.isMember -> JoinChip(compact = large, onClick = { actions.onJoin(row.id) })
                 else -> RoomMarks(row)
             }
         }
         if (row.isMember) RoomMenu(row, expanded = menuOpen, actions)
     }
+}
+
+/**
+ * `#` for a room, a speech bubble for a forum, a lock for a private room; a private forum has a
+ * small lock on its bubble. "Private" is spoken with the row's name.
+ */
+@Composable
+private fun RoomSymbol(row: RoomRow, tint: androidx.compose.ui.graphics.Color) {
+    val private = stringResource(R.string.community_list_private).takeIf { row.isPrivate }
+    if (row.isForum && row.isPrivate) {
+        Box(Modifier.size(24.dp)) {
+            Icon(Icons.Outlined.Forum, null, tint = tint, modifier = Modifier.size(24.dp))
+            Icon(
+                Icons.Filled.Lock,
+                contentDescription = private,
+                tint = tint,
+                modifier = Modifier.align(Alignment.BottomEnd).offset(x = 3.dp, y = 3.dp).size(14.dp)
+                    .background(MaterialTheme.colorScheme.surface, CircleShape).padding(1.dp),
+            )
+        }
+        return
+    }
+    Icon(
+        when {
+            row.isForum -> Icons.Outlined.Forum
+            row.isPrivate -> Icons.Outlined.Lock
+            else -> Icons.Outlined.Tag
+        },
+        contentDescription = private,
+        tint = tint,
+        modifier = Modifier.size(24.dp),
+    )
 }
 
 /** Muted bell, `@` and the count, in that order towards the edge. */
@@ -115,10 +144,11 @@ private fun RoomMarks(row: RoomRow) {
             )
         }
         if (row.mentioned) {
+            // Orange also in a muted room: a mention gets past mute, as in the Buzz apps.
             Icon(
                 Icons.Outlined.AlternateEmail,
                 contentDescription = stringResource(R.string.community_list_mentioned),
-                tint = if (row.muted) MaterialTheme.colorScheme.onSurfaceVariant else OrangeAccent,
+                tint = OrangeAccent,
                 modifier = Modifier.size(20.dp),
             )
         }
@@ -152,8 +182,11 @@ internal fun CountPill(count: Long, muted: Boolean, description: String?) {
     }
 }
 
-/** Above this font scale "Join" is a plus alone, so the room's name keeps its room on small screens. */
-private const val COMPACT_FONT_SCALE = 1.3f
+/**
+ * Above this font scale "Join" is a plus alone and a status line's button its symbol alone, so
+ * names and messages keep their room on small screens.
+ */
+internal const val COMPACT_FONT_SCALE = 1.3f
 
 @Composable
 private fun JoinChip(compact: Boolean, onClick: () -> Unit) {
@@ -172,7 +205,10 @@ private fun JoinChip(compact: Boolean, onClick: () -> Unit) {
     )
 }
 
-/** Long press on a room the user is in: Favourite and Mute (ticked when on), Leave. */
+/**
+ * Long press on a room the user is in: Favourite and Mute (ticked when on), Leave. Not Leave for
+ * the room's only owner: the relay would refuse it.
+ */
 @Composable
 private fun RoomMenu(row: RoomRow, expanded: Boolean, actions: CommunityListActions) {
     DropdownMenu(expanded = expanded, onDismissRequest = actions.onCloseMenu, modifier = Modifier.testTag("community_room_menu")) {
@@ -196,13 +232,15 @@ private fun RoomMenu(row: RoomRow, expanded: Boolean, actions: CommunityListActi
             onClick = { actions.onMute(row.id, !row.muted) },
             modifier = Modifier.semantics { selected = row.muted }.testTag("community_menu_mute"),
         )
-        HorizontalDivider()
-        DropdownMenuItem(
-            text = { Text(stringResource(R.string.community_list_leave), color = MaterialTheme.colorScheme.error) },
-            leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Logout, null, tint = MaterialTheme.colorScheme.error) },
-            onClick = { actions.onAskLeave(row.id) },
-            modifier = Modifier.testTag("community_menu_leave"),
-        )
+        if (!row.onlyOwner) {
+            HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.community_list_leave), color = MaterialTheme.colorScheme.error) },
+                leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Logout, null, tint = MaterialTheme.colorScheme.error) },
+                onClick = { actions.onAskLeave(row.id) },
+                modifier = Modifier.testTag("community_menu_leave"),
+            )
+        }
     }
 }
 

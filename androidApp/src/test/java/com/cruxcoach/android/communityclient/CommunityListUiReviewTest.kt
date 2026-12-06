@@ -36,11 +36,13 @@ import org.robolectric.annotation.GraphicsMode
 
 /**
  * Design review of the room list: sections with a favourite, a room with 120 unread, an unread
- * mention, a muted room, forums and folded-out "More rooms"; the unread filter while offline; the
- * long-press menu; the leave question; a failed leave while connecting; and the dot at Settings →
- * Community. Every screen dark and light, English and German, at 320 and 411 dp and font scale
- * 1.0 and 2.0 into `CRUXCOACH_UI_REVIEW_DIR`. Skipped unless that variable is set. Invented
- * names only.
+ * mention, a muted room with a mention, a private room and a private forum, forums and
+ * folded-out "More rooms"; the unread filter while offline; the long-press menu (also of a room
+ * the user is the only owner of); the leave question; a failed leave while connecting; a failed
+ * leave pinned on top of the scrolled list; offline before the first list; and the dot at
+ * Settings → Community. Every screen dark and light, English and German, at 320 and 411 dp and
+ * font scale 1.0 and 2.0 into `CRUXCOACH_UI_REVIEW_DIR`. Skipped unless that variable is set.
+ * Invented names only.
  */
 @RunWith(ParameterizedRobolectricTestRunner::class)
 @Config(application = Application::class)
@@ -59,7 +61,14 @@ class CommunityListUiReviewTest(
                 for (width in listOf(320, 411)) for (scale in listOf(1.0f, 2.0f)) add(arrayOf(locale, dark, width, scale))
         }
 
-        private fun room(id: String, name: String, member: Boolean = true, type: ChannelType = ChannelType.STREAM, private: Boolean = false) =
+        private fun room(
+            id: String,
+            name: String,
+            member: Boolean = true,
+            type: ChannelType = ChannelType.STREAM,
+            private: Boolean = false,
+            onlyOwner: Boolean = false,
+        ) =
             RoomListItem(
                 CommunityChannel(
                     id = id, name = name, type = type, about = "", topic = null, isPrivate = private, isHidden = false,
@@ -67,19 +76,22 @@ class CommunityListUiReviewTest(
                 ),
                 isMember = member,
                 lastActivityAt = null,
+                onlyOwner = onlyOwner,
             )
 
         val ROOMS = RoomsState(
             loading = false,
+            firstListAfterSeconds = 1.4,
             rooms = listOf(
                 room("training", "Training"),
-                room("general", "allgemein"),
+                room("general", "allgemein", onlyOwner = true),
                 room("tuesday", "Boulder-Treff am Dienstagabend"),
                 room("kilter", "Kilterboard"),
                 room("moon", "Moonboard 2019"),
                 room("setters", "Routensetzer", private = true),
                 room("qa", "Fragen & Antworten", type = ChannelType.FORUM),
                 room("ideas", "Ideen für die App", type = ChannelType.FORUM),
+                room("team", "Team intern", type = ChannelType.FORUM, private = true),
                 room("spray", "Spraywall", member = false),
                 room("hang", "Hangboard-Training", member = false),
                 room("gear", "Material & Schuhe", member = false, type = ChannelType.FORUM),
@@ -89,7 +101,8 @@ class CommunityListUiReviewTest(
             "training" to RoomUnread(3, mentioned = false),
             "general" to RoomUnread(120, mentioned = false),
             "tuesday" to RoomUnread(2, mentioned = true),
-            "kilter" to RoomUnread(14, mentioned = false),
+            // Muted, with a mention: the @ stays orange, the count grey.
+            "kilter" to RoomUnread(14, mentioned = true),
             "qa" to RoomUnread(5, mentioned = false),
         )
         val PREFS = RoomPrefs(favorites = setOf("training"), muted = setOf("kilter"))
@@ -187,6 +200,26 @@ class CommunityListUiReviewTest(
     /** Long press on the room with the mention. */
     @Test
     fun menu() = shoot("menu") { ListScreen(state(RoomListChoices(menuFor = "tuesday"))) }
+
+    /** Long press on a room the user is the only owner of: no Leave. */
+    @Test
+    fun menuOwner() = shoot("menu-owner") { ListScreen(state(RoomListChoices(menuFor = "general"))) }
+
+    /** Scrolled to the end, a leave the relay refused stays on top and names its room. */
+    @Test
+    fun failedLeavePinned() = shoot("failed-leave-pinned", ready = {
+        compose.onNodeWithTag("community_room_list").performScrollToNode(hasTestTag("community_room_gear"))
+    }) {
+        val failure = RoomActionFailure(RoomAction.LEAVE, "tuesday", PublishError.NETWORK)
+        ListScreen(state(RoomListChoices(moreOpen = true, failure = failure)))
+    }
+
+    /** Offline before the first list came: the chip only, no "No rooms yet". */
+    @Test
+    fun offlineFirst() = shoot("offline-first") {
+        val noKey = RoomsState(loading = false, error = "the community server did not name its key; trying again")
+        ListScreen(buildListState(noKey, emptyMap(), RoomPrefs(), SessionState.Offline("network down", 2)))
+    }
 
     /** Leaving a private room asks first. */
     @Test

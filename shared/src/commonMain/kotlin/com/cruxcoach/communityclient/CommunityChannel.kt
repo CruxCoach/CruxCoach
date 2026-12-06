@@ -76,7 +76,13 @@ data class ChannelMembers(val channelId: String, val members: List<ChannelMember
     fun contains(pubkey: String): Boolean = members.any { it.pubkey == pubkey }
     fun roleOf(pubkey: String): String? = members.firstOrNull { it.pubkey == pubkey }?.role
 
+    /** [pubkey] is the only owner here, so the relay keeps it in the room (it cannot remove the last owner). */
+    fun isOnlyOwner(pubkey: String): Boolean = members.filter { it.role == OWNER }.map { it.pubkey } == listOf(pubkey)
+
     companion object {
+        /** The role of a room's owner in the member list. */
+        const val OWNER = "owner"
+
         fun fromEvent(event: CommunityEvent): ChannelMembers? {
             if (event.kind != CommunityKinds.GROUP_MEMBERS) return null
             val id = event.tagValue("d")?.takeIf { it.isNotBlank() } ?: return null
@@ -98,6 +104,8 @@ data class RoomListItem(
     val lastActivityAt: Long?,
     /** My role from the relay's member list (`owner`, `admin`, `member`, `guest`, …). */
     val myRole: String? = null,
+    /** I am the room's only owner: the relay refuses my leave (`cannot remove the last owner`). */
+    val onlyOwner: Boolean = false,
 ) {
     /** Members can write unless they joined as a guest (announce rooms). */
     val canWrite: Boolean get() = isMember && myRole != "guest"
@@ -114,13 +122,14 @@ fun buildRoomList(
     memberChannelIds: Set<String>,
     lastActivity: Map<String, Long>,
     myRoles: Map<String, String?> = emptyMap(),
+    onlyOwnerOf: Set<String> = emptySet(),
 ): List<RoomListItem> = channels
     .groupBy { it.id }
     .map { (_, revisions) -> revisions.maxBy { it.revisionAt } }
     .filter { !it.isArchived && it.type != ChannelType.DM && it.type != ChannelType.OTHER }
     // A private or hidden room shows only to members; the relay already filters, this keeps it so.
     .filter { it.id in memberChannelIds || (!it.isPrivate && !it.isHidden) }
-    .map { RoomListItem(it, it.id in memberChannelIds, lastActivity[it.id], myRoles[it.id]) }
+    .map { RoomListItem(it, it.id in memberChannelIds, lastActivity[it.id], myRoles[it.id], it.id in memberChannelIds && it.id in onlyOwnerOf) }
     .sortedWith(
         compareBy<RoomListItem> { roomTypeOrder(it.channel.type) }
             .thenByDescending { it.isMember }

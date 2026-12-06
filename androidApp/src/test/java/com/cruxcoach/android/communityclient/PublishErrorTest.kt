@@ -16,5 +16,8 @@ class PublishErrorTest {
         assertEquals(PublishError.REFUSED, publishErrorOf("invalid: bad tags"))
         assertEquals(PublishError.REFUSED, publishErrorOf(""))
         assertEquals(PublishError.REFUSED, publishErrorOf("something without a prefix"))
+        // The one reason with a text of its own: a room's only owner cannot leave it.
+        assertEquals(PublishError.ONLY_OWNER, publishErrorOf("invalid: cannot remove the last owner"))
+        assertEquals(PublishError.NOT_ALLOWED, publishErrorOf("blocked: cannot remove the last owner"))
     }
 }
