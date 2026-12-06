@@ -7,6 +7,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -75,8 +76,11 @@ class CommunityAccountsTest {
         assertEquals(made.pubkey, accounts.ensureOwn().pubkey, "same app key, same community key")
 
         app.secret = "02".repeat(32).hexToBytes()
+        // The screen shows the key the next step signs with, before any step.
+        assertEquals(xOnly(CommunityKeyDerivation.derive("02".repeat(32).hexToBytes())), accounts.currentPubkey())
         val restored = accounts.ensureOwn()
         assertEquals(xOnly(CommunityKeyDerivation.derive("02".repeat(32).hexToBytes())), restored.pubkey)
+        assertEquals(listOf(made.pubkey), vault.earlier.map { xOnly(it.secretHex.hexToBytes()) }, "the replaced key is kept")
         assertFalse(accounts.ownIsMember())
         accounts.confirmMember("e".repeat(64))
         assertFalse(accounts.ownIsMember(), "another key's membership says nothing about this one")
@@ -92,6 +96,45 @@ class CommunityAccountsTest {
         assertEquals(restored.pubkey, accounts.ensureOwn().pubkey)
         assertEquals(restored.pubkey, accounts(app, vault, modes).currentPubkey(), "after a restart, too")
         assertEquals(2, vault.saves)
+    }
+
+    /**
+     * An admin may have added a replaced key as a member without this device seeing it: it is kept,
+     * and "try an earlier key" goes through the earlier keys, one per try, without losing one.
+     */
+    @Test
+    fun earlierKeys_areKept_andTakenBackOneByOne() {
+        val app = FakeApp(secret = "01".repeat(32).hexToBytes())
+        val vault = FakeVault()
+        val accounts = accounts(app, vault)
+        val first = accounts.ensureOwn()
+        app.secret = "02".repeat(32).hexToBytes()
+        val second = accounts.ensureOwn()
+        assertEquals(1, accounts.earlierCount())
+
+        val back = assertNotNull(accounts.useEarlier())
+        assertEquals(first.pubkey, back.pubkey)
+        assertEquals(CommunityKeySource.IMPORTED, back.source, "taken back on purpose: it no longer follows the app key")
+        assertEquals(first.pubkey, accounts.ensureOwn().pubkey)
+        assertEquals(second.pubkey, assertNotNull(accounts.useEarlier()).pubkey)
+        assertEquals(listOf(first.pubkey), vault.earlier.map { xOnly(it.secretHex.hexToBytes()) })
+
+        // An import keeps the key it replaces, too.
+        accounts.importOwn("05".repeat(32).hexToBytes())
+        assertEquals(setOf(first.pubkey, second.pubkey), vault.earlier.map { xOnly(it.secretHex.hexToBytes()) }.toSet())
+    }
+
+    /** An app key store that does not open never blocks an imported key, nor replaces a derived one. */
+    @Test
+    fun brokenAppKeyStore_keepsTheCommunityKey() {
+        val app = FakeApp(secret = "01".repeat(32).hexToBytes())
+        val vault = FakeVault()
+        val accounts = accounts(app, vault)
+        val derived = accounts.ensureOwn()
+        app.broken = true
+        assertEquals(derived.pubkey, accounts.ensureOwn().pubkey)
+        accounts.importOwn("06".repeat(32).hexToBytes())
+        assertEquals(xOnly("06".repeat(32).hexToBytes()), accounts.ensureOwn().pubkey)
     }
 
     /** "Already a member?" never replaces an own key that is a member, whichever mode is on. */
@@ -180,16 +223,22 @@ class CommunityAccountsTest {
         var secret: ByteArray?,
         override var usesAmber: Boolean = false,
         override var pubkey: String = "f".repeat(64),
+        var broken: Boolean = false,
     ) : AppIdentity {
-        override fun localSecret(): ByteArray? = secret
+        override fun localSecret(): ByteArray? = if (broken) error("key store unreadable") else secret
     }
 
     private class FakeVault(var stored: StoredCommunityKey? = null) : CommunityKeyVault {
         var saves = 0
+        var earlier: List<StoredCommunityKey> = emptyList()
         override fun load(): StoredCommunityKey? = stored
         override fun save(key: StoredCommunityKey) {
             saves++
             stored = key
+        }
+        override fun loadEarlier(): List<StoredCommunityKey> = earlier
+        override fun saveEarlier(keys: List<StoredCommunityKey>) {
+            earlier = keys
         }
     }
 

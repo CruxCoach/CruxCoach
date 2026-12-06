@@ -31,6 +31,7 @@
     <string name="community_client_join">Join</string>
     <string name="community_client_not_member">This key is not a member of the community yet. Join with an invite link.</string>
     <string name="community_client_use_invite">Use an invite link</string>
+    <string name="community_account_try_earlier">Try an earlier key</string>
     <string name="community_client_error_bad_link">That is not an invite link.</string>
     <string name="community_client_error_expired">This invite has expired. Ask for a new one.</string>
     <string name="community_client_error_used_up">This invite has been used up. Ask for a new one.</string>

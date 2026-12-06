@@ -31,6 +31,7 @@
     <string name="community_client_join">Beitreten</string>
     <string name="community_client_not_member">Dieser Schlüssel ist noch kein Mitglied der Community. Tritt mit einem Einladungslink bei.</string>
     <string name="community_client_use_invite">Einladungslink verwenden</string>
+    <string name="community_account_try_earlier">Früheren Schlüssel versuchen</string>
     <string name="community_client_error_bad_link">Das ist kein Einladungslink.</string>
     <string name="community_client_error_expired">Diese Einladung ist abgelaufen. Bitte um eine neue.</string>
     <string name="community_client_error_used_up">Diese Einladung ist aufgebraucht. Bitte um eine neue.</string>

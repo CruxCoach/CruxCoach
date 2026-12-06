@@ -85,6 +85,8 @@ data class CommunityHomeState(
     val mode: CommunityAccountMode = CommunityAccountMode.OWN,
     /** The own key is a member, so "Already a member?" does not offer to replace it. */
     val ownIsMember: Boolean = false,
+    /** Keys this device used before, to try when the server does not know the current one. */
+    val earlierKeys: Int = 0,
     val account: AccountEdit = AccountEdit(),
 )
 
@@ -135,6 +137,7 @@ class CommunityHomeViewModel @Inject constructor(
             askName = setup.askName,
             mode = setup.mode,
             ownIsMember = setup.ownIsMember,
+            earlierKeys = setup.earlierKeys,
         )
         if (client == null) {
             combine(join, nameEdit, account) { step, name, edit -> base.copy(join = step, name = name, account = edit) }
@@ -266,6 +269,12 @@ class CommunityHomeViewModel @Inject constructor(
 
     /** Leaves the joined state on this device, e.g. after "not a member". */
     fun forgetCommunity() = holder.forgetCommunity()
+
+    /** "Not a member": tries the community key this device used before. */
+    fun useEarlierAccount() {
+        // Fails only if a stored key cannot be read; then the screen stays as it is.
+        runCatching { holder.useEarlierAccount() }
+    }
 
     fun refreshRooms() {
         val client = holder.client() ?: return

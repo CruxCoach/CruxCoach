@@ -11,7 +11,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PersistableBundle
-import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -158,9 +157,11 @@ private fun ImportAccountDialog(edit: AccountEdit, onImport: (String, String?) -
         if (edit.importedCount > doneAt) onDismiss()
     }
     // Also when the dialog goes away without an import (cancelled, or the screen changed at once).
+    // However the key got into the field (Paste button, the text menu, the keyboard's clipboard).
+    val inputNow by rememberUpdatedState(input)
     val pastedNow by rememberUpdatedState(pasted)
     DisposableEffect(Unit) {
-        onDispose { pastedNow?.let { clearClipboardIf(context, it) } }
+        onDispose { clearClipboardIfKey(context, inputNow, pastedNow) }
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) readSmallText(context, uri)?.let { input = it.trim(); onClearError() }
@@ -211,7 +212,7 @@ private fun ImportAccountDialog(edit: AccountEdit, onImport: (String, String?) -
                 Button(
                     onClick = {
                         // Taken: off the clipboard now. The text stays in the field for another try.
-                        pasted?.let { clearClipboardIf(context, it) }
+                        clearClipboardIfKey(context, input, pasted)
                         onImport(input, password.takeIf { needsPassword })
                     },
                     enabled = input.isNotBlank() && (!needsPassword || password.isNotEmpty()),
@@ -285,6 +286,8 @@ private fun PasswordField(value: String, onChange: (String) -> Unit, label: Int)
 @Composable
 private fun ShownKey(text: String, plain: Boolean) {
     val context = LocalContext.current
+    // The dialog is its own window: its focus counts when the user comes back from the Buzz app.
+    ClearCopiedKeyOnFocus()
     val qr = remember(text) { qrBitmap(text) }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         qr?.let { Image(it.asImageBitmap(), contentDescription = stringResource(R.string.community_account_export_qr), modifier = Modifier.size(220.dp)) }
@@ -321,35 +324,43 @@ private fun clipboard(context: Context): ClipboardManager = context.getSystemSer
 private fun clipboardText(context: Context): String? =
     clipboard(context).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()
 
-/** Clears the clipboard if it still holds [text], so the key does not stay there. */
-private fun clearClipboardIf(context: Context, text: String) {
-    if (clipboardText(context) == text) clipboard(context).clearPrimaryClip()
+/** Clears the clipboard if it still holds the key in the field ([input]) or the one pasted, so it does not stay there. */
+private fun clearClipboardIfKey(context: Context, input: String, pasted: String?) {
+    val held = clipboardText(context)?.trim()?.takeIf { it.isNotEmpty() } ?: return
+    if (held == input.trim() || held == pasted?.trim()) clipboard(context).clearPrimaryClip()
 }
 
 /**
  * A copied key waiting to be cleared. Since Android 10 an app without window focus cannot read
  * the clipboard, and the key is copied to paste it into another app: so the clear also runs when
- * the app has focus again, and only if the clipboard still holds the key (by its label).
+ * a community screen or key dialog has focus again, and only if the clipboard still holds the key
+ * (by its random label). The label and the time are kept in the feature's preferences (excluded
+ * from backup), so a process Android ended while the user was in the Buzz app still clears it.
  */
 private object PendingClipClear {
-    @Volatile private var label: String? = null
-    @Volatile private var dueAt = 0L
+    private const val KEY_LABEL = "pending_clip_label"
+    private const val KEY_DUE = "pending_clip_due"
+
+    private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(CommunityClientHolder.PREFS, Context.MODE_PRIVATE)
 
     fun schedule(context: Context, clipLabel: String) {
-        label = clipLabel
-        dueAt = SystemClock.elapsedRealtime() + CLIPBOARD_CLEAR_SECONDS * 1000L
+        prefs(context).edit()
+            .putString(KEY_LABEL, clipLabel)
+            .putLong(KEY_DUE, System.currentTimeMillis() + CLIPBOARD_CLEAR_SECONDS * 1000L)
+            .apply()
         val app = context.applicationContext
         Handler(Looper.getMainLooper()).postDelayed({ check(app) }, CLIPBOARD_CLEAR_SECONDS * 1000L)
     }
 
     fun check(context: Context) {
-        val wanted = label ?: return
-        if (SystemClock.elapsedRealtime() < dueAt) return
+        val prefs = prefs(context)
+        val wanted = prefs.getString(KEY_LABEL, null) ?: return
+        if (System.currentTimeMillis() < prefs.getLong(KEY_DUE, 0L)) return
         // Null without focus (or with an empty clipboard): try again when the app has focus.
         val description = clipboard(context).primaryClipDescription ?: return
         // Do not erase what the user copied after the key.
-        if (description.label == wanted) clipboard(context).clearPrimaryClip()
-        label = null
+        if (description.label?.toString() == wanted) clipboard(context).clearPrimaryClip()
+        prefs.edit().remove(KEY_LABEL).remove(KEY_DUE).apply()
     }
 }
 
