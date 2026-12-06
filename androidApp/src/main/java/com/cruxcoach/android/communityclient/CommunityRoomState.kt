@@ -1,0 +1,281 @@
+package com.cruxcoach.android.communityclient
+
+import com.cruxcoach.communityclient.ChannelMember
+import com.cruxcoach.communityclient.CommunityChannel
+import com.cruxcoach.communityclient.CommunityMessage
+import com.cruxcoach.communityclient.CommunityProfile
+import com.cruxcoach.communityclient.ForumView
+import com.cruxcoach.communityclient.OutgoingMessage
+import com.cruxcoach.communityclient.ReadStateBlob
+import com.cruxcoach.communityclient.RoomListItem
+import com.cruxcoach.communityclient.SystemNotice
+import com.cruxcoach.communityclient.ThreadSummary
+
+/** One row of a room's timeline, oldest first. [key] stays the same across updates. */
+sealed interface TimelineItem {
+    val key: String
+
+    /** A day starts: "Today", "Yesterday" or the date. [epochDay] counts days since 1970 in the phone's zone. */
+    data class Day(val epochDay: Long) : TimelineItem {
+        override val key: String get() = "day-$epochDay"
+    }
+
+    /** Above the first message that was unread when the room opened. */
+    data object NewLine : TimelineItem {
+        override val key: String = "new-line"
+    }
+
+    /** A message; [showHeader] is false inside a run of the same author (name and time once). */
+    data class Message(
+        val message: CommunityMessage,
+        val showHeader: Boolean,
+        val thread: ThreadSummary?,
+        val mentionsMe: Boolean,
+    ) : TimelineItem {
+        override val key: String get() = message.id
+    }
+
+    /** A relay notice: joined, left, topic, … [grouped]: one of an unfolded run of joins. */
+    data class Notice(val message: CommunityMessage, val grouped: Boolean = false) : TimelineItem {
+        override val key: String get() = message.id
+    }
+
+    /** A run of joins folded into "+12 joined"; unfolded, its notices follow it. */
+    data class Joins(val id: String, val count: Int, val newestAt: Long, val expanded: Boolean) : TimelineItem {
+        override val key: String get() = "joins-$id"
+    }
+
+    /** An own message the relay has not shown back yet. */
+    data class Outgoing(val outgoing: OutgoingMessage, val showHeader: Boolean) : TimelineItem {
+        override val key: String get() = outgoing.localId
+    }
+}
+
+/** The room as the bar above the timeline shows it, and what the info card shows. */
+data class RoomHeader(
+    val name: String = "",
+    /** How many members the relay's member list names; null until it is loaded. */
+    val members: Int? = null,
+    /** The user cannot post here: a guest, or the room gives joiners only the guest role. */
+    val readOnly: Boolean = false,
+    val timer: RoomTimer? = null,
+    /** The room's canvas (Markdown), else null. */
+    val canvas: String? = null,
+    /** The room's description, shown when it has no canvas. */
+    val about: String = "",
+)
+
+/**
+ * An ephemeral room's cleanup timer (Buzz `ttl` / `ttl_deadline`): the room is archived after
+ * [seconds] without activity. [untilDeadline]: [seconds] are left until the current deadline;
+ * else they are the room's TTL, as the phone app shows "1d TTL" without a deadline.
+ */
+data class RoomTimer(val seconds: Long, val untilDeadline: Boolean)
+
+/** Everything the room screen shows. The view model builds it; the screen keeps only scroll state. */
+data class RoomScreenState(
+    val channelId: String = "",
+    val room: RoomListItem? = null,
+    val isForum: Boolean = false,
+    val header: RoomHeader = RoomHeader(),
+    val items: List<TimelineItem> = emptyList(),
+    val loading: Boolean = true,
+    val loadingOlder: Boolean = false,
+    val hasMore: Boolean = false,
+    val error: String? = null,
+    val forum: ForumView = ForumView(),
+    val profiles: Map<String, CommunityProfile> = emptyMap(),
+    val me: String = "",
+    /** Today in the phone's zone, for "Today" and "Yesterday". */
+    val today: Long = 0,
+    /** Room names by id, for buzz:// links. */
+    val roomNames: Map<String, String> = emptyMap(),
+    /** Room members, for `@` mentions. */
+    val members: List<String> = emptyList(),
+    /** A message to show first (opened from a link), else the "New" line or the newest message. */
+    val focus: String? = null,
+    /** The info card (canvas or description) is open. */
+    val infoOpen: Boolean = false,
+    /** Forum only: a topic on its way (a stream room shows own messages in the timeline instead). */
+    val sending: Boolean = false,
+    val sendError: PublishError? = null,
+    /** Messages sent from this screen; the composer clears its text when this goes up. */
+    val sentCount: Int = 0,
+    val joining: Boolean = false,
+    /** The outcome of the last reaction, edit, deletion or report, until it was shown. */
+    val feedback: ActionFeedback? = null,
+)
+
+/** Messages of one author within this many seconds share one name and time, as in the phone app. */
+const val GROUP_SECONDS = 300L
+
+/** The one room whose joins of bots and agents show (they greet newcomers there). */
+const val WELCOME_ROOM = "welcome-everyone"
+
+/**
+ * The timeline rows for [messages] (top-level, oldest first) and the user's [outgoing] messages
+ * of this room. Day rows start each day; a run of one author within [GROUP_SECONDS] on one day
+ * shows name and time once (a notice, the "New" line or a new day starts a new run, as in the
+ * phone app's message_list.dart). [readMark] is the room's read mark from when it opened: the
+ * "New" line goes above the first later message by someone else. Joins of [quietJoiners] (bots,
+ * agents) and the user's own joins are left out; runs of two or more joins fold into one row
+ * unless their id is in [expanded]. Outgoing messages the timeline already has are left out;
+ * the rest follow the timeline in the order they were written.
+ */
+fun buildTimeline(
+    messages: List<CommunityMessage>,
+    threads: Map<String, ThreadSummary>,
+    outgoing: List<OutgoingMessage>,
+    me: String,
+    readMark: Long?,
+    quietJoiners: Set<String>,
+    expanded: Set<String>,
+    dayOf: (Long) -> Long,
+): List<TimelineItem> {
+    val items = ArrayList<TimelineItem>(messages.size + outgoing.size + 8)
+    var lastDay: Long? = null
+    var runAuthor: String? = null
+    var runAt = 0L
+    var newLineDone = readMark == null
+    val joins = ArrayList<CommunityMessage>()
+
+    fun startDay(at: Long) {
+        val day = dayOf(at)
+        if (lastDay == null || day > lastDay!!) {
+            items += TimelineItem.Day(day)
+            lastDay = day
+            runAuthor = null
+        }
+    }
+    fun flushJoins() {
+        when (joins.size) {
+            0 -> return
+            1 -> items += TimelineItem.Notice(joins.single())
+            else -> {
+                val id = joins.first().id
+                val open = id in expanded
+                items += TimelineItem.Joins(id, joins.size, joins.maxOf { it.createdAt }, open)
+                if (open) joins.forEach { items += TimelineItem.Notice(it, grouped = true) }
+            }
+        }
+        joins.clear()
+        runAuthor = null
+    }
+    fun header(author: String, at: Long): Boolean {
+        val show = runAuthor != author || at - runAt > GROUP_SECONDS
+        runAuthor = author
+        runAt = at
+        return show
+    }
+
+    for (message in messages) {
+        val notice = message.notice
+        if (notice != null && notice.type == SystemNotice.Type.MEMBER_JOINED && isQuietJoin(notice, me, quietJoiners)) continue
+        if (lastDay == null || dayOf(message.createdAt) > lastDay!!) flushJoins()
+        startDay(message.createdAt)
+        if (notice != null) {
+            if (notice.type == SystemNotice.Type.MEMBER_JOINED) {
+                joins += message
+            } else {
+                flushJoins()
+                items += TimelineItem.Notice(message)
+                runAuthor = null
+            }
+            continue
+        }
+        flushJoins()
+        if (!newLineDone && message.author != me && message.createdAt > readMark!!) {
+            items += TimelineItem.NewLine
+            newLineDone = true
+            runAuthor = null
+        }
+        val mentionsMe = me in message.mentions && message.author != me
+        items += TimelineItem.Message(message, header(message.author, message.createdAt), threads[message.id], mentionsMe)
+    }
+    flushJoins()
+    val shown = messages.mapTo(HashSet()) { it.id }
+    outgoing.filter { it.event?.id !in shown }.sortedBy { it.createdAt }.forEach { item ->
+        // A message written before the newest one shown still goes at the end: it has not been posted yet.
+        startDay(item.createdAt)
+        items += TimelineItem.Outgoing(item, header(me, maxOf(item.createdAt, runAt)))
+    }
+    return items
+}
+
+/** The user's own joins, and joins of bots and agents, say nothing to the reader. */
+private fun isQuietJoin(notice: SystemNotice, me: String, quietJoiners: Set<String>): Boolean {
+    val selfJoin = notice.target == null || notice.target == notice.actor
+    val joiner = notice.target ?: notice.actor
+    return (selfJoin && notice.actor == me) || joiner in quietJoiners
+}
+
+/**
+ * Whose joins stay quiet in [roomName]: members with the relay's `bot` role and profiles of
+ * agents (NIP-OA owner tag); none in [WELCOME_ROOM], where the greeting bot's join belongs.
+ */
+fun quietJoiners(roomName: String?, members: List<ChannelMember>, profiles: Map<String, CommunityProfile>): Set<String> {
+    if (roomName == WELCOME_ROOM) return emptySet()
+    return members.filter { it.role == "bot" }.mapTo(HashSet()) { it.pubkey } + profiles.values.filter { it.isAgent }.map { it.pubkey }
+}
+
+/**
+ * The room's read mark as the timeline counts it: the newest of the room mark, the old Buzz
+ * phone apps' catch-up mark and the 30-day floor (messages older than that never count as unread).
+ */
+fun openReadMark(marks: Map<String, Long>, channelId: String, now: Long): Long = listOfNotNull(
+    ReadStateBlob.floor(now),
+    marks[channelId],
+    marks[ReadStateBlob.legacyActivityKey(channelId)],
+).max()
+
+/**
+ * The row to show first: the message from a link, else the "New" line, else the newest row. A
+ * day row right above the message or the line comes along, so the date shows.
+ */
+fun initialIndex(items: List<TimelineItem>, focus: String?): Int {
+    if (items.isEmpty()) return 0
+    val target = focus?.let { id -> items.indexOfFirst { it.key == id }.takeIf { it >= 0 } }
+        ?: items.indexOf(TimelineItem.NewLine).takeIf { it >= 0 }
+        ?: return items.lastIndex
+    return if (target > 0 && items[target - 1] is TimelineItem.Day) target - 1 else target
+}
+
+/** Messages by others below row [lastVisible]: the number on the "↓" button. */
+fun newerCount(items: List<TimelineItem>, lastVisible: Int, me: String): Int =
+    (lastVisible + 1 until items.size).count { i -> (items[i] as? TimelineItem.Message)?.message?.author?.let { it != me } == true }
+
+/**
+ * The time of the newest timeline row at or above [lastVisible], or null: how far the room mark
+ * may move. The rows are in time order, so it is the last one with a time.
+ */
+fun newestReached(items: List<TimelineItem>, lastVisible: Int): Long? {
+    for (i in minOf(lastVisible, items.lastIndex) downTo 0) {
+        when (val item = items[i]) {
+            is TimelineItem.Message -> return item.message.createdAt
+            is TimelineItem.Notice -> return item.message.createdAt
+            is TimelineItem.Joins -> return item.newestAt
+            else -> Unit
+        }
+    }
+    return null
+}
+
+/** The bar above the timeline: name, member count, read-only and the cleanup timer. */
+fun roomHeader(room: RoomListItem?, members: List<ChannelMember>?, canvas: String?, now: Long): RoomHeader {
+    val channel = room?.channel
+    return RoomHeader(
+        name = channel?.name.orEmpty(),
+        members = members?.size?.takeIf { it > 0 },
+        readOnly = room != null && ((room.isMember && !room.canWrite) || (!room.isMember && room.channel.isReadOnlyOnJoin)),
+        timer = channel?.let { roomTimer(it, now) },
+        canvas = canvas,
+        about = channel?.about?.takeIf { it.isNotBlank() } ?: channel?.topic.orEmpty(),
+    )
+}
+
+/** What is left until the deadline, else the room's TTL; null for a room that is not ephemeral. */
+fun roomTimer(channel: CommunityChannel, now: Long): RoomTimer? = when {
+    channel.ttlDeadline != null -> RoomTimer(maxOf(0L, channel.ttlDeadline!! - now), untilDeadline = true)
+    channel.ttlSeconds != null -> RoomTimer(channel.ttlSeconds!!, untilDeadline = false)
+    else -> null
+}
