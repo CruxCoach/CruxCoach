@@ -223,7 +223,11 @@ private fun TimelineRow(item: TimelineItem, state: RoomScreenState, actions: Roo
                 onShowReactors = { emoji -> actions.onShowReactors(message, emoji) },
             )
         }
-        is TimelineItem.Hidden -> HiddenRow(onShow = { actions.onShowPerson(item.author) })
+        is TimelineItem.Hidden -> HiddenRow(
+            onShow = { actions.onShowPerson(item.author) },
+            thread = item.thread,
+            onOpenThread = item.thread?.let { thread -> { actions.onOpenThread(thread.rootId) } },
+        )
         is TimelineItem.Notice -> NoticeRow(item.message.notice!!, item.message.createdAt, state.people, state.me)
         is TimelineItem.Joins -> JoinsRow(item.count, item.expanded) { actions.onToggleJoins(item.id) }
         is TimelineItem.Outgoing -> OutgoingRow(

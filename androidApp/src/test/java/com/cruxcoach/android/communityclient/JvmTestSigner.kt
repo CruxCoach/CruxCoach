@@ -3,6 +3,7 @@ package com.cruxcoach.android.communityclient
 import com.cruxcoach.communityclient.CommunityEvent
 import com.cruxcoach.communityclient.CommunitySigner
 import com.cruxcoach.communityclient.EventVerifier
+import com.cruxcoach.communityclient.SchnorrVerifier
 import com.cruxcoach.communityclient.UnsignedEvent
 import com.cruxcoach.communityclient.sha256Hex
 import fr.acinq.secp256k1.Secp256k1
@@ -47,6 +48,12 @@ internal object JvmTestVerifier : EventVerifier {
         eventId(event.pubkey, event.createdAt, event.kind, event.tags, event.content) == event.id &&
             Secp256k1.get().verifySchnorr(event.sig.hexToBytes(), event.id.hexToBytes(), event.pubkey.hexToBytes())
     }.getOrDefault(false)
+}
+
+/** BIP-340 checks for NIP-OA owner attestations on the JVM, with the library Quartz uses in the app. */
+internal object JvmSchnorrVerifier : SchnorrVerifier {
+    override fun verify(pubkeyHex: String, digest: ByteArray, sigHex: String): Boolean =
+        runCatching { Secp256k1.get().verifySchnorr(sigHex.hexToBytes(), digest, pubkeyHex.hexToBytes()) }.getOrDefault(false)
 }
 
 /** NIP-01: sha256 of `[0, pubkey, created_at, kind, tags, content]` as compact JSON. */

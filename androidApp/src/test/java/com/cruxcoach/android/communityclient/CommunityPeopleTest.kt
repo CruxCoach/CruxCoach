@@ -71,12 +71,44 @@ class CommunityPeopleTest {
     fun anAgentMeetingAPerson_takesItsOwnersName_inTheAppsWording() {
         val person = "1".repeat(64)
         val all = profiles + (person to profile(person, "Honey"))
-        val german = AgentWording({ owner, name -> "$name von $owner" }, { name -> "$name (Agent)" })
+        val german = PeopleWording(AgentWording({ owner, name -> "$name von $owner" }, { name -> "$name (Agent)" }), "Du")
         // Wes is no member here: his profile only lends the name.
         val people = roomPeople(all, listOf(ChannelMember(person, "member"), ChannelMember(honey, "member")), emptyList(), me, german)
         assertEquals("Honey", people.name(person))
         assertEquals("Honey von Wes", people.name(honey))
         assertEquals("Wes", people.ownerName(honey))
+    }
+
+    @Test
+    fun anOwnerOutsideTheRoom_isNamedAgainstTheRoom_forTheAgentLine() {
+        // Another Wes is a member: the agent line names the owner with his short key (Buzz labelFor).
+        val otherWes = "5".repeat(64)
+        val people = roomPeople(profiles + (otherWes to profile(otherWes, "Wes")), listOf(ChannelMember(otherWes, "member"), ChannelMember(honey, "member")), emptyList(), me)
+        assertEquals("Wes \u00b7 w2gm", people.ownerName(honey))
+        assertEquals("the member keeps his name in the room", "Wes", people.name(otherWes))
+    }
+
+    @Test
+    fun aNamelessMember_takesPartWithTheirShortKey_soNobodyCanCopyIt() {
+        val nameless = "7".repeat(64)
+        val copycat = "8".repeat(64)
+        val short = shortNpubOf(nameless)
+        assertEquals("npub1wamhwam\u2026hyj388", short)
+        val alone = roomPeople(profiles, listOf(ChannelMember(nameless, "member"), ChannelMember(tomA, "member")), emptyList(), me)
+        assertNull("nobody copies it: the row shows the short key as it is", alone.name(nameless))
+        val copied = roomPeople(
+            profiles + (copycat to profile(copycat, short)),
+            listOf(ChannelMember(nameless, "member"), ChannelMember(copycat, "member")), emptyList(), me,
+        )
+        assertEquals("$short \u00b7 j388", copied.name(nameless))
+        assertEquals("j388", copied.suffix(nameless))
+        assertEquals("$short \u00b7 3qws", copied.name(copycat))
+        assertNull("initials stay a person icon", copied.plain(nameless))
+        // The user without a name goes by "Du"; a member who calls themselves that gets the short key.
+        val noName = "9".repeat(64)
+        val you = roomPeople(profiles + (me to profile(me, "Du")), listOf(ChannelMember(me, "member"), ChannelMember(noName, "member")), emptyList(), noName, PeopleWording(you = "Du"))
+        assertNull(you.name(noName))
+        assertEquals("Du \u00b7 jruf", you.name(me))
     }
 
     @Test
@@ -148,9 +180,9 @@ class CommunityPeopleTest {
     fun aHiddenPersonsThreadReplies_foldPerRun_neverTheUsersOwn() {
         val rows = foldHidden(listOf(msg(1, tomA), msg(2, tomA), msg(3, lena), msg(4, tomA), msg(5, me)), setOf(tomA, me), me)
         assertEquals(
-            listOf(ThreadRow.Hidden(tomA, hex(1), 2), ThreadRow.Shown(msg(3, lena)), ThreadRow.Hidden(tomA, hex(4), 1), ThreadRow.Shown(msg(5, me))),
+            listOf(ThreadRow.Hidden(tomA, hex(2), 2), ThreadRow.Shown(msg(3, lena)), ThreadRow.Hidden(tomA, hex(4), 1), ThreadRow.Shown(msg(5, me))),
             rows,
         )
-        assertEquals("hidden-${hex(1)}", rows.first().key)
+        assertEquals("keyed by the run's newest reply", "hidden-${hex(2)}", rows.first().key)
     }
 }

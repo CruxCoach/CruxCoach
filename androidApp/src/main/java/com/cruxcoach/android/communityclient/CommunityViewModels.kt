@@ -3,7 +3,6 @@ package com.cruxcoach.android.communityclient
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.cruxcoach.communityclient.AgentWording
 import com.cruxcoach.communityclient.ChannelMember
 import com.cruxcoach.communityclient.ChannelType
 import com.cruxcoach.communityclient.ClaimRefusal
@@ -345,7 +344,7 @@ class CommunityThreadViewModel @Inject constructor(
     private val local = MutableStateFlow(CommunityThreadState(isForum = isForum, me = client?.me.orEmpty()))
     val actions = CommunityMessageActions(client, channelId, viewModelScope)
     private val olderRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-    private val wording = MutableStateFlow(AgentWording.BUZZ)
+    private val wording = MutableStateFlow(PeopleWording())
 
     /** Loads earlier replies of a long thread. */
     fun loadOlder() {
@@ -370,7 +369,7 @@ class CommunityThreadViewModel @Inject constructor(
     }
 
     /** How agents' names read in the app's language; the screen passes it from the resources. */
-    fun setWording(words: AgentWording) {
+    fun setWording(words: PeopleWording) {
         wording.value = words
     }
 

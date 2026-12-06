@@ -392,6 +392,7 @@ class CommunityClientHolder @Inject constructor(
                 onTiming = { step, millis -> Log.i(TAG, "event=timing step=$step ms=$millis") },
                 cipher = QuartzSelfCipher(signer = boundSigner, publicKey = { pubkey }),
                 readStore = PrefsReadStateStore(prefs, "$KEY_READ_STATE_PREFIX${key.second}@${endpoint.host}"),
+                ownerSignatures = QuartzSchnorrVerifier,
             ).also { started ->
                 started.start()
                 // Signed in means let in as a member (the relay refuses others): the own key stays from now on.

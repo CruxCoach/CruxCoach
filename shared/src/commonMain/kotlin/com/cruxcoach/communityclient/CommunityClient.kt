@@ -64,8 +64,11 @@ class CommunityClient(
     /** Encrypts the read state to the user's own key; without it, read state stays on this device. */
     cipher: SelfCipher? = null,
     readStore: ReadStateStore = MemoryReadStateStore(),
+    /** Checks NIP-OA owner signatures; without it no profile counts as an agent's. */
+    ownerSignatures: SchnorrVerifier? = null,
 ) {
     val session = CommunitySession(endpoint, socketFactory, signer, verifier, clock, scope)
+    private val owners = OwnerAttestations(ownerSignatures, verifier)
     val api = CommunityApi(endpoint, http, signer, verifier, clock)
 
     /** How far the user has read in each room, synced across their devices. */
@@ -445,7 +448,7 @@ class CommunityClient(
                         profilesLock.withLock { requestedProfiles.removeAll(chunk.toSet()) }
                         return@forEach
                     }
-                    .mapNotNull { CommunityProfile.fromEvent(it) }
+                    .mapNotNull { CommunityProfile.fromEvent(it, owners) }
                 profilesLock.withLock {
                     val next = _profiles.value.toMutableMap()
                     found.forEach { p -> if ((next[p.pubkey]?.updatedAt ?: -1) < p.updatedAt) next[p.pubkey] = p }
@@ -466,7 +469,7 @@ class CommunityClient(
         val base = current?.let(ProfileBase::of) ?: firstBase()
         val result = session.publish(CommunityEventTemplates.displayName(base, displayName, clock.nowSeconds()))
         if (result.accepted) {
-            CommunityProfile.fromEvent(result.event)?.let { profile ->
+            CommunityProfile.fromEvent(result.event, owners)?.let { profile ->
                 profilesLock.withLock { _profiles.value = _profiles.value + (me to profile) }
             }
         }

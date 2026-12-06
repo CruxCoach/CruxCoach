@@ -12,31 +12,32 @@ data class CommunityProfile(
     val picture: String?,
     val updatedAt: Long,
     /**
-     * The profile names an owner in a NIP-OA `auth` tag: an agent acting for someone. The
-     * owner's signature is not checked: the client only keeps the agent's joins quiet and
-     * shows an agent chip, never trusts the agent more.
+     * The profile carries a valid NIP-OA `auth` tag: an agent acting for someone, its owner's
+     * signature and conditions checked ([OwnerAttestations]). The client keeps the agent's joins
+     * quiet and shows an agent chip, never trusts the agent more.
      */
     val isAgent: Boolean = false,
-    /** That owner's key, from the same `auth` tag (display only, as in the Buzz apps). */
+    /** That owner's key, from the same verified tag (for "Wes’s Honey" and the agent line). */
     val owner: String? = null,
 ) {
     /** What to call this person: display name, then name, else null (the UI shows a short key). */
     val label: String? get() = displayName?.takeIf { it.isNotBlank() } ?: name?.takeIf { it.isNotBlank() }
 
     companion object {
-        fun fromEvent(event: CommunityEvent): CommunityProfile? {
+        /** [event] as a profile; agent and owner only from an `auth` tag that [owners] verifies (none without). */
+        fun fromEvent(event: CommunityEvent, owners: OwnerAttestations? = null): CommunityProfile? {
             if (event.kind != CommunityKinds.PROFILE) return null
             val obj = runCatching { CommunityJson.parseToJsonElement(event.content).jsonObject }.getOrNull() ?: return null
             fun str(key: String) = (obj[key] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.take(100)
-            val auth = event.tags.firstOrNull { it.size >= 4 && it[0] == "auth" && it[1].isHex(64) && it[3].isHex(128) }
+            val owner = owners?.verifiedOwner(event)
             return CommunityProfile(
                 pubkey = event.pubkey,
                 displayName = str("display_name"),
                 name = str("name"),
                 picture = (obj["picture"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.startsWith("https://") },
                 updatedAt = event.createdAt,
-                isAgent = auth != null,
-                owner = auth?.get(1)?.lowercase(),
+                isAgent = owner != null,
+                owner = owner,
             )
         }
     }

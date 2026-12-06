@@ -39,6 +39,10 @@ import com.cruxcoach.android.R
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
 import com.cruxcoach.android.ui.theme.OrangeAccent
 import com.cruxcoach.communityclient.CommunityMessage
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 
 /**
  * The reactions under a message: a tap adds or takes back the user's own ([onToggle], null where
@@ -63,9 +67,13 @@ internal fun ReactionChips(message: CommunityMessage, me: String, onToggle: ((St
     }
 }
 
+/**
+ * One reaction: [selected] is the user's own. Under a message it is a checkbox (a tap gives or takes
+ * back the reaction); in the who-reacted sheet ([role] Tab) it picks the emoji whose people show.
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ReactionChip(emoji: String, count: Int, selected: Boolean, onClick: (() -> Unit)?, onLongClick: (() -> Unit)?) {
+private fun ReactionChip(emoji: String, count: Int, selected: Boolean, onClick: (() -> Unit)?, onLongClick: (() -> Unit)?, role: Role = Role.Checkbox) {
     val shape = RoundedCornerShape(50)
     val colors = CruxCoachDesign.colors
     Row(
@@ -73,9 +81,10 @@ private fun ReactionChip(emoji: String, count: Int, selected: Boolean, onClick: 
             .clip(shape)
             .background(if (selected) colors.brandAccentContainer else MaterialTheme.colorScheme.surfaceVariant)
             .then(if (selected) Modifier.border(1.dp, OrangeAccent, shape) else Modifier)
+            .semantics { if (role == Role.Tab) this.selected = selected else toggleableState = ToggleableState(selected) }
             .combinedClickable(
                 enabled = onClick != null || onLongClick != null,
-                role = Role.Button,
+                role = role,
                 onLongClickLabel = stringResource(R.string.community_reactors_title),
                 onClick = { onClick?.invoke() },
                 onLongClick = onLongClick,
@@ -116,7 +125,7 @@ internal fun WhoReactedSheet(message: CommunityMessage, start: String, people: R
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 emojis.forEach { e ->
-                    ReactionChip(e, message.reactions[e].orEmpty().size, selected = e == emoji, onClick = { chosen = e }, onLongClick = null)
+                    ReactionChip(e, message.reactions[e].orEmpty().size, selected = e == emoji, onClick = { chosen = e }, onLongClick = null, role = Role.Tab)
                 }
             }
             whoReacted(message, emoji, people, me).forEach { key -> PersonLine(key, people, me) }

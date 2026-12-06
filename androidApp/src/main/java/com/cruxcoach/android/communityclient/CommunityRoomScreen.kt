@@ -190,7 +190,7 @@ fun CommunityRoomContent(
             bottomBar = { BottomBar(state, actions) },
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) {
-                if (state.isForum) ForumList(state.forum, state.people, state.me, onOpen = actions.onOpenThread)
+                if (state.isForum) ForumList(state.forum, state.people, state.me, state.hidden, onOpen = actions.onOpenThread, onShow = actions.onShowPerson)
                 else Timeline(state, actions, listState, scroll)
             }
         }

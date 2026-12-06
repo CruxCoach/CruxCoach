@@ -60,9 +60,20 @@ sealed interface TimelineItem {
         override val key: String get() = outgoing.localId
     }
 
-    /** [count] messages in a row by [author], whom the user hid: one quiet line with "Show". */
-    data class Hidden(val author: String, val firstId: String, val count: Int, val newestAt: Long, override val day: Long? = null) : TimelineItem {
-        override val key: String get() = "hidden-$firstId"
+    /**
+     * [count] messages in a row by [author], whom the user hid: one quiet line with "Show". Keyed by
+     * the run's newest message [lastId], so an older page adding to the run keeps its key. A run
+     * ends at a message with replies: [thread] is its thread, whose chip still opens it.
+     */
+    data class Hidden(
+        val author: String,
+        val lastId: String,
+        val count: Int,
+        val newestAt: Long,
+        override val day: Long? = null,
+        val thread: ThreadSummary? = null,
+    ) : TimelineItem {
+        override val key: String get() = "hidden-$lastId"
     }
 }
 
@@ -107,6 +118,8 @@ data class RoomScreenState(
     val forum: ForumView = ForumView(),
     /** Names (with a short key where two share one), roles and agents of the room's people. */
     val people: RoomPeople = RoomPeople(),
+    /** People the user hid on this device (never the user). */
+    val hidden: Set<String> = emptySet(),
     val me: String = "",
     /** Today in the phone's zone, for "Today" and "Yesterday". */
     val today: Long = 0,
@@ -151,6 +164,7 @@ const val WELCOME_ROOM = "welcome-everyone"
  * unless their id is in [expanded]. Outgoing messages the timeline already has are left out;
  * the rest follow the timeline in the order they were written. Messages of [hidden] people fold
  * into one [TimelineItem.Hidden] per run; they never carry the "New" line (nor count as unread).
+ * A run ends at a message with replies, so its thread stays reachable.
  */
 fun buildTimeline(
     messages: List<CommunityMessage>,
@@ -220,10 +234,11 @@ fun buildTimeline(
         flushJoins()
         if (message.author != me && message.author in hidden) {
             val last = items.lastOrNull()
-            if (dayLabel == null && last is TimelineItem.Hidden && last.author == message.author) {
-                items[items.lastIndex] = last.copy(count = last.count + 1, newestAt = message.createdAt)
+            val thread = threads[message.id]?.takeIf { maxOf(it.replyCount, it.descendantCount) > 0 }
+            if (dayLabel == null && last is TimelineItem.Hidden && last.author == message.author && last.thread == null) {
+                items[items.lastIndex] = last.copy(lastId = message.id, count = last.count + 1, newestAt = message.createdAt, thread = thread)
             } else {
-                items += TimelineItem.Hidden(message.author, message.id, 1, message.createdAt, takeDay())
+                items += TimelineItem.Hidden(message.author, message.id, 1, message.createdAt, takeDay(), thread)
             }
             runAuthor = null
             continue

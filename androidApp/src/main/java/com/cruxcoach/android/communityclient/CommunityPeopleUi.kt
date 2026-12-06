@@ -49,10 +49,18 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.cruxcoach.android.R
 import com.cruxcoach.communityclient.AgentWording
 import com.cruxcoach.communityclient.CommunityProfile
+import com.cruxcoach.communityclient.ThreadSummary
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.ui.res.pluralStringResource
+import com.cruxcoach.android.ui.theme.OrangeAccent
 
 /** The person's chips: owner or admin, then agent or bot. A tap on the agent chip says what that means. */
 @Composable
@@ -109,14 +117,27 @@ private fun AgentChip(owner: String?, startOpen: Boolean) {
 
 /**
  * A run of messages by a hidden person: the crossed-out eye where the initials would be, "Hidden"
- * where the text would start, and "Show", which shows the person again, in one quiet line.
+ * where the text would start, and "Show", which shows the person again, in one quiet line. A run
+ * that ends at a message with replies shows that [thread]'s chip below, which opens it.
  */
 @Composable
-internal fun HiddenRow(onShow: () -> Unit, indent: Boolean = false) {
+internal fun HiddenRow(onShow: () -> Unit, indent: Boolean = false, thread: ThreadSummary? = null, onOpenThread: (() -> Unit)? = null) {
+    // The same columns as a message row: 12 dp (thread replies 32), the 32 dp avatar, 10 dp.
+    val start = if (indent) 32.dp else 12.dp
+    Column(Modifier.fillMaxWidth().testTag("community_hidden")) {
+        HiddenLine(start, onShow)
+        val replies = thread?.let { maxOf(it.replyCount, it.descendantCount) } ?: 0
+        if (replies > 0 && onOpenThread != null) {
+            Box(Modifier.padding(start = start + 42.dp, bottom = 4.dp)) { ThreadChip(replies, onOpenThread) }
+        }
+    }
+}
+
+@Composable
+private fun HiddenLine(start: Dp, onShow: () -> Unit) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Row(
-        // The same columns as a message row: 12 dp (thread replies 32), the 32 dp avatar, 10 dp.
-        Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(start = if (indent) 32.dp else 12.dp, end = 4.dp).testTag("community_hidden"),
+        Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(start = start, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) { Icon(Icons.Outlined.VisibilityOff, null, tint = muted, modifier = Modifier.size(16.dp)) }
@@ -130,6 +151,39 @@ internal fun HiddenRow(onShow: () -> Unit, indent: Boolean = false) {
         )
         TextButton(onClick = onShow, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.testTag("community_hidden_show")) {
             Text(stringResource(R.string.community_hidden_show), style = MaterialTheme.typography.labelMedium, maxLines = 1)
+        }
+    }
+}
+
+/**
+ * A forum topic by a hidden person: no title and no name, only the crossed-out eye, "Hidden",
+ * "Show" and the number of comments. A tap still opens it, so comments by others stay reachable.
+ */
+@Composable
+internal fun HiddenTopicCard(comments: Int, onOpen: () -> Unit, onShow: () -> Unit) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val label = pluralStringResource(R.plurals.community_client_comments, comments, comments)
+    val hidden = stringResource(R.string.community_hidden_run)
+    // At a large font the card has no room for the word: the eye says it (and tells TalkBack).
+    val withLabel = LocalDensity.current.fontScale < LARGE_FONT
+    Card(
+        Modifier.fillMaxWidth().clickable(onClick = onOpen).testTag("community_hidden_topic"),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+    ) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 12.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.VisibilityOff, hidden.takeUnless { withLabel }, tint = muted, modifier = Modifier.size(16.dp))
+            if (withLabel) {
+                Text(hidden, style = MaterialTheme.typography.labelSmall, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp).weight(1f))
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+            TextButton(onClick = onShow, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.testTag("community_hidden_show")) {
+                Text(stringResource(R.string.community_hidden_show), style = MaterialTheme.typography.labelMedium, maxLines = 1)
+            }
+            Row(Modifier.semantics(mergeDescendants = true) { contentDescription = label }, verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.ChatBubbleOutline, null, tint = OrangeAccent, modifier = Modifier.size(16.dp))
+                Text(comments.toString(), style = MaterialTheme.typography.labelMedium, color = OrangeAccent, maxLines = 1, modifier = Modifier.padding(start = 4.dp))
+            }
         }
     }
 }
@@ -209,12 +263,13 @@ internal fun HiddenPeopleDialog(hidden: List<String>, profiles: Map<String, Comm
     )
 }
 
-/** How an agent's name reads next to someone else's in the app's language ("Wes’s Honey", "Honey von Wes"). */
+/** How names read in the app's language: an agent next to someone else's ("Honey von Wes"), and "Du" without a name. */
 @Composable
-internal fun rememberAgentWording(): AgentWording {
+internal fun rememberPeopleWording(): PeopleWording {
     val ofOwner = stringResource(R.string.community_agent_name_of_owner)
     val marked = stringResource(R.string.community_agent_name_marked)
-    return remember(ofOwner, marked) {
-        AgentWording({ owner, name -> String.format(ofOwner, owner, name) }, { name -> String.format(marked, name) })
+    val you = stringResource(R.string.community_client_you)
+    return remember(ofOwner, marked, you) {
+        PeopleWording(AgentWording({ owner, name -> String.format(ofOwner, owner, name) }, { name -> String.format(marked, name) }), you)
     }
 }

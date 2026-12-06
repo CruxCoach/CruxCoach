@@ -369,7 +369,7 @@ private fun AccountPane(state: CommunityHomeState, viewModel: CommunityHomeViewM
 // ── Forum: the topic list (slice 7 replaces it) ─────────────────────────────
 
 @Composable
-internal fun ForumList(forum: ForumView, people: RoomPeople, me: String, onOpen: (String) -> Unit) {
+internal fun ForumList(forum: ForumView, people: RoomPeople, me: String, hidden: Set<String>, onOpen: (String) -> Unit, onShow: (String) -> Unit) {
     if (forum.posts.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             if (forum.loading) CircularProgressIndicator()
@@ -380,6 +380,11 @@ internal fun ForumList(forum: ForumView, people: RoomPeople, me: String, onOpen:
     val time = rememberTimeFormat(withDate = true)
     LazyColumn(Modifier.fillMaxSize().testTag("community_forum"), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(forum.posts, key = { it.id }) { post ->
+            // A hidden person's topic: no title, no name; it still opens, for the comments of others.
+            if (post.author != me && post.author in hidden) {
+                HiddenTopicCard(forum.commentCounts[post.id] ?: 0, onOpen = { onOpen(post.id) }, onShow = { onShow(post.author) })
+                return@items
+            }
             Card(
                 Modifier.fillMaxWidth().clickable { onOpen(post.id) },
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),

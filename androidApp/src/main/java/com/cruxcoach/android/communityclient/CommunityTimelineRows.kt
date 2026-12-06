@@ -60,6 +60,7 @@ import com.cruxcoach.android.R
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
 import com.cruxcoach.android.ui.theme.OrangeAccent
 import com.cruxcoach.communityclient.CommunityMessage
+import com.cruxcoach.communityclient.Npub
 import com.cruxcoach.communityclient.OutgoingMessage
 import com.cruxcoach.communityclient.OutgoingState
 import com.cruxcoach.communityclient.SystemNotice
@@ -67,8 +68,6 @@ import com.cruxcoach.communityclient.ThreadSummary
 import com.halilibo.richtext.ui.RichTextStyle
 import com.halilibo.richtext.ui.material3.RichText
 import com.halilibo.richtext.ui.string.RichTextStringStyle
-import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
-import com.vitorpamplona.quartz.nip19Bech32.toNpub
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -206,7 +205,7 @@ internal fun initialsOf(label: String): String =
 
 /** "↩ 3": the thread's replies; a tap opens the thread. */
 @Composable
-private fun ThreadChip(count: Int, onOpen: () -> Unit) {
+internal fun ThreadChip(count: Int, onOpen: () -> Unit) {
     val colors = CruxCoachDesign.colors
     val label = pluralStringResource(R.plurals.community_client_replies, count, count)
     Surface(
@@ -402,7 +401,7 @@ private val npubs = java.util.concurrent.ConcurrentHashMap<String, String>()
 
 /** A key without a profile, in the npub form people copy and share. */
 internal fun shortNpubOf(pubkey: String): String = npubs.getOrPut(pubkey) {
-    runCatching { shortNpub(pubkey.hexToByteArray().toNpub()) }.getOrElse { pubkey.take(8) + "…" }
+    Npub.of(pubkey).let { npub -> if (npub == pubkey) pubkey.take(8) + "…" else shortNpub(npub) }
 }
 
 /** Links in the brand colour, readable on the dark surface; headings in Material's sizes. */

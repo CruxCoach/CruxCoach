@@ -44,15 +44,25 @@ class RoomExtrasTest {
     }
 
     @Test
-    fun agentProfile_hasAnAuthTag() {
-        val agent = event(kind = 0, tags = listOf(listOf("auth", "a1".repeat(32), "kind=9", "5a".repeat(64))), content = """{"name":"Helper"}""")
-        assertTrue(CommunityProfile.fromEvent(agent)!!.isAgent)
-        assertEquals("a1".repeat(32), CommunityProfile.fromEvent(agent)!!.owner, "the owner, for \"Wes’s Honey\" and the agent line")
+    fun agentProfile_onlyWithAVerifiedAuthTag() {
+        // Not ALICE ("a1" × 32), who signs the test events: an owner equal to the agent is refused.
+        val owner = "d4".repeat(32)
+        val agent = event(kind = 0, tags = listOf(listOf("auth", owner, "kind=0", "5a".repeat(64))), content = """{"name":"Helper"}""")
+        val trusting = OwnerAttestations({ _, _, _ -> true }, { true })
+        assertTrue(CommunityProfile.fromEvent(agent, trusting)!!.isAgent)
+        assertEquals(owner, CommunityProfile.fromEvent(agent, trusting)!!.owner, "the owner, for \"Wes’s Honey\" and the agent line")
+        val refusing = OwnerAttestations({ _, _, _ -> false }, { true })
+        assertFalse(CommunityProfile.fromEvent(agent, refusing)!!.isAgent, "a tag whose signature fails names nobody")
+        assertNull(CommunityProfile.fromEvent(agent, refusing)!!.owner)
+        assertFalse(CommunityProfile.fromEvent(agent)!!.isAgent, "nothing checks the tag: no agent")
         val person = event(kind = 0, tags = emptyList(), content = """{"name":"Mira"}""")
-        assertFalse(CommunityProfile.fromEvent(person)!!.isAgent)
-        assertNull(CommunityProfile.fromEvent(person)!!.owner)
+        assertFalse(CommunityProfile.fromEvent(person, trusting)!!.isAgent)
+        assertNull(CommunityProfile.fromEvent(person, trusting)!!.owner)
         val broken = event(kind = 0, tags = listOf(listOf("auth", "nope")), content = """{"name":"X"}""")
-        assertFalse(CommunityProfile.fromEvent(broken)!!.isAgent)
-        assertNull(CommunityProfile.fromEvent(broken)!!.owner)
+        assertFalse(CommunityProfile.fromEvent(broken, trusting)!!.isAgent)
+        assertNull(CommunityProfile.fromEvent(broken, trusting)!!.owner)
+        // Its own id: results are kept per event id, and the test events' ids count only kind and tags.
+        val self = event(kind = 0, tags = listOf(listOf("auth", CommunityTestEvents.ALICE, "", "5a".repeat(64))), content = """{"name":"Me"}""", id = id(42))
+        assertFalse(CommunityProfile.fromEvent(self, trusting)!!.isAgent, "an agent cannot attest itself")
     }
 }
