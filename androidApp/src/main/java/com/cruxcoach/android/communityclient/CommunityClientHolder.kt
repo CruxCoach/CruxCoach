@@ -535,10 +535,11 @@ class CommunityClientHolder @Inject constructor(
                 // Notifications: the rooms they name, and the ones that go once read here or on another device.
                 val notifyTarget = NotifyTarget(endpoint, pubkey)
                 ownScope.launch(Dispatchers.IO) {
-                    started.rooms.filter { it.firstListAfterSeconds != null && it.error == null }
-                        .map { list -> notifyRoomsOf(list.rooms) }
+                    val loaded = started.rooms.filter { it.firstListAfterSeconds != null && it.error == null }.map { list -> notifyRoomsOf(list.rooms) }
+                    // With the relay's key: the check trusts its notices of new DMs by it.
+                    combine(loaded, started.relayPubkey) { rooms, key -> rooms to key }
                         .distinctUntilChanged()
-                        .collect { notices.roomsLoaded(notifyTarget, it) }
+                        .collect { (rooms, key) -> notices.roomsLoaded(notifyTarget, rooms, key) }
                 }
                 ownScope.launch(Dispatchers.IO) { started.readState.readAt.collect { notices.marksMoved(notifyTarget, it) } }
                 // Time to the first room list, for the spike report (logcat only, no content).

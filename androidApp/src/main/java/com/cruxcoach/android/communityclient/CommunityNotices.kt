@@ -82,8 +82,8 @@ internal class CommunityNotices(
     }
 
     /** The rooms the user is in, as the app loaded them; rooms the user left lose their notification. */
-    fun roomsLoaded(target: NotifyTarget, rooms: List<NotifyRoom>) {
-        val gone = poller(target).rememberRooms(rooms)
+    fun roomsLoaded(target: NotifyTarget, rooms: List<NotifyRoom>, relayKey: String? = null) {
+        val gone = poller(target).rememberRooms(rooms, relayKey)
         if (gone.isNotEmpty()) sink.cancel(gone)
     }
 

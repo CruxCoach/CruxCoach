@@ -155,6 +155,8 @@ data class NotifyAsk(
     val muted: Set<String> = emptySet(),
     val hidden: Set<String> = emptySet(),
     val notified: Set<String> = emptySet(),
+    /** The relay's own key, as the app learned it: its notices of new DMs count only with it. */
+    val relayKey: String? = null,
 )
 
 /** How a check ended: findings, a key the relay does not let in, or no answer in time. */
@@ -180,12 +182,15 @@ data class NotifyFindings(
     val names: Map<String, String>,
     /** When the check asked (unix seconds). */
     val at: Long,
+    /** DMs others opened with the user that the app has not loaded yet: asked about from now on, without a name. */
+    val newRooms: List<NotifyRoom> = emptyList(),
 )
 
 /**
  * One short, bounded check for notifications: connect, sign in (NIP-42) once, ask in one request
- * for what is new in the user's rooms since the last check, close. A second small request only
- * when something will notify: the names of the newest senders. It never keeps the connection,
+ * for what is new in the user's rooms since the last check, close. Small requests after it only
+ * when needed: the messages in DMs others opened that the app does not know yet (the relay's
+ * notice that the user is in one came with the first), and the names of the newest senders. It never keeps the connection,
  * never retries, and gives up after [timeoutMs]. A full [CommunityClient] would load the member
  * lists, the room directory, the read state and up to 1 000 messages per room, over HTTP with a
  * signature per request, and stay connected; this asks only what changed since the last check.
@@ -216,6 +221,8 @@ class CommunityNotifyCheck(
     private suspend fun session(ask: NotifyAsk): NotifyCheckResult = coroutineScope {
         val scope = CoroutineScope(coroutineContext + Job(coroutineContext.job))
         val session = CommunitySession(endpoint, sockets, signer, verifier, clock, scope, authChallengeTimeoutMs = AUTH_TIMEOUT_MS)
+        // Relay-signed events count only with the relay's key: its notices of DMs the user was added to.
+        session.relayPubkey = ask.relayKey
         try {
             session.start()
             when (session.state.first { it == SessionState.Ready || it is SessionState.NotMember || it is SessionState.Offline }) {
@@ -251,9 +258,14 @@ class CommunityNotifyCheck(
             if (mentionable.isNotEmpty()) add(RelayFilter(kinds = UnreadRules.KINDS, tags = mapOf('h' to mentionable, 'p' to listOf(me)), since = since, limit = MENTION_LIMIT))
             if (ask.seedThreads) add(RelayFilter(kinds = UnreadRules.KINDS, authors = listOf(me), tags = mapOf('h' to rooms), since = floor, limit = OWN_LIMIT))
             if (cipher != null) add(CommunityFilters.readStates(me).copy(since = since))
+            // DMs opened with the user since: not in the app's list while it was closed.
+            if (ask.relayKey != null) add(CommunityFilters.dmsAddedTo(me, since, NEW_DM_LIMIT))
         }
-        val events = session.query(filters).distinctBy { it.id }
-        val messages = events.filter { it.kind in UnreadRules.KINDS && it.channelId in rooms }
+        val first = session.query(filters).distinctBy { it.id }
+        val newDms = newDmsIn(first, me, rooms.toSet())
+        val events = if (newDms.isEmpty()) first else (first + messagesIn(session, newDms, since)).distinctBy { it.id }
+        val asked = rooms + newDms
+        val messages = events.filter { it.kind in UnreadRules.KINDS && it.channelId in asked }
         val mine = messages.filter { it.pubkey == me }
         val newThreads = HashMap<String, Long>()
         for (event in mine) {
@@ -262,9 +274,27 @@ class CommunityNotifyCheck(
         }
         val threads = ask.myThreads + newThreads.keys
         val marks = mergeReadState(ask.localMarks, remoteMarks(events.filter { it.kind == CommunityKinds.APP_DATA }, me))
-        val candidates = messages.mapNotNull { NotifyRules.item(it, me, threads, direct) }
+        val candidates = messages.mapNotNull { NotifyRules.item(it, me, threads, direct + newDms) }
         val items = NotifyRules.select(candidates, marks, floor, ask.muted, ask.hidden, ask.notified)
-        return NotifyFindings(items, marks, newThreads, names(session, items), at)
+        return NotifyFindings(items, marks, newThreads, names(session, items), at, newDms.map { NotifyRoom(it, "", ChannelType.DM.wire) })
+    }
+
+    /** The DMs the relay's notices in [events] add the user to that are not in [known], newest first. */
+    private fun newDmsIn(events: List<CommunityEvent>, me: String, known: Set<String>): List<String> =
+        events.filter { e ->
+            e.kind == CommunityKinds.MEMBER_ADDED && me in e.tagValues("p") && ChannelType.DM.wire in e.tagValues("t")
+        }
+            .sortedByDescending { it.createdAt }
+            .mapNotNull { it.tagValue("h") }
+            .filter { it !in known }
+            .distinct()
+            .take(NEW_DM_LIMIT)
+
+    /** The messages since [since] in [dms]; none when the request fails (the next check asks again). */
+    private suspend fun messagesIn(session: CommunitySession, dms: List<String>, since: Long): List<CommunityEvent> = try {
+        session.query(listOf(RelayFilter(kinds = UnreadRules.KINDS, tags = mapOf('h' to dms), since = since, limit = DIRECT_LIMIT)), NEW_DMS_TIMEOUT_MS)
+    } catch (e: CommunityException) {
+        emptyList()
     }
 
     /** The marks in the user's read-state blobs (any device), as [ReadStateSync] takes them in. */
@@ -308,6 +338,8 @@ class CommunityNotifyCheck(
         const val TIMEOUT_MS = 18_000L
         private const val AUTH_TIMEOUT_MS = 8_000L
         private const val NAMES_TIMEOUT_MS = 5_000L
+        private const val NEW_DMS_TIMEOUT_MS = 5_000L
+        private const val NEW_DM_LIMIT = 20
         private const val NEW_LIMIT = 500
         private const val MENTION_LIMIT = 100
         private const val DIRECT_LIMIT = 100

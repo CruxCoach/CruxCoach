@@ -87,7 +87,10 @@ internal suspend fun checkDms(
     // The background check reports a DM message, once.
     delay(1_100)
     val start = clock.nowSeconds()
-    val store = MemoryNotifyStateStore(NotifyState(cursor = start, startedAt = start, rooms = listOf(NotifyRoom(dmId, "", ChannelType.DM.wire))))
+    // With the relay's key, so the check also asks for the relay's notices of new DMs (kind:44100).
+    val store = MemoryNotifyStateStore(
+        NotifyState(cursor = start, startedAt = start, rooms = listOf(NotifyRoom(dmId, "", ChannelType.DM.wire)), relayKey = joiner.session.relayPubkey),
+    )
     fun check() = CommunityNotifyCheck(endpoint, OkHttpCommunitySocketFactory(http), joinerSigner, JvmTestVerifier, clock)
     val ping = accepted(owner.sendMessage(dmId, "one more"))
     val plan = CommunityNotifyPoller(store, clock).poll(check(), emptySet(), emptySet(), emptyMap())
