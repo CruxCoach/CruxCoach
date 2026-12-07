@@ -45,8 +45,6 @@ import androidx.compose.material3.InputChipDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
@@ -96,6 +94,8 @@ data class SearchActions(
     val onHidePerson: (String, Boolean) -> Unit = { _, _ -> },
     /** The person sheet's "Message": the DM with them. */
     val onMessage: (String) -> Unit = {},
+    /** "OK" on the sheet's line saying why "Message" failed. */
+    val onDismissMessageFailure: () -> Unit = {},
 )
 
 /** The magnifier in the room list's and a room's app bar. */
@@ -131,10 +131,10 @@ fun CommunitySearchScreen(
             onClosePerson = viewModel::closePerson,
             onHidePerson = viewModel::setHidden,
             onMessage = viewModel::message,
+            onDismissMessageFailure = viewModel::clearDmError,
         )
     }
-    val snackbar = remember { SnackbarHostState() }
-    // "Message" opened the DM: there, as from a room; why not, in one line.
+    // "Message" opened the DM: there, as from a room (why not: one line on the sheet).
     val openedDm by viewModel.openedDm.collectAsStateWithLifecycle()
     openedDm?.let { id ->
         LaunchedEffect(id) {
@@ -142,9 +142,7 @@ fun CommunitySearchScreen(
             onOpenRoom(id, ChannelType.DM.wire, null)
         }
     }
-    val dmFailure by viewModel.dmFailure.collectAsStateWithLifecycle()
-    ActionFeedbackEffect(dmFailure?.let { ActionFeedback.Failed(it) }, snackbar, viewModel::clearDmError)
-    CommunitySearchContent(state.copy(input = viewModel.input), actions, snackbar = snackbar)
+    CommunitySearchContent(state.copy(input = viewModel.input), actions)
 }
 
 /** A message found opens where it is: its thread, or its room at it ([searchTarget]). */
@@ -170,11 +168,9 @@ fun CommunitySearchContent(
     state: SearchScreenState,
     actions: SearchActions,
     listState: LazyListState = rememberLazyListState(),
-    snackbar: SnackbarHostState = remember { SnackbarHostState() },
 ) {
     NewResultsAtTheTop(state, listState)
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             Column {
                 SearchField(state.input, actions)
@@ -204,7 +200,7 @@ fun CommunitySearchContent(
             }
         }
     }
-    state.person?.let { PersonSheet(it, state.names, actions, state.messaging) }
+    state.person?.let { PersonSheet(it, state.names, actions, state.messaging, state.messageFailure) }
 }
 
 /**

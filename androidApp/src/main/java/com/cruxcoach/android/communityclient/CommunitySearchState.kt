@@ -90,6 +90,8 @@ data class SearchScreenState(
     val query: Int = 0,
     /** "Message" on a person's sheet is opening the DM. */
     val messaging: Boolean = false,
+    /** Why "Message" did not open the DM: one line on the person's sheet. */
+    val messageFailure: PublishError? = null,
 )
 
 /**

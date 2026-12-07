@@ -85,6 +85,8 @@ private data class SearchChoices(
     val person: String? = null,
     /** "Message" is opening a DM. */
     val messaging: Boolean = false,
+    /** Why "Message" did not open the DM of the person whose sheet is open. */
+    val failure: PublishError? = null,
 )
 
 /** What a search found, and the number of the query it answers. */
@@ -146,18 +148,13 @@ class CommunitySearchViewModel internal constructor(
     ) { (answer, chosen, online), rooms, profiles, hidden, words ->
         val now = System.currentTimeMillis() / 1000
         buildSearchState(answer.found, chosen.scope, chosen.room, chosen.person, online, rooms, profiles, hidden, port.me, words, now, answer.query)
-            .copy(messaging = chosen.messaging)
+            .copy(messaging = chosen.messaging, messageFailure = chosen.failure)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SearchScreenState(scope = choices.value.scope, room = startRoom?.let { SearchRoom(it, "") }))
 
     private val _openedDm = MutableStateFlow<String?>(null)
 
     /** The DM "Message" opened, until the screen went there. */
     val openedDm: StateFlow<String?> = _openedDm.asStateFlow()
-    private val _dmFailure = MutableStateFlow<PublishError?>(null)
-
-    /** Why "Message" did not open the DM, until it was shown. */
-    val dmFailure: StateFlow<PublishError?> = _dmFailure.asStateFlow()
-
     fun onInput(text: String) {
         input = text
         typed.value = text
@@ -178,23 +175,25 @@ class CommunitySearchViewModel internal constructor(
         more.tryEmit(Unit)
     }
 
-    fun openPerson(pubkey: String) = choices.update { it.copy(person = pubkey) }
+    fun openPerson(pubkey: String) = choices.update { it.copy(person = pubkey, failure = null) }
 
-    fun closePerson() = choices.update { it.copy(person = null) }
+    fun closePerson() = choices.update { it.copy(person = null, failure = null) }
 
     /**
      * "Message" on a person's sheet, as in a room: the DM with them, an existing one or a new one;
      * the sheet closes and the screen goes there. Never with the user (the sheet does not offer it
-     * for the user or a hidden person either).
+     * for the user or a hidden person either). When it fails, the sheet stays and says why
+     * ([SearchScreenState.messageFailure]): a snackbar would be under the sheet.
      */
     fun message(pubkey: String) {
         if (pubkey == port.me || choices.value.messaging) return
-        _dmFailure.value = null
-        choices.update { it.copy(messaging = true) }
+        choices.update { it.copy(messaging = true, failure = null) }
         viewModelScope.launch {
             val (id, error) = port.openDm(pubkey)
-            _dmFailure.value = error
-            choices.update { it.copy(messaging = false, person = if (id != null) null else it.person) }
+            choices.update { c ->
+                // Only on this person's sheet: not on one opened since, nor after it was closed.
+                c.copy(messaging = false, person = if (id != null) null else c.person, failure = error.takeIf { c.person == pubkey })
+            }
             if (id != null) _openedDm.value = id
         }
     }
@@ -204,9 +203,8 @@ class CommunitySearchViewModel internal constructor(
         _openedDm.value = null
     }
 
-    fun clearDmError() {
-        _dmFailure.value = null
-    }
+    /** The failure line's "OK", where trying again does not help. */
+    fun clearDmError() = choices.update { it.copy(failure = null) }
 
     /** On this device only, as in the room ("Hide person"). */
     fun setHidden(pubkey: String, on: Boolean) = port.setHidden(pubkey, on)
