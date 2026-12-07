@@ -144,18 +144,27 @@ data class DmOpened(val result: PublishResult, val channelId: String?, val creat
 data class DmVisibility(val hidden: Set<String>, val at: Long)
 
 /**
- * Which DMs are hidden for the user: the relay's snapshot ([DmVisibility]), and what this device
+ * Which DMs are hidden for the user: the relay's snapshots ([DmVisibility]), and what this device
  * did since ([hiddenHere], [shownHere], unix seconds). The relay does not show a hidden DM again
  * when someone writes in it; as in the Buzz phone app, the client does ([written]).
+ *
+ * The relay signs its whole list anew whenever the user hides or opens a DM (side_effects.rs at
+ * d676c7b), so a snapshot's time is the hide time only of the DMs it lists first; one listed
+ * before keeps its earlier time ([listedSince]).
  */
 data class DmHides(
     val snapshot: DmVisibility? = null,
+    /** Since when each DM of [snapshot] is listed, as far as this device saw the snapshots come. */
+    val listedSince: Map<String, Long> = emptyMap(),
     val hiddenHere: Map<String, Long> = emptyMap(),
     val shownHere: Map<String, Long> = emptyMap(),
 ) {
     /** Since when [id] is hidden; null while it shows. */
     fun hiddenSince(id: String): Long? {
-        val since = listOfNotNull(snapshot?.takeIf { id in it.hidden }?.at, hiddenHere[id]).maxOrNull() ?: return null
+        val listed = listedSince[id]
+        val here = hiddenHere[id]
+        // Hidden on this device: its own time, not the snapshot's, which the relay may date a second or two on.
+        val since = if (here != null && (listed == null || listed - here <= LOCAL_HIDE_SLACK_SECONDS)) here else listed ?: return null
         return since.takeIf { (shownHere[id] ?: Long.MIN_VALUE) < it }
     }
 
@@ -163,9 +172,25 @@ data class DmHides(
 
     fun show(id: String, at: Long): DmHides = copy(shownHere = shownHere + (id to at), hiddenHere = hiddenHere - id)
 
-    /** A newer snapshot replaces the one known; an older one (from the cache, say) changes nothing. */
-    fun withSnapshot(next: DmVisibility?): DmHides =
-        if (next == null || (snapshot != null && next.at <= snapshot.at)) this else copy(snapshot = next)
+    /**
+     * A newer snapshot replaces the one known; an older one (from the cache, say) changes nothing.
+     * A DM it lists first is hidden from its time on, also if it showed here; one it lists again
+     * keeps its time, so a DM shown here stays shown. One hidden here that a clearly later snapshot
+     * no longer lists was opened again elsewhere.
+     */
+    fun withSnapshot(next: DmVisibility?): DmHides {
+        if (next == null || (snapshot != null && next.at <= snapshot.at)) return this
+        val first = next.hidden - listedSince.keys
+        return copy(
+            snapshot = next,
+            listedSince = next.hidden.associateWith { listedSince[it] ?: next.at },
+            hiddenHere = hiddenHere.filter { (id, at) -> id in next.hidden || next.at - at <= LOCAL_HIDE_SLACK_SECONDS },
+            shownHere = shownHere - first,
+        )
+    }
+
+    /** Whether the relay's newest snapshot lists [id] as hidden. */
+    fun listed(id: String): Boolean = id in listedSince
 
     /**
      * The hidden DMs someone wrote in after they were hidden, each with the time of the newest
@@ -176,4 +201,9 @@ data class DmHides(
             val since = hiddenSince(id) ?: return@mapNotNull null
             items.filter { it.createdAt > since }.maxOfOrNull { it.createdAt }?.let { id to it }
         }.toMap()
+
+    private companion object {
+        /** How far the relay may date a snapshot past a hide: it signs each at (previous + 1) or later. */
+        const val LOCAL_HIDE_SLACK_SECONDS = 5L
+    }
 }

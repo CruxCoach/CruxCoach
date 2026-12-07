@@ -115,6 +115,9 @@ class CommunityClient(
     /** DM id → whether the user wrote there; a DM not looked up yet is missing. */
     private val dmWrote = MutableStateFlow<Map<String, Boolean>>(emptyMap())
 
+    /** DMs this client is opening again everywhere after someone wrote ([resurface]), one try loop each. */
+    private val resurfacing = MutableStateFlow<Set<String>>(emptySet())
+
     /**
      * Room id → unread messages by others (member rooms only), as the Buzz phone app counts
      * them: top-level messages and topics, mentions of the user, broadcasts, and replies in
@@ -622,20 +625,33 @@ class CommunityClient(
     /**
      * Someone wrote in the hidden DM [id] (newest at [at]): it shows here at once, and, while it has
      * everyone it started with, everywhere (kind:41010 to its others, as the Buzz phone app does).
+     * A try that fails is made again a little later, while the relay still lists the DM hidden.
      */
     private fun resurface(id: String, at: Long) {
         dmHides.update { it.show(id, at) }
         val channel = _rooms.value.rooms.firstOrNull { it.channel.id == id }?.channel ?: return
         if (!DirectMessages.canReopen(channel, me)) return
+        if (id in resurfacing.getAndUpdate { it + id }) return
         scope.launch {
-            val result = try {
-                session.publish(DirectMessages.openRequest(DirectMessages.others(channel, me), clock.nowSeconds()))
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                return@launch
+            try {
+                for ((n, wait) in RESURFACE_WAITS_MS.withIndex()) {
+                    delay(wait)
+                    if (n > 0 && !dmHides.value.listed(id)) return@launch
+                    val result = try {
+                        session.publish(DirectMessages.openRequest(DirectMessages.others(channel, me), clock.nowSeconds()))
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        null
+                    }
+                    if (result?.accepted == true) {
+                        refreshRooms()
+                        return@launch
+                    }
+                }
+            } finally {
+                resurfacing.update { it - id }
             }
-            if (result.accepted) refreshRooms()
         }
     }
 
@@ -1222,6 +1238,9 @@ private const val MAX_LIVE_DELETED = 2_000
 
 /** How long a user action waits for the connection before it gives up. */
 private const val READY_TIMEOUT_MS = 15_000L
+
+/** Before each try to open a hidden DM again everywhere: at once, then a little later twice. */
+private val RESURFACE_WAITS_MS = listOf(0L, 5_000L, 30_000L)
 
 /** One chunk of the lookup whether the user wrote in DMs others opened: short, it only marks "New". */
 private const val DM_LOOKUP_TIMEOUT_MS = 8_000L

@@ -10,6 +10,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
@@ -245,6 +246,37 @@ class CommunityDmClientTest {
         assertFalse(client.dm(PAIR).dmHidden)
         val reopen = signer.signed.single { it.kind == CommunityKinds.DM_OPEN }
         assertEquals(listOf(listOf("p", ALICE)), reopen.tags, "the same people, so the relay finds the same DM")
+        client.stop()
+        scope.cancel()
+    }
+
+    @Test
+    fun aDmThatCameBack_staysBack_whenAnotherIsHidden_andAFailedOpenIsTriedAgain() = runTest {
+        hidden = setOf(PAIR)
+        val (client, scope) = startedClient()
+        factory.last.listener.onMessage("""["EVENT","${liveSubscription()}",${message(2, PAIR, now).toJson()}]""")
+        runCurrent()
+        assertFalse(client.dm(PAIR).dmHidden)
+        val first = signer.signed.single { it.kind == CommunityKinds.DM_OPEN }
+        factory.last.listener.onMessage("""["OK","${first.id}",false,"error: try again"]""")
+        runCurrent()
+        // The user hides the group meanwhile: the relay signs its list anew, naming both, a second on.
+        val hiding = async { client.hideDm(GROUP) }
+        runCurrent()
+        factory.last.listener.onMessage("""["OK","${signer.signed.last { it.kind == CommunityKinds.DM_HIDE }.id}",true,"{}"]""")
+        runCurrent()
+        assertTrue(hiding.await().accepted)
+        hidden = setOf(PAIR, GROUP)
+        snapshotAt = now + 1
+        answerRelay()
+        assertFalse(client.dm(PAIR).dmHidden, "listed before and written in since: it stays back")
+        assertTrue(client.dm(GROUP).dmHidden)
+        // The relay still lists it hidden: the open goes again a little later.
+        advanceTimeBy(5_001)
+        runCurrent()
+        val opens = signer.signed.filter { it.kind == CommunityKinds.DM_OPEN }
+        assertEquals(2, opens.size, "tried again")
+        assertEquals(listOf(listOf("p", ALICE)), opens.last().tags)
         client.stop()
         scope.cancel()
     }
