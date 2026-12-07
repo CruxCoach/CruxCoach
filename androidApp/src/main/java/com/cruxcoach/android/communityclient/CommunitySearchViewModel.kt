@@ -1,8 +1,5 @@
 package com.cruxcoach.android.communityclient
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -97,9 +94,9 @@ private fun SearchResults.sameQuery(other: SearchResults) = term?.text == other.
 
 /**
  * The community search: messages (on the server, offline in the cache), rooms and people, with
- * the room from the route as a removable limit. The text field's text lives here ([input]), as
- * Compose state, so typing never waits for a flow; the search itself waits for a pause and runs
- * one at a time ([searchResults]), on [work], not the main thread.
+ * the room from the route as a removable limit. The text field's text lives in the screen, which
+ * tells [onInput]; the search waits for a pause and runs one at a time ([searchResults]), and the
+ * screen state is built from its answers, both on [work], not the main thread.
  */
 @HiltViewModel
 class CommunitySearchViewModel internal constructor(
@@ -112,11 +109,10 @@ class CommunitySearchViewModel internal constructor(
 
     private val startRoom: String? = savedState.get<String>("room")?.takeIf { it.isNotBlank() }
 
-    /** What the field shows. */
-    var input by mutableStateOf("")
-        private set
-
     private val typed = MutableStateFlow("")
+
+    /** The text typed last: the field starts from it when the screen comes back (from a result, after a rotation). */
+    val input: String get() = typed.value
     private val choices = MutableStateFlow(
         // From a room, its messages; from the list, what the user searched last.
         SearchChoices(if (startRoom != null) SearchScope.MESSAGES else LastSearchScope.scope, startRoom),
@@ -149,14 +145,16 @@ class CommunitySearchViewModel internal constructor(
         val now = System.currentTimeMillis() / 1000
         buildSearchState(answer.found, chosen.scope, chosen.room, chosen.person, online, rooms, profiles, hidden, port.me, words, now, answer.query)
             .copy(messaging = chosen.messaging, messageFailure = chosen.failure)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SearchScreenState(scope = choices.value.scope, room = startRoom?.let { SearchRoom(it, "") }))
+    }
+        // Names, snippets and DM titles for every result, again for each batch of names that comes in.
+        .flowOn(work)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SearchScreenState(scope = choices.value.scope, room = startRoom?.let { SearchRoom(it, "") }))
 
     private val _openedDm = MutableStateFlow<String?>(null)
 
     /** The DM "Message" opened, until the screen went there. */
     val openedDm: StateFlow<String?> = _openedDm.asStateFlow()
     fun onInput(text: String) {
-        input = text
         typed.value = text
     }
 
