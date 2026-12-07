@@ -51,9 +51,13 @@ internal class CountingSigner(override val pubkey: String) : CommunitySigner {
 
 /**
  * A relay that lets every key in and answers each REQ from [events] by kinds, authors, `#` tags,
- * since and limit, then EOSE. [silent]: the connection never opens.
+ * since and limit, then EOSE. [silent]: the connection never opens. [refuse]: the key is no member.
  */
-internal class NotifyTestRelay(var events: List<CommunityEvent> = emptyList(), private val silent: Boolean = false) : CommunitySocketFactory {
+internal class NotifyTestRelay(
+    var events: List<CommunityEvent> = emptyList(),
+    private val silent: Boolean = false,
+    var refuse: Boolean = false,
+) : CommunitySocketFactory {
     var opened = 0
     val sockets = mutableListOf<Socket>()
 
@@ -75,7 +79,10 @@ internal class NotifyTestRelay(var events: List<CommunityEvent> = emptyList(), p
             if (closed) return false
             val frame = Json.parseToJsonElement(text).jsonArray
             when (frame[0].jsonPrimitive.content) {
-                "AUTH" -> listener.onMessage("""["OK","${frame[1].jsonObject.getValue("id").jsonPrimitive.content}",true,""]""")
+                "AUTH" -> {
+                    val id = frame[1].jsonObject.getValue("id").jsonPrimitive.content
+                    listener.onMessage(if (refuse) """["OK","$id",false,"restricted: not a relay member"]""" else """["OK","$id",true,""]""")
+                }
                 "REQ" -> {
                     val sub = frame[1].jsonPrimitive.content
                     frame.drop(2).flatMap { matching(it.jsonObject) }.distinctBy { it.id }
@@ -223,6 +230,33 @@ class CommunityNotifierTest {
         assertEquals(NotifyRun.CHECKED, notifier.runGated())
         assertEquals(1, sink.posted.size)
         assertEquals(2, relay.opened)
+    }
+
+    @Test
+    fun aKeyTheRelayRefuses_clearsWhatShows_andLaterRunsConnectToNothing() = runTest {
+        val relay = NotifyTestRelay(listOf(mention(1, t0 + 10), profile))
+        val port = FakePort(relay)
+        val sink = ListSink()
+        val notifier = CommunityNotifier(port, sink, clock)
+        assertEquals(NotifyRun.CHECKED, notifier.runGated())
+        assertEquals(1, sink.posted.size)
+
+        // Left in another app, or removed: the relay refuses the key at sign-in.
+        relay.refuse = true
+        now += 900
+        notifier.run()
+        assertTrue(ShadowLog.getLogsForTag("CommunityNotify").any { "outcome=NOT_MEMBER" in it.msg })
+        assertEquals(1, sink.cancelledAll, "nothing of that membership stays on show")
+        assertEquals(2, relay.opened)
+        assertEquals(2, port.signer.count)
+
+        // Every later run stops before connecting, until the app loads the room list again.
+        repeat(3) {
+            now += 900
+            assertEquals(NotifyRun.NO_ROOMS, notifier.runGated())
+        }
+        assertEquals(2, relay.opened, "no connection")
+        assertEquals(2, port.signer.count, "no signature")
     }
 
     @Test

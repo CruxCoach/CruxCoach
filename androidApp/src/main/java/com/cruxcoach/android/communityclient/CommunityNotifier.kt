@@ -55,7 +55,7 @@ internal interface CommunityNoticeSink {
 }
 
 /** How a background run of the community leg ended; logged, nothing else. */
-internal enum class NotifyRun { OFF, AMBER, SWITCH_OFF, NOT_ALLOWED, ON_SCREEN, TOO_SOON, FIRST_RUN, NO_ROOMS, NO_ANSWER, CHECKED, TIMEOUT, FAILED }
+internal enum class NotifyRun { OFF, AMBER, SWITCH_OFF, NOT_ALLOWED, ON_SCREEN, TOO_SOON, FIRST_RUN, NO_ROOMS, NO_ANSWER, NOT_MEMBER, CHECKED, TIMEOUT, FAILED }
 
 /**
  * The community leg of the notification worker: every 15 minutes, while the app is not on screen,
@@ -110,13 +110,20 @@ class CommunityNotifier internal constructor(
         if (!poller.mayAsk(MIN_GAP_SECONDS)) return NotifyRun.TOO_SOON
         val prefs = port.roomPrefs(target)
         val plan = poller.poll(port.check(target), prefs.muted, prefs.hidden, port.localMarks(target))
-        if (plan.cancel.isNotEmpty()) sink.cancel(plan.cancel)
+        if (plan.outcome == NotifyOutcome.NOT_MEMBER) {
+            // The relay refused the key: nothing of that membership shows, and no run asks again
+            // until the app loads the room list again.
+            sink.cancelAll()
+        } else if (plan.cancel.isNotEmpty()) {
+            sink.cancel(plan.cancel)
+        }
         if (plan.post.isNotEmpty()) sink.post(target, plan.post)
         Log.i(TAG, "event=community_notify_plan posted=${plan.post.size} cancelled=${plan.cancel.size}")
         return when (plan.outcome) {
             NotifyOutcome.FIRST_RUN -> NotifyRun.FIRST_RUN
             NotifyOutcome.NO_ROOMS -> NotifyRun.NO_ROOMS
             NotifyOutcome.NO_ANSWER -> NotifyRun.NO_ANSWER
+            NotifyOutcome.NOT_MEMBER -> NotifyRun.NOT_MEMBER
             NotifyOutcome.CHECKED -> NotifyRun.CHECKED
         }
     }

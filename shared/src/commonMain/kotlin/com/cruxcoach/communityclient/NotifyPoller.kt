@@ -32,6 +32,8 @@ data class NotifyState(
     val cursor: Long? = null,
     /** The user's own messages back to the retention floor were read once, for their threads. */
     val seeded: Boolean = false,
+    /** The cursor is a starting point ("from now"): the next check asks from it, without the overlap. */
+    val fromCursor: Boolean = false,
     /** Threads the user started or answered: root → the user's newest message there. */
     val threads: Map<String, Long> = emptyMap(),
     /** Messages notified: id → created_at, kept while a check still asks that far back. */
@@ -80,7 +82,7 @@ data class RoomNotice(
 )
 
 /** How a run ended, for the log (no content). */
-enum class NotifyOutcome { FIRST_RUN, NO_ROOMS, NO_ANSWER, CHECKED }
+enum class NotifyOutcome { FIRST_RUN, NO_ROOMS, NO_ANSWER, NOT_MEMBER, CHECKED }
 
 /** What a run changes on the phone: notifications to show (or update) and rooms whose notification goes. */
 data class NotifyPlan(
@@ -105,9 +107,11 @@ class CommunityNotifyPoller(private val store: NotifyStateStore, private val clo
     fun skip(onScreen: Boolean) {
         store.update { state ->
             when {
-                onScreen -> if (state.cursor == null) state.copy(cursor = clock.nowSeconds()) else state
-                state.cursor == null && state.posted.isEmpty() -> state
-                else -> state.copy(cursor = null, posted = emptyMap())
+                onScreen -> if (state.cursor == null) state.copy(cursor = clock.nowSeconds(), fromCursor = true) else state
+                state.cursor == null && state.posted.isEmpty() && !state.seeded -> state
+                // Threads the user starts or answers meanwhile are not seen: the next check reads the
+                // user's own messages back to the floor again. The threads known stay.
+                else -> state.copy(cursor = null, posted = emptyMap(), seeded = false)
             }
         }
     }
@@ -125,12 +129,12 @@ class CommunityNotifyPoller(private val store: NotifyStateStore, private val clo
         val rooms = state.rooms?.takeIf { it.isNotEmpty() } ?: return NotifyPlan(NotifyOutcome.NO_ROOMS)
         val cursor = state.cursor
         if (cursor == null) {
-            store.update { it.copy(cursor = it.cursor ?: clock.nowSeconds()) }
+            store.update { if (it.cursor == null) it.copy(cursor = clock.nowSeconds(), fromCursor = true) else it }
             return NotifyPlan(NotifyOutcome.FIRST_RUN)
         }
         val ask = NotifyAsk(
             rooms = rooms,
-            since = cursor - OVERLAP_SECONDS,
+            since = if (state.fromCursor) cursor else cursor - OVERLAP_SECONDS,
             myThreads = state.threads.keys,
             seedThreads = !state.seeded,
             localMarks = localMarks,
@@ -139,7 +143,17 @@ class CommunityNotifyPoller(private val store: NotifyStateStore, private val clo
             notified = state.notified.keys,
         )
         store.update { it.copy(asked = clock.nowSeconds()) }
-        val found = check.run(ask) ?: return NotifyPlan(NotifyOutcome.NO_ANSWER)
+        val found = when (val result = check.run(ask)) {
+            is NotifyCheckResult.Found -> result.findings
+            NotifyCheckResult.NoAnswer -> return NotifyPlan(NotifyOutcome.NO_ANSWER)
+            NotifyCheckResult.NotMember -> {
+                // Left or removed: no room list, so no run connects or signs again until the app loads
+                // one (a new membership); that one starts from then, as after joining.
+                var shown = emptySet<String>()
+                store.update { s -> shown = s.posted.keys; s.copy(rooms = null, posted = emptyMap(), cursor = null, fromCursor = false, seeded = false) }
+                return NotifyPlan(NotifyOutcome.NOT_MEMBER, cancel = shown)
+            }
+        }
         var plan = NotifyPlan(NotifyOutcome.CHECKED)
         store.update { fresh -> commit(fresh, found).also { plan = it.second }.first }
         return plan
@@ -154,7 +168,7 @@ class CommunityNotifyPoller(private val store: NotifyStateStore, private val clo
         for ((roomId, items) in fresh) {
             val earlier = posted[roomId].orEmpty().filter { old -> items.none { it.id == old.id } && UnreadRules.isUnread(old.unread, roomId, found.marks, floor) }
             val all = earlier + items.map(NotifyPosted::of)
-            val latest = items.maxWith(compareBy<NotifyItem> { it.createdAt }.thenBy { it.id })
+            val latest = items.maxWith(NotifyRules.NEWEST_LAST)
             val threads = all.map { it.thread }.distinct()
             notices += RoomNotice(rooms.getValue(roomId), all.size, latest, found.names[latest.author], threads.singleOrNull())
             posted[roomId] = all.sortedBy { it.createdAt }.takeLast(MAX_POSTED_PER_ROOM)
@@ -170,6 +184,7 @@ class CommunityNotifyPoller(private val store: NotifyStateStore, private val clo
             .newest(MAX_THREADS)
         val next = state.copy(
             cursor = maxOf(state.cursor ?: 0, found.at),
+            fromCursor = false,
             seeded = true,
             threads = threads,
             notified = notified,
@@ -222,11 +237,12 @@ class CommunityNotifyPoller(private val store: NotifyStateStore, private val clo
 
     companion object {
         /**
-         * Each check asks this far before the last one: a message may reach the relay a little
-         * after its `created_at` (a sender's clock, a send from the outbox after a short offline).
-         * What was notified in the overlap is not notified again.
+         * Each check asks this far before the last one: a message may reach the relay after its
+         * `created_at` (a sender's clock, "send again" with the same signed event), and the relay
+         * takes `created_at` up to 900 s in the past. What was notified in the overlap is not
+         * notified again: the notified ids are kept for the same window.
          */
-        const val OVERLAP_SECONDS = 300L
+        const val OVERLAP_SECONDS = 900L
         private const val MAX_NOTIFIED = 2_000
         private const val MAX_THREADS = 500
         private const val MAX_POSTED_PER_ROOM = 100
