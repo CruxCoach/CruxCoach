@@ -61,6 +61,7 @@ class CommunitySearchScreenTest {
         onOpenPerson = { events += "person:$it" },
         onClosePerson = { events += "close" },
         onHidePerson = { key, on -> events += "hide:$key:$on" },
+        onMessage = { events += "dm:$it" },
     )
 
     private fun show(state: SearchScreenState) {
@@ -208,6 +209,35 @@ class CommunitySearchScreenTest {
         // The sheet slides in: its button's action, not a tap at a place that is still moving.
         compose.onNodeWithTag("community_person_hide").assert(hasText("Person ausblenden")).performSemanticsAction(SemanticsActions.OnClick)
         assertEquals("hide:$mira:true", events.last())
+        // "Message", as on a person in a room.
+        compose.onNodeWithTag("community_person_message").assert(hasText("Nachricht")).performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals("dm:$mira", events.last())
+    }
+
+    @Test
+    fun noMessage_forSomeoneHidden_orTheUser() {
+        val hidden = PersonResult(mira, "Mira Stein", emptyList(), "npub1abc…xyz", hidden = true, isAgent = false)
+        show(SearchScreenState(input = "mira", scope = SearchScope.PEOPLE, phase = SearchPhase.RESULTS, people = listOf(hidden), names = names, person = hidden))
+        compose.waitForIdle()
+        compose.onNodeWithTag("community_person_sheet").assertExists()
+        compose.onNodeWithTag("community_person_message").assertDoesNotExist()
+        shown = shown.copy(person = hidden.copy(hidden = false, isMe = true))
+        compose.waitForIdle()
+        compose.onNodeWithTag("community_person_sheet").assertExists()
+        compose.onNodeWithTag("community_person_message").assertDoesNotExist()
+    }
+
+    @Test
+    fun aDm_showsByTheListsName_inAResultAndOnTheRoomChip() {
+        val inDm = message("m1", "Kilter morgen?", listOf(0..5)).copy(roomId = "dm-1", roomType = "dm", roomName = "Jonas Berg")
+        show(SearchScreenState(input = "kilter", phase = SearchPhase.RESULTS, names = names, now = 1_800_000_000, messages = listOf(inDm)))
+        compose.onNodeWithText("Jonas Berg").assertIsDisplayed()
+        compose.onNodeWithText("#Jonas Berg").assertDoesNotExist()
+        shown = SearchScreenState(room = SearchRoom("dm-2", "Mira Stein", dm = true))
+        compose.onNodeWithText("Mira Stein").assertIsDisplayed()
+        compose.onNodeWithText("#Mira Stein").assertDoesNotExist()
+        shown = SearchScreenState(room = SearchRoom("dm-3", "", dm = true))
+        compose.onNodeWithText("Direktnachricht").assertIsDisplayed()
     }
 
     @Test

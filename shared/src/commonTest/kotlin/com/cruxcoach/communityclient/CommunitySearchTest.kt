@@ -45,12 +45,13 @@ class CommunitySearchTest {
         people: suspend (String, Int) -> List<CommunityEvent> = { _, _ -> emptyList() },
         profiles: Map<String, CommunityProfile> = emptyMap(),
         asked: MutableList<RelayFilter> = mutableListOf(),
+        roomList: List<RoomListItem> = rooms,
     ) = CommunitySearch(
         find = { asked += it; answer },
         changes = changes,
         findPeople = people,
         cache = cache,
-        roomList = { rooms },
+        roomList = { roomList },
         hidden = { hidden },
         profiles = { profiles },
         profileOf = { CommunityProfile.fromEvent(it) },
@@ -141,6 +142,28 @@ class CommunitySearchTest {
         assertEquals(listOf("r1"), CommunitySearch.matchRooms(list, term("KLETTERBAR")).map { it.channel.id })
         assertEquals(listOf("r2"), CommunitySearch.matchRooms(list, term("allgemein klettern")).map { it.channel.id })
         assertTrue(CommunitySearch.matchRooms(list, term("bouldern")).isEmpty())
+    }
+
+    private fun dm(id: String, name: String, hidden: Boolean) = RoomListItem(
+        CommunityChannel(
+            id, name, ChannelType.DM, "", null, isPrivate = true, isHidden = true, isArchived = false, joinRole = null, labels = emptyList(),
+            creator = ALICE, createdAt = null, revisionAt = 1, participants = listOf(ALICE, BOB),
+        ),
+        isMember = true,
+        lastActivityAt = null,
+        dmHidden = hidden,
+    )
+
+    @Test
+    fun dms_areSearchedLikeRooms_unlessTheUserHidThem_andAreNoRoomResult() = runTest {
+        val open = "3f2e3d4c-0000-4000-8000-000000000003"
+        val hiddenDm = "4f2e3d4c-0000-4000-8000-000000000004"
+        val list = rooms + dm(open, "Kilter DM", hidden = false) + dm(hiddenDm, "Kilter DM", hidden = true)
+        val inDm = msg(1, "Kilter morgen?", 100, channel = open)
+        val inHidden = msg(2, "Kilter heute?", 200, channel = hiddenDm)
+        val page = search(listOf(inHidden, inDm), roomList = list).messages(term("kilter"), null, null)
+        assertEquals(listOf(inDm.id), page.messages.map { it.id }, "a hidden DM stays out, as in the list")
+        assertEquals(listOf(other), CommunitySearch.matchRooms(list, term("kilter")).map { it.channel.id })
     }
 
     @Test

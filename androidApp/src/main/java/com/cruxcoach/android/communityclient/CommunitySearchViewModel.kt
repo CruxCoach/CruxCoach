@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -34,6 +35,7 @@ import kotlinx.coroutines.flow.runningFold
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /** What the search screen needs from the running client; tests fake it. No Quartz type here. */
@@ -48,6 +50,9 @@ internal interface SearchPort {
     val hidden: Flow<Set<String>>
     fun requestProfiles(pubkeys: Collection<String>)
     fun setHidden(pubkey: String, on: Boolean)
+
+    /** The DM with [pubkey], an existing one or a new one (kind:41010): its id, or why not. */
+    suspend fun openDm(pubkey: String): Pair<String?, PublishError?>
 }
 
 private class HolderSearchPort(private val holder: CommunityClientHolder) : SearchPort {
@@ -62,6 +67,8 @@ private class HolderSearchPort(private val holder: CommunityClientHolder) : Sear
         client?.requestProfiles(pubkeys)
     }
     override fun setHidden(pubkey: String, on: Boolean) = holder.setHidden(pubkey, on)
+    override suspend fun openDm(pubkey: String): Pair<String?, PublishError?> =
+        client?.let { c -> openDmOrError { c.openDm(listOf(pubkey)) } } ?: (null to PublishError.REFUSED)
 }
 
 /** The scope chosen last, for this run of the app only. */
@@ -76,6 +83,8 @@ private data class SearchChoices(
     val room: String?,
     val attempt: Int = 0,
     val person: String? = null,
+    /** "Message" is opening a DM. */
+    val messaging: Boolean = false,
 )
 
 /** What a search found, and the number of the query it answers. */
@@ -137,7 +146,17 @@ class CommunitySearchViewModel internal constructor(
     ) { (answer, chosen, online), rooms, profiles, hidden, words ->
         val now = System.currentTimeMillis() / 1000
         buildSearchState(answer.found, chosen.scope, chosen.room, chosen.person, online, rooms, profiles, hidden, port.me, words, now, answer.query)
+            .copy(messaging = chosen.messaging)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SearchScreenState(scope = choices.value.scope, room = startRoom?.let { SearchRoom(it, "") }))
+
+    private val _openedDm = MutableStateFlow<String?>(null)
+
+    /** The DM "Message" opened, until the screen went there. */
+    val openedDm: StateFlow<String?> = _openedDm.asStateFlow()
+    private val _dmFailure = MutableStateFlow<PublishError?>(null)
+
+    /** Why "Message" did not open the DM, until it was shown. */
+    val dmFailure: StateFlow<PublishError?> = _dmFailure.asStateFlow()
 
     fun onInput(text: String) {
         input = text
@@ -162,6 +181,32 @@ class CommunitySearchViewModel internal constructor(
     fun openPerson(pubkey: String) = choices.update { it.copy(person = pubkey) }
 
     fun closePerson() = choices.update { it.copy(person = null) }
+
+    /**
+     * "Message" on a person's sheet, as in a room: the DM with them, an existing one or a new one;
+     * the sheet closes and the screen goes there. Never with the user (the sheet does not offer it
+     * for the user or a hidden person either).
+     */
+    fun message(pubkey: String) {
+        if (pubkey == port.me || choices.value.messaging) return
+        _dmFailure.value = null
+        choices.update { it.copy(messaging = true) }
+        viewModelScope.launch {
+            val (id, error) = port.openDm(pubkey)
+            _dmFailure.value = error
+            choices.update { it.copy(messaging = false, person = if (id != null) null else it.person) }
+            if (id != null) _openedDm.value = id
+        }
+    }
+
+    /** The screen went to the DM "Message" opened. */
+    fun openedDmShown() {
+        _openedDm.value = null
+    }
+
+    fun clearDmError() {
+        _dmFailure.value = null
+    }
 
     /** On this device only, as in the room ("Hide person"). */
     fun setHidden(pubkey: String, on: Boolean) = port.setHidden(pubkey, on)

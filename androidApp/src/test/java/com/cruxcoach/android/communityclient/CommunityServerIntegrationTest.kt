@@ -10,6 +10,7 @@ import com.cruxcoach.communityclient.CommunityInvite
 import com.cruxcoach.communityclient.CommunityJoin
 import com.cruxcoach.communityclient.LeaveOutcome
 import com.cruxcoach.communityclient.CommunityKinds
+import com.cruxcoach.communityclient.DirectMessages
 import com.cruxcoach.communityclient.MediaKind
 import com.cruxcoach.communityclient.MediaReadTokens
 import com.cruxcoach.communityclient.MediaUploader
@@ -310,7 +311,7 @@ class CommunityServerIntegrationTest {
                 .rooms.first { it.channel.type == ChannelType.DM }.channel.id
             checkDmRequestsOutside(endpoint, mintInvite(endpoint, ownerSigner), dmId, listOf(owner.me, joiner.me), clock, http) { clientFor(endpoint, it, scope) }
 
-            // Search (S15): messages by a word, everywhere and in one room, never from a private room the joiner is not in; people by name.
+            // Search (S15): messages by a word, everywhere, in one room and in the DM, never from a private room the joiner is not in; people by name.
             checkSearch(owner, joiner, streamId)
 
             // Roles from the relay's member list; the owner cannot leave the community.
@@ -548,6 +549,22 @@ class CommunityServerIntegrationTest {
         val inPrivate = joiner.search.messages(term, privateId, null)
         assertTrue(inPrivate.ids.isEmpty(), "naming the private room finds nothing")
         println("community-it: search found ${everywhere.messages.size} everywhere, ${inRoom.messages.size} in the room, ${inPrivate.ids.size} in a private room not joined")
+
+        // The DM the DM step left (shown again for the joiner): a member finds its message, in the DM and everywhere.
+        // This test has no third person; that a non-member finds nothing is the private room's check above.
+        val dmId = assertNotNull(DirectMessages.find(joiner.rooms.value.rooms, setOf(owner.me, joiner.me)), "the DM step's DM is in the joiner's list")
+        val direct = owner.sendMessage(dmId, "direct $word").also { assertAccepted(it) }.event
+        val inDm = withTimeout(30_000) {
+            var page = joiner.search.messages(term, dmId, null)
+            while (page.messages.none { it.id == direct.id }) {
+                delay(1_000)
+                page = joiner.search.messages(term, dmId, null)
+            }
+            page
+        }
+        assertEquals(listOf(direct.id), inDm.messages.map { it.id }, "only the DM's message, in the DM")
+        assertTrue(joiner.search.messages(term, null, null).messages.any { it.id == direct.id }, "and everywhere")
+        println("community-it: search found the DM's message for a member of the DM")
 
         // People: `POST /profiles/search` by the display name the joiner set.
         val people = owner.search.people(assertNotNull(SearchTerm.of("CI joiner")), online = true)

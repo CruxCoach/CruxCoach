@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SearchOff
@@ -44,6 +45,8 @@ import androidx.compose.material3.InputChipDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
@@ -72,6 +75,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cruxcoach.android.R
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
+import com.cruxcoach.communityclient.ChannelType
 import com.cruxcoach.communityclient.SearchScope
 
 /** Everything the search screen can ask for. Each does nothing by default (design previews, tests). */
@@ -90,6 +94,8 @@ data class SearchActions(
     val onClosePerson: () -> Unit = {},
     /** The person sheet's "Hide person" or "Show": on this device only. */
     val onHidePerson: (String, Boolean) -> Unit = { _, _ -> },
+    /** The person sheet's "Message": the DM with them. */
+    val onMessage: (String) -> Unit = {},
 )
 
 /** The magnifier in the room list's and a room's app bar. */
@@ -124,9 +130,21 @@ fun CommunitySearchScreen(
             onOpenPerson = viewModel::openPerson,
             onClosePerson = viewModel::closePerson,
             onHidePerson = viewModel::setHidden,
+            onMessage = viewModel::message,
         )
     }
-    CommunitySearchContent(state.copy(input = viewModel.input), actions)
+    val snackbar = remember { SnackbarHostState() }
+    // "Message" opened the DM: there, as from a room; why not, in one line.
+    val openedDm by viewModel.openedDm.collectAsStateWithLifecycle()
+    openedDm?.let { id ->
+        LaunchedEffect(id) {
+            viewModel.openedDmShown()
+            onOpenRoom(id, ChannelType.DM.wire, null)
+        }
+    }
+    val dmFailure by viewModel.dmFailure.collectAsStateWithLifecycle()
+    ActionFeedbackEffect(dmFailure?.let { ActionFeedback.Failed(it) }, snackbar, viewModel::clearDmError)
+    CommunitySearchContent(state.copy(input = viewModel.input), actions, snackbar = snackbar)
 }
 
 /** A message found opens where it is: its thread, or its room at it ([searchTarget]). */
@@ -148,9 +166,15 @@ internal fun openResult(
  * spinner, the results, "Nothing found", or "Search failed" with "Retry".
  */
 @Composable
-fun CommunitySearchContent(state: SearchScreenState, actions: SearchActions, listState: LazyListState = rememberLazyListState()) {
+fun CommunitySearchContent(
+    state: SearchScreenState,
+    actions: SearchActions,
+    listState: LazyListState = rememberLazyListState(),
+    snackbar: SnackbarHostState = remember { SnackbarHostState() },
+) {
     NewResultsAtTheTop(state, listState)
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             Column {
                 SearchField(state.input, actions)
@@ -180,7 +204,7 @@ fun CommunitySearchContent(state: SearchScreenState, actions: SearchActions, lis
             }
         }
     }
-    state.person?.let { PersonSheet(it, state.names, actions) }
+    state.person?.let { PersonSheet(it, state.names, actions, state.messaging) }
 }
 
 /**
@@ -263,11 +287,14 @@ private fun ScopeChips(state: SearchScreenState, actions: SearchActions) {
             InputChip(
                 selected = true,
                 onClick = actions.onClearRoom,
-                label = { Text("#" + room.name, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 180.dp)) },
+                // A DM by the name the list gives it, with the list's symbol instead of "#".
+                label = { Text(roomLabel(room), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 180.dp)) },
+                leadingIcon = if (!room.dm) null else ({ Icon(if (room.group) Icons.Outlined.Group else Icons.Outlined.Person, null, Modifier.size(18.dp)) }),
                 trailingIcon = { Icon(Icons.Outlined.Close, stringResource(R.string.community_search_everywhere), Modifier.size(18.dp)) },
                 colors = InputChipDefaults.inputChipColors(
                     selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
                     selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    selectedLeadingIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
                     selectedTrailingIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
                 ),
                 modifier = Modifier.heightIn(min = 48.dp).align(Alignment.CenterVertically).testTag("community_search_room_chip"),
@@ -278,6 +305,10 @@ private fun ScopeChips(state: SearchScreenState, actions: SearchActions) {
         ScopeChip(SearchScope.PEOPLE, R.string.community_search_people, Icons.Outlined.Person, state.scope, actions, colors)
     }
 }
+
+@Composable
+private fun roomLabel(room: SearchRoom): String =
+    if (room.dm) room.name.ifEmpty { stringResource(R.string.community_dm_untitled) } else "#" + room.name
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
