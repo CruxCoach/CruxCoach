@@ -31,10 +31,14 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -66,9 +70,18 @@ data class PickerActions(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PeoplePickerSheet(picker: PeoplePicker, actions: PickerActions) {
+    // While "Open" or "Add" runs the sheet stays (as the rules sheet does): hidden it would still take
+    // every touch, and its answer (a problem line) would never be seen.
+    val busy by rememberUpdatedState(picker.busy)
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { it != SheetValue.Hidden || !busy },
+    )
     ModalBottomSheet(
-        onDismissRequest = actions.onClose,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        onDismissRequest = { if (!picker.busy) actions.onClose() },
+        sheetState = sheetState,
+        sheetGesturesEnabled = !picker.busy,
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = !picker.busy),
         modifier = Modifier.testTag("community_dm_picker"),
     ) {
         Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
