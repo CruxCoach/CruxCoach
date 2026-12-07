@@ -112,20 +112,24 @@ class CommunityForumStateTest {
 
     private fun at(hours: Int, minutes: Int) = t0 + hours * 3_600L + minutes * 60L
 
+    private fun active(view: ForumView, open: Long) = forumCards(view, ForumSort.ACTIVE, me, emptySet(), emptyMap(), open)
+
     @Test
-    fun theRoomMark_holdsAtWhatASeenCardShowed_andBelowTheOldestNewActivityOfAnUnseenOne() {
+    fun theRoomMark_holdsBelowNewActivityByOthersOnASeenCard_andOnAnUnseenOne() {
         val open = at(9, 0)
-        // B and C were on screen with Mira's 09:20 and Jonas' 09:30.
+        // A and B were on screen with Mira's 10:30 and 09:20.
         val before = ForumView(
             posts = listOf(topic(1, jonas, at(8, 0)), topic(2, tobi, at(8, 30))),
-            comments = mapOf(hex(1) to listOf(comment(11, mira, at(9, 20))), hex(2) to listOf(comment(21, jonas, at(9, 30)))),
+            comments = mapOf(hex(1) to listOf(comment(11, mira, at(10, 30))), hex(2) to listOf(comment(21, mira, at(9, 20)))),
             loading = false,
         )
-        val seen = forumCards(before, ForumSort.ACTIVE, me, emptySet(), emptyMap(), open).associate { it.id to it.activityAt }
-        assertEquals(at(9, 30), forumReadMark(forumCards(before, ForumSort.ACTIVE, me, emptySet(), emptyMap(), open), seen, open))
-        // Jonas comments on B at 10:05, which B moves up for: the mark stays at what B showed.
-        val bumped = before.copy(comments = before.comments + (hex(1) to listOf(comment(11, mira, at(9, 20)), comment(12, jonas, at(10, 5)))))
-        assertEquals(at(9, 20), forumReadMark(forumCards(bumped, ForumSort.ACTIVE, me, emptySet(), emptyMap(), open), seen, open))
+        val seen = active(before, open).associate { it.id to it.activityAt }
+        assertEquals(at(10, 30), forumReadMark(active(before, open), seen, open))
+        // Jonas comments on B at 10:05, which B moves up for: the mark stays just below it.
+        fun onB(author: String) = before.copy(comments = before.comments + (hex(2) to listOf(comment(21, mira, at(9, 20)), comment(22, author, at(10, 5)))))
+        assertEquals(at(10, 5) - 1, forumReadMark(active(onB(jonas), open), seen, open))
+        // The user's own comment holds nothing.
+        assertEquals(at(10, 30), forumReadMark(active(onB(me), open), seen, open))
 
         // S (Mira's 09:40) on screen, U cut off below with comments at 09:10 and 09:50: not past 09:10.
         val cutOff = ForumView(
@@ -134,8 +138,39 @@ class CommunityForumStateTest {
             loading = false,
         )
         val list = forumCards(cutOff, ForumSort.NEW, me, emptySet(), emptyMap(), open)
-        assertEquals(at(9, 10), list.single { it.id == hex(4) }.firstNewAt)
+        assertEquals(at(9, 10), list.single { it.id == hex(4) }.firstOtherAfter(open))
         assertEquals(at(9, 10) - 1, forumReadMark(list, mapOf(hex(3) to at(9, 40)), open))
+    }
+
+    @Test
+    fun theRoomMark_reachesTheNewestSeen_afterTheUserCommentedOnACardThatLeftTheScreen() {
+        val open = at(9, 0)
+        // A (11:00), B (10:30) and T (10:00) on the first screen; C (09:30) and D (09:10) below; E old and read.
+        val start = ForumView(
+            posts = listOf(topic(1, jonas, at(7, 0)), topic(2, mira, at(7, 10)), topic(3, tobi, at(7, 20)), topic(4, jonas, at(7, 30)), topic(5, mira, at(7, 40)), topic(6, tobi, at(6, 0))),
+            comments = mapOf(
+                hex(1) to listOf(comment(11, mira, at(11, 0))),
+                hex(2) to listOf(comment(21, jonas, at(10, 30))),
+                hex(3) to listOf(comment(31, mira, at(10, 0))),
+                hex(4) to listOf(comment(41, tobi, at(9, 30))),
+                hex(5) to listOf(comment(51, jonas, at(9, 10))),
+                hex(6) to listOf(comment(61, jonas, at(6, 30))),
+            ),
+            loading = false,
+        )
+        val shown = active(start, open).associate { it.id to it.activityAt }
+        val firstScreen = shown.filterKeys { it in setOf(hex(1), hex(2), hex(3), hex(6)) }
+        assertEquals("C and D still unseen", at(9, 10) - 1, forumReadMark(active(start, open), firstScreen, open))
+        // The user opens T and comments at 11:05; T moves to the top, off screen, and is not seen again.
+        // E gets a comment from before the open mark late (an older page): it is read already.
+        val later = start.copy(
+            comments = start.comments + (hex(3) to listOf(comment(31, mira, at(10, 0)), comment(32, me, at(11, 5)))) +
+                (hex(6) to listOf(comment(61, jonas, at(6, 30)), comment(62, mira, at(8, 50)))),
+        )
+        assertEquals(at(11, 0), forumReadMark(active(later, open), shown, open))
+        // Someone else's later comment on T holds the mark only below it, never below what was seen there.
+        val answered = later.copy(comments = later.comments + (hex(3) to later.comments.getValue(hex(3)) + comment(33, jonas, at(11, 10))))
+        assertEquals(at(11, 0), forumReadMark(active(answered, open), shown, open))
     }
 
     @Test

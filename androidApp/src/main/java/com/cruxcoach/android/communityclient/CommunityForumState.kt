@@ -12,8 +12,8 @@ enum class ForumSort { NEW, ACTIVE }
  * One card of a forum's topic list. [title] is the topic's first line; [comments] counts every
  * comment loaded; [lastCommentAt] is the newest comment by someone not hidden. [unread]: the
  * topic or a comment by someone else is newer than what the user read of it. [hidden]: by a
- * person the user hid (never the user): a quiet card without title and name. [firstNewAt]: the
- * oldest activity by someone else (not hidden) after the forum's mark when the list opened.
+ * person the user hid (never the user): a quiet card without title and name. [othersAt]: the
+ * times of the topic and its comments by someone else (not hidden), oldest first.
  */
 data class TopicCard(
     val post: CommunityMessage,
@@ -22,9 +22,12 @@ data class TopicCard(
     val lastCommentAt: Long?,
     val unread: Boolean,
     val hidden: Boolean,
-    val firstNewAt: Long? = null,
+    val othersAt: List<Long> = emptyList(),
 ) {
     val id: String get() = post.id
+
+    /** The oldest activity by someone else after [at], or null: what the user has not seen if they saw the card up to [at]. */
+    fun firstOtherAfter(at: Long): Long? = othersAt.firstOrNull { it > at }
 
     /** The topic's newest activity: itself or its newest comment. */
     val activityAt: Long get() = maxOf(post.createdAt, lastCommentAt ?: 0L)
@@ -71,11 +74,8 @@ fun forumCards(
             val commentMark = topicCommentMark(post.id, marks, openMark, seenUpTo)
             (post.author != me && post.createdAt > topicMark) || shown.any { it.author != me && it.createdAt > commentMark }
         }
-        val firstNewAt = openMark?.let { open ->
-            val byOthers = shown.filter { it.author != me }.map { it.createdAt } + listOfNotNull(post.createdAt.takeIf { post.author != me && !hiddenTopic })
-            byOthers.filter { it > open }.minOrNull()
-        }
-        TopicCard(post, topicTitle(post.displayContent), view.commentCounts[post.id] ?: all.size, shown.maxOfOrNull { it.createdAt }, unread, hiddenTopic, firstNewAt)
+        val othersAt = (shown.filter { it.author != me }.map { it.createdAt } + listOfNotNull(post.createdAt.takeIf { post.author != me && !hiddenTopic })).sorted()
+        TopicCard(post, topicTitle(post.displayContent), view.commentCounts[post.id] ?: all.size, shown.maxOfOrNull { it.createdAt }, unread, hiddenTopic, othersAt)
     }
     return when (sort) {
         ForumSort.NEW -> {
@@ -88,22 +88,15 @@ fun forumCards(
 
 /**
  * How far the forum's room mark may move: up to the newest activity the user saw on a card
- * ([seen]: topic → its activity when its card was on screen), but not past activity newer than
- * [openMark] that was not seen, because a mark reads everything up to it. A card never on screen
- * holds it below its oldest new activity ([TopicCard.firstNewAt]); a seen card with newer
- * activity since holds it at what was seen. [cards]: every loaded topic, also those the "New"
- * order leaves out. Null when it would not move past [openMark].
+ * ([seen]: topic → its activity when its card was on screen), but not past activity by someone
+ * else that was not seen, because a mark reads everything up to it: each card holds it just
+ * below its oldest activity by someone else after what the card showed (a card never on screen:
+ * after [openMark]). The user's own activity holds nothing. [cards]: every loaded topic, also
+ * those the "New" order leaves out. Null when it would not move past [openMark].
  */
 fun forumReadMark(cards: List<TopicCard>, seen: Map<String, Long>, openMark: Long): Long? {
     val newestSeen = seen.values.maxOrNull() ?: return null
-    val holds = cards.mapNotNull { card ->
-        val seenAt = seen[card.id]
-        when {
-            seenAt == null -> card.firstNewAt?.let { it - 1 }
-            card.activityAt > seenAt -> seenAt
-            else -> null
-        }
-    }
+    val holds = cards.mapNotNull { card -> card.firstOtherAfter(maxOf(seen[card.id] ?: openMark, openMark))?.minus(1) }
     return (holds + newestSeen).min().takeIf { it > openMark }
 }
 
