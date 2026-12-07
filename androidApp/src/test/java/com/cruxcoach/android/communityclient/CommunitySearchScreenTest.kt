@@ -1,6 +1,8 @@
 package com.cruxcoach.android.communityclient
 
 import android.app.Application
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -11,11 +13,13 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import com.cruxcoach.communityclient.CommunityProfile
@@ -33,7 +37,9 @@ import kotlin.test.assertEquals
 /**
  * The search screen in German: the three chips, the room's chip with its "x", the one line where
  * the search runs, the offline chip, "Nothing found", the failed line with "Erneut"; a result opens
- * its room, thread or person; the magnifier in the list's and the room's app bar. Invented names.
+ * its room, thread or person; a new query starts at the top, a page more or coming back keeps the
+ * place; with nothing to show yet but more to come, the list pages on; the magnifier in the list's
+ * and the room's app bar. Invented names.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, qualifiers = "de")
@@ -127,6 +133,56 @@ class CommunitySearchScreenTest {
         show(SearchScreenState(input = "tape", phase = SearchPhase.NOTHING))
         compose.onNodeWithTag("community_search_nothing").assertIsDisplayed()
         compose.onNodeWithText("Nichts gefunden").assertIsDisplayed()
+    }
+
+    @Test
+    fun nothingToShowYet_butOlderMayBe_theListPagesOn() {
+        var asked = 0
+        shown = SearchScreenState(input = "release", phase = SearchPhase.RESULTS, hasMore = true, query = 1)
+        compose.setContent { MaterialTheme { CommunitySearchContent(shown, actions.copy(onMore = { asked++ })) } }
+        compose.onNodeWithTag("community_search_more").assertExists()
+        compose.onNodeWithTag("community_search_nothing").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(1, asked) }
+    }
+
+    private lateinit var list: LazyListState
+
+    private fun rows(from: Int, count: Int) = (from until from + count).map { message("m$it", "Tape $it", listOf(0..3)) }
+
+    private fun results(query: Int, rows: List<MessageResult>, refreshing: Boolean = false) = SearchScreenState(
+        input = "tape", phase = SearchPhase.RESULTS, messages = rows, names = names, refreshing = refreshing, query = query, now = 1_800_000_000,
+    )
+
+    private fun first() = compose.runOnIdle { list.firstVisibleItemIndex }
+
+    @Test
+    fun aNewQuery_startsAtTheTop_aPageMoreAndTheLastResultsWhileItRunsKeepThePlace() {
+        shown = results(1, rows(0, 40))
+        compose.setContent { MaterialTheme { list = rememberLazyListState(); CommunitySearchContent(shown, actions, list) } }
+        compose.onNodeWithTag("community_search_results").performScrollToIndex(30)
+        assertEquals(30, first())
+        shown = results(1, rows(0, 45))
+        assertEquals(30, first(), "a page more: the same place")
+        shown = results(2, rows(0, 45), refreshing = true)
+        assertEquals(30, first(), "the last results while the new search runs: the same place")
+        shown = results(2, rows(100, 40))
+        assertEquals(0, first(), "the new results: from the top")
+    }
+
+    @Test
+    fun backFromAResult_keepsThePlace_butResultsThatCameMeanwhileStartAtTheTop() {
+        val restoration = StateRestorationTester(compose)
+        shown = results(1, rows(0, 40))
+        restoration.setContent { MaterialTheme { list = rememberLazyListState(); CommunitySearchContent(shown, actions, list) } }
+        compose.onNodeWithTag("community_search_results").performScrollToIndex(30)
+        // A result opened and back, or the phone turned: the screen is made again from what it saved.
+        restoration.emulateSavedInstanceStateRestore()
+        assertEquals(30, first())
+        shown = results(2, rows(0, 40), refreshing = true)
+        compose.waitForIdle()
+        restoration.emulateSavedInstanceStateRestore()
+        shown = results(2, rows(100, 40))
+        assertEquals(0, first())
     }
 
     @Test
