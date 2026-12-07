@@ -959,6 +959,13 @@ private val RELAY_KEY_RETRY_SECONDS = listOf(1L, 2, 5, 10, 30, 60)
 class CommunityJoin(private val api: CommunityApi) {
     suspend fun rules(): JoinPolicy? = api.joinPolicy()
 
+    /** Accepts [policy] for [invite]: a short-lived receipt bound to the invite's code. */
+    suspend fun accept(invite: CommunityInvite, policy: JoinPolicy, ageConfirmed: Boolean): String =
+        api.acceptPolicy(invite.code, policy, ageConfirmed)
+
+    /** Claims [invite] with the receipt of [accept] (null when the community has no rules). */
+    suspend fun claim(invite: CommunityInvite, receipt: String?): ClaimResult = api.claimInvite(invite.code, receipt)
+
     /** Accepts [policy] (if any) and claims [invite]. */
     suspend fun join(invite: CommunityInvite, policy: JoinPolicy?, ageConfirmed: Boolean): ClaimResult {
         val receipt = policy?.let { api.acceptPolicy(invite.code, it, ageConfirmed) }
