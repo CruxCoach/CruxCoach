@@ -63,7 +63,10 @@ class CommunityListViewModel @Inject constructor(
                 buildListState(rooms, unread, prefs, session, choice, dmLooks = d.first).copy(picker = d.second, openDm = d.third)
             }
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CommunityListState(loading = true))
+    }
+        // Built in the background, the client looked up there too: the steps read only their inputs.
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CommunityListState(loading = true))
 
     fun setFilter(filter: RoomFilter) = choices.update { it.copy(filter = filter) }
 
