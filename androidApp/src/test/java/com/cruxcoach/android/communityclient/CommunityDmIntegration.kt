@@ -1,10 +1,14 @@
 package com.cruxcoach.android.communityclient
 
 import com.cruxcoach.communityclient.ChannelType
+import com.cruxcoach.communityclient.ClaimResult
+import com.cruxcoach.communityclient.CommunityApi
 import com.cruxcoach.communityclient.CommunityClient
 import com.cruxcoach.communityclient.CommunityEndpoint
 import com.cruxcoach.communityclient.CommunityException
 import com.cruxcoach.communityclient.CommunityFilters
+import com.cruxcoach.communityclient.CommunityInvite
+import com.cruxcoach.communityclient.CommunityJoin
 import com.cruxcoach.communityclient.CommunityKinds
 import com.cruxcoach.communityclient.CommunityNotifyCheck
 import com.cruxcoach.communityclient.CommunityNotifyPoller
@@ -16,12 +20,15 @@ import com.cruxcoach.communityclient.NotifyRoom
 import com.cruxcoach.communityclient.NotifyState
 import com.cruxcoach.communityclient.PublishResult
 import com.cruxcoach.communityclient.RelayFilter
+import com.cruxcoach.communityclient.SessionState
 import com.cruxcoach.communityclient.UnixClock
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -116,4 +123,43 @@ internal suspend fun checkDms(
     val twice = CommunityNotifyPoller(store, clock).poll(check(), emptySet(), emptySet(), emptyMap())
     assertTrue(twice.post.isEmpty(), "not reported twice")
     println("community-it: the joiner's check reported the DM message once")
+}
+
+/**
+ * Print only, for SECURITY.md: what a member outside DM [dmId] reads of the requests that opened
+ * and hid it (counts, no content). A fresh key joins with [inviteUrl] like the joiner, as a plain
+ * member (not owner, not admin), then asks for the kind:41010 opens naming [people] and the
+ * kind:41012 hides of the DM. The relay may answer or refuse; only an answer of some kind counts.
+ */
+internal suspend fun checkDmRequestsOutside(
+    endpoint: CommunityEndpoint,
+    inviteUrl: String,
+    dmId: String,
+    people: List<String>,
+    clock: UnixClock,
+    http: OkHttpClient,
+    clientFor: (JvmTestSigner) -> CommunityClient,
+) {
+    val signer = JvmTestSigner()
+    val invite = assertNotNull(CommunityInvite.parse(inviteUrl, allowInsecure = true), inviteUrl)
+    val join = CommunityJoin(CommunityApi(endpoint, OkHttpCommunityHttp(http), signer, JvmTestVerifier, clock))
+    val rules = assertNotNull(join.rules(), "the CI relay is configured with community rules")
+    assertIs<ClaimResult.Joined>(join.join(invite, rules, ageConfirmed = true))
+    val outsider = clientFor(signer)
+    outsider.start()
+    try {
+        withTimeout(30_000) { outsider.session.state.first { it == SessionState.Ready } }
+        suspend fun count(kind: Int, filter: RelayFilter): String = try {
+            outsider.session.query(listOf(filter)).count { it.kind == kind }.toString()
+        } catch (e: CommunityException) {
+            val reason = e.message.orEmpty()
+            assertFalse(reason.startsWith("timeout"), "the relay answers the query: $reason")
+            "refused (${reason.take(80)})"
+        }
+        val opens = count(CommunityKinds.DM_OPEN, RelayFilter(kinds = listOf(CommunityKinds.DM_OPEN), tags = mapOf('p' to people)))
+        val hides = count(CommunityKinds.DM_HIDE, RelayFilter(kinds = listOf(CommunityKinds.DM_HIDE), tags = mapOf('h' to listOf(dmId))))
+        println("community-it: an uninvolved member reads DM requests: 41010=$opens 41012=$hides")
+    } finally {
+        outsider.stop()
+    }
 }

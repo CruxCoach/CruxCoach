@@ -301,6 +301,11 @@ class CommunityServerIntegrationTest {
             // Direct messages (S14): open, write both ways, hide, back on a new message, notified once.
             checkDms(endpoint, owner, joiner, joinerSigner, clock, http)
 
+            // Print only (S14b): what a member outside that DM reads of who opened and hid it.
+            val dmId = withTimeout(30_000) { joiner.rooms.first { s -> s.rooms.any { it.channel.type == ChannelType.DM } } }
+                .rooms.first { it.channel.type == ChannelType.DM }.channel.id
+            checkDmRequestsOutside(endpoint, mintInvite(endpoint, ownerSigner), dmId, listOf(owner.me, joiner.me), clock, http) { clientFor(endpoint, it, scope) }
+
             // Roles from the relay's member list; the owner cannot leave the community.
             assertEquals("owner", owner.relayRole())
             assertEquals("member", joiner.relayRole())
