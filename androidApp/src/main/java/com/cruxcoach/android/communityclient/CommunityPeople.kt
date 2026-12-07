@@ -58,13 +58,24 @@ data class RoomPeople(
     fun ownerName(pubkey: String): String? = profiles[pubkey]?.owner?.let { name(it) }
 }
 
-/** How names read in the app's language: agents meeting others' names ([agents]), and the user without a name ([you]). */
+/**
+ * How names read in the app's language, kept as its format strings, so wordings with the same
+ * words are equal (a screen coming back changes no state): an agent next to its owner's name
+ * ([ofOwner]: owner, then agent, "Wes’s Honey") or marked as one ([marked]), the user without a
+ * name ([you]), and the rest of a group DM's people after three names ([moreOf], "+2 more").
+ */
 data class PeopleWording(
-    val agents: AgentWording = AgentWording.BUZZ,
+    val ofOwner: String = "%1\$s’s %2\$s",
+    val marked: String = "%1\$s (agent)",
     val you: String = "You",
-    /** The rest of a group DM's people after three names ("+2 more"). */
-    val more: (Int) -> String = { "+$it more" },
-)
+    val moreOf: String = "+%1\$d more",
+) {
+    /** Agents meeting others' names, from [ofOwner] and [marked]. */
+    val agents: AgentWording = AgentWording({ owner, name -> String.format(ofOwner, owner, name) }, { name -> String.format(marked, name) })
+
+    /** "+2 more", from [moreOf]. */
+    val more: (Int) -> String = { n -> String.format(moreOf, n) }
+}
 
 /**
  * The people of one room: everyone in the member list and everyone the loaded messages and

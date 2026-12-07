@@ -74,6 +74,8 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 private val AVATAR = 32.dp
 
@@ -458,11 +460,21 @@ internal fun linkStyle(): RichTextStyle {
 internal fun rememberTimeFormat(withDate: Boolean = false): DateTimeFormatter {
     val locale = LocalConfiguration.current.locales[0]
     val hours24 = android.text.format.DateFormat.is24HourFormat(LocalContext.current)
-    return remember(locale, hours24, withDate) {
-        val skeleton = (if (withDate) "yMd" else "") + (if (hours24) "Hm" else "hm")
-        DateTimeFormatter.ofPattern(android.text.format.DateFormat.getBestDateTimePattern(locale, skeleton), locale)
-            .withZone(ZoneId.systemDefault())
+    val skeleton = (if (withDate) "yMd" else "") + (if (hours24) "Hm" else "hm")
+    return remember(locale, skeleton) { timeFormat(locale, skeleton) }
+}
+
+/**
+ * The formatter for [skeleton] in [locale] and the phone's time zone, made once for the process:
+ * every row coming into view would ask ICU for its pattern again.
+ */
+internal fun timeFormat(locale: Locale, skeleton: String): DateTimeFormatter {
+    val zone = ZoneId.systemDefault()
+    return timeFormats.getOrPut(Triple(locale, skeleton, zone)) {
+        DateTimeFormatter.ofPattern(android.text.format.DateFormat.getBestDateTimePattern(locale, skeleton), locale).withZone(zone)
     }
 }
+
+private val timeFormats = ConcurrentHashMap<Triple<Locale, String, ZoneId>, DateTimeFormatter>()
 
 internal fun DateTimeFormatter.ofSeconds(unixSeconds: Long): String = format(Instant.ofEpochSecond(unixSeconds))
