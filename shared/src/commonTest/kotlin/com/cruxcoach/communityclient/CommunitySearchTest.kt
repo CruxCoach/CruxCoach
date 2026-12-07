@@ -185,11 +185,32 @@ class CommunitySearchTest {
     }
 
     @Test
-    fun theLikePattern_isTheLongestWord_withAnythingButLettersAndDigitsAsWildcards() {
-        assertEquals("%Kilterboard%", CommunitySearch.likePattern(term("Über Kilterboard")))
-        assertEquals("%bung%", CommunitySearch.likePattern(term("Übung")))
-        assertEquals("%40%Wand%", CommunitySearch.likePattern(term("40°-Wand")))
-        assertEquals("%%", CommunitySearch.likePattern(term("ää")))
+    fun theLikePattern_isTheLongestWord_withAnythingButLettersAndDigitsAsWildcards_inTheText() {
+        assertEquals(inText("Kilterboard"), CommunitySearch.likePattern(term("Über Kilterboard")))
+        assertEquals(inText("bung"), CommunitySearch.likePattern(term("Übung")))
+        assertEquals(inText("40%Wand"), CommunitySearch.likePattern(term("40°-Wand")))
+        assertEquals(inText(""), CommunitySearch.likePattern(term("ää")))
+    }
+
+    /** What [CommunitySearch.likePattern] builds around [word]: from the text's start to the signature. */
+    private fun inText(word: String) = "%\"content\":\"%$word%\",\"sig\":\"%"
+
+    @Test
+    fun theLikePattern_matchesTheTextOnly_notTheHexOrTheJsonsOwnNames() {
+        fun like(word: String) = Regex(CommunitySearch.likePattern(term(word)).split('%').joinToString(".*") { Regex.escape(it) }, RegexOption.IGNORE_CASE)
+        val hex = msg(1, "Projekt", 100, channel = "6a6a6a6a-0000-4000-8000-000000000001")
+            .copy(id = "6a".repeat(32), pubkey = "6a".repeat(32), sig = "6a".repeat(64))
+        assertTrue("6a" in hex.toJson() && "kind" in hex.toJson() && "tags" in hex.toJson())
+        assertFalse(like("6a").matches(hex.toJson()))
+        assertFalse(like("Kind").matches(hex.toJson()))
+        assertFalse(like("Tag").matches(hex.toJson()))
+        assertTrue(like("6a").matches(msg(2, "Heute 6A+ geschafft", 100).toJson()))
+        assertTrue(like("Tag").matches(msg(3, "Zwei Tage frei", 100).toJson()))
+        // Quotes in a tag or in the text are escaped, so they cannot pass for the text's start or end.
+        val forged = msg(4, "Projekt", 100, tags = listOf(listOf("t", """"content":"6a","sig":"""")))
+        assertFalse(like("6a").matches(forged.toJson()))
+        val quoted = msg(5, """Er sagt ","sig":" dazu""", 100)
+        assertTrue(like("dazu").matches(quoted.toJson()))
     }
 
     /** [MemoryCache] with the SQL query's rules: room views only, LIKE over the stored JSON, newest views first. */
@@ -225,7 +246,7 @@ class CommunitySearchTest {
 
         val s = search(cache = cache, hidden = setOf(carol))
         assertEquals(listOf(reply.id, edited.id, found.id), s.cachedMessages(term("KILTERBOARD"), null).map { it.id })
-        assertEquals("%KILTERBOARD%", cache.patterns.last())
+        assertEquals(inText("KILTERBOARD"), cache.patterns.last())
         assertEquals(listOf(reply.id, edited.id, found.id), s.cachedMessages(term("kilterboard"), room).map { it.id })
         assertTrue(s.cachedMessages(term("kilterboard"), other).isEmpty())
         assertTrue(search(cache = null).cachedMessages(term("kilterboard"), null).isEmpty())
