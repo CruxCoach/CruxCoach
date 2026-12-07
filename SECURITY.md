@@ -224,6 +224,15 @@ Implementation references: [BackupRepository](androidApp/src/main/java/com/cruxc
   message, name or room. Off, Amber or not allowed: no connection, no
   signature. When the relay refuses the key, later runs connect to nothing
   until the app loads the room list again.
+- **Direct messages.** Community DMs (kinds 41010-41012 on the Buzz relay)
+  are not end-to-end encrypted, unlike the NIP-17 messages above: they are
+  NIP-29 messages in a hidden private group, so the relay and its operator
+  can read them, and an attachment opens for any community member with its
+  link. The relay keeps the messages, each DM's people (member list and
+  kind 39000) and, per user, the DMs they hid (relay-signed kind 30622, sent
+  only to that user). The phone keeps DMs like private rooms (encrypted
+  offline cache, read state on the relay); the notification check asks for
+  DM messages too and stores no name. Every DM shows "Server can read".
 - **Release build check.** The community integration workflow
   (`.github/workflows/community-integration.yml`) has an advisory job, `r8`,
   that builds the minified release APK (signed with the debug key, because
