@@ -521,6 +521,8 @@ class CommunityClientHolder @Inject constructor(
                 // Uploads go through their own client too, to this community's /upload only.
                 uploader = CommunityMediaUpload(endpoint, communitySigner, clock, store.outgoing),
                 cache = cache,
+                // Pages are read and their signatures checked here, never on the main thread.
+                work = Dispatchers.Default,
             ).also { started ->
                 started.start()
                 // Signed in means let in as a member (the relay refuses others): the own key stays from now on.

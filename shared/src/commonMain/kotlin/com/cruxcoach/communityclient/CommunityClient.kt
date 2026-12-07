@@ -1,8 +1,10 @@
 package com.cruxcoach.communityclient
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -27,6 +29,7 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
@@ -41,6 +44,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.ContinuationInterceptor
 
 /** The room list as the screen shows it. */
 data class RoomsState(
@@ -78,10 +82,12 @@ class CommunityClient(
     uploader: MediaUploader? = null,
     /** Keeps the last room list, profiles and messages between runs ([CommunityCache]); null keeps nothing. */
     private val cache: CommunityCache? = null,
+    /** Where HTTP answers are read and their signatures checked ([CommunityApi]); by default [scope]'s dispatcher. */
+    work: CoroutineDispatcher = scope.coroutineContext[ContinuationInterceptor] as? CoroutineDispatcher ?: Dispatchers.Default,
 ) {
     val session = CommunitySession(endpoint, socketFactory, signer, verifier, clock, scope)
     private val owners = OwnerAttestations(ownerSignatures, verifier)
-    val api = CommunityApi(endpoint, http, signer, verifier, clock)
+    val api = CommunityApi(endpoint, http, signer, verifier, clock, work)
 
     /** How far the user has read in each room, synced across their devices. */
     val readState = ReadStateSync(session, signer.pubkey, cipher, readStore, clock, scope)
@@ -1315,3 +1321,11 @@ class CommunityJoin(private val api: CommunityApi) {
 
 /** How long a mark wanted ahead of the clock waits at most: the relay refuses events more than 900 s ahead. */
 private const val LATER_MARK_MAX_SECONDS = 900L
+
+/**
+ * A room's or thread's content ([CommunityClient.streamTimeline], [CommunityClient.forum],
+ * [CommunityClient.thread]) made on a background thread for a screen that collects it on the main
+ * thread: reading pages, checking signatures and rebuilding the rows stay off it. One thread at a
+ * time, because the producer keeps its rows unsynchronized; what it sends arrives in order.
+ */
+fun <T> Flow<T>.offMainThread(): Flow<T> = flowOn(Dispatchers.Default.limitedParallelism(1))
