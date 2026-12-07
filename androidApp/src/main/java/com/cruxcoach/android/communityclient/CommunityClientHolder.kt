@@ -372,6 +372,31 @@ class CommunityClientHolder @Inject constructor(
         _setup.value = readSetup()
     }
 
+    /**
+     * Whether a join after [removeFromDevice] brings the same key back: the CruxCoach identity, or
+     * the own key the app key derives. Otherwise only a backup keeps it.
+     */
+    fun keyComesBack(): Boolean = runCatching {
+        accounts.mode() == CommunityAccountMode.APP_IDENTITY || accounts.ownComesBack()
+    }.getOrDefault(false)
+
+    /**
+     * "Remove from device": the community keys, read state, favourites, muted rooms, hidden people,
+     * the joined community and the switch go from this phone ([CommunityLocalData]). The account on
+     * the server stays. Throws when the key store cannot be written; then nothing else is removed.
+     */
+    @Synchronized
+    fun removeFromDevice() {
+        closeClient()
+        try {
+            accounts.forgetAll()
+            ownSigner = null
+            CommunityLocalData.wipe(prefs)
+        } finally {
+            _setup.value = readSetup()
+        }
+    }
+
     /** The running client for the joined community, created and started on first use. */
     @Synchronized
     fun client(): CommunityClient? {

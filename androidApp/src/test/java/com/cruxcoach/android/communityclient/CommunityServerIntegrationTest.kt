@@ -8,6 +8,7 @@ import com.cruxcoach.communityclient.CommunityEndpoint
 import com.cruxcoach.communityclient.CommunityEventTemplates
 import com.cruxcoach.communityclient.CommunityInvite
 import com.cruxcoach.communityclient.CommunityJoin
+import com.cruxcoach.communityclient.LeaveOutcome
 import com.cruxcoach.communityclient.CommunityKinds
 import com.cruxcoach.communityclient.MentionCandidate
 import com.cruxcoach.communityclient.ReadStateBlob
@@ -18,6 +19,8 @@ import com.cruxcoach.communityclient.SessionState
 import com.cruxcoach.communityclient.ThreadRef
 import com.cruxcoach.communityclient.ThreadView
 import com.cruxcoach.communityclient.UnixClock
+import com.cruxcoach.communityclient.leaveCommunity
+import com.cruxcoach.communityclient.relayRole
 import com.cruxcoach.communityclient.UnsignedEvent
 import com.cruxcoach.communityclient.sha256Hex
 import kotlinx.coroutines.CompletableDeferred
@@ -57,7 +60,7 @@ import kotlin.test.assertTrue
  *
  * The owner creates a stream room and a forum, and mints a one-use invite. A
  * fresh key reads and accepts the rules, claims the invite, lists the rooms,
- * joins, posts, replies, and sees the owner's messages arrive live.
+ * joins, posts, replies, sees the owner's messages arrive live, and leaves the community again.
  *
  * It runs the app's OkHttp transport and the shared protocol core. Signing uses
  * [JvmTestSigner]: the app's Quartz signer cannot load in the Java 17 test runtime.
@@ -262,6 +265,15 @@ class CommunityServerIntegrationTest {
             assertEquals(topicIds.toSet().size, topicIds.size, "no topic twice")
             assertTrue(topicIds.containsAll(topics.map { it.id }), "paging reached the first topic: ${topicIds.size} topics")
             assertEquals(1, allTopics.commentCounts[post.id], "the first topic's comment is counted")
+
+            // Roles from the relay's member list; the owner cannot leave the community.
+            assertEquals("owner", owner.relayRole())
+            assertEquals("member", joiner.relayRole())
+            assertEquals(LeaveOutcome.OWNER, owner.leaveCommunity(clock.nowSeconds()))
+            // The joiner leaves the community (NIP-43): the relay ends its session and refuses the next sign-in.
+            assertEquals(LeaveOutcome.LEFT, joiner.leaveCommunity(clock.nowSeconds()))
+            withTimeout(30_000) { joiner.session.state.first { it is SessionState.NotMember } }
+            println("community-it: the joiner left the community")
         } finally {
             scope.cancel()
         }

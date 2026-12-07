@@ -6,40 +6,19 @@
     <string name="community_client_connecting">Verbinde …</string>
     <string name="community_client_offline">Offline</string>
 
-    <string name="community_client_intro_title">Community in der App</string>
-    <string name="community_client_intro_body">Sprich direkt hier mit der CruxCoach-Community: Räume, Foren und Threads. Keine zweite App: CruxCoach legt dir ein eigenes Community-Konto an, getrennt von deinem öffentlichen Profil.</string>
-    <string name="community_client_intro_preview">Das ist eine frühe Vorschau. Wenn du sie einschaltest, verbindet sich die App mit community.cruxcoach.org. Vorher wird nichts gesendet.</string>
     <string name="community_client_identity_local">Du unterschreibst als %1$s mit dem eigenen Schlüssel der App.</string>
     <string name="community_client_identity_amber">Du unterschreibst als %1$s mit Amber.</string>
-    <string name="community_client_turn_on">Community einschalten</string>
     <string name="community_client_copy_key">Schlüssel kopieren</string>
-    <string name="community_client_enabled_switch">Community an</string>
 
-    <string name="community_client_join_title">Der Community beitreten</string>
-    <string name="community_client_join_body">Füge den Einladungslink ein, den du bekommen hast. Er sieht so aus: https://community.cruxcoach.org/invite/…</string>
-    <string name="community_client_invite_link">Einladungslink</string>
     <string name="community_client_paste">Einfügen</string>
-    <string name="community_client_continue">Weiter</string>
     <string name="community_client_already_member">Schon Mitglied?</string>
-    <string name="community_client_connect_member">Ohne Einladung verbinden</string>
-    <string name="community_client_rules_title">Regeln von %1$s</string>
-    <string name="community_client_rules_none">Diese Community hat keine Regeln zum Annehmen.</string>
     <string name="community_client_rules_terms">Community-Regeln</string>
     <string name="community_client_rules_privacy">Datenschutz</string>
     <string name="community_client_rules_age">Ich bin alt genug, um dieser Community beizutreten.</string>
-    <string name="community_client_accept_join">Annehmen und beitreten</string>
     <string name="community_client_join">Beitreten</string>
-    <string name="community_client_not_member">Dieser Schlüssel ist noch kein Mitglied der Community. Tritt mit einem Einladungslink bei.</string>
-    <string name="community_client_use_invite">Einladungslink verwenden</string>
     <string name="community_account_try_earlier">Früheren Schlüssel versuchen</string>
-    <string name="community_client_error_bad_link">Das ist kein Einladungslink.</string>
-    <string name="community_client_error_expired">Diese Einladung ist abgelaufen. Bitte um eine neue.</string>
-    <string name="community_client_error_used_up">Diese Einladung ist aufgebraucht. Bitte um eine neue.</string>
-    <string name="community_client_error_invalid">Diese Einladung ist nicht gültig.</string>
     <string name="community_client_error_rate_limited">Zu viele Versuche. Warte eine Minute und versuche es dann noch einmal.</string>
-    <string name="community_client_error_sign_refused">Das Unterschreiben wurde abgelehnt, deshalb konnte die Community deinen Schlüssel nicht prüfen.</string>
     <string name="community_client_error_network">Die Community ist nicht erreichbar. Prüfe deine Verbindung.</string>
-    <string name="community_client_error_server">Die Community hat diesen Schritt nicht angenommen. Öffne den Einladungslink noch einmal, um die aktuellen Regeln zu laden.</string>
 
     <string name="community_client_section_rooms">Räume</string>
     <string name="community_client_section_forums">Foren</string>
@@ -91,14 +70,7 @@
         <item quantity="other">%d Kommentare</item>
     </plurals>
     <!-- Anzeigename beim Beitritt und in der Raumliste -->
-    <string name="community_client_name_title">Dein Name in der Community</string>
-    <string name="community_client_name_body">Alle Mitglieder sehen diesen Namen neben deinen Nachrichten. Er gehört zu deinem Schlüssel, nicht zu diesem Handy. Du kannst ihn später unter Konto ändern.</string>
-    <string name="community_client_name_from_profile">Aus deinem öffentlichen Profil übernommen.</string>
-    <string name="community_client_name_label">Name</string>
-    <string name="community_client_name_save">Namen speichern</string>
     <string name="community_client_name_skip">Jetzt nicht</string>
-    <string name="community_client_name_row">Dein Name hier: %1$s</string>
-    <string name="community_client_name_none">Du hast hier noch keinen Namen.</string>
     <string name="community_client_name_change">Ändern</string>
     <string name="community_client_name_failed">Nicht gespeichert: %1$s</string>
 
@@ -259,4 +231,45 @@
     <string name="community_forum_last_comment">Letzter Kommentar %1$s</string>
     <string name="community_forum_unread">Neue Beiträge</string>
     <string name="community_forum_load_failed">Nicht geladen</string>
+
+    <!-- Start, joining in one pass, nickname, account (S8) -->
+    <string name="community_start_info_title">Beitritt</string>
+    <string name="community_start_info">Für alle Mitglieder sichtbar\nDein Community-Schlüssel und dein Spitzname.\n\nBegrüßung\nEin Bot begrüßt dich mit Namen und einer Erwähnung in #welcome-everyone.\n\nTest-Builds\nSchlüssel, Spitzname und Beitrittszeit gehen an den Test-Build-Dienst von CruxCoach, damit Mitglieder Test-Builds teilen und installieren können.\n\nBetreiber\nDer Betreiber des Servers kann alles lesen.\n\nLöschen\nLöschen blendet einen Beitrag nur aus; er bleibt auf dem Server.\n\nVor dem Tippen\nBevor du auf „Beitreten“ tippst, wird nichts gesendet.</string>
+    <string name="community_start_point_read">Räume lesen</string>
+    <string name="community_start_point_talk">Mitreden</string>
+    <string name="community_start_point_ask">Fragen stellen</string>
+    <string name="community_start_visible">Dein Spitzname und deine Beiträge sind für alle Mitglieder sichtbar.</string>
+    <string name="community_start_invite_chip">Einladungslink</string>
+    <string name="community_start_not_member">Kein Mitglied (mehr).</string>
+    <string name="community_rules_title">Regeln</string>
+    <string name="community_rules_point_kind">Freundlich und respektvoll bleiben</string>
+    <string name="community_rules_point_spam">Kein Spam, nichts Illegales</string>
+    <string name="community_rules_point_mods">Moderation kann löschen und sperren</string>
+    <string name="community_rules_full">Regeln (Englisch)</string>
+    <string name="community_rules_accept">Annehmen</string>
+    <string name="community_join_full">Beitritt gerade voll.</string>
+    <string name="community_join_paused">Beitritt pausiert.</string>
+    <string name="community_join_offline">Offline.</string>
+    <string name="community_join_rate_limited_wait">Zu viele Versuche. Noch %1$d s.</string>
+    <string name="community_join_rate_limited">Zu viele Versuche.</string>
+    <string name="community_join_policy_changed">Regeln geändert. Neu annehmen.</string>
+    <string name="community_join_invalid">Einladung ungültig.</string>
+    <string name="community_join_sign_refused">Unterschrift abgelehnt.</string>
+    <string name="community_join_server">Beitritt hat nicht geklappt.</string>
+    <string name="community_name_title">Dein Spitzname</string>
+    <string name="community_name_label">Spitzname</string>
+    <string name="community_name_visible">Für alle Mitglieder sichtbar</string>
+    <string name="community_name_none">Kein Spitzname</string>
+    <string name="community_account_remove">Vom Gerät entfernen</string>
+    <string name="community_account_leave">Community verlassen</string>
+    <string name="community_account_advanced">Erweitert</string>
+    <string name="community_account_remove_title">Vom Gerät entfernen?</string>
+    <string name="community_account_remove_body">Schlüssel, Lesestand und Raum-Einstellungen verschwinden von diesem Gerät. Dein Konto bleibt.</string>
+    <string name="community_account_remove_key_lost">Ohne Sicherung ist der Schlüssel endgültig weg.</string>
+    <string name="community_account_remove_confirm">Entfernen</string>
+    <string name="community_account_leave_title">Community verlassen?</string>
+    <string name="community_account_leave_body">Du bist dann kein Mitglied mehr. Deine Beiträge bleiben sichtbar.</string>
+    <string name="community_account_leave_admin">Deine Admin-Rolle endet.</string>
+    <string name="community_account_leave_confirm">Verlassen</string>
+    <string name="community_account_leave_failed">Nicht verlassen: %1$s</string>
 </resources>

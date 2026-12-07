@@ -135,7 +135,8 @@ Implementation references: [BackupRepository](androidApp/src/main/java/com/cruxc
     is the export below.
   - A key brought from the Buzz app ("Already a member?") replaces it, and
     only while it is no member.
-  - A replaced key is never deleted: it stays among the earlier keys in the
+  - A replaced key is never deleted (only "Remove from device" deletes
+    keys, see below): it stays among the earlier keys in the
     same file, because an admin may have added it as a member without this
     device knowing. Own key and earlier keys are written in one commit.
     "Try an earlier key" takes them back one by one; the key derived from
@@ -165,8 +166,24 @@ Implementation references: [BackupRepository](androidApp/src/main/java/com/cruxc
   keyboard) leaves it once it is taken or the dialog closes. The clipboard
   is read only then, and only if it holds plain text.
   Nothing is written to a file.
+- **Joining without a link.** "Join" reads the community's current public
+  invite from `https://community.cruxcoach.org/join` with an HTTP client of
+  its own: it follows no redirect, keeps no cookies, speaks https only and
+  accepts only a 302 to exactly `https://<host>/invite/v2.<43 base64url>`
+  of the same host (or 503, paused). The invite code lives only in the view
+  model's memory: never in saved state, preferences, logs, crash reports or
+  error texts (`CommunityInvite.toString` hides it). Nothing is sent before
+  the tap.
+- **Leaving and removing.** "Leave community" sends the NIP-43 leave
+  (kind 28936) and then removes the community from the device. "Remove from
+  device" deletes the community keys (own and earlier), read state,
+  favourites, muted rooms, hidden people and the joined community on this
+  phone; the account on the server stays. Its confirmation says when the
+  key does not come back (random, imported or earlier keys without a
+  backup).
 - Leakage of the community key from `CommunityAccounts`,
-  `EncryptedCommunityKeyVault` or the export dialogs is in scope.
+  `EncryptedCommunityKeyVault` or the export dialogs, and of an invite code
+  from the join pass, is in scope.
 
 ### Shiny Wall Account Import (0.2.5+)
 - **Shiny Wall account import (read-only).** When the user connects a Shiny

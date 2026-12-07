@@ -36,7 +36,8 @@ internal class OwnCommunityKey(val secret: ByteArray, val pubkey: String, val so
 
 /**
  * Keeps the own community key, and every key that was the own key before ([loadEarlier], newest
- * last): a key is never deleted, because it may be a member this device does not know of.
+ * last): a key is never deleted, because it may be a member this device does not know of. Only
+ * the user's "Remove from device" deletes them ([clear]).
  */
 internal interface CommunityKeyVault {
     fun load(): StoredCommunityKey?
@@ -45,6 +46,9 @@ internal interface CommunityKeyVault {
 
     /** Writes the own key and the earlier keys together, in one step, so no key is lost between two writes. */
     fun replace(own: StoredCommunityKey, earlier: List<StoredCommunityKey>)
+
+    /** Deletes the own key and every earlier key ("Remove from device"). */
+    fun clear()
 }
 
 /** The user's CruxCoach identity, as far as the community account needs it. */
@@ -298,6 +302,29 @@ internal class CommunityAccounts(
         CommunityAccountMode.APP_IDENTITY -> runCatching { app.pubkey }.getOrNull()
     }
 
+    /**
+     * Whether a join after "Remove from device" brings the own key back: it is the key the app
+     * key derives (or none was made yet). A random key (Amber), an imported or an earlier key is
+     * gone with the removal unless the user backed it up.
+     */
+    @Synchronized
+    fun ownComesBack(): Boolean {
+        val current = own() ?: return true
+        val local = runCatching { if (app.usesAmber) null else app.localSecret() }.getOrNull() ?: return false
+        val derived = runCatching { CommunityKeyDerivation.derive(local) }.getOrNull() ?: return false
+        return derived.contentEquals(current.secret)
+    }
+
+    /**
+     * "Remove from device": the own key and every earlier key go. The mode and the confirmed
+     * member are in the feature's preferences, which the removal wipes as a whole.
+     */
+    @Synchronized
+    fun forgetAll() {
+        cached = null
+        vault.clear()
+    }
+
     /** Public relays may hear of the community key only when it is the public identity anyway. */
     fun mayAskPublicRelays(): Boolean = mode() == CommunityAccountMode.APP_IDENTITY
 
@@ -348,6 +375,10 @@ internal class EncryptedCommunityKeyVault(private val context: Context) : Commun
             .putString(KEY_EARLIER, earlier.joinToString("\n") { "${it.source.name}:${it.secretHex}" })
         if (own.pinnedApp != null) edit.putString(KEY_PINNED, own.pinnedApp) else edit.remove(KEY_PINNED)
         check(edit.commit()) { "the community keys were not saved" }
+    }
+
+    override fun clear() {
+        check(prefs.edit().clear().commit()) { "the community keys were not removed" }
     }
 
     /**

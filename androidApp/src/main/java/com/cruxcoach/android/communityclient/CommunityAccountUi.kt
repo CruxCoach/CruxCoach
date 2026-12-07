@@ -23,13 +23,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -43,7 +39,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,49 +64,23 @@ private const val MIN_EXPORT_PASSWORD = 8
 private const val CLIPBOARD_CLEAR_SECONDS = 60
 private const val MAX_KEY_FILE_BYTES = 1024
 
-/**
- * "Already a member?" next to joining: bring the key from the Buzz app, or connect with the own key.
- * An own key that is a member is never replaced, so then only connecting is offered.
- */
-@Composable
-internal fun AlreadyMemberRow(state: CommunityHomeState, viewModel: CommunityHomeViewModel) {
-    var importing by remember { mutableStateOf(false) }
-    Text(stringResource(R.string.community_client_already_member), style = MaterialTheme.typography.bodyMedium)
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (!state.ownIsMember) {
-            OutlinedButton(onClick = { importing = true }, modifier = Modifier.testTag("community_account_import")) {
-                Text(stringResource(R.string.community_account_member_import))
-            }
-        }
-        TextButton(onClick = viewModel::connectAsMember) { Text(stringResource(R.string.community_client_connect_member)) }
-    }
-    if (importing) {
-        ImportAccountDialog(
-            edit = state.account,
-            onImport = viewModel::importAccount,
-            onClearError = viewModel::clearImportError,
-            onDismiss = { importing = false; viewModel.clearImportError() },
-        )
-    }
-}
+/** What the key rows under "Advanced" do: back up the own key, or switch to the CruxCoach identity. */
+internal class AccountKeyActions(
+    val onExport: (String) -> Unit,
+    val onShowNsec: () -> Unit,
+    val onCloseExport: () -> Unit,
+    val onUseAppIdentity: (Boolean) -> Unit,
+)
 
 /**
- * The account: back up the own key, or use the CruxCoach identity instead. Folded away under
- * "Account" where it is one thing among others ([foldable]); open on the account page.
+ * The key rows of the account, under "Advanced": back up the own key ([hasOwnKey]), or use the
+ * CruxCoach identity instead (a switch with its confirmation).
  */
 @Composable
-internal fun AccountSection(state: CommunityHomeState, viewModel: CommunityHomeViewModel, foldable: Boolean = true) {
-    var open by rememberSaveable { mutableStateOf(false) }
+internal fun AccountSection(mode: CommunityAccountMode, hasOwnKey: Boolean, edit: AccountEdit, actions: AccountKeyActions) {
     var exporting by remember { mutableStateOf(false) }
     var switchTo by remember { mutableStateOf<CommunityAccountMode?>(null) }
-    if (foldable) {
-        TextButton(onClick = { open = !open }, modifier = Modifier.testTag("community_account_toggle")) {
-            Text(stringResource(R.string.community_account_section))
-            Icon(if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, contentDescription = null)
-        }
-        if (!open) return
-    }
-    if (state.mode == CommunityAccountMode.OWN && state.pubkey.isNotEmpty()) {
+    if (mode == CommunityAccountMode.OWN && hasOwnKey) {
         OutlinedButton(onClick = { exporting = true }, modifier = Modifier.testTag("community_account_export")) {
             Text(stringResource(R.string.community_account_export))
         }
@@ -119,7 +88,7 @@ internal fun AccountSection(state: CommunityHomeState, viewModel: CommunityHomeV
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(stringResource(R.string.community_account_use_identity), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
         Switch(
-            checked = state.mode == CommunityAccountMode.APP_IDENTITY,
+            checked = mode == CommunityAccountMode.APP_IDENTITY,
             onCheckedChange = { switchTo = if (it) CommunityAccountMode.APP_IDENTITY else CommunityAccountMode.OWN },
             modifier = Modifier.testTag("community_account_use_identity"),
         )
@@ -131,17 +100,17 @@ internal fun AccountSection(state: CommunityHomeState, viewModel: CommunityHomeV
             title = { Text(stringResource(if (toIdentity) R.string.community_account_use_identity_title else R.string.community_account_use_own_title)) },
             text = { Text(stringResource(if (toIdentity) R.string.community_account_use_identity_body else R.string.community_account_use_own_body)) },
             confirmButton = {
-                Button(onClick = { viewModel.setUseAppIdentity(toIdentity); switchTo = null }) { Text(stringResource(R.string.community_account_switch)) }
+                Button(onClick = { actions.onUseAppIdentity(toIdentity); switchTo = null }) { Text(stringResource(R.string.community_account_switch)) }
             },
             dismissButton = { TextButton(onClick = { switchTo = null }) { Text(stringResource(R.string.action_cancel)) } },
         )
     }
     if (exporting) {
         ExportAccountDialog(
-            edit = state.account,
-            onExport = viewModel::exportAccount,
-            onShowNsec = viewModel::showNsec,
-            onDismiss = { exporting = false; viewModel.closeExport() },
+            edit = edit,
+            onExport = actions.onExport,
+            onShowNsec = actions.onShowNsec,
+            onDismiss = { exporting = false; actions.onCloseExport() },
         )
     }
 }
@@ -152,7 +121,7 @@ internal fun AccountSection(state: CommunityHomeState, viewModel: CommunityHomeV
  * once it is taken.
  */
 @Composable
-private fun ImportAccountDialog(edit: AccountEdit, onImport: (String, String?) -> Unit, onClearError: () -> Unit, onDismiss: () -> Unit) {
+internal fun ImportAccountDialog(edit: AccountEdit, onImport: (String, String?) -> Unit, onClearError: () -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
     var input by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -362,9 +331,10 @@ private fun clearClipboardIfKey(context: Context, input: String, pasted: String?
  * (by its random label). The label and the time are kept in the feature's preferences (excluded
  * from backup), so a process Android ended while the user was in the Buzz app still clears it.
  */
-private object PendingClipClear {
-    private const val KEY_LABEL = "pending_clip_label"
-    private const val KEY_DUE = "pending_clip_due"
+internal object PendingClipClear {
+    /** Kept by "Remove from device" ([CommunityLocalData]): a clear still due must still happen. */
+    const val KEY_LABEL = "pending_clip_label"
+    const val KEY_DUE = "pending_clip_due"
 
     private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(CommunityClientHolder.PREFS, Context.MODE_PRIVATE)
 

@@ -1,0 +1,372 @@
+package com.cruxcoach.android.communityclient
+
+import com.cruxcoach.android.communityclient.HomeFixtures.CODE_A
+import com.cruxcoach.android.communityclient.HomeFixtures.CODE_B
+import com.cruxcoach.android.communityclient.HomeFixtures.HOST
+import com.cruxcoach.android.communityclient.HomeFixtures.POLICY
+import com.cruxcoach.android.communityclient.HomeFixtures.invite
+import com.cruxcoach.communityclient.ClaimRefusal
+import com.cruxcoach.communityclient.ClaimResult
+import com.cruxcoach.communityclient.CommunityException
+import com.cruxcoach.communityclient.CommunityInvite
+import com.cruxcoach.communityclient.JoinRedirect
+import com.cruxcoach.communityclient.SessionState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Before
+import org.junit.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** The start screen and the join pass: fetch → rules → accept → claim → nickname, and every way it stops. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class CommunityHomeViewModelTest {
+    private val main = StandardTestDispatcher()
+    private val port = FakeHomePort()
+
+    @Before
+    fun setUp() = Dispatchers.setMain(main)
+
+    @After
+    fun tearDown() = Dispatchers.resetMain()
+
+    private fun refused(reason: ClaimRefusal, status: Int = 403) = ClaimResult.Refused(reason, status, "made up")
+
+    private fun TestScope.viewModel(): CommunityHomeViewModel = CommunityHomeViewModel(port).also { vm ->
+        backgroundScope.launch { vm.state.collect {} }
+        runCurrent()
+    }
+
+    @Test
+    fun nothingIsSent_beforeTheTap() = runTest(main) {
+        val vm = viewModel()
+        advanceUntilIdle()
+        assertEquals(emptyList(), port.calls)
+        assertFalse(vm.state.value.enabled)
+        assertNull(vm.state.value.rules)
+    }
+
+    @Test
+    fun onePass_fetchRulesAcceptClaim_thenTheNickname() = runTest(main) {
+        port.invites += invite(CODE_A)
+        port.claims += ClaimResult.Joined(alreadyMember = false, host = HOST.host)
+        val vm = viewModel()
+
+        vm.join()
+        advanceUntilIdle()
+        assertEquals(listOf("enabled=true", "fetch", "rules"), port.calls)
+        assertEquals(RulesStep(POLICY), vm.state.value.rules)
+        assertFalse(CODE_A in vm.state.value.toString(), "the code stays out of the state")
+
+        vm.accept(ageConfirmed = true)
+        advanceUntilIdle()
+        assertEquals(listOf("accept AA v1 age=true", "claim AA receipt-AA", "joined askName=true"), port.calls.drop(3))
+        val joined = vm.state.value
+        assertNull(joined.rules)
+        assertTrue(joined.joined && joined.askName, "a new member picks a nickname")
+
+        vm.saveName("Kai")
+        advanceUntilIdle()
+        assertEquals(listOf("Kai"), port.member.names)
+        assertEquals("nameAsked", port.calls.last())
+        assertFalse(vm.state.value.askName)
+    }
+
+    @Test
+    fun aKeyThatWasAMember_skipsTheNickname() = runTest(main) {
+        port.invites += invite(CODE_A)
+        port.claims += ClaimResult.Joined(alreadyMember = true, host = HOST.host)
+        val vm = viewModel()
+        vm.join()
+        advanceUntilIdle()
+        vm.accept(true)
+        advanceUntilIdle()
+        assertEquals("joined askName=false", port.calls.last())
+    }
+
+    @Test
+    fun anInviteThatRanOut_isFetchedAgainOnce_thenJoiningIsFull() = runTest(main) {
+        port.invites.addAll(listOf(invite(CODE_A), invite(CODE_B)))
+        port.claims.addAll(listOf(refused(ClaimRefusal.EXHAUSTED), refused(ClaimRefusal.EXPIRED)))
+        val vm = viewModel()
+        vm.join()
+        advanceUntilIdle()
+        vm.accept(true)
+        advanceUntilIdle()
+        // The new code needs its own receipt: a receipt is bound to the code it was made for.
+        assertEquals(
+            listOf("accept AA v1 age=true", "claim AA receipt-AA", "fetch", "accept BB v1 age=true", "claim BB receipt-BB"),
+            port.calls.drop(3),
+        )
+        assertEquals(JoinProblem.FULL, vm.state.value.rules?.problem)
+
+        // "Retry" fetches the invite again and claims it with the rules already accepted.
+        port.invites += invite(CODE_A)
+        port.claims += ClaimResult.Joined(false, HOST.host)
+        vm.retry()
+        advanceUntilIdle()
+        assertEquals(listOf("fetch", "accept AA v1 age=true", "claim AA receipt-AA", "joined askName=true"), port.calls.takeLast(4))
+    }
+
+    @Test
+    fun anExpiredInvite_isRenewedOnce_andJoins() = runTest(main) {
+        port.invites.addAll(listOf(invite(CODE_A), invite(CODE_B)))
+        port.claims.addAll(listOf(refused(ClaimRefusal.EXPIRED), ClaimResult.Joined(false, HOST.host)))
+        val vm = viewModel()
+        vm.join()
+        advanceUntilIdle()
+        vm.accept(true)
+        advanceUntilIdle()
+        assertEquals("joined askName=true", port.calls.last())
+        assertNull(vm.state.value.rules?.problem)
+    }
+
+    @Test
+    fun tooManyTries_waitTheMinuteOut() = runTest(main) {
+        port.invites += invite(CODE_A)
+        port.claims += refused(ClaimRefusal.RATE_LIMITED, 429)
+        val vm = viewModel()
+        vm.join()
+        advanceUntilIdle()
+        vm.accept(true)
+        runCurrent()
+        assertEquals(JoinProblem.RATE_LIMITED, vm.state.value.rules?.problem)
+        assertEquals(60, vm.state.value.waitSeconds)
+        val before = port.calls.size
+        vm.accept(true)
+        runCurrent()
+        assertEquals(before, port.calls.size, "no try while waiting")
+        advanceTimeBy(30_500)
+        assertEquals(30, vm.state.value.waitSeconds)
+        advanceTimeBy(30_000)
+        assertEquals(0, vm.state.value.waitSeconds)
+
+        port.claims += ClaimResult.Joined(false, HOST.host)
+        vm.retry()
+        advanceUntilIdle()
+        assertEquals("joined askName=true", port.calls.last())
+    }
+
+    @Test
+    fun tooManyFetches_showTheWaitOnTheStartScreen() = runTest(main) {
+        port.invites += JoinRedirect.Refused(429)
+        val vm = viewModel()
+        vm.join()
+        runCurrent()
+        assertEquals(JoinProblem.RATE_LIMITED, vm.state.value.problem)
+        assertTrue(vm.state.value.waitSeconds > 0)
+        assertNull(vm.state.value.rules)
+    }
+
+    @Test
+    fun offline_isOneLine_andRetryRunsThePassAgain() = runTest(main) {
+        port.invites.addAll(listOf(java.io.IOException("unreachable"), invite(CODE_A)))
+        val vm = viewModel()
+        vm.join()
+        advanceUntilIdle()
+        assertEquals(JoinProblem.OFFLINE, vm.state.value.problem)
+        assertFalse(vm.state.value.busy)
+        assertNull(vm.state.value.rules)
+
+        vm.retry()
+        advanceUntilIdle()
+        assertNull(vm.state.value.problem)
+        assertNotNull(vm.state.value.rules)
+    }
+
+    @Test
+    fun offlineWhileClaiming_retriesTheSameClaim() = runTest(main) {
+        port.invites += invite(CODE_A)
+        port.claims.addAll(listOf(java.io.IOException("lost"), ClaimResult.Joined(false, HOST.host)))
+        val vm = viewModel()
+        vm.join()
+        advanceUntilIdle()
+        vm.accept(true)
+        advanceUntilIdle()
+        assertEquals(JoinProblem.OFFLINE, vm.state.value.rules?.problem)
+        vm.retry()
+        advanceUntilIdle()
+        assertEquals(listOf("accept AA v1 age=true", "claim AA receipt-AA", "joined askName=true"), port.calls.takeLast(3))
+    }
+
+    @Test
+    fun pausedJoining_andOtherAnswers_stopWithTheirLine() = runTest(main) {
+        port.invites.addAll(listOf(JoinRedirect.Paused, JoinRedirect.Refused(302)))
+        val vm = viewModel()
+        vm.join()
+        advanceUntilIdle()
+        assertEquals(JoinProblem.PAUSED, vm.state.value.problem)
+        vm.retry()
+        advanceUntilIdle()
+        assertEquals(JoinProblem.SERVER, vm.state.value.problem, "a redirect elsewhere is no invite")
+    }
+
+    @Test
+    fun aSignerThatRefuses_isNamed() = runTest(main) {
+        port.invites += invite(CODE_A)
+        port.claims += IllegalStateException("Amber said no")
+        val vm = viewModel()
+        vm.join()
+        advanceUntilIdle()
+        vm.accept(true)
+        advanceUntilIdle()
+        assertEquals(JoinProblem.SIGN_REFUSED, vm.state.value.rules?.problem)
+    }
+
+    private fun link(text: String) = assertNotNull(CommunityInvite.parse(text), text)
+
+    @Test
+    fun anInviteLinkFromOutside_skipsTheFetch_andSendsNothingBeforeTheTap() = runTest(main) {
+        val vm = viewModel()
+        port.outsideInvite.value = link("https://elsewhere.example/invite/$CODE_B")
+        runCurrent()
+        assertFalse(vm.state.value.hasInvite, "only the community's own host")
+        assertNull(port.outsideInvite.value, "taken once, kept nowhere else")
+        port.outsideInvite.value = link("https://community.example/invite/$CODE_A")
+        runCurrent()
+        assertTrue(vm.state.value.hasInvite)
+        assertNull(port.outsideInvite.value)
+        assertEquals(emptyList(), port.calls)
+
+        port.claims += ClaimResult.Joined(false, HOST.host)
+        vm.join()
+        advanceUntilIdle()
+        assertEquals(listOf("enabled=true", "rules"), port.calls)
+        vm.accept(true)
+        advanceUntilIdle()
+        assertEquals(listOf("accept AA v1 age=true", "claim AA receipt-AA", "joined askName=true"), port.calls.drop(2))
+    }
+
+    @Test
+    fun anOutsideLinkThatIsNotValid_offersThePublicInvite() = runTest(main) {
+        // Waiting before the screen opened.
+        port.outsideInvite.value = link("buzz://join?relay=wss%3A%2F%2Fcommunity.example&code=$CODE_B")
+        val vm = viewModel()
+        assertTrue(vm.state.value.hasInvite)
+        port.claims += refused(ClaimRefusal.INVALID)
+        vm.join()
+        advanceUntilIdle()
+        vm.accept(true)
+        advanceUntilIdle()
+        assertEquals(JoinProblem.INVALID, vm.state.value.rules?.problem)
+
+        port.invites += invite(CODE_A)
+        vm.retry()
+        advanceUntilIdle()
+        assertEquals(listOf("fetch", "rules"), port.calls.takeLast(2))
+        assertEquals(RulesStep(POLICY), vm.state.value.rules)
+        assertFalse(vm.state.value.hasInvite)
+    }
+
+    @Test
+    fun rulesThatChangedOnTheWay_areShownToAcceptAgain() = runTest(main) {
+        val newer = POLICY.copy(termsMarkdown = "Be kinder.", version = "v2")
+        port.invites += invite(CODE_A)
+        port.policies += listOf(POLICY, newer)
+        port.acceptError = CommunityException("accepting the rules failed: HTTP 400")
+        port.claims += ClaimResult.Joined(false, HOST.host)
+        val vm = viewModel()
+        vm.join()
+        advanceUntilIdle()
+        vm.accept(true)
+        advanceUntilIdle()
+        assertEquals(RulesStep(newer, problem = JoinProblem.POLICY_CHANGED), vm.state.value.rules)
+
+        vm.accept(true)
+        advanceUntilIdle()
+        assertEquals(listOf("accept AA v2 age=true", "claim AA receipt-AA", "joined askName=true"), port.calls.takeLast(3))
+    }
+
+    @Test
+    fun aClaimThatAsksForTheRules_showsThemAgain() = runTest(main) {
+        port.invites += invite(CODE_A)
+        port.claims += refused(ClaimRefusal.POLICY_REQUIRED)
+        val vm = viewModel()
+        vm.join()
+        advanceUntilIdle()
+        vm.accept(true)
+        advanceUntilIdle()
+        assertEquals(JoinProblem.POLICY_CHANGED, vm.state.value.rules?.problem)
+    }
+
+    @Test
+    fun alreadyMemberComesFirst_afterAlreadyAMemberInTheBugReportHint() = runTest(main) {
+        val vm = viewModel()
+        assertFalse(vm.state.value.memberFirst)
+        port.saidAlreadyMember.value = true
+        runCurrent()
+        assertTrue(vm.state.value.memberFirst)
+    }
+
+    @Test
+    fun alreadyAMember_connectsAMemberKey_orTakesTheBuzzKey() = runTest(main) {
+        val vm = viewModel()
+        vm.importAccount("nsec1made-up", null)
+        advanceUntilIdle()
+        assertEquals(listOf("enabled=true", "import"), port.calls)
+        assertEquals(1, vm.state.value.account.importedCount)
+
+        port.importResult = AccountImportError.INVALID
+        vm.importAccount("nonsense", null)
+        advanceUntilIdle()
+        assertEquals(AccountImportError.INVALID, vm.state.value.account.importError)
+
+        vm.connectAsMember()
+        advanceUntilIdle()
+        assertEquals("connect", port.calls.last())
+        assertTrue(vm.state.value.joined)
+    }
+
+    @Test
+    fun aKeyTheRelayDoesNotKnow_joinsAgain() = runTest(main) {
+        port.setup.value = CommunitySetup(enabled = true, joined = HOST, pubkey = HomeFixtures.ME, earlierKeys = 1)
+        port.member.session.value = SessionState.NotMember("restricted: not a relay member")
+        port.invites += invite(CODE_A)
+        val vm = viewModel()
+        assertTrue(vm.state.value.notMember)
+        vm.join()
+        advanceUntilIdle()
+        assertEquals(listOf("forget", "fetch", "rules"), port.calls)
+        assertNotNull(vm.state.value.rules)
+    }
+
+    @Test
+    fun aJoinedKeyThatWasSwitchedOff_justConnects() = runTest(main) {
+        port.setup.value = CommunitySetup(enabled = false, joined = HOST, pubkey = HomeFixtures.ME)
+        val vm = viewModel()
+        vm.join()
+        advanceUntilIdle()
+        assertEquals(listOf("enabled=true"), port.calls)
+        assertTrue(vm.state.value.joined)
+    }
+
+    @Test
+    fun closingTheRules_forgetsThePublicInvite() = runTest(main) {
+        port.invites.addAll(listOf(invite(CODE_A), invite(CODE_B)))
+        port.claims += ClaimResult.Joined(false, HOST.host)
+        val vm = viewModel()
+        vm.join()
+        advanceUntilIdle()
+        vm.closeRules()
+        runCurrent()
+        assertNull(vm.state.value.rules)
+        vm.join()
+        advanceUntilIdle()
+        vm.accept(true)
+        advanceUntilIdle()
+        assertEquals("claim BB receipt-BB", port.calls[port.calls.size - 2], "a new pass fetches a new invite")
+    }
+}
