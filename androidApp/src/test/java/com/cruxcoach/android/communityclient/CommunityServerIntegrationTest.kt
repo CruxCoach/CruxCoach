@@ -12,6 +12,10 @@ import com.cruxcoach.communityclient.LeaveOutcome
 import com.cruxcoach.communityclient.CommunityKinds
 import com.cruxcoach.communityclient.MediaKind
 import com.cruxcoach.communityclient.MediaReadTokens
+import com.cruxcoach.communityclient.MediaUploader
+import com.cruxcoach.communityclient.BlurhashEncoder
+import com.cruxcoach.communityclient.OutgoingAttachment
+import com.cruxcoach.communityclient.OutgoingState
 import com.cruxcoach.communityclient.MessageMedia
 import com.cruxcoach.communityclient.MentionCandidate
 import com.cruxcoach.communityclient.ReadStateBlob
@@ -50,6 +54,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
+import java.nio.file.Files
 import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -74,8 +79,10 @@ import kotlin.test.assertTrue
  * fresh key reads and accepts the rules, claims the invite, lists the rooms,
  * joins, posts, replies, and sees the owner's messages arrive live. The owner
  * uploads a picture and posts it; the joiner's media client loads it with a
- * read token, and a request without one is refused. Then the joiner leaves the
- * community again.
+ * read token, and a request without one is refused. The joiner sends a picture
+ * (written without its metadata) and a text file through the outbox, which
+ * uploads both before it signs; the owner's media client loads the same bytes.
+ * Then the joiner leaves the community again.
  *
  * It runs the app's OkHttp transport and the shared protocol core. Signing uses
  * [JvmTestSigner]: the app's Quartz signer cannot load in the Java 17 test runtime.
@@ -115,7 +122,8 @@ class CommunityServerIntegrationTest {
             assertIs<ClaimResult.Joined>(join.join(invite, rules, ageConfirmed = true))
 
             // It lists the rooms, including the forum, and joins both.
-            val joiner = clientFor(endpoint, joinerSigner, scope)
+            val outgoing = OutgoingFiles(Files.createTempDirectory("community-it-outgoing").toFile())
+            val joiner = clientFor(endpoint, joinerSigner, scope, CommunityMediaUpload(endpoint, joinerSigner, clock, outgoing, allowInsecure = true))
             joiner.start()
             val rooms = withTimeout(30_000) {
                 joiner.rooms.first { s -> s.rooms.any { it.channel.id == streamId } && s.rooms.any { it.channel.id == forumId } }
@@ -141,6 +149,9 @@ class CommunityServerIntegrationTest {
 
             // Media: the owner's picture reaches the joiner as an attachment; its media client loads the same bytes.
             checkMedia(endpoint, owner, ownerSigner, joiner, joinerSigner, streamId)
+
+            // Sending media (S10): the joiner's outbox uploads a prepared photo and a text file, then posts both.
+            checkSendMedia(endpoint, owner, ownerSigner, joiner, outgoing, streamId)
 
             // The joiner posts and replies in the owner's thread; the thread shows the reply.
             assertAccepted(joiner.sendMessage(streamId, "hello from CruxCoach"))
@@ -297,7 +308,7 @@ class CommunityServerIntegrationTest {
         }
     }
 
-    private fun clientFor(endpoint: CommunityEndpoint, signer: JvmTestSigner, scope: CoroutineScope) = CommunityClient(
+    private fun clientFor(endpoint: CommunityEndpoint, signer: JvmTestSigner, scope: CoroutineScope, uploader: MediaUploader? = null) = CommunityClient(
         endpoint = endpoint,
         socketFactory = OkHttpCommunitySocketFactory(http),
         http = OkHttpCommunityHttp(http),
@@ -306,6 +317,7 @@ class CommunityServerIntegrationTest {
         clock = clock,
         scope = scope,
         elapsedMillis = { System.nanoTime() / 1_000_000 },
+        uploader = uploader,
     )
 
     /** NIP-29 group creation as the Buzz apps write it. */
@@ -383,11 +395,78 @@ class CommunityServerIntegrationTest {
         assertTrue(bare == 401 || bare == 403, "a request without a read token is refused: $bare")
     }
 
-    /** An 8 × 8 RGB PNG with only IHDR, IDAT and IEND: the relay refuses pictures with metadata chunks. */
-    private fun tinyPng(): ByteArray {
+    /**
+     * The joiner sends "photo and notes" with a picture and a text file as the composer does: the
+     * picture with EXIF, XMP and a comment as a phone may hold it, written without them by the
+     * app's own scrubber (this test runs without Android's image codecs, so it is a PNG built
+     * here; decoding, turning, scaling and the JPEG path are the unit tests'), the file as picked.
+     * The outbox uploads each (`PUT /upload`, one token per file, the server's answer checked)
+     * and then signs one message with both `imeta`; the owner sees both attachments and its media
+     * client loads the same bytes. The prepared files are gone once it is sent.
+     */
+    private suspend fun checkSendMedia(
+        endpoint: CommunityEndpoint,
+        owner: CommunityClient,
+        ownerSigner: JvmTestSigner,
+        joiner: CommunityClient,
+        outgoing: OutgoingFiles,
+        streamId: String,
+    ) {
+        val seed = (System.nanoTime() and 0x3F).toInt()
+        // TIFF, big-endian, one IFD entry: orientation (0x0112) = 1.
+        val tiff = byteArrayOf(0x4D, 0x4D, 0, 0x2A, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0)
+        val camera = tinyPng(
+            seed,
+            listOf(
+                "eXIf" to tiff,
+                "tEXt" to "Comment\u0000Kamera 12 MP".encodeToByteArray(),
+                "iTXt" to "XML:com.adobe.xmp\u0000\u0000\u0000\u0000\u0000<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"/>".encodeToByteArray(),
+            ),
+        )
+        val png = assertNotNull(MediaBytes.scrubPng(camera), "the picture is written without its metadata")
+        assertTrue(MediaBytes.pngMetadataFree(png) && !MediaBytes.pngMetadataFree(camera), "no EXIF, XMP or comment")
+        assertContentEquals(tinyPng(seed), png)
+        val photoFile = outgoing.newFile("png").apply { writeBytes(png) }
+        val photo = OutgoingAttachment(
+            photoFile.name, MediaKind.IMAGE, "image/png", png.size.toLong(), sha256Hex(png), 8, 8, BlurhashEncoder.encode(tinyPixels(seed), 8, 8),
+        )
+        val notes = "Hallenzeiten im Winter: Mo-Fr 10-23 Uhr, Sa-So 9-22 Uhr ${UUID.randomUUID()}\n".repeat(12).encodeToByteArray()
+        val notesFile = outgoing.newFile("bin").apply { writeBytes(notes) }
+        val textFile = OutgoingAttachment(notesFile.name, MediaKind.FILE, "text/plain", notes.size.toLong(), sha256Hex(notes), filename = "hallenzeiten.txt")
+
+        val localId = joiner.outbox.send(streamId, "photo and notes", emptyList(), attachments = listOf(photo, textFile))
+        val done = withTimeout(90_000) {
+            joiner.outbox.items.first { items -> items.firstOrNull { it.localId == localId }?.state.let { it == OutgoingState.SENT || it == OutgoingState.FAILED } }
+        }.first { it.localId == localId }
+        if (done.state != OutgoingState.SENT) println("community-it: message with media not sent: ${done.error}")
+        assertEquals(OutgoingState.SENT, done.state, "message with media: ${done.error}")
+        val event = assertNotNull(done.event)
+        val imetas = event.tags.filter { it[0] == "imeta" }
+        assertEquals(2, imetas.size, "one imeta per attachment: ${event.tags}")
+        assertTrue(imetas[1].contains("filename hallenzeiten.txt"), "the file keeps its name: ${imetas[1]}")
+        assertTrue(outgoing.fileOf(photo.localName)?.exists() != true && outgoing.fileOf(textFile.localName)?.exists() != true, "sent: the prepared files are gone")
+        println("community-it: sent a picture (${png.size} bytes) and a file (${notes.size} bytes) with ${imetas.size} imeta")
+
+        val message = withTimeout(30_000) { owner.streamTimeline(streamId).first { s -> s.messages.any { it.id == event.id } } }
+            .messages.first { it.id == event.id }
+        val media = MessageMedia.of(message.displayContent, message.carriedTags, endpoint, allowInsecure = true)
+        assertEquals("photo and notes", media.text, "the links leave the text")
+        val image = media.attachments.single { it.kind == MediaKind.IMAGE }
+        val file = media.attachments.single { it.kind == MediaKind.FILE }
+        assertEquals("hallenzeiten.txt", file.filename)
+        val http = CommunityMediaHttp(endpoint, MediaReadTokens(endpoint.host, ownerSigner, clock) { false }, allowInsecure = true)
+        assertContentEquals(png, http.bytes(image.ref, "image/png", CommunityMediaStore.IMAGE_MAX_BYTES))
+        assertContentEquals(notes, http.bytes(file.ref, null, OutgoingFiles.FILE_MAX_BYTES))
+        outgoing.dir.deleteRecursively()
+    }
+
+    /**
+     * An 8 × 8 RGB PNG with only IHDR, IDAT and IEND: the relay refuses pictures with metadata
+     * chunks. [extra] chunks go after IHDR (metadata as a phone may write it).
+     */
+    private fun tinyPng(seed: Int = (System.nanoTime() and 0x3F).toInt(), extra: List<Pair<String, ByteArray>> = emptyList()): ByteArray {
         val size = 8
         val raw = ByteArrayOutputStream()
-        val seed = (System.nanoTime() and 0x3F).toInt()
         for (y in 0 until size) {
             raw.write(0)
             for (x in 0 until size) {
@@ -407,7 +486,15 @@ class CommunityServerIntegrationTest {
         }
         val header = ByteBuffer.allocate(13).putInt(size).putInt(size).put(8).put(2).put(0).put(0).put(0).array()
         val signature = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
-        return signature + chunk("IHDR", header) + chunk("IDAT", idat.toByteArray()) + chunk("IEND", ByteArray(0))
+        val metadata = extra.fold(ByteArray(0)) { all, (type, data) -> all + chunk(type, data) }
+        return signature + chunk("IHDR", header) + metadata + chunk("IDAT", idat.toByteArray()) + chunk("IEND", ByteArray(0))
+    }
+
+    /** [tinyPng]'s pixels as ARGB, for its blurhash. */
+    private fun tinyPixels(seed: Int) = IntArray(64) { i ->
+        val x = i % 8
+        val y = i / 8
+        (0xFF shl 24) or ((30 * x) shl 16) or ((200 - 20 * y) shl 8) or (seed + 60)
     }
 
     private fun assertAccepted(result: com.cruxcoach.communityclient.PublishResult) {
