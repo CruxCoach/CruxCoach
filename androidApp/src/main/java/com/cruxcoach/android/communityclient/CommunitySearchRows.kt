@@ -21,7 +21,10 @@ import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.MailOutline
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Tag
 import androidx.compose.material.icons.outlined.Visibility
@@ -56,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.cruxcoach.android.R
 import com.cruxcoach.android.ui.theme.OrangeAccent
+import com.cruxcoach.communityclient.ChannelType
 import com.cruxcoach.communityclient.Npub
 import java.time.Instant
 import java.time.ZoneId
@@ -134,7 +138,7 @@ internal fun MessageResultRow(result: MessageResult, state: SearchScreenState, a
             val inRoom = state.room?.id == result.roomId
             if (!inRoom || result.threadRoot != null) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (!inRoom) RoomTag(result.roomName, if (result.roomType == "forum") Icons.Outlined.Forum else Icons.Outlined.Tag)
+                    if (!inRoom) FoundIn(result)
                     if (result.threadRoot != null) RoomTag(stringResource(R.string.community_search_in_thread), Icons.AutoMirrored.Outlined.Reply)
                 }
             }
@@ -142,13 +146,28 @@ internal fun MessageResultRow(result: MessageResult, state: SearchScreenState, a
     }
 }
 
-/** A small grey chip: the room of a message found, or that it is a reply. */
+/** Where a message was found: a room, a forum, or a DM by the name the list gives it. */
 @Composable
-private fun RoomTag(text: String, icon: ImageVector) {
+private fun FoundIn(result: MessageResult) = when (result.roomType) {
+    ChannelType.DM.wire -> RoomTag(
+        result.roomName.ifEmpty { stringResource(R.string.community_dm_untitled) },
+        if (result.groupDm) Icons.Outlined.Group else Icons.Outlined.Person,
+        wide = true,
+    )
+    ChannelType.FORUM.wire -> RoomTag(result.roomName, Icons.Outlined.Forum)
+    else -> RoomTag(result.roomName, Icons.Outlined.Tag)
+}
+
+/**
+ * A small grey chip: the room of a message found, or that it is a reply. A DM's names ([wide])
+ * may take the row, so a group's "+N" shows more often.
+ */
+@Composable
+private fun RoomTag(text: String, icon: ImageVector, wide: Boolean = false) {
     Surface(shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.surfaceVariant, contentColor = MaterialTheme.colorScheme.onSurfaceVariant) {
         Row(Modifier.padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
             Icon(icon, null, Modifier.size(14.dp))
-            Text(text, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 200.dp))
+            Text(text, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = if (wide) Modifier else Modifier.widthIn(max = 200.dp))
         }
     }
 }
@@ -220,7 +239,7 @@ internal fun PersonResultRow(person: PersonResult, names: RoomPeople, actions: S
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-internal fun PersonSheet(person: PersonResult, names: RoomPeople, actions: SearchActions) {
+internal fun PersonSheet(person: PersonResult, names: RoomPeople, actions: SearchActions, messaging: Boolean = false) {
     val clipboard = LocalClipboardManager.current
     ModalBottomSheet(onDismissRequest = actions.onClosePerson, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(
@@ -236,6 +255,13 @@ internal fun PersonSheet(person: PersonResult, names: RoomPeople, actions: Searc
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) { PersonChips(person.pubkey, names) }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                // "Message", as on a person in a room: never the user, never someone hidden.
+                if (!person.isMe && !person.hidden) {
+                    OutlinedButton(onClick = { actions.onMessage(person.pubkey) }, enabled = !messaging, modifier = Modifier.testTag("community_person_message")) {
+                        Icon(Icons.Outlined.MailOutline, null, Modifier.size(18.dp))
+                        Text(stringResource(R.string.community_dm_message), Modifier.padding(start = 8.dp), maxLines = 1)
+                    }
+                }
                 OutlinedButton(onClick = { clipboard.setText(AnnotatedString(Npub.of(person.pubkey))) }, modifier = Modifier.testTag("community_person_copy")) {
                     Icon(Icons.Outlined.ContentCopy, null, Modifier.size(18.dp))
                     Text(stringResource(R.string.community_client_copy_key), Modifier.padding(start = 8.dp), maxLines = 1)

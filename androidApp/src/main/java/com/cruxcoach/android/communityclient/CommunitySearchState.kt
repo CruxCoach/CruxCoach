@@ -10,8 +10,8 @@ import com.cruxcoach.communityclient.SearchSnippet
 import com.cruxcoach.communityclient.SearchTerm
 import com.cruxcoach.communityclient.ChannelType
 
-/** The room a search is limited to, for its chip. */
-data class SearchRoom(val id: String, val name: String)
+/** The room a search is limited to, for its chip; a DM ([dm]) by the name the list gives it ([group]: more than two people). */
+data class SearchRoom(val id: String, val name: String, val dm: Boolean = false, val group: Boolean = false)
 
 /** What the result area shows. */
 enum class SearchPhase { IDLE, LOADING, RESULTS, NOTHING, FAILED }
@@ -32,6 +32,8 @@ data class MessageResult(
     val threadRoot: String?,
     /** A forum topic: it opens as its thread. */
     val isTopic: Boolean,
+    /** In a group DM ([roomName] is the DM's name as the list shows it, for every DM). */
+    val groupDm: Boolean = false,
 )
 
 /** One room found. */
@@ -55,6 +57,8 @@ data class PersonResult(
     val shortKey: String,
     val hidden: Boolean,
     val isAgent: Boolean,
+    /** The user: no "Message". */
+    val isMe: Boolean = false,
 )
 
 /** Everything the search screen shows. The view model builds it; the screen keeps only its list position. */
@@ -84,6 +88,8 @@ data class SearchScreenState(
     val now: Long = 0,
     /** Which query the results answer, counted by the view model: a new number starts them at the top. */
     val query: Int = 0,
+    /** "Message" on a person's sheet is opening the DM. */
+    val messaging: Boolean = false,
 )
 
 /**
@@ -105,11 +111,13 @@ internal fun buildSearchState(
     now: Long,
     query: Int = 0,
 ): SearchScreenState {
-    val byId = rooms.associateBy { it.channel.id }
+    // A DM the user hid stays out, as in the list; every DM carries the name the list gives it.
+    val byId = rooms.filter { !it.dmHidden }.associateBy { it.channel.id }
+    val looks = dmLooks(rooms, profiles, me, words)
     val term = found.term
     val current = found.scope == scope && term != null
     val messages = if (!current) emptyList() else found.messages.filter { it.author !in hidden }
-        .mapNotNull { m -> byId[m.channelId]?.let { messageResult(m, it, term!!, me) } }
+        .mapNotNull { m -> byId[m.channelId]?.let { messageResult(m, it, term!!, me, looks[m.channelId]) } }
     val roomRows = if (!current) emptyList() else found.rooms.map { roomResult(it, term!!) }
     val foundPeople = if (current) found.people else emptyList()
     // The profile a search found may be newer than the one the client holds, or the only one.
@@ -117,7 +125,7 @@ internal fun buildSearchState(
     val names = roomPeople(known, emptyList(), messages.map { it.author } + foundPeople.map { it.pubkey }, me, words)
     fun person(key: String): PersonResult {
         val name = names.name(key)
-        return PersonResult(key, name, name?.let { term?.ranges(it) }.orEmpty(), shortNpubOf(key), key in hidden, known[key]?.isAgent == true)
+        return PersonResult(key, name, name?.let { term?.ranges(it) }.orEmpty(), shortNpubOf(key), key in hidden, known[key]?.isAgent == true, isMe = key == me)
     }
     val people = foundPeople.map { person(it.pubkey) }
     val empty = when (scope) {
@@ -135,7 +143,7 @@ internal fun buildSearchState(
     }
     return SearchScreenState(
         scope = scope,
-        room = roomId?.let { SearchRoom(it, byId[it]?.channel?.name.orEmpty()) },
+        room = roomId?.let { searchRoom(it, rooms, looks[it]) },
         phase = phase,
         onPhone = scope == SearchScope.ROOMS || !online,
         offline = current && scope == SearchScope.MESSAGES && found.offline,
@@ -153,17 +161,23 @@ internal fun buildSearchState(
     )
 }
 
-private fun messageResult(m: CommunityMessage, room: RoomListItem, term: SearchTerm, me: String) = MessageResult(
+private fun searchRoom(id: String, rooms: List<RoomListItem>, look: DmLook?): SearchRoom {
+    val item = rooms.firstOrNull { it.channel.id == id }
+    return SearchRoom(id, look?.title ?: item?.channel?.name.orEmpty(), dm = item?.channel?.type == ChannelType.DM, group = look?.group == true)
+}
+
+private fun messageResult(m: CommunityMessage, room: RoomListItem, term: SearchTerm, me: String, look: DmLook?) = MessageResult(
     id = m.id,
     roomId = m.channelId,
     roomType = room.channel.type.wire,
-    roomName = room.channel.name,
+    roomName = look?.title ?: room.channel.name,
     author = m.author,
     own = m.author == me,
     createdAt = m.createdAt,
     snippet = SearchSnippet.of(plainText(m.displayContent), term),
     threadRoot = m.thread?.rootId,
     isTopic = m.kind == CommunityKinds.FORUM_POST,
+    groupDm = look?.group == true,
 )
 
 private fun roomResult(item: RoomListItem, term: SearchTerm): RoomResult {
