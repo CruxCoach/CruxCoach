@@ -118,11 +118,12 @@ class CommunityNotifyPoller(private val store: NotifyStateStore, private val clo
     fun skip(onScreen: Boolean) {
         store.update { state ->
             when {
-                onScreen -> if (state.cursor == null) clock.nowSeconds().let { state.copy(cursor = it, startedAt = it) } else state
-                state.cursor == null && state.posted.isEmpty() && !state.seeded -> state
+                onScreen -> if (state.cursor == null) clock.nowSeconds().let { state.copy(cursor = it, startedAt = it, catchUp = emptyMap()) } else state
+                state.cursor == null && state.posted.isEmpty() && !state.seeded && state.catchUp.isEmpty() -> state
                 // Threads the user starts or answers meanwhile are not seen: the next check reads the
-                // user's own messages back to the floor again. The threads known stay.
-                else -> state.copy(cursor = null, startedAt = null, posted = emptyMap(), seeded = false)
+                // user's own messages back to the floor again. The threads known stay. DMs not read
+                // yet are not asked again: what came before the next start stays without a notification.
+                else -> state.copy(cursor = null, startedAt = null, posted = emptyMap(), seeded = false, catchUp = emptyMap())
             }
         }
     }
@@ -140,7 +141,7 @@ class CommunityNotifyPoller(private val store: NotifyStateStore, private val clo
         val rooms = state.rooms?.takeIf { it.isNotEmpty() } ?: return NotifyPlan(NotifyOutcome.NO_ROOMS)
         val cursor = state.cursor
         if (cursor == null) {
-            store.update { if (it.cursor == null) clock.nowSeconds().let { now -> it.copy(cursor = now, startedAt = now) } else it }
+            store.update { if (it.cursor == null) clock.nowSeconds().let { now -> it.copy(cursor = now, startedAt = now, catchUp = emptyMap()) } else it }
             return NotifyPlan(NotifyOutcome.FIRST_RUN)
         }
         val ask = NotifyAsk(
@@ -153,7 +154,8 @@ class CommunityNotifyPoller(private val store: NotifyStateStore, private val clo
             hidden = hidden,
             notified = state.notified.keys,
             relayKey = state.relayKey,
-            catchUp = state.catchUp.mapValues { it.value.from },
+            // Never from before notifications started (a check that ended after they were turned off may have kept one).
+            catchUp = state.catchUp.filterValues { it.from >= (state.startedAt ?: Long.MIN_VALUE) }.mapValues { it.value.from },
         )
         store.update { it.copy(asked = clock.nowSeconds()) }
         val found = when (val result = check.run(ask)) {
@@ -191,17 +193,19 @@ class CommunityNotifyPoller(private val store: NotifyStateStore, private val clo
         }
         val cancel = goneFrom(posted, found.marks, floor, rooms.keys) - fresh.keys
         cancel.forEach(posted::remove)
-        val since = found.at - OVERLAP_SECONDS
-        val notified = (state.notified + found.items.associate { it.id to it.createdAt })
-            .filterValues { it >= since }
-            .newest(MAX_NOTIFIED)
-        val threads = (state.threads + found.myThreads.mapValues { (root, at) -> maxOf(at, state.threads[root] ?: 0) })
-            .filterValues { it > floor }
-            .newest(MAX_THREADS)
         // Read now, or left: done. Not read: asked again from where it was left, a few times, while kept.
         val failedAgain = found.askAgain.mapValues { (id, from) -> NotifyCatchUp(from, (state.catchUp[id]?.tries ?: 0) + 1) }
         val catchUp = (state.catchUp - found.followedUp - found.askAgain.keys + failedAgain)
             .filter { (id, c) -> id in rooms && c.tries <= MAX_CATCH_UP_TRIES && c.from >= floor }
+        // Kept as far back as a check still asks: the next one, or one that asks a DM again from earlier.
+        val since = found.at - OVERLAP_SECONDS
+        val keepFrom = minOf(since, catchUp.values.minOfOrNull { it.from } ?: since)
+        val notified = (state.notified + found.items.associate { it.id to it.createdAt })
+            .filterValues { it >= keepFrom }
+            .newest(MAX_NOTIFIED)
+        val threads = (state.threads + found.myThreads.mapValues { (root, at) -> maxOf(at, state.threads[root] ?: 0) })
+            .filterValues { it > floor }
+            .newest(MAX_THREADS)
         val next = state.copy(
             catchUp = catchUp,
             rooms = if (withNew.size == known.size) state.rooms else withNew,
