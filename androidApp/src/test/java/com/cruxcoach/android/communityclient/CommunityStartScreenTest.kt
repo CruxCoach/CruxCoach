@@ -2,6 +2,8 @@ package com.cruxcoach.android.communityclient
 
 import android.app.Application
 import android.content.ClipboardManager
+import android.view.View
+import android.view.WindowManager
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -15,7 +17,9 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import com.cruxcoach.android.R
 import org.junit.Rule
 import org.junit.Test
@@ -28,8 +32,8 @@ import kotlin.test.assertTrue
 
 /**
  * The start screen and the account after the first device test: the key just brought in, "not a
- * member", "Join" and "Already a member?" always on screen, "Copy npub" and the info text. German
- * unless named; invented keys, no network.
+ * member", "Join" and "Already a member?" always on screen, the password's Done in the import
+ * dialog, "Copy npub" and the info text. German unless named; invented keys, no network.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, qualifiers = "de")
@@ -79,6 +83,33 @@ class CommunityStartScreenTest {
         compose.onNodeWithTag("community_key_imported").performScrollTo().assertIsDisplayed()
     }
 
+    /** The password's Done takes the key as „Übernehmen“ does, and nothing while that button is off. */
+    @Test
+    fun thePasswordsDone_takesTheKey_likeTheButton() {
+        val taken = mutableListOf<Pair<String, String?>>()
+        start(afterImport, StartActions(onImport = { key, password -> taken += key to password }))
+        compose.onNodeWithTag("community_already_member").performClick()
+        compose.onNodeWithTag("community_account_import_field").performTextInput("ncryptsec1made-up")
+        compose.onNodeWithTag("community_account_import_password").performClick().performImeAction()
+        assertEquals(emptyList(), taken, "no password yet")
+
+        compose.onNodeWithTag("community_account_import_password").performTextInput("made-up-password")
+        compose.onNodeWithTag("community_account_import_password").performImeAction()
+        assertEquals(listOf<Pair<String, String?>>("ncryptsec1made-up" to "made-up-password"), taken)
+    }
+
+    /** The dialog's window shrinks above the keyboard (the fields scroll), so „Abbrechen“ and „Übernehmen“ stay reachable. */
+    @Test
+    fun theImportDialog_makesRoomForTheKeyboard() {
+        start(afterImport)
+        compose.onNodeWithTag("community_already_member").performClick()
+        compose.onNodeWithTag("community_account_import_field").assertIsDisplayed()
+        compose.runOnIdle {
+            @Suppress("DEPRECATION")
+            assertEquals(listOf(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE), dialogWindows().map { it.softInputMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST })
+        }
+    }
+
     /** Next to the npub: „npub kopieren“, and it copies the npub (public), nothing else. */
     @Test
     fun theButtonNextToTheNpub_saysNpub_andCopiesIt() {
@@ -107,5 +138,14 @@ class CommunityStartScreenTest {
         val last = app.getString(R.string.community_start_info).substringAfterLast("\n")
         assertTrue(app.getString(R.string.community_client_join) in last, last)
         assertTrue(app.getString(R.string.community_client_already_member) in last, last)
+    }
+
+    /** The layout of every dialog window on screen (an activity's own window is of another type). */
+    @Suppress("UNCHECKED_CAST")
+    private fun dialogWindows(): List<WindowManager.LayoutParams> {
+        val global = Class.forName("android.view.WindowManagerGlobal")
+        val instance = global.getMethod("getInstance").invoke(null)
+        val views = global.getDeclaredField("mViews").apply { isAccessible = true }.get(instance) as List<View>
+        return views.mapNotNull { it.layoutParams as? WindowManager.LayoutParams }.filter { it.type == WindowManager.LayoutParams.TYPE_APPLICATION }
     }
 }
