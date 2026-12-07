@@ -10,6 +10,7 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import app.cash.sqldelight.db.SqlDriver
 import com.cruxcoach.android.data.SqlCipherKeyManager
 import com.cruxcoach.android.nostr.NostrSigner
+import com.cruxcoach.android.nostr.SignerMode
 import com.cruxcoach.android.payment.NostrProfileManager
 import com.cruxcoach.android.payment.PublishedProfileLookup
 import com.cruxcoach.communityclient.CommunityApi
@@ -142,8 +143,9 @@ class CommunityClientHolder @Inject constructor(
     private val clock = UnixClock { System.currentTimeMillis() / 1000 }
     private val http by lazy { OkHttpCommunityHttp(okHttpClient) }
     private val sockets by lazy { OkHttpCommunitySocketFactory(okHttpClient) }
+    private val vault = EncryptedCommunityKeyVault(context)
     private val accounts = CommunityAccounts(
-        vault = EncryptedCommunityKeyVault(context),
+        vault = vault,
         app = NostrAppIdentity(nostrSigner),
         modes = PrefsAccountModeStore(prefs, KEY_JOINED_PUBKEY),
         pubkeyOf = { KeyPair(privKey = it).pubKey.toHexKey() },
@@ -152,6 +154,9 @@ class CommunityClientHolder @Inject constructor(
 
     /** The signer for the own key, made once per key. */
     private var ownSigner: Pair<String, QuartzSigner>? = null
+
+    /** The setup was read again once after the key store did not open ([retrySetupOnce]); before [_setup], which reads it. */
+    private var setupRetried = false
 
     private val _setup = MutableStateFlow(readSetup())
     val setup: StateFlow<CommunitySetup> = _setup.asStateFlow()
@@ -317,6 +322,7 @@ class CommunityClientHolder @Inject constructor(
      * membership is lost.
      */
     fun importAccount(secret: ByteArray) {
+        vault.retryNow()
         check(readSetup().joined == null) { "leave the joined community first" }
         accounts.importOwn(secret)
         accounts.setMode(CommunityAccountMode.OWN)
@@ -330,6 +336,7 @@ class CommunityClientHolder @Inject constructor(
      */
     @Synchronized
     fun useEarlierAccount() {
+        vault.retryNow()
         val endpoint = prefs.getString(KEY_HOST, null)?.let { CommunityEndpoint(it, prefs.getBoolean(KEY_SECURE, true)) } ?: DEFAULT_COMMUNITY
         accounts.useEarlier() ?: return
         accounts.setMode(CommunityAccountMode.OWN)
@@ -338,10 +345,16 @@ class CommunityClientHolder @Inject constructor(
     }
 
     /** The own community key as ncryptsec with [password]; null without an own key. */
-    fun exportAccount(password: String): String? = accounts.own()?.let { exportCommunityKey(it.secret, password) }
+    fun exportAccount(password: String): String? {
+        vault.retryNow()
+        return accounts.own()?.let { exportCommunityKey(it.secret, password) }
+    }
 
     /** The own community key as a plain nsec for the Buzz app; null without an own key. */
-    fun exportAccountNsec(): String? = accounts.own()?.let { nsecOf(it.secret) }
+    fun exportAccountNsec(): String? {
+        vault.retryNow()
+        return accounts.own()?.let { nsecOf(it.secret) }
+    }
 
     fun setEnabled(enabled: Boolean) {
         if (!enabled) notices.clear(notifyTarget())
@@ -355,6 +368,7 @@ class CommunityClientHolder @Inject constructor(
      * [confirmed]: the server said so (an accepted invite); otherwise the first sign-in confirms it.
      */
     fun markJoined(endpoint: CommunityEndpoint, askName: Boolean = false, confirmed: Boolean = false) {
+        vault.retryNow()
         val who = currentSigner().pubkey
         if (confirmed) accounts.confirmMember(who)
         val edit = prefs.edit()
@@ -428,6 +442,7 @@ class CommunityClientHolder @Inject constructor(
      */
     @Synchronized
     fun removeFromDevice() {
+        vault.retryNow()
         CommunityLocalData.wipeMedia(context, media)
         closeClient()
         // The offline cache of every community key goes too, once the open file closed.
@@ -584,8 +599,10 @@ class CommunityClientHolder @Inject constructor(
     internal fun accountStaysOnKeyChange(): Boolean = _setup.value.accountStaysOnKeyChange()
 
     /** The pre-membership API for the join steps. */
-    fun joinSteps(endpoint: CommunityEndpoint): CommunityJoin =
-        CommunityJoin(CommunityApi(endpoint, http, currentSigner(), QuartzEventVerifier, clock))
+    fun joinSteps(endpoint: CommunityEndpoint): CommunityJoin {
+        vault.retryNow()
+        return CommunityJoin(CommunityApi(endpoint, http, currentSigner(), QuartzEventVerifier, clock))
+    }
 
     /**
      * The steps for claiming an invite. A key taken back with "Try an earlier key" gives way to
@@ -593,6 +610,7 @@ class CommunityClientHolder @Inject constructor(
      * to the key a restored app key brings back.
      */
     fun inviteSteps(endpoint: CommunityEndpoint): CommunityJoin {
+        vault.retryNow()
         if (accounts.mode() == CommunityAccountMode.OWN) accounts.prepareForInvite()
         return joinSteps(endpoint)
     }
@@ -629,28 +647,28 @@ class CommunityClientHolder @Inject constructor(
     }
 
     private fun readSetup(): CommunitySetup {
-        val host = prefs.getString(KEY_HOST, null)
-        val joinedBy = prefs.getString(KEY_JOINED_PUBKEY, null)
-        val mode = runCatching { accounts.mode() }.getOrDefault(CommunityAccountMode.OWN)
-        val current = runCatching { accounts.currentPubkey() }.getOrNull()
-        // A membership belongs to one key; after a switch of mode the user joins again.
-        val joined = if (host != null && current != null && joinedBy == current) {
-            CommunityEndpoint(host, prefs.getBoolean(KEY_SECURE, true))
-        } else {
-            null
+        // Never used on this phone: nothing more to read, and nothing is made by reading.
+        neverUsedSetup(prefs, EncryptedCommunityKeyVault.exists(context)) {
+            nostrSigner.getStoredSignerMode() == SignerMode.AMBER
+        }?.let { return it }
+        val setup = storedSetup(prefs, accounts)
+        if (vault.failing()) retrySetupOnce() else setupRetried = false
+        return setup
+    }
+
+    /**
+     * The key store did not open (a Keystore that comes up late, at boot or after an update) on a
+     * phone that joined: the setup is read once more after the cooldown, off the main thread, so
+     * the rooms and the dot come back without a tap.
+     */
+    @Synchronized
+    private fun retrySetupOnce() {
+        if (setupRetried || !joinedIn(prefs)) return
+        setupRetried = true
+        scope.launch {
+            delay(EncryptedCommunityKeyVault.COOLDOWN_MS)
+            _setup.value = readSetup()
         }
-        return CommunitySetup(
-            enabled = prefs.getBoolean(KEY_ENABLED, false),
-            joined = joined,
-            askName = joined != null && prefs.getString(KEY_ASK_NAME_PUBKEY, null) == joinedBy,
-            mode = mode,
-            pubkey = current,
-            ownIsMember = runCatching { accounts.ownIsMember() }.getOrDefault(false),
-            earlierKeys = runCatching { accounts.earlierCount() }.getOrDefault(0),
-            hasOwnKey = runCatching { accounts.own() != null }.getOrDefault(false),
-            canConnect = mode == CommunityAccountMode.APP_IDENTITY ||
-                runCatching { accounts.ownIsMember() || accounts.ownIsDerived() }.getOrDefault(false),
-        )
     }
 
     companion object {
@@ -662,11 +680,12 @@ class CommunityClientHolder @Inject constructor(
         private const val BACKGROUND_GRACE_MS = 60_000L
         /** The feature's preferences file, excluded from backup and device transfer. */
         internal const val PREFS = "community_client"
-        private const val KEY_ENABLED = "enabled"
-        private const val KEY_HOST = "host"
-        private const val KEY_SECURE = "secure"
-        private const val KEY_JOINED_PUBKEY = "joined_pubkey"
-        private const val KEY_ASK_NAME_PUBKEY = "ask_name_pubkey"
+        // Read without the holder too ([CommunityPresence], [neverUsedSetup], [storedSetup]).
+        internal const val KEY_ENABLED = "enabled"
+        internal const val KEY_HOST = "host"
+        internal const val KEY_SECURE = "secure"
+        internal const val KEY_JOINED_PUBKEY = "joined_pubkey"
+        internal const val KEY_ASK_NAME_PUBKEY = "ask_name_pubkey"
         private const val KEY_READ_STATE_PREFIX = "read_state:"
     }
 }

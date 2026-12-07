@@ -69,7 +69,8 @@ internal interface CommunityHomePort {
 
     /** The server let the key in; [askName] for a new member. */
     fun markJoined(endpoint: CommunityEndpoint, askName: Boolean)
-    fun connectAsMember()
+    /** "Already a member?" with this device's key; may make the own key, so off the main thread. */
+    suspend fun connectAsMember()
     fun nameAsked()
     fun forgetCommunity()
     fun useEarlierAccount()
@@ -120,7 +121,7 @@ internal class HolderHomePort(
         withContext(Dispatchers.IO) { holder.inviteSteps(invite.endpoint).claim(invite, receipt) }
 
     override fun markJoined(endpoint: CommunityEndpoint, askName: Boolean) = holder.markJoined(endpoint, askName = askName, confirmed = true)
-    override fun connectAsMember() = holder.markJoined(CommunityClientHolder.DEFAULT_COMMUNITY)
+    override suspend fun connectAsMember() = withContext(Dispatchers.Default) { holder.markJoined(CommunityClientHolder.DEFAULT_COMMUNITY) }
     override fun nameAsked() = holder.nameAsked()
     override fun forgetCommunity() = holder.forgetCommunity()
     override fun useEarlierAccount() = holder.useEarlierAccount()
