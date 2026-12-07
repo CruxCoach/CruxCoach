@@ -56,8 +56,8 @@ private data class RoomLocal(
     val restored: RestoredDraft? = null,
     /** A forum: the order of its topics. */
     val sort: ForumSort = ForumSort.ACTIVE,
-    /** A forum: the topics whose card was on screen on this visit. */
-    val seenTopics: Set<String> = emptySet(),
+    /** A forum: topic → its newest activity when its card was on screen on this visit. */
+    val seenTopics: Map<String, Long> = emptyMap(),
     /** A forum: topic → its newest activity when the user opened it on this visit. */
     val seenUpTo: Map<String, Long> = emptyMap(),
 )
@@ -158,6 +158,7 @@ class CommunityRoomViewModel @Inject constructor(
                 loadingOlder = if (isForum) forum.loadingOlder else stream.loadingOlder,
                 hasMore = if (isForum) forum.hasMore else stream.hasMore,
                 error = if (isForum) forum.error else stream.error,
+                olderError = if (isForum) forum.olderError else stream.olderError,
                 forum = forum,
                 topics = if (isForum) forumCards(forum, l.sort, c.me, hidden, marks, l.readMark, l.seenUpTo) else emptyList(),
                 sort = l.sort,
@@ -256,24 +257,33 @@ class CommunityRoomViewModel @Inject constructor(
     }
 
     /**
-     * A forum: these topic cards were on screen for a moment. The room mark follows as far as no
-     * card newer than the open mark was left unseen ([forumReadMark]).
+     * A forum: these topic cards were on screen for a moment, showing activity up to the times
+     * given ([shown]). The room mark follows as far as no newer activity was left unseen
+     * ([forumReadMark]), checked against every loaded topic, also those "New" leaves out.
      */
-    fun seenTopics(ids: Set<String>) {
+    fun seenTopics(shown: Map<String, Long>) {
         val c = client ?: return
         val now = state.value
         val open = local.value.readMark
-        if (!isForum || now.loading || open == null || ids.isEmpty()) return
-        val seen = local.updateAndGet { it.copy(seenTopics = it.seenTopics + ids) }.seenTopics
-        val mark = forumReadMark(now.topics, seen, open) ?: return
+        if (!isForum || now.loading || open == null || shown.isEmpty()) return
+        val l = local.updateAndGet { old -> old.copy(seenTopics = old.seenTopics + shown.mapValues { (id, at) -> maxOf(at, old.seenTopics[id] ?: 0L) }) }
+        val all = forumCards(now.forum, ForumSort.ACTIVE, c.me, now.hidden, c.readState.readAt.value, open, l.seenUpTo)
+        val mark = forumReadMark(all, l.seenTopics, open) ?: return
         if (mark <= local.value.reachedUpTo) return
         local.update { it.copy(reachedUpTo = maxOf(it.reachedUpTo, mark)) }
         c.markRead(channelId, mark)
     }
 
-    /** A forum: the user opens a topic; what it shows now counts as seen for its dot. */
+    /**
+     * A forum: the user opens a topic. The topic gets the mark its card's dot used, so its "New"
+     * line shows what the dot announced, though the list may have moved the room mark past it
+     * already; and what the topic shows now counts as seen for the dot.
+     */
     fun openedTopic(id: String) {
         val card = state.value.topics.firstOrNull { it.id == id } ?: return
+        val l = local.value
+        val marks = client?.readState?.readAt?.value
+        if (l.readMark != null && marks != null) holder.handTopicMark(id, topicCommentMark(id, marks, l.readMark, l.seenUpTo))
         local.update { it.copy(seenUpTo = it.seenUpTo + (id to card.activityAt)) }
     }
 

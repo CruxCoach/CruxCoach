@@ -94,8 +94,8 @@ data class RoomActions(
     val onOpenRoom: () -> Unit = {},
     /** A forum: the order of its topics. */
     val onSort: (ForumSort) -> Unit = {},
-    /** A forum: these topic cards were on screen for a moment. */
-    val onSeenTopics: (Set<String>) -> Unit = {},
+    /** A forum: these topic cards were on screen for a moment, each with the newest activity it showed. */
+    val onSeenTopics: (Map<String, Long>) -> Unit = {},
 )
 
 /** The room screen with its view model: navigation, the message menu and where links go. */

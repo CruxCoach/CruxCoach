@@ -594,7 +594,7 @@ class CommunityClient(
                 firstPage.await()
                 val cursor = next
                 if (cursor == null || !state.hasMore || state.loadingOlder) return@collect
-                emit { copy(loadingOlder = true) }
+                emit { copy(loadingOlder = true, olderError = null) }
                 try {
                     val page = api.channelWindow(channelId, cursor, pageSize, session.relayPubkey)
                     buffer.add(page.rows + page.aux)
@@ -603,7 +603,8 @@ class CommunityClient(
                     emit { copy(loadingOlder = false, hasMore = page.bounds.hasMore && next != null, error = null, olderLoads = olderLoads + 1) }
                 } catch (e: Exception) {
                     if (e is kotlinx.coroutines.CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
-                    emit { copy(loadingOlder = false, error = e.message ?: "loading older messages failed", olderLoads = olderLoads + 1) }
+                    val reason = e.message ?: "loading older messages failed"
+                    emit { copy(loadingOlder = false, error = reason, olderError = reason, olderLoads = olderLoads + 1) }
                 }
             }
         }
@@ -657,6 +658,7 @@ class CommunityClient(
             }
         }
         var loadingOlder = false
+        var olderError: String? = null
         suspend fun update(change: () -> Boolean) = lock.withLock {
             // First show waits for the head too (it has its own short timeout), so it does not jump in later.
             if (change() && repliesLoaded && rootLoaded) {
@@ -665,7 +667,7 @@ class CommunityClient(
                 send(
                     ThreadView(
                         all.firstOrNull { it.id == rootId }, all.filter { it.id != rootId },
-                        loading = !rootLoaded, hasOlder = hasOlder, loadingOlder = loadingOlder, error = error,
+                        loading = !rootLoaded, hasOlder = hasOlder, loadingOlder = loadingOlder, error = error, olderError = olderError,
                     ),
                 )
             }
@@ -684,11 +686,11 @@ class CommunityClient(
         launch(start = CoroutineStart.UNDISPATCHED) {
             older.collect {
                 val before = lock.withLock { if (!hasOlder || loadingOlder) null else cursor } ?: return@collect
-                update { loadingOlder = true; true }
+                update { loadingOlder = true; olderError = null; true }
                 val page = try {
                     session.query(listOf(CommunityFilters.thread(channelId, rootId, olderPageSize, before = before)))
                 } catch (e: CommunityException) {
-                    update { loadingOlder = false; error = e.message; true }
+                    update { loadingOlder = false; error = e.message; olderError = e.message ?: "loading earlier replies failed"; true }
                     return@collect
                 }
                 // The composite cursor always moves, so a full page may have more behind it.
@@ -763,6 +765,7 @@ class CommunityClient(
         var hasMore = false
         var loadingOlder = false
         var error: String? = null
+        var olderError: String? = null
         // The oldest topic of the pages in the relay's order (newest first, then the highest id in that second).
         var cursor: WindowCursor? = null
         val firstPage = CompletableDeferred<Unit>()
@@ -788,7 +791,10 @@ class CommunityClient(
             val byTopic = comments.mapValues { (_, all) -> all.values.filter { it.id !in deletedComments }.sortedBy { it.createdAt } }
                 .filterValues { it.isNotEmpty() }
             val newest = listOfNotNull(list.firstOrNull()?.createdAt, byTopic.values.maxOfOrNull { it.last().createdAt }).maxOrNull()
-            return ForumView(list, byTopic, newestAt = newest, loading = false, hasMore = hasMore, loadingOlder = loadingOlder, error = error)
+            return ForumView(
+                list, byTopic, newestAt = newest, loading = false, hasMore = hasMore, loadingOlder = loadingOlder, error = error,
+                olderError = olderError, pagedThrough = cursor?.createdAt?.takeIf { hasMore },
+            )
         }
         suspend fun update(change: () -> Boolean) = lock.withLock {
             // The first show waits for topics and comments, so the order by activity does not jump.
@@ -813,7 +819,9 @@ class CommunityClient(
             val found = try {
                 missing.chunked(TOPIC_LOOKUP_CHUNK).flatMap { session.query(listOf(CommunityFilters.forumTopicsById(channelId, it))) }
             } catch (e: CommunityException) {
-                emptyList()
+                // Not given up: the next comments EOSE (after a reconnect) or live comment asks again.
+                lock.withLock { lookedUp -= missing.toSet() }
+                return
             }
             val ids = found.filter { it.kind == CommunityKinds.FORUM_POST }.map { it.id }
             update { topics.add(found.filter { it.kind == CommunityKinds.FORUM_POST }) }
@@ -823,11 +831,11 @@ class CommunityClient(
             older.collect {
                 firstPage.await()
                 val before = lock.withLock { if (!hasMore || loadingOlder) null else cursor } ?: return@collect
-                update { loadingOlder = true; true }
+                update { loadingOlder = true; olderError = null; true }
                 val page = try {
                     session.query(listOf(CommunityFilters.forumPosts(channelId, pageSize, before = before)))
                 } catch (e: CommunityException) {
-                    update { loadingOlder = false; error = e.message; true }
+                    update { loadingOlder = false; olderError = e.message ?: "loading older topics failed"; true }
                     return@collect
                 }
                 val posts = page.filter { it.kind == CommunityKinds.FORUM_POST }

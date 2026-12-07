@@ -125,6 +125,8 @@ data class RoomScreenState(
     val loadingOlder: Boolean = false,
     val hasMore: Boolean = false,
     val error: String? = null,
+    /** Why the last older page failed: older pages wait for the user's "Retry" then. */
+    val olderError: String? = null,
     val forum: ForumView = ForumView(),
     /** A forum's topics as cards, in [sort] order. */
     val topics: List<TopicCard> = emptyList(),

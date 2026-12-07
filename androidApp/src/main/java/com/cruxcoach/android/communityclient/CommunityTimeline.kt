@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material3.Badge
@@ -21,6 +22,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -168,8 +170,9 @@ internal fun Timeline(state: RoomScreenState, actions: RoomActions, listState: L
     }
     val lastVisible by remember { derivedStateOf { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 } }
     val nearTop by remember { derivedStateOf { listState.firstVisibleItemIndex <= 2 } }
-    LaunchedEffect(scroll.positioned, nearTop, state.hasMore, state.loadingOlder, items.size) {
-        if (scroll.positioned && nearTop && state.hasMore && !state.loadingOlder) actions.onLoadOlder()
+    // Not after a failed page: only "Retry" asks again, so a refusing relay is not asked in a loop.
+    LaunchedEffect(scroll.positioned, nearTop, state.hasMore, state.loadingOlder, state.olderError, items.size) {
+        if (scroll.positioned && nearTop && state.hasMore && !state.loadingOlder && state.olderError == null) actions.onLoadOlder()
     }
     val canScrollDown by remember { derivedStateOf { listState.canScrollForward } }
     val coroutines = rememberCoroutineScope()
@@ -194,6 +197,10 @@ internal fun Timeline(state: RoomScreenState, actions: RoomActions, listState: L
         }
         if (state.loadingOlder) {
             CircularProgressIndicator(Modifier.align(Alignment.TopCenter).padding(8.dp).size(24.dp), strokeWidth = 2.dp)
+        } else if (state.olderError != null && state.hasMore && nearTop) {
+            Surface(Modifier.align(Alignment.TopCenter).padding(8.dp), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 2.dp) {
+                OlderFailedLine(actions.onLoadOlder, Modifier.padding(start = 12.dp))
+            }
         }
         if (canScrollDown) {
             val newer = newerCount(items, lastVisible, state.me, state.readUpTo)

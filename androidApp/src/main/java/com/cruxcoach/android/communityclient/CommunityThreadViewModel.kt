@@ -65,6 +65,13 @@ class CommunityThreadViewModel @Inject constructor(
     private val zone: ZoneId = ZoneId.systemDefault()
     private val replyKind = if (isTopic) CommunityKinds.FORUM_COMMENT else CommunityKinds.STREAM_MESSAGE
     private val replyTo = ThreadRef(rootId, rootId)
+
+    /** A topic opened from its forum card: the mark its dot used ([openTopicMark]); kept in the saved state. */
+    private val handedMark: Long? = if (!isTopic) {
+        null
+    } else {
+        savedState.get<Long>(HANDED_MARK_KEY) ?: holder.takeTopicMark(rootId)?.also { savedState[HANDED_MARK_KEY] = it }
+    }
     private val mirror: OutboxMirror? = client?.let { c ->
         OutboxMirror(
             c, savedState, UNSENT_REPLIES_KEY,
@@ -121,6 +128,7 @@ class CommunityThreadViewModel @Inject constructor(
                 loadingOlder = t.loadingOlder,
                 hasMore = t.hasOlder,
                 error = t.error,
+                olderError = t.olderError,
                 people = roomPeople(profiles, members, shownPeople(messages), c.me, words),
                 hidden = hidden,
                 me = c.me,
@@ -142,7 +150,9 @@ class CommunityThreadViewModel @Inject constructor(
         c.requestProfiles((listOfNotNull(thread.root?.author) + thread.replies.map { it.author }).distinct())
         if (!thread.loading && local.value.readMark == null) {
             // Before the screen marks anything read: what was unread when the thread opened.
-            val mark = openThreadMark(c.readState.readAt.value, channelId, rootId, System.currentTimeMillis() / 1000)
+            val marks = c.readState.readAt.value
+            val now = System.currentTimeMillis() / 1000
+            val mark = handedMark?.let { openTopicMark(marks, rootId, it, now) } ?: openThreadMark(marks, channelId, rootId, now)
             local.update { if (it.readMark == null) it.copy(readMark = mark) else it }
         }
         // Own replies the thread now shows are done.
@@ -211,3 +221,6 @@ class CommunityThreadViewModel @Inject constructor(
 
 /** Saved-state key of the thread's unsent replies. */
 private const val UNSENT_REPLIES_KEY = "unsentReplies"
+
+/** Saved-state key of the mark a topic got from its forum card. */
+private const val HANDED_MARK_KEY = "handedMark"

@@ -47,6 +47,9 @@ class ForumAndThreadPagingTest {
     private val events = mutableListOf<CommunityEvent>()
     private val filters = mutableListOf<JsonObject>()
 
+    /** Requests the fake relay refuses with CLOSED, as it would on a database error. */
+    private var refuse: (JsonObject) -> Boolean = { false }
+
     private fun topic(n: Int, at: Long) = CommunityTestEvents.event(
         CommunityKinds.FORUM_POST, listOf(listOf("h", FORUM)), "Topic $n\n\nbody", pubkey = ALICE, createdAt = at, id = id(n),
     )
@@ -93,6 +96,10 @@ class ForumAndThreadPagingTest {
                 if (!answered.add(sub)) continue
                 val filter = parts[2].jsonObject
                 filters += filter
+                if (refuse(filter)) {
+                    factory.last.listener.onMessage("""["CLOSED","$sub","error: database error"]""")
+                    continue
+                }
                 stored(filter).forEach { factory.last.listener.onMessage("""["EVENT","$sub",${it.toJson()}]""") }
                 factory.last.listener.onMessage("""["EOSE","$sub"]""")
             }
@@ -141,6 +148,7 @@ class ForumAndThreadPagingTest {
         assertEquals(listOf(id(7), id(4), id(5)), view.posts.map { it.id })
         assertTrue(view.hasMore)
         assertFalse(view.loading)
+        assertEquals(now - 400, view.pagedThrough)
 
         older.tryEmit(Unit)
         runCurrent()
@@ -151,12 +159,14 @@ class ForumAndThreadPagingTest {
         assertEquals(id(5), second["before_id"]?.jsonPrimitive?.content)
         assertEquals(listOf(7, 4, 5, 6, 3, 2).map(::id), view.posts.map { it.id })
         assertTrue(view.hasMore, "a full page may have more behind it")
+        assertEquals(now - 600, view.pagedThrough)
 
         older.tryEmit(Unit)
         runCurrent()
         answerRelay()
         assertEquals(listOf(7, 4, 5, 6, 3, 2, 1).map(::id), view.posts.map { it.id })
         assertFalse(view.hasMore, "a short page is the end")
+        assertNull(view.pagedThrough, "every topic paged")
 
         // At the end, another request asks the relay nothing.
         val pages = topicPages().size
@@ -182,6 +192,7 @@ class ForumAndThreadPagingTest {
         answerRelay()
         // Topic 1 was looked up by id: its comment is the newest activity.
         assertEquals(setOf(id(4), id(3), id(1)), view.posts.map { it.id }.toSet())
+        assertEquals(now - 700, view.pagedThrough, "topic 1 lies past the pages")
         assertEquals(listOf(ForumComment(id(101), BOB, now - 50)), view.comments[id(1)])
         assertEquals(1, view.commentCounts[id(4)])
         assertEquals(now - 50, view.newestAt)
@@ -202,6 +213,44 @@ class ForumAndThreadPagingTest {
         live(CommunityKinds.DELETION, deletion(202, 104))
         assertFalse(view.posts.any { it.id == id(4) })
         assertNull(view.comments[id(3)])
+        job.cancel()
+        client.stop()
+        scope.cancel()
+    }
+
+    @Test
+    fun forum_aFailedOlderPage_waitsForTheNextRequest_andAFailedLookupIsAskedAgain() = runTest {
+        events += (1..6).map { topic(it, now - 1_000 + it * 100L) }
+        events += comment(101, 1, now - 50, BOB)
+        // The relay refuses the lookup of topic 1 by id and the next page of topics.
+        refuse = { f -> "ids" in f || "until" in f }
+        val (client, scope) = startedClient()
+        val older = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        var view = ForumView()
+        val job = scope.launch { client.forum(FORUM, pageSize = 2, older = older).collect { view = it } }
+        runCurrent()
+        answerRelay()
+        assertEquals(listOf(id(6), id(5)), view.posts.map { it.id })
+
+        older.tryEmit(Unit)
+        runCurrent()
+        answerRelay()
+        assertFalse(view.loadingOlder)
+        assertTrue(view.olderError.orEmpty().contains("database error"), "the page failed: ${view.olderError}")
+        assertNull(view.error, "the list itself is fine")
+        assertTrue(view.hasMore)
+
+        // The next request (the user's "Retry") clears the failure and loads the page.
+        refuse = { false }
+        older.tryEmit(Unit)
+        runCurrent()
+        answerRelay()
+        assertNull(view.olderError)
+        assertEquals(listOf(6, 5, 4, 3).map(::id), view.posts.map { it.id })
+        // Topic 1's lookup failed, but was not given up: the next comment asks for it again.
+        live(CommunityKinds.FORUM_COMMENT, comment(102, 1, now - 20))
+        assertEquals(listOf(6, 5, 4, 3, 1).map(::id), view.posts.map { it.id })
+        assertEquals(2, view.commentCounts[id(1)])
         job.cancel()
         client.stop()
         scope.cancel()

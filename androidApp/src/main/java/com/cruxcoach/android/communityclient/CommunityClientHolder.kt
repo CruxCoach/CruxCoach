@@ -158,6 +158,16 @@ class CommunityClientHolder @Inject constructor(
         RoomPrefsStore.scopeOf(_setup.value)?.let { roomPrefsStore.forgetRoom(it, channelId) }
     }
 
+    private val topicMarks = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** A forum topic is opened from its card: [mark] is what its dot counted from ([takeTopicMark]). */
+    fun handTopicMark(rootId: String, mark: Long) {
+        topicMarks[rootId] = mark
+    }
+
+    /** The mark [handTopicMark] left for the topic [rootId], once; null when it was opened another way. */
+    fun takeTopicMark(rootId: String): Long? = topicMarks.remove(rootId)
+
     private val _running = MutableStateFlow<CommunityClient?>(null)
 
     /** The client while one runs ([client] starts it, a switch of key or community ends it). */

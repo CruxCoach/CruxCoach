@@ -2,6 +2,8 @@ package com.cruxcoach.android.communityclient
 
 import com.cruxcoach.communityclient.CommunityEvent
 import com.cruxcoach.communityclient.CommunityMessage
+import com.cruxcoach.communityclient.ForumComment
+import com.cruxcoach.communityclient.ForumView
 import com.cruxcoach.communityclient.OutgoingMessage
 import com.cruxcoach.communityclient.OutgoingState
 import com.cruxcoach.communityclient.ReadStateBlob
@@ -127,6 +129,37 @@ class CommunityThreadStateTest {
         assertEquals("an own reply on its way has no time yet", t0 + 30, threadMarkTarget(rows, lastShown = 4, readUpTo = t0))
         assertNull("not past what is read already", threadMarkTarget(rows, lastShown = 2, readUpTo = t0 + 20))
         assertNull("the head alone moves nothing", threadMarkTarget(rows, lastShown = 0, readUpTo = t0))
+    }
+
+    @Test
+    fun aTopicOpenedFromItsCard_keepsItsNewLine_thoughTheListMovedTheRoomMarkPastItsComments() {
+        val open = t0 - 3_600 // the forum's mark when the list opened: 09:00
+        val now = t0 + 1_300
+        val comments = listOf(reply(2, jonas, t0 - 7_200), reply(3, me, t0 + 30), reply(4, mira, t0 + 60), reply(5, tobi, t0 + 120), reply(6, mira, t0 + 1_200))
+        val view = ForumView(
+            posts = listOf(head(at = t0 - 86_400)),
+            comments = mapOf(root to comments.map { ForumComment(it.id, it.author, it.createdAt) }),
+            loading = false,
+        )
+        val marks = mapOf(room to open)
+        val card = forumCards(view, ForumSort.ACTIVE, me, emptySet(), marks, open).single()
+        assertTrue("the card has its dot", card.unread)
+        // The card was on screen: the list moves the room mark through its newest comment.
+        val moved = marks + (room to forumReadMark(listOf(card), mapOf(root to card.activityAt), open)!!)
+        assertEquals(t0 + 1_200, moved[room])
+        // The room mark alone would leave the topic without its "New" line and open it at the end.
+        val plain = build(comments, readMark = openThreadMark(moved, room, root, now))
+        assertTrue(plain.none { it is TimelineItem.Message && it.newLine })
+        assertEquals(plain.lastIndex, initialIndex(plain, focus = null))
+        // Opened from the card, it counts from the mark the dot used: the line is above Mira's first new comment.
+        val handed = topicCommentMark(root, moved, open)
+        val rows = build(comments, readMark = openTopicMark(moved, root, handed, now))
+        val line = rows.indexOfFirst { it is TimelineItem.Message && it.newLine }
+        assertEquals(hex(4), (rows[line] as TimelineItem.Message).message.id)
+        assertEquals(line, initialIndex(rows, focus = null))
+        assertEquals(3, newerCount(rows, lastVisible = 0, me = me, readUpTo = open))
+        // The topic's own marks still count.
+        assertEquals(t0 + 60, openTopicMark(moved + (ReadStateBlob.threadKey(root) to t0 + 60), root, handed, now))
     }
 
     @Test
