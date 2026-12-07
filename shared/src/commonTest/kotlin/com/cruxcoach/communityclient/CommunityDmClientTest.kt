@@ -296,6 +296,32 @@ class CommunityDmClientTest {
         scope.cancel()
     }
 
+    @Test
+    fun aDmHiddenAgainElsewhere_whileThisDeviceWasAway_staysHidden_forAMessageFromBefore() = runTest {
+        hidden = setOf(PAIR)
+        val (client, scope) = startedClient()
+        assertTrue(client.dm(PAIR).dmHidden)
+        val away = now
+        client.session.stop()
+        runCurrent()
+        // Meanwhile: someone writes, another device shows the DM again, and the user hides it there.
+        now += 60
+        http.messages = listOf(message(1, PAIR, away + 10))
+        snapshotAt = away + 20
+        client.session.start()
+        runCurrent()
+        factory.last.listener.onOpen()
+        factory.last.listener.onMessage("""["AUTH","c2"]""")
+        runCurrent()
+        factory.last.listener.onMessage("""["OK","${signer.signed.last { it.kind == 22242 }.id}",true,""]""")
+        runCurrent()
+        answerRelay()
+        assertTrue(client.dm(PAIR).dmHidden, "the message is older than the hide")
+        assertTrue(signer.signed.none { it.kind == CommunityKinds.DM_OPEN })
+        client.stop()
+        scope.cancel()
+    }
+
     private companion object {
         const val PAIR = "22222222-0000-4000-8000-00000000000a"
         const val GROUP = "22222222-0000-4000-8000-00000000000b"

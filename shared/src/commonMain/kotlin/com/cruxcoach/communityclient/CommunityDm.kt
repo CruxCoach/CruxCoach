@@ -150,7 +150,9 @@ data class DmVisibility(val hidden: Set<String>, val at: Long)
  *
  * The relay signs its whole list anew whenever the user hides or opens a DM (side_effects.rs at
  * d676c7b), so a snapshot's time is the hide time only of the DMs it lists first; one listed
- * before keeps its earlier time ([listedSince]).
+ * before keeps its earlier time ([listedSince]). That holds only for snapshots seen one after
+ * another on one connection ([signIn]): the relay keeps just the newest, so across a gap a DM
+ * listed in both may have been shown and hidden again meanwhile.
  */
 data class DmHides(
     val snapshot: DmVisibility? = null,
@@ -158,6 +160,8 @@ data class DmHides(
     val listedSince: Map<String, Long> = emptyMap(),
     val hiddenHere: Map<String, Long> = emptyMap(),
     val shownHere: Map<String, Long> = emptyMap(),
+    /** The session's sign-in ([CommunitySession.signIns]) [snapshot] came on; null for one from the cache. */
+    val signIn: Int? = null,
 ) {
     /** Since when [id] is hidden; null while it shows. */
     fun hiddenSince(id: String): Long? {
@@ -174,18 +178,26 @@ data class DmHides(
 
     /**
      * A newer snapshot replaces the one known; an older one (from the cache, say) changes nothing.
-     * A DM it lists first is hidden from its time on, also if it showed here; one it lists again
-     * keeps its time, so a DM shown here stays shown. One hidden here that a clearly later snapshot
-     * no longer lists was opened again elsewhere.
+     * [signIn]: the session's sign-in it came on, null from the cache. A DM it lists first is hidden
+     * from its time on, also if it showed here. One it lists again keeps its earlier time if the two
+     * came one after another on the same sign-in, or if it shows here, so a DM that came back stays
+     * back when another is hidden; after a gap it is hidden from the new time. One hidden here that a
+     * clearly later snapshot no longer lists was opened again elsewhere.
      */
-    fun withSnapshot(next: DmVisibility?): DmHides {
-        if (next == null || (snapshot != null && next.at <= snapshot.at)) return this
+    fun withSnapshot(next: DmVisibility?, signIn: Int? = null): DmHides {
+        if (next == null) return this
+        if (snapshot != null && next.at <= snapshot.at) {
+            // The same list again on a new connection: nothing changed in the gap, the next one follows on.
+            return if (signIn != null && next.at == snapshot.at && next.hidden == snapshot.hidden) copy(signIn = signIn) else this
+        }
+        val inSequence = signIn != null && signIn == this.signIn
         val first = next.hidden - listedSince.keys
         return copy(
             snapshot = next,
-            listedSince = next.hidden.associateWith { listedSince[it] ?: next.at },
+            listedSince = next.hidden.associateWith { id -> listedSince[id]?.takeIf { inSequence || id in shownHere } ?: next.at },
             hiddenHere = hiddenHere.filter { (id, at) -> id in next.hidden || next.at - at <= LOCAL_HIDE_SLACK_SECONDS },
             shownHere = shownHere - first,
+            signIn = signIn,
         )
     }
 

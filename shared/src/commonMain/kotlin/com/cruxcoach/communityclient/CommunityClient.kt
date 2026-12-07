@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -198,6 +199,14 @@ class CommunityClient(
                 val now = clock.nowSeconds()
                 session.subscribe(listOf(CommunityFilters.myMembershipNotices(me, now), CommunityFilters.dmVisibility(me, now)))
                     .filter { it is SubscriptionItem.Event }
+                    // Each snapshot in the order it came, before the reloads are merged: one shown and
+                    // hidden again meanwhile must not look like one listed all along.
+                    .onEach { item ->
+                        val event = (item as SubscriptionItem.Event).event
+                        if (event.kind == CommunityKinds.DM_VISIBILITY) {
+                            dmHides.update { it.withSnapshot(DirectMessages.visibilityOf(listOf(event), relayKey.value, me), session.signIns) }
+                        }
+                    }
                     .conflate()
                     .collect { refreshRooms() }
             }
@@ -394,7 +403,7 @@ class CommunityClient(
         val events = cached(CacheView.ROOMS)
         if (events.isEmpty()) return
         // Taken from the relay before; the relay's key is not known yet.
-        dmHides.update { it.withSnapshot(DirectMessages.visibilityOf(events, null, me)) }
+        dmHides.update { it.withSnapshot(DirectMessages.visibilityOf(events, null, me), signIn = null) }
         val list = withDmFlags(roomListFrom(events))
         // The relay's list wins if it was faster, even an empty one.
         _rooms.update { if (it.firstListAfterSeconds == null) it.copy(rooms = list, people = peopleFrom(events)) else it }
@@ -484,6 +493,7 @@ class CommunityClient(
 
     private suspend fun loadRooms() {
         _rooms.value = _rooms.value.copy(loading = true, error = null)
+        val signIn = session.signIns
         try {
             // The open-room directory does not depend on my memberships: fetch both at once.
             val events = coroutineScope {
@@ -498,7 +508,8 @@ class CommunityClient(
                 timing("my_rooms")
                 memberEvents + myMetas + directory.await()
             }
-            dmHides.update { it.withSnapshot(DirectMessages.visibilityOf(events, relayKey.value, me)) }
+            // On the connection it was asked on, or (signed in again meanwhile) as after a gap.
+            dmHides.update { it.withSnapshot(DirectMessages.visibilityOf(events, relayKey.value, me), session.signIns.takeIf { it == signIn }) }
             val list = withDmFlags(roomListFrom(events))
             val first = _rooms.value.firstListAfterSeconds ?: ((elapsedMillis() - startedAt) / 1000.0)
             _rooms.value = RoomsState(list, loading = false, error = null, firstListAfterSeconds = first, people = peopleFrom(events))

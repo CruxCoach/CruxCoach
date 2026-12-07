@@ -100,6 +100,14 @@ class CommunitySession(
     @kotlin.concurrent.Volatile
     var relayPubkey: String? = null
 
+    /**
+     * How often the session signed in (NIP-42) so far. A new count is a new connection: what the
+     * relay sent between the two was not seen.
+     */
+    @kotlin.concurrent.Volatile
+    var signIns: Int = 0
+        private set
+
     private sealed interface Msg {
         data object Start : Msg
         data object Stop : Msg
@@ -452,6 +460,7 @@ class CommunitySession(
 
     private fun onAuthenticated() {
         attempt = 0
+        signIns++
         _state.value = SessionState.Ready
         subs.forEach { (id, sub) -> socket?.send(ClientFrames.req(id, sub.filters)) }
     }
