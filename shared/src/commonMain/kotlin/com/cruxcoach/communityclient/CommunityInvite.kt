@@ -29,8 +29,13 @@ data class CommunityEndpoint(val host: String, val secure: Boolean = true) {
     }
 }
 
-/** A community invite: the relay host and the invite code. */
+/**
+ * A community invite: the relay host and the invite code. The code admits anyone who holds it
+ * while it is valid, so it never shows in [toString]: not in logs, crash reports or error texts.
+ */
 data class CommunityInvite(val endpoint: CommunityEndpoint, val code: String) {
+    override fun toString(): String = "CommunityInvite(endpoint=$endpoint, code=<hidden>)"
+
     companion object {
         /**
          * Parses `https://<host>/invite/<code>` as the Buzz relay mints it, the same
@@ -106,8 +111,11 @@ sealed interface ClaimResult {
     data class Refused(val reason: ClaimRefusal, val status: Int, val message: String) : ClaimResult
 }
 
-/** Why the relay refused an invite claim, mapped from its error codes. */
-enum class ClaimRefusal { EXPIRED, EXHAUSTED, INVALID, POLICY_REQUIRED, RATE_LIMITED, AUTH_FAILED, OTHER }
+/**
+ * Why the relay refused an invite claim, mapped from its error codes. [RESTRICTED]: the invite is
+ * for someone else (`invite_restricted`, `invite_owner_mismatch` of newer Buzz servers).
+ */
+enum class ClaimRefusal { EXPIRED, EXHAUSTED, INVALID, RESTRICTED, POLICY_REQUIRED, RATE_LIMITED, AUTH_FAILED, OTHER }
 
 object InviteApi {
     fun acceptPolicyBody(code: String, policyVersion: String, ageConfirmed: Boolean): String =
@@ -144,6 +152,7 @@ object InviteApi {
             "invite_exhausted" in message -> ClaimRefusal.EXHAUSTED
             "join_policy_required" in message -> ClaimRefusal.POLICY_REQUIRED
             "invite_invalid" in message -> ClaimRefusal.INVALID
+            "invite_restricted" in message || "invite_owner_mismatch" in message -> ClaimRefusal.RESTRICTED
             else -> ClaimRefusal.OTHER
         }
         return ClaimResult.Refused(reason, status, message)
