@@ -26,6 +26,7 @@ import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Tag
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -91,8 +92,8 @@ internal fun MessageRow(
     showHeader: Boolean = true,
     mentionsMe: Boolean = me in message.mentions && message.author != me,
     indent: Boolean = false,
-    /** Thread screen: no day rows there, so the time carries the date. */
-    withDate: Boolean = false,
+    /** A broadcast reply on its thread screen: the "also in the room" chip. */
+    alsoInRoom: Boolean = false,
     /** Long press: the action sheet. Null where the user cannot act. */
     onMenu: (() -> Unit)? = null,
     onToggleReaction: ((String) -> Unit)? = null,
@@ -123,7 +124,7 @@ internal fun MessageRow(
                 HeaderLine(
                     authorName(message.author, people, me),
                     people.suffix(message.author),
-                    rememberTimeFormat(withDate).ofSeconds(message.createdAt),
+                    rememberTimeFormat().ofSeconds(message.createdAt),
                     own = message.author == me,
                     edited = message.editedContent != null,
                 ) { PersonChips(message.author, people) }
@@ -136,6 +137,23 @@ internal fun MessageRow(
             }
             val replies = thread?.let { maxOf(it.replyCount, it.descendantCount) } ?: 0
             if (replies > 0 && onOpenThread != null) ThreadChip(replies, onOpenThread)
+            if (alsoInRoom) AlsoInRoomChip()
+        }
+    }
+}
+
+/** A reply its author also showed in the room (`["broadcast", "1"]`): a small quiet chip. */
+@Composable
+private fun AlsoInRoomChip() {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 2.dp).testTag("community_also_in_room"),
+    ) {
+        Row(Modifier.padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Icon(Icons.Outlined.Tag, null, modifier = Modifier.size(14.dp))
+            Text(stringResource(R.string.community_thread_also_in_room), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -260,7 +278,7 @@ internal fun OutgoingRow(
  * puts the text back into the composer: nothing the user wrote is lost.
  */
 @Composable
-private fun FailedLine(item: OutgoingMessage, onResend: () -> Unit, onRestore: () -> Unit) {
+internal fun FailedLine(item: OutgoingMessage, onResend: () -> Unit, onRestore: () -> Unit) {
     val error = MaterialTheme.colorScheme.error
     Row(Modifier.fillMaxWidth().testTag("community_outgoing_failed"), verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Outlined.ErrorOutline, null, tint = error, modifier = Modifier.size(16.dp))

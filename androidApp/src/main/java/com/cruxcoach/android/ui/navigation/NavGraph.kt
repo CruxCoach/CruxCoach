@@ -1138,7 +1138,19 @@ fun CruxCoachNavHost(
                     )
                 }
                 composable(Routes.COMMUNITY_THREAD) {
-                    com.cruxcoach.android.communityclient.CommunityThreadScreen(onNavigateBack = { navController.goBack() })
+                    com.cruxcoach.android.communityclient.CommunityThreadScreen(
+                        onNavigateBack = { navController.goBack() },
+                        onOpenThread = { id, type, root -> navController.navigate(Routes.communityThread(id, type, root)) },
+                        onOpenRoom = { id, type, focus ->
+                            // The room the thread was opened from is right below: back to it, where it was.
+                            val below = navController.previousBackStackEntry
+                            if (focus == null && below?.destination?.route == Routes.COMMUNITY_ROOM && below.arguments?.getString("channelId") == id) {
+                                navController.goBack()
+                            } else {
+                                navController.navigate(Routes.communityRoom(id, type, focus))
+                            }
+                        },
+                    )
                 }
             }
 

@@ -1,17 +1,22 @@
 package com.cruxcoach.android.communityclient
 
+import android.widget.Toast
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.outlined.Tag
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -20,121 +25,195 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cruxcoach.android.R
-import com.cruxcoach.communityclient.CommunityMessage
+import kotlinx.coroutines.launch
 
 /**
- * A thread: the head, older replies on demand, the replies, and the reply composer. A long press
- * opens the action sheet (reply is the composer here), a long press on a reaction who reacted;
- * a hidden person's replies fold into one line per run.
+ * A thread or forum topic with its view model: navigation, the action sheet (reply is the
+ * composer here; a long press on a reaction shows who reacted) and where links go.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CommunityThreadScreen(
     onNavigateBack: () -> Unit,
+    onOpenThread: (channelId: String, type: String, rootId: String) -> Unit = { _, _, _ -> },
+    onOpenRoom: (channelId: String, type: String, focus: String?) -> Unit = { _, _, _ -> },
     viewModel: CommunityThreadViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val room = state.room
+    val timeline = state.timeline
+    val listState = rememberLazyListState()
+    val scroll = rememberTimelineScroll()
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
-    ActionFeedbackEffect(state.feedback, snackbar, viewModel.actions::clearFeedback)
+    ActionFeedbackEffect(timeline.feedback, snackbar, viewModel.actions::clearFeedback)
     val sheets = rememberMessageSheets()
     MessageSheetsHost(
-        sheets, { id -> (listOfNotNull(state.thread.root) + state.thread.replies).firstOrNull { it.id == id } },
-        state.me, room?.myRole, canReact = room?.canWrite == true, state.people, viewModel.actions,
+        sheets,
+        { id ->
+            timeline.items.firstNotNullOfOrNull { item ->
+                when (item) {
+                    is TimelineItem.Message -> item.message
+                    is TimelineItem.Head -> item.message
+                    else -> null
+                }?.takeIf { it.id == id }
+            }
+        },
+        timeline.me, timeline.room?.myRole, canReact = timeline.room?.canWrite == true, timeline.people, viewModel.actions,
         onReply = null, onHide = { viewModel.setHidden(it, true) }, onWording = viewModel::setWording,
     )
-    val rowActions = ThreadRowActions(
-        onMenu = { message: CommunityMessage -> sheets.openMenu(message) }.takeIf { room?.isMember == true },
-        onToggle = { message: CommunityMessage, emoji: String -> viewModel.actions.toggleReaction(message, emoji) }.takeIf { room?.canWrite == true },
-        onReactors = sheets::openReactors,
-        onShow = { viewModel.setHidden(it, false) },
-    )
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbar) },
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(if (state.isForum) R.string.community_client_post_title else R.string.community_client_thread_title)) },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.action_back)) }
-                },
-            )
-        },
-        bottomBar = {
-            if (room?.canWrite == true) {
-                Composer(
-                    hint = stringResource(if (state.isForum) R.string.community_client_comment_hint else R.string.community_client_reply_hint),
-                    sending = state.sending,
-                    error = state.sendError,
-                    sentCount = state.sentCount,
-                    onSend = viewModel::reply,
-                    mentionable = mentionCandidates(state.members, state.people, state.me),
-                )
-            }
-        },
-    ) { padding ->
-        val thread = state.thread
-        LazyColumn(Modifier.fillMaxSize().padding(padding).testTag("community_thread"), contentPadding = PaddingValues(vertical = 8.dp)) {
-            thread.root?.let { root ->
-                threadRows(listOf(root), state, indent = false, rowActions)
-                item { HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
-            }
-            if (thread.hasOlder || thread.loadingOlder) {
-                item(key = "older") {
-                    Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
-                        if (thread.loadingOlder) {
-                            CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-                        } else {
-                            TextButton(onClick = viewModel::loadOlder, modifier = Modifier.testTag("community_older_replies")) {
-                                Text(stringResource(R.string.community_client_older_replies))
-                            }
-                        }
+    val actions = remember(viewModel, onNavigateBack, onOpenThread, onOpenRoom, scroll) {
+        RoomActions(
+            onBack = onNavigateBack,
+            onLoadOlder = viewModel::loadOlder,
+            onReached = viewModel::reached,
+            onSend = viewModel::send,
+            onResend = viewModel::resend,
+            onRestore = viewModel::restore,
+            onLink = { link ->
+                when (val target = viewModel.route(link)) {
+                    is LinkTarget.ScrollTo -> scope.launch {
+                        val index = viewModel.state.value.timeline.items.indexOfFirst { it.key == target.messageId }
+                        if (index >= 0) scroll.showMessage(listState, index, target.messageId)
                     }
+                    is LinkTarget.OpenRoom -> onOpenRoom(target.channelId, target.type, target.focus)
+                    is LinkTarget.OpenThread -> onOpenThread(target.channelId, target.type, target.rootId)
+                    LinkTarget.Here -> Unit
+                    LinkTarget.Unsupported -> Toast.makeText(context, R.string.community_room_link_unsupported, Toast.LENGTH_SHORT).show()
                 }
+            },
+            onMenu = sheets::openMenu,
+            onToggleReaction = { message, emoji -> viewModel.actions.toggleReaction(message, emoji) },
+            onShowReactors = sheets::openReactors,
+            onShowPerson = { viewModel.setHidden(it, false) },
+            onOpenRoom = { onOpenRoom(viewModel.channelId, viewModel.type, null) },
+        )
+    }
+    CommunityThreadContent(state, actions, listState, snackbar, scroll)
+}
+
+/**
+ * A thread on the room's timeline: the head (with its room as a chip), the replies with day
+ * labels, runs, reactions and hidden runs, the "New" line, "↓" with the unread count, earlier
+ * replies when scrolled to the top, and the composer, whose replies wait in the list until the
+ * relay has them.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CommunityThreadContent(
+    state: ThreadScreenState,
+    actions: RoomActions,
+    listState: LazyListState = rememberLazyListState(),
+    snackbar: SnackbarHostState = remember { SnackbarHostState() },
+    scroll: TimelineScroll = rememberTimelineScroll(),
+) {
+    val timeline = state.timeline
+    val handler = remember(timeline.roomNames, actions.onLink) { BuzzLinkHandler(timeline.roomNames, actions.onLink) }
+    CompositionLocalProvider(LocalBuzzLinks provides handler) {
+        Scaffold(
+            snackbarHost = { SnackbarHost(snackbar) },
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Text(
+                            stringResource(if (state.isTopic) R.string.community_client_post_title else R.string.community_client_thread_title),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = actions.onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.action_back)) }
+                    },
+                )
+            },
+            bottomBar = { ThreadBottomBar(state, actions) },
+        ) { padding ->
+            Box(Modifier.fillMaxSize().padding(padding).testTag("community_thread")) {
+                Timeline(timeline, actions, listState, scroll)
             }
-            if (thread.loading && thread.replies.isEmpty()) {
-                item { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp)) } }
-            }
-            threadRows(thread.replies, state, indent = true, rowActions)
-            thread.error?.let { item { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp)) } }
         }
     }
 }
 
-/** What a thread row can do; null where the user may not (not a member, cannot write). */
-private class ThreadRowActions(
-    val onMenu: ((CommunityMessage) -> Unit)?,
-    val onToggle: ((CommunityMessage, String) -> Unit)?,
-    val onReactors: (CommunityMessage, String) -> Unit,
-    val onShow: (String) -> Unit,
-)
+@Composable
+private fun ThreadBottomBar(state: ThreadScreenState, actions: RoomActions) {
+    val timeline = state.timeline
+    val room = timeline.room ?: return
+    when {
+        room.canWrite -> Composer(
+            hint = stringResource(if (state.isTopic) R.string.community_client_comment_hint else R.string.community_client_reply_hint),
+            sending = false,
+            error = null,
+            sentCount = timeline.sentCount,
+            onSend = actions.onSend,
+            mentionable = mentionCandidates(timeline.members, timeline.people, timeline.me),
+            restored = timeline.restored,
+        )
+        room.isMember -> ReadOnlyBar(onJoin = null)
+        else -> Unit
+    }
+}
 
-private fun LazyListScope.threadRows(messages: List<CommunityMessage>, state: CommunityThreadState, indent: Boolean, actions: ThreadRowActions) {
-    items(foldHidden(messages, state.hidden, state.me), key = { it.key }) { row ->
-        when (row) {
-            is ThreadRow.Hidden -> HiddenRow(onShow = { actions.onShow(row.author) }, indent = indent)
-            is ThreadRow.Shown -> {
-                val message = row.message
-                MessageRow(
-                    message, state.people, state.me, thread = null, onOpenThread = null, indent = indent, withDate = true,
-                    onMenu = actions.onMenu?.let { { it(message) } },
-                    onToggleReaction = actions.onToggle?.let { toggle -> { emoji: String -> toggle(message, emoji) } },
-                    onShowReactors = { emoji -> actions.onReactors(message, emoji) },
-                )
+/** The head of a thread: its room as a chip that opens the room, its day, the message, a line. */
+@Composable
+internal fun ThreadHeadRow(item: TimelineItem.Head, state: RoomScreenState, actions: RoomActions, member: Boolean, writer: Boolean) {
+    val message = item.message
+    Column(Modifier.fillMaxWidth().testTag("community_thread_head")) {
+        if (state.header.name.isNotEmpty()) RoomChip(state.header.name, state.isForum, actions.onOpenRoom)
+        item.day?.let { DayRow(it, state.today) }
+        if (item.hidden) {
+            HiddenRow(onShow = { actions.onShowPerson(message.author) })
+        } else {
+            MessageRow(
+                message = message,
+                people = state.people,
+                me = state.me,
+                thread = null,
+                onOpenThread = null,
+                onMenu = if (member) ({ actions.onMenu(message) }) else null,
+                onToggleReaction = if (writer) ({ emoji: String -> actions.onToggleReaction(message, emoji) }) else null,
+                onShowReactors = { emoji -> actions.onShowReactors(message, emoji) },
+            )
+        }
+        HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+    }
+}
+
+/** "#room" (a forum: its symbol and name) as a chip; a tap goes to the room. */
+@Composable
+private fun RoomChip(name: String, isForum: Boolean, onClick: () -> Unit) {
+    val description = stringResource(R.string.community_thread_open_room, name)
+    Box(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 2.dp)) {
+        Surface(
+            onClick = onClick,
+            shape = RoundedCornerShape(50),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.heightIn(min = 32.dp).semantics { contentDescription = description }.testTag("community_thread_room"),
+        ) {
+            Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Icon(if (isForum) Icons.Outlined.Forum else Icons.Outlined.Tag, null, modifier = Modifier.size(16.dp))
+                Text(name, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }

@@ -145,6 +145,19 @@ class CommunityServerIntegrationTest {
             liveReaction.await()
             withTimeout(30_000) { joiner.thread(streamId, ownerMessage.id).first { it.reacted() } }
 
+            // Earlier replies of a long thread: two per page, paged back to the first reply. The
+            // owner's replies come within a second or two, so pages end inside one second.
+            val more = (1..4).map { n -> owner.sendMessage(streamId, "reply $n", ThreadRef(ownerMessage.id, ownerMessage.id)).also { assertAccepted(it) }.event }
+            val olderReplies = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+            val fullThread = withTimeout(60_000) {
+                joiner.thread(streamId, ownerMessage.id, older = olderReplies, pageSize = 2, olderPageSize = 2)
+                    .onEach { t -> if (!t.loading && t.hasOlder && !t.loadingOlder) olderReplies.tryEmit(Unit) }
+                    .first { t -> !t.loading && !t.hasOlder && !t.loadingOlder }
+            }
+            val replyIds = fullThread.replies.map { it.id }
+            assertEquals(replyIds.toSet().size, replyIds.size, "no reply twice")
+            assertTrue(replyIds.containsAll(more.map { it.id } + reply.id), "paging reached the first reply: ${replyIds.size} replies")
+
             // Reactions: the joiner adds one to the owner's message and takes it back.
             val thumbs = joiner.react(ownerMessage.id, "👍").also { assertAccepted(it) }.event
             withTimeout(30_000) {
@@ -236,6 +249,19 @@ class CommunityServerIntegrationTest {
             assertAccepted(owner.commentOnForumPost(forumId, post.id, "a comment"))
             val forum = withTimeout(30_000) { joiner.forum(forumId).first { f -> (f.commentCounts[post.id] ?: 0) == 1 } }
             assertTrue(forum.posts.any { it.id == post.id })
+
+            // Older topics: two per page, paged back to the first topic, which brings its comment.
+            val topics = listOf(post) + (1..3).map { n -> joiner.createForumPost(forumId, "Topic $n").also { assertAccepted(it) }.event }
+            val olderTopics = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+            val allTopics = withTimeout(60_000) {
+                joiner.forum(forumId, pageSize = 2, older = olderTopics)
+                    .onEach { f -> if (!f.loading && f.hasMore && !f.loadingOlder) olderTopics.tryEmit(Unit) }
+                    .first { f -> !f.loading && !f.hasMore && !f.loadingOlder }
+            }
+            val topicIds = allTopics.posts.map { it.id }
+            assertEquals(topicIds.toSet().size, topicIds.size, "no topic twice")
+            assertTrue(topicIds.containsAll(topics.map { it.id }), "paging reached the first topic: ${topicIds.size} topics")
+            assertEquals(1, allTopics.commentCounts[post.id], "the first topic's comment is counted")
         } finally {
             scope.cancel()
         }

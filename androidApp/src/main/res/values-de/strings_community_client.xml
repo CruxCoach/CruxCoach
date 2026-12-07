@@ -48,7 +48,6 @@
     <string name="community_client_join_failed">Beitritt nicht möglich: %1$s</string>
 
     <string name="community_client_message_hint">Nachricht an #%1$s</string>
-    <string name="community_client_new_post_hint">Neues Thema in #%1$s</string>
     <string name="community_client_no_messages">Noch keine Nachrichten. Sag Hallo!</string>
     <string name="community_client_no_posts">Noch keine Themen.</string>
     <string name="community_client_join_to_write">Tritt dem Raum bei, um zu schreiben</string>
@@ -135,7 +134,6 @@
     <string name="community_client_report_illegal">Illegale Inhalte</string>
     <string name="community_client_report_malware">Schadsoftware oder ein Betrugslink</string>
     <string name="community_client_report_other">Etwas anderes</string>
-    <string name="community_client_older_replies">Frühere Antworten anzeigen</string>
     <string name="community_client_identity_own">Community-Konto %1$s</string>
     <string name="community_client_identity_new">Beim Beitritt entsteht dein eigenes Community-Konto.</string>
     <string name="community_account_section">Konto</string>
@@ -249,4 +247,16 @@
     <string name="community_hidden_run">Ausgeblendet</string>
     <string name="community_hidden_show">Zeigen</string>
     <string name="community_hidden_people">Ausgeblendete Personen</string>
+    <!-- Threads and forums (slice 7) -->
+    <string name="community_thread_also_in_room">auch im Raum</string>
+    <string name="community_thread_open_room">%1$s öffnen</string>
+    <string name="community_forum_new_topic">Neues Thema</string>
+    <string name="community_forum_topic_title_hint">Titel</string>
+    <string name="community_forum_topic_body_hint">Details (optional)</string>
+    <string name="community_forum_sort_active">Aktiv</string>
+    <string name="community_forum_sort_new">Neu</string>
+    <string name="community_forum_sort">Reihenfolge der Themen</string>
+    <string name="community_forum_last_comment">Letzter Kommentar %1$s</string>
+    <string name="community_forum_unread">Neue Beiträge</string>
+    <string name="community_forum_load_failed">Nicht geladen</string>
 </resources>

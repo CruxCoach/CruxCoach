@@ -155,7 +155,7 @@ private val mentionsSaver = androidx.compose.runtime.saveable.listSaver<List<Men
 
 /** Members matching the `@` the user is typing; tapping one puts the name into the text. */
 @Composable
-private fun MentionSuggestions(suggestions: List<MentionCandidate>, onPick: (MentionCandidate) -> Unit) {
+internal fun MentionSuggestions(suggestions: List<MentionCandidate>, onPick: (MentionCandidate) -> Unit) {
     Card(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).testTag("community_mention_suggestions"),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),

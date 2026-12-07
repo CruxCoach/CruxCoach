@@ -27,6 +27,7 @@ sealed interface TimelineItem {
     /**
      * A message; [showHeader] is false inside a run of the same author (name and time once).
      * [newLine]: the first message that was unread when the room opened, with the "New" line above it.
+     * [inThread]: a reply on a thread screen (a broadcast one carries "also in the room").
      */
     data class Message(
         val message: CommunityMessage,
@@ -35,7 +36,16 @@ sealed interface TimelineItem {
         val mentionsMe: Boolean,
         val newLine: Boolean = false,
         override val day: Long? = null,
+        val inThread: Boolean = false,
     ) : TimelineItem {
+        override val key: String get() = message.id
+    }
+
+    /**
+     * The head of a thread or forum topic, first on its screen, with its room as a chip.
+     * [hidden]: by a person the user hid (never the user): one quiet line instead.
+     */
+    data class Head(val message: CommunityMessage, val hidden: Boolean, override val day: Long?) : TimelineItem {
         override val key: String get() = message.id
     }
 
@@ -116,6 +126,11 @@ data class RoomScreenState(
     val hasMore: Boolean = false,
     val error: String? = null,
     val forum: ForumView = ForumView(),
+    /** A forum's topics as cards, in [sort] order. */
+    val topics: List<TopicCard> = emptyList(),
+    val sort: ForumSort = ForumSort.ACTIVE,
+    /** A forum's own new topics on their way (sending or failed), newest first. */
+    val pendingTopics: List<OutgoingMessage> = emptyList(),
     /** Names (with a short key where two share one), roles and agents of the room's people. */
     val people: RoomPeople = RoomPeople(),
     /** People the user hid on this device (never the user). */
@@ -128,7 +143,7 @@ data class RoomScreenState(
      * or how far the user got since. The "↓" counts only newer messages by others.
      */
     val readUpTo: Long = 0,
-    /** Text of a failed message the user took back, for the composer. */
+    /** Text of a failed message the user took back, for the composer (a forum: a topic for the new-topic sheet). */
     val restored: RestoredDraft? = null,
     /** Room names by id, for buzz:// links. */
     val roomNames: Map<String, String> = emptyMap(),
@@ -138,10 +153,9 @@ data class RoomScreenState(
     val focus: String? = null,
     /** The info card (canvas or description) is open. */
     val infoOpen: Boolean = false,
-    /** Forum only: a topic on its way (a stream room shows own messages in the timeline instead). */
-    val sending: Boolean = false,
+    /** Why joining the room failed. */
     val sendError: PublishError? = null,
-    /** Messages sent from this screen; the composer clears its text when this goes up. */
+    /** Messages sent from this screen; the composer (a forum: the new-topic sheet) clears its text when this goes up. */
     val sentCount: Int = 0,
     val joining: Boolean = false,
     /** The outcome of the last reaction, edit, deletion or report, until it was shown. */
@@ -313,6 +327,7 @@ fun newestReached(items: List<TimelineItem>, lastVisible: Int): Long? {
     for (i in minOf(lastVisible, items.lastIndex) downTo 0) {
         when (val item = items[i]) {
             is TimelineItem.Message -> return item.message.createdAt
+            is TimelineItem.Head -> return item.message.createdAt
             is TimelineItem.Notice -> return item.message.createdAt
             is TimelineItem.Joins -> return item.newestAt
             is TimelineItem.Hidden -> return item.newestAt

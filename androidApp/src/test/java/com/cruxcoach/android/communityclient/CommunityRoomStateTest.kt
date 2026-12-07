@@ -57,6 +57,7 @@ class CommunityRoomStateTest {
                 is TimelineItem.Joins -> "joins${it.count}" + if (it.expanded) "+" else ""
                 is TimelineItem.Outgoing -> (if (it.showHeader) "O" else "o") + it.outgoing.text
                 is TimelineItem.Hidden -> "hidden${it.count}" + (it.thread?.let { t -> "+${t.replyCount}" } ?: "")
+                is TimelineItem.Head -> "H" + it.message.content.removePrefix("m")
             },
         )
     }

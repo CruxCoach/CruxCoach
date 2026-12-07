@@ -313,7 +313,8 @@ class CommunityPeopleUiReviewTest(
         )
         val forum = ForumView(posts = posts, commentCounts = mapOf(posts[0].id to 4, posts[1].id to 2), loading = false)
         shoot("forum-hidden", waitFor = t("Zeigen", "Show")) {
-            CommunityRoomContent(state(emptyList(), rememberPeopleWording(), hidden = setOf(TOBI)).copy(isForum = true, forum = forum), RoomActions())
+            val topics = forumCards(forum, ForumSort.ACTIVE, ME, setOf(TOBI), emptyMap(), openMark = null)
+            CommunityRoomContent(state(emptyList(), rememberPeopleWording(), hidden = setOf(TOBI)).copy(isForum = true, forum = forum, topics = topics), RoomActions())
         }
     }
 
