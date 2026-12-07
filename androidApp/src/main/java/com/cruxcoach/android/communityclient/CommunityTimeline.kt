@@ -102,7 +102,8 @@ fun rememberTimelineScroll(): TimelineScroll =
  * near the top; tells the view model how far the user got; and shows "↓" while the newest is out
  * of sight, with the number of unread messages below.
  *
- * Rows grow after their first frame (Markdown is laid out in the background), and a lazy list
+ * Rows with Markdown grow after their first frame (the renderer parses it one frame later, on the
+ * main thread; a line of plain words is drawn at once, see [CommunityMarkdown]), and a lazy list
  * keeps its first row in place, so the start would slide away. The list therefore holds the
  * anchor of [scroll] until the user scrolls.
  */
@@ -148,7 +149,7 @@ internal fun Timeline(state: RoomScreenState, actions: RoomActions, listState: L
         }.collect { shape -> shape?.let { holdAnchor(listState, scroll, rows, it.anchor) } }
     }
     // How far the user got, once the list has settled: no scroll runs and no row changed for a
-    // moment (rows are empty in their first frame, until their Markdown is parsed), and a row
+    // moment (rows with Markdown are empty in their first frame, until it is parsed), and a row
     // counts only once its lower edge is on screen.
     LaunchedEffect(listState, scroll) {
         snapshotFlow {

@@ -11,12 +11,19 @@ import com.cruxcoach.communityclient.BuzzLinks
 import com.cruxcoach.communityclient.SafeMarkdown
 import com.halilibo.richtext.markdown.Markdown
 import com.halilibo.richtext.ui.RichTextScope
+import com.halilibo.richtext.ui.string.Text
+import com.halilibo.richtext.ui.string.richTextString
 
 /**
  * Markdown from other people (messages, posts, canvases, the server's rules): images show as
  * links and load nothing by themselves; a tap opens only web and mail links, and a phone without
  * an app for them shows a toast instead of crashing. buzz:// links go to [LocalBuzzLinks] (the
  * room screen opens the room or message in CruxCoach); elsewhere they show a short note.
+ *
+ * The renderer parses Markdown on the main thread one frame after the row appears, so a row is
+ * empty in its first frame and grows in the next. A line of plain words ([isPlainParagraph]),
+ * which Markdown would show unchanged, skips that: the renderer's own text draws it at once, the
+ * same as Markdown draws a paragraph.
  */
 @Composable
 internal fun RichTextScope.CommunityMarkdown(content: String) {
@@ -25,18 +32,46 @@ internal fun RichTextScope.CommunityMarkdown(content: String) {
     val links = LocalBuzzLinks.current
     val names = links?.roomNames.orEmpty()
     val safe = remember(content, names) { communityMarkdownSource(content, names) }
-    Markdown(
-        content = safe,
-        onLinkClicked = { url ->
-            when {
-                BuzzLinks.isBuzz(url) && links != null -> links.onLink(BuzzLinks.parse(url))
-                BuzzLinks.isBuzz(url) -> Toast.makeText(context, R.string.community_room_link_unsupported, Toast.LENGTH_SHORT).show()
-                SafeMarkdown.isOpenable(url) -> uriHandler.openUriOrToast(context, url)
-                else -> Toast.makeText(context, R.string.link_open_failed, Toast.LENGTH_SHORT).show()
-            }
-        },
-    )
+    val plain = remember(safe) { if (isPlainParagraph(safe)) richTextString { append(safe) } else null }
+    if (plain != null) {
+        Text(plain)
+    } else {
+        Markdown(
+            content = safe,
+            onLinkClicked = { url ->
+                when {
+                    BuzzLinks.isBuzz(url) && links != null -> links.onLink(BuzzLinks.parse(url))
+                    BuzzLinks.isBuzz(url) -> Toast.makeText(context, R.string.community_room_link_unsupported, Toast.LENGTH_SHORT).show()
+                    SafeMarkdown.isOpenable(url) -> uriHandler.openUriOrToast(context, url)
+                    else -> Toast.makeText(context, R.string.link_open_failed, Toast.LENGTH_SHORT).show()
+                }
+            },
+        )
+    }
 }
+
+/**
+ * Whether CommonMark, with the renderer's tables, strikethrough and autolinks, reads [source] as
+ * one paragraph of exactly these characters: one line without space at either end, no character
+ * that can start Markdown within a line (emphasis, code, links, HTML, entities, escapes, tables,
+ * strikethrough), no block mark at its start (heading, quote, list, rule, a number with `.` or
+ * `)`), and nothing autolinks turns into a link (`://`, `www.`, an e-mail's `@`). Anything else,
+ * also what would only look the same ("2.5 Stunden"), goes to Markdown.
+ */
+internal fun isPlainParagraph(source: String): Boolean =
+    source.isNotEmpty() && !source.first().isWhitespace() && !source.last().isWhitespace() &&
+        source.none { it.isISOControl() || it in MARKDOWN_CHARS } &&
+        source.first() !in BLOCK_STARTS && !ORDERED_ITEM.containsMatchIn(source) &&
+        !source.contains("://") && !source.contains("www.", ignoreCase = true)
+
+/** Characters that can start Markdown anywhere in a line (`>` also opens a quote, `*` a list). */
+private const val MARKDOWN_CHARS = "\\`*_[]<>&~|@"
+
+/** Characters that can open a block at the start of a line: heading, list, rule, setext line. */
+private const val BLOCK_STARTS = "#-+="
+
+/** An ordered list item's number at the start of a line. */
+private val ORDERED_ITEM = Regex("""^\d+[.)]""")
 
 /**
  * The Markdown [CommunityMarkdown] hands to the renderer: bare buzz:// addresses as links named
