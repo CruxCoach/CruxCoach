@@ -180,12 +180,34 @@ class CommunityDmTest {
         hides = hides.withSnapshot(DmVisibility(setOf(dm, other), 1_100))
         assertNull(hides.hiddenSince(dm), "still shown: it was listed before")
         assertEquals(1_100, hides.hiddenSince(other))
-        // Listed before, so a message after 1 000 counts, not only one after the newest list.
-        val kept = DmHides().withSnapshot(DmVisibility(setOf(dm), 1_000)).withSnapshot(DmVisibility(setOf(dm, other), 1_100))
+        // Listed before on the same connection, so a message after 1 000 counts, not only one after the newest list.
+        val kept = DmHides().withSnapshot(DmVisibility(setOf(dm), 1_000), signIn = 1).withSnapshot(DmVisibility(setOf(dm, other), 1_100), signIn = 1)
         assertEquals(mapOf(dm to 1_050L), kept.written(mapOf(dm to listOf(item(1, 1_050)))))
         // Opened again elsewhere (gone from the list), then hidden there again: hidden from then on.
         hides = hides.withSnapshot(DmVisibility(setOf(other), 1_200)).withSnapshot(DmVisibility(setOf(dm, other), 1_300))
         assertEquals(1_300, hides.hiddenSince(dm))
+    }
+
+    @Test
+    fun aDmListedAgainAfterAGap_countsFromTheNewList_forItMayHaveBeenShownAndHiddenMeanwhile() {
+        val other = "5b0c1a2e-0000-4000-8000-0000000000d2"
+        val written = mapOf(dm to listOf(item(1, 1_050)))
+        val again = DmVisibility(setOf(dm, other), 1_100)
+        // From the cache, then the relay's newer list: the message from before it brings nothing back.
+        val cached = DmHides().withSnapshot(DmVisibility(setOf(dm), 1_000)).withSnapshot(again, signIn = 1)
+        assertEquals(1_100, cached.hiddenSince(dm))
+        assertEquals(emptyMap(), cached.written(written))
+        // Signed in again (resumed, reconnected): the same.
+        val resumed = DmHides().withSnapshot(DmVisibility(setOf(dm), 1_000), signIn = 1).withSnapshot(again, signIn = 2)
+        assertEquals(emptyMap(), resumed.written(written))
+        // The cached list again, unchanged, on the new connection: the next one follows on from it.
+        val followsOn = DmHides().withSnapshot(DmVisibility(setOf(dm), 1_000))
+            .withSnapshot(DmVisibility(setOf(dm), 1_000), signIn = 1)
+            .withSnapshot(again, signIn = 1)
+        assertEquals(mapOf(dm to 1_050L), followsOn.written(written))
+        // One shown here stays shown across the gap.
+        val shown = DmHides().withSnapshot(DmVisibility(setOf(dm), 1_000), signIn = 1).show(dm, 1_050).withSnapshot(again, signIn = 2)
+        assertNull(shown.hiddenSince(dm))
     }
 
     @Test
