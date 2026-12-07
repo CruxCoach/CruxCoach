@@ -44,6 +44,8 @@ data class CommunityChannel(
     val ttlSeconds: Long? = null,
     /** When the relay archives it unless someone writes (`ttl_deadline`, RFC 3339), Unix seconds. */
     val ttlDeadline: Long? = null,
+    /** A DM's people, the user included: one `p` per member in its kind:39000. Empty for rooms. */
+    val participants: List<String> = emptyList(),
 ) {
     /** People who join get the guest role and cannot write. */
     val isReadOnlyOnJoin: Boolean get() = joinRole == "guest"
@@ -72,6 +74,7 @@ data class CommunityChannel(
                 revisionAt = event.createdAt,
                 ttlSeconds = event.tagValue("ttl")?.toLongOrNull()?.takeIf { it > 0 },
                 ttlDeadline = event.tagValue("ttl_deadline")?.let { runCatching { kotlin.time.Instant.parse(it).epochSeconds }.getOrNull() },
+                participants = if (tValues.firstOrNull() == ChannelType.DM.wire) event.tagValues("p").filter { it.isHex(64) }.distinct() else emptyList(),
             )
         }
     }
@@ -115,6 +118,10 @@ data class RoomListItem(
     val myRole: String? = null,
     /** I am the room's only owner: the relay refuses my leave (`cannot remove the last owner`). */
     val onlyOwner: Boolean = false,
+    /** A DM the user hid ([DmHides]): out of the list until someone writes in it. */
+    val dmHidden: Boolean = false,
+    /** A DM someone else opened and the user never wrote in ([DirectMessages.isStranger]). */
+    val dmStranger: Boolean = false,
 ) {
     /** Members can write unless they joined as a guest (announce rooms). */
     val canWrite: Boolean get() = isMember && myRole != "guest"
@@ -122,8 +129,8 @@ data class RoomListItem(
 
 /**
  * Builds the room list from the newest metadata per channel and the set of
- * channels the user belongs to. Archived and hidden rooms and DMs are left out
- * of the spike's list; rooms are grouped streams first, then forums, each by
+ * channels the user belongs to. Archived rooms are left out, and DMs the user is
+ * not in; rooms are grouped streams first, then forums, then DMs, each by
  * activity and then name.
  */
 fun buildRoomList(
@@ -135,7 +142,7 @@ fun buildRoomList(
 ): List<RoomListItem> = channels
     .groupBy { it.id }
     .map { (_, revisions) -> revisions.maxBy { it.revisionAt } }
-    .filter { !it.isArchived && it.type != ChannelType.DM && it.type != ChannelType.OTHER }
+    .filter { !it.isArchived && it.type != ChannelType.OTHER && (it.type != ChannelType.DM || it.id in memberChannelIds) }
     // A private or hidden room shows only to members; the relay already filters, this keeps it so.
     .filter { it.id in memberChannelIds || (!it.isPrivate && !it.isHidden) }
     .map { RoomListItem(it, it.id in memberChannelIds, lastActivity[it.id], myRoles[it.id], it.id in memberChannelIds && it.id in onlyOwnerOf) }
@@ -150,5 +157,6 @@ private fun roomTypeOrder(type: ChannelType): Int = when (type) {
     ChannelType.STREAM -> 0
     ChannelType.FORUM -> 1
     ChannelType.WORKFLOW -> 2
-    else -> 3
+    ChannelType.DM -> 3
+    else -> 4
 }

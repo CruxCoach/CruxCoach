@@ -48,6 +48,8 @@ data class RoomsState(
     val error: String? = null,
     /** Unix seconds from start to the first loaded list, for the report. */
     val firstListAfterSeconds: Double? = null,
+    /** Everyone in the rooms and DMs the user is in, from the relay's member lists, without the user: whom a DM can go to. */
+    val people: Set<String> = emptySet(),
 )
 
 /**
@@ -106,6 +108,12 @@ class CommunityClient(
 
     /** People the user hid on this device; their messages do not count ([setHiddenAuthors]). */
     private val hiddenAuthors = MutableStateFlow<Set<String>>(emptySet())
+
+    /** Which DMs the user hid: the relay's snapshot (kind:30622) and what this device did since. */
+    private val dmHides = MutableStateFlow(DmHides())
+
+    /** DM id → whether the user wrote there; a DM not looked up yet is missing. */
+    private val dmWrote = MutableStateFlow<Map<String, Boolean>>(emptyMap())
 
     /**
      * Room id → unread messages by others (member rooms only), as the Buzz phone app counts
@@ -180,7 +188,9 @@ class CommunityClient(
                 awaitReady()
                 // The relay sends the stored notices again after every sign-in: while one reload
                 // runs, the ones that come in meanwhile cause a single further reload.
-                session.subscribe(listOf(CommunityFilters.myMembershipNotices(me, clock.nowSeconds())))
+                // A new snapshot of the hidden DMs (another device hid one) loads the list again too.
+                val now = clock.nowSeconds()
+                session.subscribe(listOf(CommunityFilters.myMembershipNotices(me, now), CommunityFilters.dmVisibility(me, now)))
                     .filter { it is SubscriptionItem.Event }
                     .conflate()
                     .collect { refreshRooms() }
@@ -188,6 +198,16 @@ class CommunityClient(
             launch {
                 awaitReady()
                 readState.follow()
+            }
+            // DMs hidden, shown again, or found to be a stranger's: the list's marks follow.
+            launch {
+                combine(dmHides, dmWrote, relayKey) { _, _, _ -> }.collect { _rooms.update { it.copy(rooms = withDmFlags(it.rooms)) } }
+            }
+            // Someone wrote in a hidden DM after it was hidden: it shows again (the relay does not do that itself).
+            launch {
+                combine(unreadIds, hiddenAuthors, dmHides) { all, hidden, hides ->
+                    hides.written(all.mapValues { (_, items) -> UnreadRules.visible(items.values, hidden) })
+                }.collect { written -> written.forEach { (id, at) -> resurface(id, at) } }
             }
             // Marks from here or another device clear the messages they read.
             launch {
@@ -210,6 +230,7 @@ class CommunityClient(
                                 return@collect
                             }
                             val room = event.channelId?.takeIf { it in mine } ?: return@collect
+                            if (event.pubkey == me && room in dmWrote.value) dmWrote.update { it + (room to true) }
                             myThreads.update { it + UnreadRules.threadsOf(listOf(event), me) }
                             val unreadItem = UnreadRules.item(event, me, myThreads.value) ?: return@collect
                             unreadIds.update { all ->
@@ -366,9 +387,11 @@ class CommunityClient(
         if (profiles.isNotEmpty()) mergeProfiles(profiles)
         val events = cached(CacheView.ROOMS)
         if (events.isEmpty()) return
-        val list = roomListFrom(events)
+        // Taken from the relay before; the relay's key is not known yet.
+        dmHides.update { it.withSnapshot(DirectMessages.visibilityOf(events, null, me)) }
+        val list = withDmFlags(roomListFrom(events))
         // The relay's list wins if it was faster, even an empty one.
-        _rooms.update { if (it.firstListAfterSeconds == null) it.copy(rooms = list) else it }
+        _rooms.update { if (it.firstListAfterSeconds == null) it.copy(rooms = list, people = peopleFrom(events)) else it }
     }
 
     /** What the cache holds for [view]; a cache that cannot be read is an empty one. */
@@ -461,16 +484,19 @@ class CommunityClient(
                 val directory = async {
                     session.query(listOf(CommunityFilters.channelDirectory())).also { timing("directory") }
                 }
-                val memberEvents = session.query(listOf(CommunityFilters.myMemberships(me)))
+                // The hidden-DM snapshot comes along: both are asked by the user's own `#p`.
+                val memberEvents = session.query(listOf(CommunityFilters.myMemberships(me), CommunityFilters.dmVisibility(me)))
                 timing("memberships")
                 val mine = myRoomIds(memberEvents)
                 val myMetas = if (mine.isEmpty()) emptyList() else session.query(listOf(CommunityFilters.channelMetadata(mine.toList())))
                 timing("my_rooms")
                 memberEvents + myMetas + directory.await()
             }
-            val list = roomListFrom(events)
+            dmHides.update { it.withSnapshot(DirectMessages.visibilityOf(events, relayKey.value, me)) }
+            val list = withDmFlags(roomListFrom(events))
             val first = _rooms.value.firstListAfterSeconds ?: ((elapsedMillis() - startedAt) / 1000.0)
-            _rooms.value = RoomsState(list, loading = false, error = null, firstListAfterSeconds = first)
+            _rooms.value = RoomsState(list, loading = false, error = null, firstListAfterSeconds = first, people = peopleFrom(events))
+            scope.launch { lookUpDmWrites(list) }
             // A room the user left (or was removed from) no longer counts.
             val mine = myRoomIds(events)
             unreadIds.update { all -> all.filterKeys { it in mine } }
@@ -506,6 +532,109 @@ class CommunityClient(
         val onlyOwner = lists.filter { (id, list) -> id in mine && list.isOnlyOwner(me) }.keys
         val metas = events.mapNotNull { CommunityChannel.fromEvent(it) }
         return buildRoomList(metas, mine, emptyMap(), roles, onlyOwner)
+    }
+
+    /** Everyone in the user's rooms and DMs as their member lists name them, without the user and the relay. */
+    private fun peopleFrom(events: List<CommunityEvent>): Set<String> =
+        memberLists(events).values.filter { it.contains(me) }.flatMapTo(HashSet()) { list -> list.members.map { it.pubkey } } - me - setOfNotNull(relayKey.value)
+
+    /** [items] with each DM's hidden and stranger marks as known now. */
+    private fun withDmFlags(items: List<RoomListItem>): List<RoomListItem> {
+        val hides = dmHides.value
+        val wrote = dmWrote.value
+        val relay = relayKey.value
+        return items.map { item ->
+            val channel = item.channel
+            if (channel.type != ChannelType.DM) return@map item
+            item.copy(
+                dmHidden = hides.hiddenSince(channel.id) != null,
+                dmStranger = DirectMessages.isStranger(channel, me, relay, wrote[channel.id]),
+            )
+        }
+    }
+
+    /** Whether the user wrote in the DMs others opened, for the ones not looked up yet: one message each is enough. */
+    private suspend fun lookUpDmWrites(list: List<RoomListItem>) {
+        val unknown = list.filter { it.isMember && it.channel.type == ChannelType.DM && it.channel.creator != me && it.channel.id !in dmWrote.value }
+            .map { it.channel.id }
+        for (chunk in unknown.chunked(DM_LOOKUP_CHUNK)) {
+            val events = try {
+                session.query(chunk.map { CommunityFilters.ownMessage(it, me) })
+            } catch (e: CommunityException) {
+                return
+            }
+            val wrote = events.filter { it.pubkey == me }.mapNotNullTo(HashSet()) { it.channelId }
+            dmWrote.update { known -> known + chunk.associateWith { it in wrote } }
+        }
+    }
+
+    /**
+     * Opens the DM with [others] (1 to 8 people), or the one the user already has with them
+     * (kind:41010); one the user had hidden shows again. Returns with the relay's answer and the
+     * DM's id; the list follows in the background.
+     */
+    suspend fun openDm(others: Collection<String>): DmOpened {
+        val keys = others.filter { it != me }.distinct()
+        val result = session.publish(DirectMessages.openRequest(keys, clock.nowSeconds()))
+        return opened(result, keys.toSet() + me)
+    }
+
+    /**
+     * Everyone of the DM [channelId] and [pubkeys] (kind:41011): the relay opens the DM of all of
+     * them, a new one, and names it; [channelId] stays as it was.
+     */
+    suspend fun addToDm(channelId: String, pubkeys: Collection<String>): DmOpened {
+        val before = _rooms.value.rooms.firstOrNull { it.channel.id == channelId }?.channel?.participants.orEmpty()
+        val result = session.publish(DirectMessages.addRequest(channelId, pubkeys.filter { it != me }, clock.nowSeconds()))
+        return opened(result, before.toSet() + pubkeys + me)
+    }
+
+    private suspend fun opened(result: PublishResult, people: Set<String>): DmOpened {
+        if (!result.accepted) return DmOpened(result, null, null)
+        val response = DirectMessages.responseOf(result.message)
+        val id = response?.channelId
+        if (id == null) {
+            // Sent twice (`duplicate:`), so no id in the answer: the list has the DM of these people.
+            withTimeoutOrNull(READY_TIMEOUT_MS) { refreshRooms() }
+            return DmOpened(result, DirectMessages.find(_rooms.value.rooms, people), null)
+        }
+        dmHides.update { it.show(id, clock.nowSeconds()) }
+        scope.launch { refreshRooms() }
+        return DmOpened(result, id, response.created)
+    }
+
+    /**
+     * Hides the DM [channelId] for the user (kind:41012) until someone writes in it again; the
+     * membership stays. What is unread there now does not bring it back.
+     */
+    suspend fun hideDm(channelId: String): PublishResult {
+        val result = session.publish(DirectMessages.hideRequest(channelId, clock.nowSeconds()))
+        if (result.accepted) {
+            val newest = unreadIds.value[channelId]?.values?.maxOfOrNull { it.createdAt } ?: 0
+            dmHides.update { it.hide(channelId, maxOf(clock.nowSeconds(), newest)) }
+            scope.launch { refreshRooms() }
+        }
+        return result
+    }
+
+    /**
+     * Someone wrote in the hidden DM [id] (newest at [at]): it shows here at once, and, while it has
+     * everyone it started with, everywhere (kind:41010 to its others, as the Buzz phone app does).
+     */
+    private fun resurface(id: String, at: Long) {
+        dmHides.update { it.show(id, at) }
+        val channel = _rooms.value.rooms.firstOrNull { it.channel.id == id }?.channel ?: return
+        if (!DirectMessages.canReopen(channel, me)) return
+        scope.launch {
+            val result = try {
+                session.publish(DirectMessages.openRequest(DirectMessages.others(channel, me), clock.nowSeconds()))
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                return@launch
+            }
+            if (result.accepted) refreshRooms()
+        }
     }
 
     /** Reports a step until the first room list is there. */
@@ -1091,6 +1220,9 @@ private const val MAX_LIVE_DELETED = 2_000
 
 /** How long a user action waits for the connection before it gives up. */
 private const val READY_TIMEOUT_MS = 15_000L
+
+/** DMs per lookup of the user's own messages, one filter each. */
+private const val DM_LOOKUP_CHUNK = 20
 
 /** Reply ids per aux lookup, to keep one filter small. */
 private const val AUX_LOOKUP_CHUNK = 200

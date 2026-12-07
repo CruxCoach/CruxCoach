@@ -110,6 +110,25 @@ object CommunityFilters {
         since = since,
     )
 
+    /**
+     * The relay's snapshot of the DMs the user hid (kind:30622); the relay answers only a filter
+     * whose `#p` is the user's own key (req.rs `p_gated_filters_authorized`). With [since], live.
+     */
+    fun dmVisibility(me: String, since: Long? = null): RelayFilter = RelayFilter(
+        kinds = listOf(CommunityKinds.DM_VISIBILITY),
+        tags = mapOf('p' to listOf(me)),
+        since = since,
+        limit = if (since == null) 1 else null,
+    )
+
+    /** One message of the user's in [channelId], if there is one: whether they wrote there. */
+    fun ownMessage(channelId: String, me: String): RelayFilter = RelayFilter(
+        kinds = listOf(CommunityKinds.STREAM_MESSAGE, CommunityKinds.STREAM_MESSAGE_V2),
+        authors = listOf(me),
+        tags = mapOf('h' to listOf(channelId)),
+        limit = 1,
+    )
+
     /** Live activity of one stream room: new rows plus reactions, edits and deletions. */
     fun streamLive(channelId: String, since: Long): RelayFilter = RelayFilter(
         kinds = CommunityKinds.STREAM_CONTENT + CommunityKinds.AUX,

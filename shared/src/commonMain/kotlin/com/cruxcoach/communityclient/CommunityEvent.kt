@@ -88,6 +88,14 @@ object CommunityKinds {
     const val FORUM_POST = 45001
     const val FORUM_VOTE = 45002
     const val FORUM_COMMENT = 45003
+    /** Open or reuse a DM with 1 to 8 others; the relay answers with its id ([DirectMessages]). */
+    const val DM_OPEN = 41010
+    /** Everyone of a DM plus more: the relay opens the DM of all of them. */
+    const val DM_ADD_MEMBER = 41011
+    /** Hide a DM for the user only. */
+    const val DM_HIDE = 41012
+    /** The relay's snapshot of the user's hidden DMs (NIP-DV), readable only by the user. */
+    const val DM_VISIBILITY = 30622
 
     /** Kinds shown as rows in a stream room. */
     val STREAM_CONTENT = listOf(STREAM_MESSAGE, STREAM_MESSAGE_V2, SYSTEM_MESSAGE)
@@ -99,7 +107,7 @@ object CommunityKinds {
      * Kinds the client accepts only from the relay's key. Room notices (40099) are
      * among them: from any other key, a notice could fake "X removed Y".
      */
-    val RELAY_SIGNED = setOf(GROUP_METADATA, GROUP_ADMINS, GROUP_MEMBERS, THREAD_SUMMARY, WINDOW_BOUNDS, SYSTEM_MESSAGE, MEMBER_ADDED, MEMBER_REMOVED)
+    val RELAY_SIGNED = setOf(GROUP_METADATA, GROUP_ADMINS, GROUP_MEMBERS, THREAD_SUMMARY, WINDOW_BOUNDS, SYSTEM_MESSAGE, MEMBER_ADDED, MEMBER_REMOVED, DM_VISIBILITY)
 }
 
 internal val CommunityJson = Json {
