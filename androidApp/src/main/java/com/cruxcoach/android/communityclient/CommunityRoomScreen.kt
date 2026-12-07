@@ -96,6 +96,8 @@ data class RoomActions(
     val onSort: (ForumSort) -> Unit = {},
     /** A forum: these topic cards were on screen for a moment, each with the newest activity it showed. */
     val onSeenTopics: (Map<String, Long>) -> Unit = {},
+    /** Offline: "Retry" on the connection chip. */
+    val onRetryConnection: () -> Unit = {},
 )
 
 /** The room screen with its view model: navigation, the message menu and where links go. */
@@ -158,6 +160,7 @@ fun CommunityRoomScreen(
                 onShowPerson = { viewModel.setHidden(it, false) },
                 onSort = viewModel::setSort,
                 onSeenTopics = viewModel::seenTopics,
+                onRetryConnection = viewModel::retryConnection,
             )
         }
         // "+" for pictures and files: in the composer, in a forum in the new-topic sheet.
@@ -226,6 +229,8 @@ fun CommunityRoomContent(
                         },
                     )
                     RoomChips(state.header, actions.onOpenInfo)
+                    // Not connected (the rows may come from the offline cache): the list's chip, nothing more.
+                    state.connection?.let { ConnectionLine(it, actions.onRetryConnection) }
                 }
             },
             bottomBar = { BottomBar(state, actions, attach) },

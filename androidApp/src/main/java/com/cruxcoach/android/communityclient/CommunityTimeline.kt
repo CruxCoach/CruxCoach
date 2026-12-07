@@ -116,6 +116,12 @@ internal fun Timeline(state: RoomScreenState, actions: RoomActions, listState: L
     }
     val rows by rememberUpdatedState(items)
     val onReached by rememberUpdatedState(actions.onReached)
+    // Only cached rows so far (the network has not answered): the newest held in view as rows grow,
+    // until the user scrolls; nothing counts as read before the list is positioned.
+    val cachedOnly by rememberUpdatedState(state.loading && !scroll.positioned)
+    LaunchedEffect(state.loading) {
+        if (!scroll.positioned && state.loading) scroll.anchor = BOTTOM
+    }
     LaunchedEffect(state.loading) {
         if (!scroll.positioned && !state.loading) {
             val start = initialIndex(items, state.focus)
@@ -138,7 +144,7 @@ internal fun Timeline(state: RoomScreenState, actions: RoomActions, listState: L
     LaunchedEffect(listState, scroll) {
         // Again whenever rows come, go or change their height, or a scroll stops.
         snapshotFlow {
-            if (!scroll.positioned) null
+            if (!scroll.positioned && !cachedOnly) null
             else ListShape(scroll.anchor, listState.layoutInfo.totalItemsCount, listState.layoutInfo.visibleItemsInfo.sumOf { it.size }, listState.isScrollInProgress)
         }.collect { shape -> shape?.let { holdAnchor(listState, scroll, rows, it.anchor) } }
     }

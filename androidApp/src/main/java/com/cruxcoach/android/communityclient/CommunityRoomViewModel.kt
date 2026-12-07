@@ -34,6 +34,9 @@ import java.time.Instant
 import java.time.ZoneId
 import javax.inject.Inject
 
+/** What the room screen shows beside the content: hidden people, wording, read marks, a connection problem. */
+private data class RoomView(val hidden: Set<String>, val words: PeopleWording, val marks: Map<String, Long>, val connection: ConnectionProblem?)
+
 /** What the room screen keeps besides the client's flows. */
 private data class RoomLocal(
     /** Null until the relay's member list came (or failed: then empty). */
@@ -144,8 +147,9 @@ class CommunityRoomViewModel @Inject constructor(
         // page again and lose the older pages and the place in the list.
         val content = source.onEach { (s, f) -> onContent(c, s, f) }.stateIn(viewModelScope, SharingStarted.Lazily, null).filterNotNull()
         val loaded = combine(content, rooms, c.profiles) { pair, list, profiles -> Triple(pair, list, profiles) }
-        val view = combine(holder.roomPrefs.map { it.hidden }.distinctUntilChanged(), wording, c.readState.readAt) { hidden, words, marks -> Triple(hidden, words, marks) }
-        combine(loaded, local, actions.feedback, c.outbox.items, view) { (pair, list, profiles), l, feedback, outbox, (hidden, words, marks) ->
+        val connection = c.session.state.map(::connectionProblem).distinctUntilChanged()
+        val view = combine(holder.roomPrefs.map { it.hidden }.distinctUntilChanged(), wording, c.readState.readAt, connection, ::RoomView)
+        combine(loaded, local, actions.feedback, c.outbox.items, view) { (pair, list, profiles), l, feedback, outbox, (hidden, words, marks, problem) ->
             val (stream, forum) = pair
             val room = list.firstOrNull { it.channel.id == channelId }
             val now = System.currentTimeMillis() / 1000
@@ -191,6 +195,7 @@ class CommunityRoomViewModel @Inject constructor(
                 feedback = feedback,
                 readUpTo = maxOf(l.readMark ?: 0L, l.reachedUpTo),
                 restored = l.restored,
+                connection = problem,
             )
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), RoomScreenState(channelId = channelId, isForum = isForum, me = c.me))
     }
@@ -252,6 +257,11 @@ class CommunityRoomViewModel @Inject constructor(
     private fun placeNow(stream: StreamTimeline) {
         caughtUp = true
         local.update { l -> l.copy(catchingUp = false, readMark = l.readMark?.let { placedReadMark(stream.messages, it) }) }
+    }
+
+    /** Offline: connects now instead of waiting for the next try. */
+    fun retryConnection() {
+        client?.retryNow()
     }
 
     /** Loads the next older page when the user scrolls to the oldest message. */
