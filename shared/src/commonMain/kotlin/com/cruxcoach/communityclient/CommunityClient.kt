@@ -66,6 +66,8 @@ class CommunityClient(
     readStore: ReadStateStore = MemoryReadStateStore(),
     /** Checks NIP-OA owner signatures; without it no profile counts as an agent's. */
     ownerSignatures: SchnorrVerifier? = null,
+    /** Puts attached pictures and files on the community's media server; without it messages go without them. */
+    uploader: MediaUploader? = null,
 ) {
     val session = CommunitySession(endpoint, socketFactory, signer, verifier, clock, scope)
     private val owners = OwnerAttestations(ownerSignatures, verifier)
@@ -123,7 +125,7 @@ class CommunityClient(
     val me: String get() = signer.pubkey
 
     /** Own room messages from send until the room shows them; they outlive room screens. */
-    val outbox = RoomOutbox(scope, signer::sign, { session.publishSigned(it) }, clock)
+    val outbox = RoomOutbox(scope, signer::sign, { session.publishSigned(it) }, clock, uploader)
 
     private val _rooms = MutableStateFlow(RoomsState())
     val rooms: StateFlow<RoomsState> = _rooms.asStateFlow()

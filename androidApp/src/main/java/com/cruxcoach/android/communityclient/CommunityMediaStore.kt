@@ -28,6 +28,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okio.buffer
@@ -86,7 +87,17 @@ class CommunityMediaStore internal constructor(
     private val allowHardware: Boolean = true,
     /** The most a private room's video, voice note or file may hold in memory ([memoryCapFor] on a phone). */
     private val memoryCap: Long = PRIVATE_MAX_BYTES,
+    outgoingDir: File = File(dirFor(context, endpoint), "outgoing"),
 ) {
+    /**
+     * Pictures and files prepared for sending (S10), in a folder under this community's media
+     * folder: [wipe] and [wipeDisk] take it along.
+     */
+    internal val outgoing = OutgoingFiles(outgoingDir)
+
+    /** Prepares picked pictures and files into [outgoing]. */
+    internal val preparer by lazy { MediaPreparer(outgoing) }
+
     private val loader = lazy {
         ImageLoader.Builder(context)
             .apply { callFactory?.let { okHttpClient(it) } }
@@ -252,12 +263,13 @@ class CommunityMediaStore internal constructor(
     /** The user tapped "Load images" (Amber): one signature for the next hour. */
     suspend fun approve(): Boolean = tokens.approve()
 
-    /** Wipes this community's media from the phone: images in memory, the disk cache, downloads and the read token. */
+    /** Wipes this community's media from the phone: images in memory, the disk cache, downloads, files waiting to be sent and the read token. */
     fun wipe() {
         if (loader.isInitialized()) imageLoader.memoryCache?.clear()
         privateImages.clear()
         dropDownloads()
         disk.wipe()
+        outgoing.dir.deleteRecursively()
         tokens.clear()
     }
 
@@ -307,7 +319,10 @@ class CommunityMediaStore internal constructor(
             return CommunityMediaStore(
                 context.applicationContext, endpoint, tokens, http, MediaDiskCache(dirFor(context, endpoint)), scope,
                 callFactory = http.client, memoryCap = memoryCapFor(context),
-            )
+            ).also { store ->
+                // What an ended app left in the outgoing folder goes after a few days.
+                scope.launch(Dispatchers.IO) { store.outgoing.sweep() }
+            }
         }
 
         /** Wipes [endpoint]'s disk cache while no store is open for it. */

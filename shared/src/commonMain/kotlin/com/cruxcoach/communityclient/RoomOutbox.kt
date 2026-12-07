@@ -43,6 +43,10 @@ data class OutgoingMessage(
     val replyTo: ThreadRef? = null,
     /** kind:9 (a room message or thread reply), 45001 (a forum topic) or 45003 (a comment on a topic). */
     val kind: Int = CommunityKinds.STREAM_MESSAGE,
+    /** Pictures and files that go with it: each is uploaded first (once), then the event names them. */
+    val attachments: List<OutgoingAttachment> = emptyList(),
+    /** 0..1 while its attachments upload, else null. */
+    val uploadProgress: Float? = null,
 ) {
     val signFailed: Boolean get() = state == OutgoingState.FAILED && event == null && error == null
 
@@ -64,12 +68,17 @@ data class OutgoingMessage(
  * from the relay: room messages in the room's timeline, thread replies and forum comments in
  * their thread, topics in the forum's list. It lives as long as the client (the app process),
  * not as long as a screen, so a text that did not go out is still there when the user comes back.
+ *
+ * A message with attachments uploads them first through [uploader], one after the other, then
+ * signs the event with one `imeta` tag and one Markdown link per attachment. A file the server
+ * took is not uploaded again when the message is sent again.
  */
 class RoomOutbox(
     private val scope: CoroutineScope,
     private val sign: suspend (UnsignedEvent) -> CommunityEvent,
     private val publish: suspend (CommunityEvent) -> PublishResult,
     private val clock: UnixClock,
+    private val uploader: MediaUploader? = null,
 ) {
     private val _items = MutableStateFlow<List<OutgoingMessage>>(emptyList())
 
@@ -79,7 +88,7 @@ class RoomOutbox(
     /**
      * Adds [text] to [channelId]'s outbox at once and sends it; returns its local id. [replyTo]:
      * the thread a reply goes to, or the topic a comment ([kind] 45003) answers; [kind] 45001 is
-     * a new topic.
+     * a new topic. [attachments] are uploaded before the event is signed.
      */
     fun send(
         channelId: String,
@@ -87,12 +96,14 @@ class RoomOutbox(
         mentions: List<String>,
         replyTo: ThreadRef? = null,
         kind: Int = CommunityKinds.STREAM_MESSAGE,
+        attachments: List<OutgoingAttachment> = emptyList(),
     ): String {
         require(kind in SENDABLE_KINDS) { "not a message kind: $kind" }
         require((kind == CommunityKinds.FORUM_COMMENT) <= (replyTo != null)) { "a comment needs its topic" }
         require(kind != CommunityKinds.FORUM_POST || replyTo == null) { "a topic answers nothing" }
         val localId = "local-" + Random.nextLong().toULong().toString(16)
-        val item = OutgoingMessage(localId, channelId, text, mentions.distinct(), clock.nowSeconds(), replyTo = replyTo, kind = kind)
+        require(attachments.size <= OutgoingMedia.MAX_ATTACHMENTS) { "too many attachments" }
+        val item = OutgoingMessage(localId, channelId, text, mentions.distinct(), clock.nowSeconds(), replyTo = replyTo, kind = kind, attachments = attachments)
         _items.update { (it + item).capped() }
         scope.launch { deliver(localId) }
         return localId
@@ -128,7 +139,7 @@ class RoomOutbox(
     fun restore(entries: List<OutgoingMessage>) {
         val known = _items.value.mapTo(HashSet()) { it.localId }
         val back = entries.filter { it.localId !in known }
-            .map { it.copy(event = null, state = OutgoingState.FAILED, error = it.error ?: PUBLISH_NOT_SENT) }
+            .map { it.copy(event = null, state = OutgoingState.FAILED, error = it.error ?: PUBLISH_NOT_SENT, uploadProgress = null) }
         if (back.isNotEmpty()) _items.update { (it + back).capped() }
     }
 
@@ -147,6 +158,7 @@ class RoomOutbox(
     }
 
     private suspend fun deliver(localId: String) {
+        if (!uploadAll(localId)) return
         val item = _items.value.firstOrNull { it.localId == localId } ?: return
         val signed = item.event ?: try {
             sign(template(item, clock.nowSeconds()))
@@ -172,13 +184,68 @@ class RoomOutbox(
             if (taken) it.copy(state = OutgoingState.SENT, error = null, priorIds = prior)
             else it.copy(state = OutgoingState.FAILED, error = result.message, priorIds = prior)
         }
+        if (taken && item.attachments.isNotEmpty()) uploader?.sent(item.attachments)
     }
 
-    /** The event [item] goes out as, in the tag shapes of the Buzz apps. */
-    private fun template(item: OutgoingMessage, at: Long): UnsignedEvent = when (item.kind) {
-        CommunityKinds.FORUM_POST -> CommunityEventTemplates.forumPost(item.channelId, item.text, at, item.mentions)
-        CommunityKinds.FORUM_COMMENT -> CommunityEventTemplates.forumComment(item.channelId, item.replyTo!!.parentId, item.text, at, item.mentions)
-        else -> CommunityEventTemplates.streamMessage(item.channelId, item.text, at, item.replyTo, item.mentions)
+    /**
+     * Uploads the attachments the server does not have yet, one after the other, with the
+     * progress over all of them on the message. False when one failed: the message is failed
+     * then, with the upload's reason (none when its token was not signed, as for a refused event).
+     * A message that keeps its signed event uploaded everything before.
+     */
+    private suspend fun uploadAll(localId: String): Boolean {
+        val item = _items.value.firstOrNull { it.localId == localId } ?: return false
+        if (item.event != null) return true
+        val pending = item.attachments.indices.filter { item.attachments[it].uploaded == null }
+        if (pending.isEmpty()) return true
+        val up = uploader ?: return false.also { failUpload(localId, "$PUBLISH_NOT_SENT: no media server") }
+        val total = item.attachments.size
+        var done = total - pending.size
+        for (index in pending) {
+            val attachment = _items.value.firstOrNull { it.localId == localId }?.attachments?.getOrNull(index) ?: return false
+            var shown = -1
+            val report: (Float) -> Unit = { fraction ->
+                val percent = ((done + fraction.coerceIn(0f, 1f)) * 100 / total).toInt()
+                if (percent != shown) {
+                    shown = percent
+                    change(localId) { it.copy(uploadProgress = percent / 100f) }
+                }
+            }
+            report(0f)
+            val blob = try {
+                up.upload(attachment, report)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: UploadSignException) {
+                failUpload(localId, null)
+                return false
+            } catch (e: MediaUploadException) {
+                failUpload(localId, e.reason)
+                return false
+            } catch (e: Exception) {
+                failUpload(localId, "$PUBLISH_NOT_SENT: upload")
+                return false
+            }
+            change(localId) { it.copy(attachments = it.attachments.mapIndexed { i, a -> if (i == index) a.copy(uploaded = blob) else a }) }
+            done++
+        }
+        change(localId) { it.copy(uploadProgress = null) }
+        return true
+    }
+
+    private fun failUpload(localId: String, reason: String?) {
+        change(localId) { it.copy(state = OutgoingState.FAILED, error = reason, uploadProgress = null) }
+    }
+
+    /** The event [item] goes out as, in the tag shapes of the Buzz apps: attachments as `imeta` tags and Markdown links. */
+    private fun template(item: OutgoingMessage, at: Long): UnsignedEvent {
+        val content = OutgoingMedia.content(item.text, item.attachments)
+        val base = when (item.kind) {
+            CommunityKinds.FORUM_POST -> CommunityEventTemplates.forumPost(item.channelId, content, at, item.mentions)
+            CommunityKinds.FORUM_COMMENT -> CommunityEventTemplates.forumComment(item.channelId, item.replyTo!!.parentId, content, at, item.mentions)
+            else -> CommunityEventTemplates.streamMessage(item.channelId, content, at, item.replyTo, item.mentions)
+        }
+        return if (item.attachments.isEmpty()) base else base.copy(tags = base.tags + item.attachments.map(OutgoingMedia::imetaTag))
     }
 
     private fun change(localId: String, transform: (OutgoingMessage) -> OutgoingMessage) {

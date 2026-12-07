@@ -1,0 +1,210 @@
+package com.cruxcoach.communityclient
+
+import com.cruxcoach.communityclient.CommunityTestEvents.CHANNEL
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class RoomOutboxMediaTest {
+    private val origin = "https://community.example.org/media/"
+    private val photo = OutgoingAttachment("p1.jpg", MediaKind.IMAGE, "image/jpeg", 1000, "11".repeat(32), 800, 600, "LEHV6nWB2yk8pyo0adR*.7kCMdnj")
+    private val plan = OutgoingAttachment("f1.bin", MediaKind.FILE, "application/pdf", 2000, "22".repeat(32), filename = "plan.pdf")
+
+    private fun blobOf(a: OutgoingAttachment) =
+        UploadedBlob(origin + a.sha256 + if (a.kind == MediaKind.IMAGE) ".jpg" else ".pdf", if (a.kind == MediaKind.IMAGE) "image/jpeg" else "application/pdf", a.size)
+
+    /** Uploads from a script: each call takes the next outcome (default: it goes through). */
+    private inner class FakeUploader : MediaUploader {
+        val calls = mutableListOf<String>()
+        val outcomes = ArrayDeque<suspend (OutgoingAttachment, (Float) -> Unit) -> UploadedBlob>()
+        val released = mutableListOf<List<OutgoingAttachment>>()
+        override suspend fun upload(attachment: OutgoingAttachment, progress: (Float) -> Unit): UploadedBlob {
+            calls += attachment.localName
+            val next = outcomes.removeFirstOrNull() ?: return blobOf(attachment).also { progress(1f) }
+            return next(attachment, progress)
+        }
+
+        override fun sent(attachments: List<OutgoingAttachment>) {
+            released += attachments
+        }
+    }
+
+    private class Relay(var answer: Pair<Boolean, String> = true to "") {
+        val sent = mutableListOf<CommunityEvent>()
+        suspend fun publish(event: CommunityEvent): PublishResult {
+            sent += event
+            return PublishResult(event, answer.first, answer.second)
+        }
+    }
+
+    private var now = 2_000L
+
+    private fun TestScope.outbox(signer: FakeSigner, relay: Relay, uploader: MediaUploader?) =
+        RoomOutbox(this, signer::sign, relay::publish, { now }, uploader)
+
+    @Test
+    fun uploadsEachFileFirst_thenSignsOneEventWithImetaAndLinks() = runTest {
+        val uploader = FakeUploader()
+        val relay = Relay()
+        val signer = FakeSigner()
+        val box = outbox(signer, relay, uploader)
+        box.send(CHANNEL, "Neuer Boulder", emptyList(), attachments = listOf(photo, plan))
+        assertEquals(0, signer.count, "nothing is signed before the uploads")
+        runCurrent()
+        assertEquals(listOf("p1.jpg", "f1.bin"), uploader.calls)
+        val event = relay.sent.single()
+        assertEquals("Neuer Boulder\n![image](${origin}${photo.sha256}.jpg)\n[plan.pdf](${origin}${plan.sha256}.pdf)", event.content)
+        assertEquals(listOf("h", CHANNEL), event.tags[0])
+        assertEquals(
+            listOf(
+                listOf("imeta", "url ${origin}${photo.sha256}.jpg", "m image/jpeg", "x ${photo.sha256}", "size 1000", "dim 800x600", "blurhash LEHV6nWB2yk8pyo0adR*.7kCMdnj"),
+                listOf("imeta", "url ${origin}${plan.sha256}.pdf", "m application/pdf", "x ${plan.sha256}", "size 2000", "filename plan.pdf"),
+            ),
+            event.tags.filter { it[0] == "imeta" },
+        )
+        val item = box.items.value.single()
+        assertEquals(OutgoingState.SENT, item.state)
+        assertNull(item.uploadProgress)
+        assertEquals("Neuer Boulder", item.text, "the message shows its text; the links are only in the event")
+        // Sent: the prepared files may go.
+        assertEquals(listOf(listOf("p1.jpg", "f1.bin")), uploader.released.map { list -> list.map { it.localName } })
+    }
+
+    @Test
+    fun progress_coversAllFiles_onThePendingMessage() = runTest {
+        val uploader = FakeUploader()
+        val gate = CompletableDeferred<Unit>()
+        uploader.outcomes += { a, progress -> progress(0.5f); gate.await(); progress(1f); blobOf(a) }
+        val box = outbox(FakeSigner(), Relay(), uploader)
+        box.send(CHANNEL, "", emptyList(), attachments = listOf(photo, plan))
+        runCurrent()
+        val pending = box.items.value.single()
+        assertEquals(OutgoingState.SENDING, pending.state)
+        assertEquals(0.25f, pending.uploadProgress)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(OutgoingState.SENT, box.items.value.single().state)
+        assertNull(box.items.value.single().uploadProgress)
+    }
+
+    @Test
+    fun aFailedUpload_failsTheMessage_andSendingAgainSkipsTheFileAlreadyUp() = runTest {
+        val uploader = FakeUploader()
+        uploader.outcomes += { a, _ -> blobOf(a) }
+        uploader.outcomes += { _, _ -> throw MediaUploadException("rate-limited: upload") }
+        val relay = Relay()
+        val signer = FakeSigner()
+        val box = outbox(signer, relay, uploader)
+        val id = box.send(CHANNEL, "zwei Dateien", emptyList(), attachments = listOf(photo, plan))
+        runCurrent()
+        val failed = box.items.value.single()
+        assertEquals(OutgoingState.FAILED, failed.state)
+        assertEquals("rate-limited: upload", failed.error)
+        assertEquals("rate-limited", relayReasonPrefix(failed.error!!))
+        assertTrue(failed.attachments[0].uploaded != null && failed.attachments[1].uploaded == null)
+        assertEquals(0, signer.count)
+        assertTrue(relay.sent.isEmpty())
+
+        box.resend(id)
+        runCurrent()
+        assertEquals(listOf("p1.jpg", "f1.bin", "f1.bin"), uploader.calls, "the photo is not uploaded again")
+        assertEquals(OutgoingState.SENT, box.items.value.single().state)
+        assertEquals(2, relay.sent.single().tags.count { it[0] == "imeta" })
+    }
+
+    @Test
+    fun aRefusedUploadToken_showsAsARefusedSignature_andNothingIsPublished() = runTest {
+        val uploader = FakeUploader()
+        uploader.outcomes += { _, _ -> throw UploadSignException() }
+        val relay = Relay()
+        val box = outbox(FakeSigner(), relay, uploader)
+        box.send(CHANNEL, "Foto", emptyList(), attachments = listOf(photo))
+        runCurrent()
+        val item = box.items.value.single()
+        assertTrue(item.signFailed)
+        assertTrue(relay.sent.isEmpty())
+    }
+
+    @Test
+    fun anUnexpectedFailure_isNotSent_andNotAnUnknownOutcome() = runTest {
+        val uploader = FakeUploader()
+        uploader.outcomes += { _, _ -> error("socket closed") }
+        val box = outbox(FakeSigner(), Relay(), uploader)
+        box.send(CHANNEL, "Foto", emptyList(), attachments = listOf(photo))
+        runCurrent()
+        val item = box.items.value.single()
+        assertEquals(OutgoingState.FAILED, item.state)
+        assertTrue(item.error!!.startsWith(PUBLISH_NOT_SENT))
+        assertTrue(!RoomOutbox.outcomeUnknown(item.error), "an upload that failed cannot have been stored as an event")
+        assertTrue(!item.error.contains("socket"), "no exception text reaches the screen")
+    }
+
+    @Test
+    fun withoutAnUploader_aMessageWithFilesFails_oneWithoutGoesAsBefore() = runTest {
+        val relay = Relay()
+        val box = outbox(FakeSigner(), relay, null)
+        box.send(CHANNEL, "Foto", emptyList(), attachments = listOf(photo))
+        box.send(CHANNEL, "Text", emptyList())
+        runCurrent()
+        assertEquals(listOf(OutgoingState.FAILED, OutgoingState.SENT), box.items.value.map { it.state })
+        assertEquals("Text", relay.sent.single().content)
+    }
+
+    @Test
+    fun aFailedMessage_keepsTextAndFiles_forTheComposer_andGoesWhenTakenBack() = runTest {
+        val uploader = FakeUploader()
+        uploader.outcomes += { _, _ -> throw MediaUploadException("invalid: upload 415") }
+        val box = outbox(FakeSigner(), Relay(), uploader)
+        val id = box.send(CHANNEL, "mit Datei", emptyList(), attachments = listOf(plan))
+        runCurrent()
+        val failed = box.items.value.single()
+        assertEquals("mit Datei", failed.text)
+        assertEquals(listOf(plan), failed.attachments)
+        box.discard(id)
+        assertTrue(box.items.value.isEmpty())
+        assertTrue(uploader.released.isEmpty(), "taken back: the files stay for the composer")
+    }
+
+    @Test
+    fun restoredFromSavedState_withOneFileUp_uploadsOnlyTheOther() = runTest {
+        val uploader = FakeUploader()
+        val relay = Relay()
+        val box = outbox(FakeSigner(), relay, uploader)
+        val saved = OutgoingMessage(
+            "local-1", CHANNEL, "nach dem Neustart", emptyList(), 1_900,
+            attachments = listOf(photo.copy(uploaded = blobOf(photo)), plan), uploadProgress = 0.5f,
+        )
+        box.restore(listOf(saved))
+        val back = box.items.value.single()
+        assertEquals(OutgoingState.FAILED, back.state)
+        assertNull(back.uploadProgress)
+        box.resend("local-1")
+        runCurrent()
+        assertEquals(listOf("f1.bin"), uploader.calls)
+        assertEquals(OutgoingState.SENT, box.items.value.single().state)
+        assertTrue(relay.sent.single().content.contains("${photo.sha256}.jpg"))
+    }
+
+    @Test
+    fun aForumTopicAndAComment_carryTheirFilesToo() = runTest {
+        val relay = Relay()
+        val box = outbox(FakeSigner(), relay, FakeUploader())
+        box.send(CHANNEL, "Hallenplan", emptyList(), kind = CommunityKinds.FORUM_POST, attachments = listOf(plan))
+        val root = CommunityTestEvents.id(7)
+        box.send(CHANNEL, "", emptyList(), replyTo = ThreadRef(root, root), kind = CommunityKinds.FORUM_COMMENT, attachments = listOf(photo))
+        runCurrent()
+        val (topic, comment) = relay.sent
+        assertEquals(CommunityKinds.FORUM_POST, topic.kind)
+        assertEquals(1, topic.tags.count { it[0] == "imeta" })
+        assertEquals(CommunityKinds.FORUM_COMMENT, comment.kind)
+        assertEquals("![image](${origin}${photo.sha256}.jpg)", comment.content)
+        assertTrue(comment.tags.any { it[0] == "e" && it[1] == root })
+    }
+}

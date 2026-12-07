@@ -452,7 +452,8 @@ class CommunityClientHolder @Inject constructor(
             clientScope = ownScope
             val communitySigner = QuartzCommunitySigner(signer = boundSigner, publicKey = { pubkey })
             // Media go through a client of their own, never the app's: see CommunityMediaStore.
-            media = CommunityMediaStore.create(context, endpoint, communitySigner, clock, needsUser = { usesAmber }, scope = ownScope)
+            val store = CommunityMediaStore.create(context, endpoint, communitySigner, clock, needsUser = { usesAmber }, scope = ownScope)
+            media = store
             client = CommunityClient(
                 endpoint = endpoint,
                 socketFactory = sockets,
@@ -466,6 +467,8 @@ class CommunityClientHolder @Inject constructor(
                 cipher = QuartzSelfCipher(signer = boundSigner, publicKey = { pubkey }),
                 readStore = PrefsReadStateStore(prefs, "$KEY_READ_STATE_PREFIX${key.second}@${endpoint.host}"),
                 ownerSignatures = QuartzSchnorrVerifier,
+                // Uploads go through their own client too, to this community's /upload only.
+                uploader = CommunityMediaUpload(endpoint, communitySigner, clock, store.outgoing),
             ).also { started ->
                 started.start()
                 // Signed in means let in as a member (the relay refuses others): the own key stays from now on.
