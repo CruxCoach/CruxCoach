@@ -3,7 +3,9 @@ package com.cruxcoach.android.communityclient
 import com.cruxcoach.communityclient.ChannelType
 import com.cruxcoach.communityclient.CommunityClient
 import com.cruxcoach.communityclient.CommunityEndpoint
+import com.cruxcoach.communityclient.CommunityException
 import com.cruxcoach.communityclient.CommunityFilters
+import com.cruxcoach.communityclient.CommunityKinds
 import com.cruxcoach.communityclient.CommunityNotifyCheck
 import com.cruxcoach.communityclient.CommunityNotifyPoller
 import com.cruxcoach.communityclient.DirectMessages
@@ -13,6 +15,7 @@ import com.cruxcoach.communityclient.NotifyOutcome
 import com.cruxcoach.communityclient.NotifyRoom
 import com.cruxcoach.communityclient.NotifyState
 import com.cruxcoach.communityclient.PublishResult
+import com.cruxcoach.communityclient.RelayFilter
 import com.cruxcoach.communityclient.UnixClock
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -76,6 +79,20 @@ internal suspend fun checkDms(
     }
     assertTrue(dmId in snapshot.hidden)
     println("community-it: the joiner hid the DM; kind:30622 lists it")
+
+    // Print only, for SECURITY.md: whether the DM's other person can read the joiner's requests (counts, no content).
+    val seen = try {
+        val events = owner.session.query(
+            listOf(
+                RelayFilter(kinds = listOf(CommunityKinds.DM_HIDE), authors = listOf(joiner.me), tags = mapOf('h' to listOf(dmId))),
+                RelayFilter(kinds = listOf(CommunityKinds.DM_OPEN), authors = listOf(joiner.me)),
+            ),
+        )
+        "41012=${events.count { it.kind == CommunityKinds.DM_HIDE }} 41010=${events.count { it.kind == CommunityKinds.DM_OPEN }}"
+    } catch (e: CommunityException) {
+        "refused (${e.message.orEmpty().take(80)})"
+    }
+    println("community-it: the owner reads the joiner's DM requests: $seen")
 
     // The owner writes again, after the hide and after the snapshot (the relay may date it a second on): the DM is back for the joiner.
     val past = maxOf(hiddenAt, snapshot.at)
