@@ -10,6 +10,7 @@ import android.graphics.RadialGradient
 import android.graphics.Shader
 import com.cruxcoach.communityclient.MediaReadTokens
 import com.cruxcoach.communityclient.MediaRef
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -163,12 +164,15 @@ internal class FakeMediaNetwork(private val tokens: MediaReadTokens? = null) : M
     val corrupt = mutableSetOf<String>()
     /** Blobs whose download runs the phone out of memory. */
     val exhausting = mutableSetOf<String>()
+    /** When set, every download waits for it before it answers (one still in flight). */
+    var gate: CompletableDeferred<Unit>? = null
     var requests = 0
 
     fun add(bytes: ByteArray): String = MediaFixtures.sha256(bytes).also { blobs[it] = bytes }
 
     override suspend fun bytes(ref: MediaRef, mime: String?, maxBytes: Long): ByteArray {
         requests++
+        gate?.await()
         if (ref.sha256 in hanging) awaitCancellation()
         if (tokens != null && tokens.header() == null) throw MediaLoadException.NeedsApproval()
         if (ref.sha256 in corrupt) throw MediaLoadException.Corrupt("hash")
