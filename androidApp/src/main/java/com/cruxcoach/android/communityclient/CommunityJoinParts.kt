@@ -3,6 +3,9 @@ package com.cruxcoach.android.communityclient
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -42,24 +45,56 @@ internal class LineFix(val label: String, val icon: ImageVector, val onClick: ()
 
 /**
  * One status line: a red symbol, a short text and the button that fixes it. The text may wrap at a
- * large font on a narrow screen rather than lose its end. TalkBack reads it when it appears.
+ * large font on a narrow screen rather than lose its end. TalkBack reads [text] when it appears;
+ * [detail] (a countdown) sits below it outside that live region, so it is not read every second.
+ * With a second fix ([also]) both sit below the text, so it keeps the width; at a large font all
+ * fixes are symbols beside the text.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun StatusLine(text: String, fix: LineFix?, modifier: Modifier = Modifier, tag: String = "community_status_line") {
-    Row(
-        modifier.fillMaxWidth().heightIn(min = 48.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }.testTag(tag),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Icon(Icons.Outlined.ErrorOutline, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
-        Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
-        if (fix != null) {
-            if (LocalDensity.current.fontScale > COMPACT_FONT_SCALE) {
-                IconButton(onClick = fix.onClick, enabled = fix.enabled) { Icon(fix.icon, fix.label) }
-            } else {
-                TextButton(onClick = fix.onClick, enabled = fix.enabled) { Text(fix.label, maxLines = 1) }
+internal fun StatusLine(
+    text: String,
+    fix: LineFix?,
+    modifier: Modifier = Modifier,
+    tag: String = "community_status_line",
+    detail: String? = null,
+    also: LineFix? = null,
+) {
+    val large = LocalDensity.current.fontScale > COMPACT_FONT_SCALE
+    Column(modifier.fillMaxWidth().testTag(tag)) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(Icons.Outlined.ErrorOutline, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+                detail?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
+            }
+            if (large || also == null) fix?.let { FixButton(it, large) }
+            if (large) also?.let { FixButton(it, iconOnly = true) }
+        }
+        if (!large && also != null) {
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                fix?.let { FixButton(it, iconOnly = false) }
+                FixButton(also, iconOnly = false)
             }
         }
+    }
+}
+
+@Composable
+private fun FixButton(fix: LineFix, iconOnly: Boolean) {
+    if (iconOnly) {
+        IconButton(onClick = fix.onClick, enabled = fix.enabled) { Icon(fix.icon, fix.label) }
+    } else {
+        TextButton(onClick = fix.onClick, enabled = fix.enabled) { Text(fix.label, maxLines = 1) }
     }
 }
 
@@ -74,22 +109,23 @@ internal fun PointRow(icon: ImageVector, text: String) {
     }
 }
 
-/** The text of a join problem; [waitSeconds] counts down after too many tries. */
+/** The text of a join problem; it does not change while a wait counts down ([joinProblemDetail]). */
 @Composable
-internal fun joinProblemText(problem: JoinProblem, waitSeconds: Int): String = when (problem) {
+internal fun joinProblemText(problem: JoinProblem): String = when (problem) {
     JoinProblem.FULL -> stringResource(R.string.community_join_full)
     JoinProblem.PAUSED -> stringResource(R.string.community_join_paused)
     JoinProblem.OFFLINE -> stringResource(R.string.community_join_offline)
-    JoinProblem.RATE_LIMITED -> if (waitSeconds > 0) {
-        stringResource(R.string.community_join_rate_limited_wait, waitSeconds)
-    } else {
-        stringResource(R.string.community_join_rate_limited)
-    }
+    JoinProblem.RATE_LIMITED -> stringResource(R.string.community_join_rate_limited)
     JoinProblem.POLICY_CHANGED -> stringResource(R.string.community_join_policy_changed)
     JoinProblem.INVALID -> stringResource(R.string.community_join_invalid)
     JoinProblem.SIGN_REFUSED -> stringResource(R.string.community_join_sign_refused)
     JoinProblem.SERVER -> stringResource(R.string.community_join_server)
 }
+
+/** The seconds left after too many tries, below the line; null otherwise. */
+@Composable
+internal fun joinProblemDetail(problem: JoinProblem, waitSeconds: Int): String? =
+    if (problem == JoinProblem.RATE_LIMITED && waitSeconds > 0) stringResource(R.string.community_join_rate_limited_wait, waitSeconds) else null
 
 /**
  * Initials on a colour from the key, or a person symbol without a name. Never a picture. The

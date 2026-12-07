@@ -4,13 +4,14 @@ import android.content.SharedPreferences
 
 /**
  * The feature's own preferences file as "Remove from device" leaves it. Everything the community
- * kept on this phone goes: the joined community and the switch, the key mode and the confirmed
- * member, the read state of every key and community, favourites, muted rooms and hidden people.
- * Only a clipboard clear still due stays, so a copied key still leaves the clipboard. The keys
- * themselves are in their own encrypted file ([CommunityAccounts.forgetAll]).
+ * kept on this phone goes: the joined community and the switch, the confirmed member, the read
+ * state of every key and community, favourites, muted rooms and hidden people. Two things stay:
+ * the identity choice, so a join with the CruxCoach identity does not make a second account, and a
+ * clipboard clear still due, so a copied key still leaves the clipboard. The keys themselves are
+ * in their own encrypted file ([CommunityAccounts.forgetAll]).
  */
 internal object CommunityLocalData {
-    private val KEEP = setOf(PendingClipClear.KEY_LABEL, PendingClipClear.KEY_DUE)
+    private val KEEP = setOf(PrefsAccountModeStore.KEY_MODE, PendingClipClear.KEY_LABEL, PendingClipClear.KEY_DUE)
 
     fun wipe(prefs: SharedPreferences) {
         val edit = prefs.edit()

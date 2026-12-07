@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Surface
@@ -152,6 +153,7 @@ class CommunityJoinUiReviewTest(
         myName = "Kai Weber",
         role = role,
         keyComesBack = keyComesBack,
+        hasOwnKey = true,
         hidden = listOf(JONAS),
         profiles = mapOf(
             ME to CommunityProfile(ME, "Kai Weber", null, null, 1),
@@ -223,7 +225,7 @@ class CommunityJoinUiReviewTest(
         CommunityStartScreen(notJoined.copy(enabled = true, hasInvite = true, problem = JoinProblem.INVALID), StartActions())
     }
 
-    /** The relay does not know the key (any more), with "Try an earlier key". */
+    /** The relay does not know the key (any more): bring the Buzz key, or try an earlier key. */
     @Test
     fun startNotMember() = shoot("start-not-member", waitFor = t("Kein Mitglied", "Not a member")) {
         CommunityStartScreen(
@@ -237,10 +239,18 @@ class CommunityJoinUiReviewTest(
     fun lines() = shoot("lines", waitFor = t("Nicht verlassen", "Not left")) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             for (problem in JoinProblem.entries) {
-                StatusLine(joinProblemText(problem, 0), joinFix(problem, 0, {}))
+                StatusLine(joinProblemText(problem), joinFix(problem, 0, {}))
             }
-            StatusLine(joinProblemText(JoinProblem.RATE_LIMITED, 59), joinFix(JoinProblem.RATE_LIMITED, 59, {}))
-            StatusLine(stringResource(R.string.community_start_not_member), LineFix(stringResource(R.string.community_account_try_earlier), Icons.Outlined.Key, {}))
+            StatusLine(
+                joinProblemText(JoinProblem.RATE_LIMITED),
+                joinFix(JoinProblem.RATE_LIMITED, 59, {}),
+                detail = joinProblemDetail(JoinProblem.RATE_LIMITED, 59),
+            )
+            StatusLine(
+                stringResource(R.string.community_start_not_member),
+                LineFix(stringResource(R.string.community_account_member_import), Icons.Outlined.ContentPaste, {}),
+                also = LineFix(stringResource(R.string.community_account_try_earlier), Icons.Outlined.Key, {}),
+            )
             StatusLine(
                 stringResource(R.string.community_account_leave_failed, stringResource(R.string.community_list_reason_sign_refused)),
                 LineFix(stringResource(R.string.community_list_retry), Icons.Outlined.Refresh, {}),
@@ -271,9 +281,9 @@ class CommunityJoinUiReviewTest(
         CommunityAccountScreen(accountState(keyComesBack = false), AccountActions(), startConfirm = AccountConfirm.REMOVE)
     }
 
-    /** "Leave community" as an admin: the role ends too. */
+    /** "Leave community" as an admin with a key that does not come back: the role ends, and the key goes too. */
     @Test
     fun confirmLeave() = shoot("confirm-leave", waitFor = t("Beiträge bleiben sichtbar", "posts stay visible")) {
-        CommunityAccountScreen(accountState(role = "admin"), AccountActions(), startConfirm = AccountConfirm.LEAVE)
+        CommunityAccountScreen(accountState(role = "admin", keyComesBack = false), AccountActions(), startConfirm = AccountConfirm.LEAVE)
     }
 }

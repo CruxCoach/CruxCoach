@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.automirrored.outlined.Login
+import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Key
@@ -73,8 +74,10 @@ internal class StartActions(
 @Composable
 internal fun CommunityStartScreen(state: CommunityHomeState, actions: StartActions, rulesExpanded: Boolean = false) {
     var importing by rememberSaveable { mutableStateOf(false) }
+    // This device's key first (it may be the member); if the relay does not know it, the
+    // "not a member" line offers the Buzz key and earlier keys.
     val onAlreadyMember: () -> Unit = {
-        if (state.ownIsMember) actions.onConnectAsMember() else { importing = true }
+        if (state.canConnect && !state.notMember) actions.onConnectAsMember() else { importing = true }
     }
     Scaffold(
         topBar = {
@@ -103,7 +106,7 @@ internal fun CommunityStartScreen(state: CommunityHomeState, actions: StartActio
                 PointRow(Icons.Outlined.Forum, stringResource(R.string.community_start_point_talk))
                 PointRow(Icons.AutoMirrored.Outlined.HelpOutline, stringResource(R.string.community_start_point_ask))
             }
-            StartLines(state, actions)
+            StartLines(state, actions, onImport = { importing = true })
             JoinButtons(state, onJoin = actions.onJoin, onAlreadyMember = onAlreadyMember)
         }
     }
@@ -122,19 +125,25 @@ internal fun CommunityStartScreen(state: CommunityHomeState, actions: StartActio
 
 /** The lines above the buttons: an invite link waiting, the relay's "not a member", a join problem. */
 @Composable
-private fun StartLines(state: CommunityHomeState, actions: StartActions) {
+private fun StartLines(state: CommunityHomeState, actions: StartActions, onImport: () -> Unit) {
     if (state.hasInvite) StateChip(Icons.Outlined.Link, stringResource(R.string.community_start_invite_chip), MaterialTheme.colorScheme.primary)
     if (state.notMember) {
-        // The key may have changed with the app key; an earlier one may be the member.
+        // The member may be the key from the Buzz app, or (after the app key changed) an earlier one.
         val earlier = state.earlierKeys > 0 && state.mode == CommunityAccountMode.OWN && !state.ownIsMember
         StatusLine(
             stringResource(R.string.community_start_not_member),
-            if (earlier) LineFix(stringResource(R.string.community_account_try_earlier), Icons.Outlined.Key, actions.onTryEarlier) else null,
+            LineFix(stringResource(R.string.community_account_member_import), Icons.Outlined.ContentPaste, onImport),
             tag = "community_not_member",
+            also = if (earlier) LineFix(stringResource(R.string.community_account_try_earlier), Icons.Outlined.Key, actions.onTryEarlier) else null,
         )
     }
     state.problem?.let { problem ->
-        StatusLine(joinProblemText(problem, state.waitSeconds), joinFix(problem, state.waitSeconds, actions.onRetry), tag = "community_join_problem")
+        StatusLine(
+            joinProblemText(problem),
+            joinFix(problem, state.waitSeconds, actions.onRetry),
+            tag = "community_join_problem",
+            detail = joinProblemDetail(problem, state.waitSeconds),
+        )
     }
 }
 

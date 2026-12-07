@@ -81,7 +81,7 @@ internal interface CommunityHomePort {
     fun setAccountMode(mode: CommunityAccountMode)
     fun setHidden(pubkey: String, on: Boolean)
 
-    /** After "Remove from device" the same key comes back (from the app key), or it is the app identity. */
+    /** "Remove from device" (also after a leave) loses no key: the own key is derived and there is no earlier one. */
     fun keyComesBack(): Boolean
     fun removeFromDevice()
 }

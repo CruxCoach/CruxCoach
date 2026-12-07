@@ -405,10 +405,10 @@ class MainActivity : AppCompatActivity() {
         if (!com.cruxcoach.android.communityclient.CommunityClientHolder.isAvailable) return null
         if (intent?.action != Intent.ACTION_VIEW) return null
         val link = intent.data?.toString() ?: return null
-        val invite = com.cruxcoach.communityclient.CommunityInvite.parse(link) ?: return null
-        if (invite.endpoint != com.cruxcoach.android.communityclient.CommunityClientHolder.DEFAULT_COMMUNITY) return null
-        com.cruxcoach.android.communityclient.CommunityInviteInbox.put(invite)
-        return com.cruxcoach.android.ui.navigation.Routes.community()
+        return com.cruxcoach.android.communityclient.communityInviteRoute(
+            link,
+            com.cruxcoach.android.communityclient.CommunityClientHolder.DEFAULT_COMMUNITY,
+        )
     }
 
     /**

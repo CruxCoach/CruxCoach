@@ -308,16 +308,26 @@ internal class CommunityAccounts(
      * gone with the removal unless the user backed it up.
      */
     @Synchronized
-    fun ownComesBack(): Boolean {
-        val current = own() ?: return true
+    fun ownComesBack(): Boolean = own() == null || ownIsDerived()
+
+    /** The own key is the one the app key derives, or would be once it is made (never with Amber). */
+    @Synchronized
+    fun ownIsDerived(): Boolean {
         val local = runCatching { if (app.usesAmber) null else app.localSecret() }.getOrNull() ?: return false
         val derived = runCatching { CommunityKeyDerivation.derive(local) }.getOrNull() ?: return false
-        return derived.contentEquals(current.secret)
+        return own()?.secret?.contentEquals(derived) ?: true
     }
 
     /**
-     * "Remove from device": the own key and every earlier key go. The mode and the confirmed
-     * member are in the feature's preferences, which the removal wipes as a whole.
+     * Whether "Remove from device" loses no key: [forgetAll] deletes the own key and every earlier
+     * key, whatever the mode, so only a derived own key and no earlier one are safe without a backup.
+     */
+    @Synchronized
+    fun removalKeepsKeys(): Boolean = ownComesBack() && earlierCount() == 0
+
+    /**
+     * "Remove from device": the own key and every earlier key go. The confirmed member goes with
+     * the feature's preferences; the mode stays there ([CommunityLocalData]).
      */
     @Synchronized
     fun forgetAll() {
@@ -449,9 +459,10 @@ internal class PrefsAccountModeStore(
         prefs.edit().putString(KEY_OWN_MEMBER, pubkey).commit()
     }
 
-    private companion object {
+    companion object {
+        /** Kept by "Remove from device": the next join uses the identity the user chose. */
         const val KEY_MODE = "account_mode"
-        const val KEY_OWN_MEMBER = "own_member_pubkey"
+        private const val KEY_OWN_MEMBER = "own_member_pubkey"
     }
 }
 

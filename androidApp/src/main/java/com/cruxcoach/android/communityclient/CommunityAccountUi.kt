@@ -73,19 +73,20 @@ internal class AccountKeyActions(
 )
 
 /**
- * The key rows of the account, under "Advanced": back up the own key ([hasOwnKey]), or use the
- * CruxCoach identity instead (a switch with its confirmation).
+ * The key rows of the account, under "Advanced": back up the own key ([hasOwnKey], also while the
+ * CruxCoach identity is in use, since a removal deletes it), or use the CruxCoach identity instead
+ * (a switch with its confirmation).
  */
 @Composable
 internal fun AccountSection(mode: CommunityAccountMode, hasOwnKey: Boolean, edit: AccountEdit, actions: AccountKeyActions) {
     var exporting by remember { mutableStateOf(false) }
     var switchTo by remember { mutableStateOf<CommunityAccountMode?>(null) }
-    if (mode == CommunityAccountMode.OWN && hasOwnKey) {
+    if (hasOwnKey) {
         OutlinedButton(onClick = { exporting = true }, modifier = Modifier.testTag("community_account_export")) {
             Text(stringResource(R.string.community_account_export))
         }
     }
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(R.string.community_account_use_identity), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
         Switch(
             checked = mode == CommunityAccountMode.APP_IDENTITY,

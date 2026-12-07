@@ -178,9 +178,11 @@ Implementation references: [BackupRepository](androidApp/src/main/java/com/cruxc
   (kind 28936) and then removes the community from the device. "Remove from
   device" deletes the community keys (own and earlier), read state,
   favourites, muted rooms, hidden people and the joined community on this
-  phone; the account on the server stays. Its confirmation says when the
-  key does not come back (random, imported or earlier keys without a
-  backup).
+  phone; the account on the server stays, and so does the identity choice,
+  so a join with the CruxCoach identity does not make a second account.
+  Both confirmations say when a key does not come back (random, imported
+  or earlier keys without a backup, whatever the mode); the backup is
+  offered whenever an own key exists.
 - Leakage of the community key from `CommunityAccounts`,
   `EncryptedCommunityKeyVault` or the export dialogs, and of an invite code
   from the join pass, is in scope.

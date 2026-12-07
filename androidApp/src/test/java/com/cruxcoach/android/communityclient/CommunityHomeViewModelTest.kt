@@ -369,4 +369,67 @@ class CommunityHomeViewModelTest {
         advanceUntilIdle()
         assertEquals("claim BB receipt-BB", port.calls[port.calls.size - 2], "a new pass fetches a new invite")
     }
+
+    @Test
+    fun aClaimWhoseAnswerWasLost_stillAsksForTheNickname_whenTheRetryFindsAMember() = runTest(main) {
+        port.invites += invite(CODE_A)
+        port.claims.addAll(listOf(java.io.IOException("connection reset"), ClaimResult.Joined(alreadyMember = true, host = HOST.host)))
+        val vm = viewModel()
+        vm.join()
+        advanceUntilIdle()
+        vm.accept(true)
+        advanceUntilIdle()
+        assertEquals(JoinProblem.OFFLINE, vm.state.value.rules?.problem)
+        vm.retry()
+        advanceUntilIdle()
+        assertEquals("joined askName=true", port.calls.last(), "the first claim may have let the key in")
+    }
+
+    @Test
+    fun aRefusedSignature_thenAMember_asksForTheNickname() = runTest(main) {
+        port.invites += invite(CODE_A)
+        port.claims.addAll(listOf(refused(ClaimRefusal.AUTH_FAILED, 401), ClaimResult.Joined(alreadyMember = true, host = HOST.host)))
+        val vm = viewModel()
+        vm.join()
+        advanceUntilIdle()
+        vm.accept(true)
+        advanceUntilIdle()
+        assertEquals(JoinProblem.SERVER, vm.state.value.rules?.problem)
+        vm.retry()
+        advanceUntilIdle()
+        assertEquals("joined askName=true", port.calls.last())
+    }
+
+    @Test
+    fun closingTheRulesWhileWaiting_keepsTheWaitNextToJoin() = runTest(main) {
+        port.invites += invite(CODE_A)
+        port.claims += refused(ClaimRefusal.RATE_LIMITED, 429)
+        val vm = viewModel()
+        vm.join()
+        advanceUntilIdle()
+        vm.accept(true)
+        runCurrent()
+        vm.closeRules()
+        runCurrent()
+        assertNull(vm.state.value.rules)
+        assertEquals(JoinProblem.RATE_LIMITED, vm.state.value.problem)
+        assertEquals(60, vm.state.value.waitSeconds)
+        advanceTimeBy(61_000)
+        assertEquals(0, vm.state.value.waitSeconds)
+        assertEquals(JoinProblem.RATE_LIMITED, vm.state.value.problem, "the line stays with its retry")
+    }
+
+    @Test
+    fun alreadyAMember_connectsWithThisDevicesKey_whenItMayBeTheMember() = runTest(main) {
+        port.setup.value = CommunitySetup(enabled = false, joined = null, canConnect = true)
+        val vm = viewModel()
+        assertTrue(vm.state.value.canConnect)
+        vm.connectAsMember()
+        runCurrent()
+        assertEquals(listOf("enabled=true", "connect"), port.calls)
+        // The relay does not know it: the start screen shows again, with the Buzz key and earlier keys as fixes.
+        port.member.session.value = SessionState.NotMember("restricted: not a relay member")
+        runCurrent()
+        assertTrue(vm.state.value.notMember)
+    }
 }

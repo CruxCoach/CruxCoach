@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -27,19 +28,24 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.cruxcoach.android.R
@@ -61,8 +67,19 @@ internal fun RulesSheet(
     onClose: () -> Unit,
     startExpanded: Boolean = false,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismissRequest = { if (!step.working) onClose() }, sheetState = sheetState) {
+    // While the claim runs the sheet stays: hidden it would still take every touch, and its answer
+    // (a problem line) would never be seen. A running claim is never cancelled from here.
+    val working by rememberUpdatedState(step.working)
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { it != SheetValue.Hidden || !working },
+    )
+    ModalBottomSheet(
+        onDismissRequest = { if (!step.working) onClose() },
+        sheetState = sheetState,
+        sheetGesturesEnabled = !step.working,
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = !step.working),
+    ) {
         RulesContent(step, waitSeconds, onAccept, onRetry, startExpanded)
     }
 }
@@ -94,8 +111,10 @@ private fun RulesContent(step: RulesStep, waitSeconds: Int, onAccept: (Boolean) 
             PointRow(Icons.Outlined.Gavel, stringResource(R.string.community_rules_point_mods))
         }
         if (texts.isNotEmpty()) {
+            val stateText = stringResource(if (expanded) R.string.account_section_expanded else R.string.account_section_collapsed)
             Row(
-                Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { expanded = !expanded }.testTag("community_rules_full"),
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { expanded = !expanded }
+                    .semantics { stateDescription = stateText }.testTag("community_rules_full"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -111,16 +130,24 @@ private fun RulesContent(step: RulesStep, waitSeconds: Int, onAccept: (Boolean) 
             if (expanded) texts.forEach { (title, markdown) -> MarkdownBlock(stringResource(title), markdown) }
         }
         if (policy?.ageAttestationRequired == true) {
+            // One node for TalkBack: the statement with its checked state.
             Row(
-                Modifier.fillMaxWidth().clickable { ageConfirmed = !ageConfirmed }.testTag("community_rules_age"),
+                Modifier.fillMaxWidth()
+                    .toggleable(value = ageConfirmed, role = Role.Checkbox, onValueChange = { ageConfirmed = it })
+                    .testTag("community_rules_age"),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Checkbox(checked = ageConfirmed, onCheckedChange = { ageConfirmed = it })
+                Checkbox(checked = ageConfirmed, onCheckedChange = null, modifier = Modifier.padding(12.dp))
                 Text(stringResource(R.string.community_client_rules_age), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
             }
         }
         step.problem?.let { problem ->
-            StatusLine(joinProblemText(problem, waitSeconds), joinFix(problem, waitSeconds, onRetry), tag = "community_rules_problem")
+            StatusLine(
+                joinProblemText(problem),
+                joinFix(problem, waitSeconds, onRetry),
+                tag = "community_rules_problem",
+                detail = joinProblemDetail(problem, waitSeconds),
+            )
         }
         Button(
             onClick = { onAccept(ageConfirmed) },
