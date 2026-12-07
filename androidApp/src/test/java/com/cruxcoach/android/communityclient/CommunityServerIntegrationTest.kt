@@ -298,6 +298,9 @@ class CommunityServerIntegrationTest {
             // Notifications (S11): the joiner's background check reports a mention and a reply in its thread.
             checkNotify(endpoint, owner, joiner, joinerSigner, streamId, clock, http)
 
+            // Direct messages (S14): open, write both ways, hide, back on a new message, notified once.
+            checkDms(endpoint, owner, joiner, joinerSigner, clock, http)
+
             // Roles from the relay's member list; the owner cannot leave the community.
             assertEquals("owner", owner.relayRole())
             assertEquals("member", joiner.relayRole())
