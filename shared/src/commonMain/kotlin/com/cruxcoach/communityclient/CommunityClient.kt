@@ -6,6 +6,8 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ProducerScope
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -68,7 +70,7 @@ class CommunityClient(
     ownerSignatures: SchnorrVerifier? = null,
     /** Puts attached pictures and files on the community's media server; without it messages go without them. */
     uploader: MediaUploader? = null,
-    /** Keeps the last rooms, messages and profiles between runs; null keeps nothing. */
+    /** Keeps the last room list, profiles and messages between runs ([CommunityCache]); null keeps nothing. */
     private val cache: CommunityCache? = null,
 ) {
     val session = CommunitySession(endpoint, socketFactory, signer, verifier, clock, scope)
@@ -150,8 +152,9 @@ class CommunityClient(
         if (watcher != null) return
         startedAt = elapsedMillis()
         watcher = scope.launch {
-            // The last known rooms and names first, before anything is on the network.
-            launch { loadCached() }
+            // The room list and names seen last first, before anything is on the network.
+            launch { showCached() }
+            cache?.let { c -> launch { writeCache(c) } }
             // The relay key comes over HTTP while the socket signs in; relay-only kinds wait for it.
             launch {
                 val key = fetchRelayKey()
@@ -354,44 +357,52 @@ class CommunityClient(
 
     private fun Map<String, UnreadRules.Item>.newest(): Map<String, UnreadRules.Item> = UnreadRecount.newest(this, UNREAD_LIMIT)
 
-    /** Shows what the cache holds while the network catches up. */
-    private suspend fun loadCached() {
-        val c = cache ?: return
-        val cachedProfiles = cacheRead { c.events(CommunityCache.PROFILES, null, MAX_CACHED_PROFILES) }.mapNotNull { CommunityProfile.fromEvent(it, owners) }
-        if (cachedProfiles.isNotEmpty()) {
-            profilesLock.withLock {
-                val next = _profiles.value.toMutableMap()
-                cachedProfiles.forEach { p -> if ((next[p.pubkey]?.updatedAt ?: -1) < p.updatedAt) next[p.pubkey] = p }
-                _profiles.value = next
-            }
-        }
-        val events = cacheRead { c.events(CommunityCache.ROOMS, null, MAX_CACHED_ROOM_EVENTS) }
+    /** The room list and profiles seen last, at once and also offline, until the relay's list comes. */
+    private suspend fun showCached() {
+        val profiles = cached(CacheView.PROFILES).mapNotNull { CommunityProfile.fromEvent(it, owners) }
+        if (profiles.isNotEmpty()) mergeProfiles(profiles)
+        val events = cached(CacheView.ROOMS)
         if (events.isEmpty()) return
         val list = roomListFrom(events)
-        roomsLock.withLock {
-            // The network list wins if it was faster, even an empty one.
-            if (_rooms.value.firstListAfterSeconds == null) _rooms.value = _rooms.value.copy(rooms = list)
-        }
+        // The relay's list wins if it was faster, even an empty one.
+        _rooms.update { if (it.firstListAfterSeconds == null) it.copy(rooms = list) else it }
     }
 
-    /** A cache that cannot be read is an empty cache. */
-    private suspend fun cacheRead(block: suspend () -> List<CommunityEvent>): List<CommunityEvent> = try {
-        block()
-    } catch (e: kotlinx.coroutines.CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        emptyList()
-    }
-
-    private suspend fun cacheWrite(block: suspend (CommunityCache) -> Unit) {
-        val c = cache ?: return
-        try {
-            block(c)
+    /** What the cache holds for [view]; a cache that cannot be read is an empty one. */
+    private suspend fun cached(view: CacheView): List<CommunityEvent> {
+        val c = cache ?: return emptyList()
+        return try {
+            c.load(view)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            // The cache only saves time; the relay stays the source.
+            emptyList()
         }
+    }
+
+    // Writes of the room list and profiles, in the order they came, off the paths that load them.
+    private val cacheWrites = Channel<suspend (CommunityCache) -> Unit>(Channel.UNLIMITED)
+
+    private fun saveToCache(write: suspend (CommunityCache) -> Unit) {
+        if (cache != null) cacheWrites.trySend(write)
+    }
+
+    private suspend fun writeCache(c: CommunityCache) {
+        for (write in cacheWrites) {
+            try {
+                write(c)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // The cache only saves time; the relay stays the source.
+            }
+        }
+    }
+
+    private suspend fun mergeProfiles(found: List<CommunityProfile>) = profilesLock.withLock {
+        val next = _profiles.value.toMutableMap()
+        found.forEach { p -> if ((next[p.pubkey]?.updatedAt ?: -1) < p.updatedAt) next[p.pubkey] = p }
+        _profiles.value = next
     }
 
     /** Ends the client for good: the socket closes and the session's coroutine ends. */
@@ -460,7 +471,11 @@ class CommunityClient(
             // A room the user left (or was removed from) no longer counts.
             val mine = myRoomIds(events)
             unreadIds.update { all -> all.filterKeys { it in mine } }
-            cacheWrite { it.replace(CommunityCache.ROOMS, events.distinctBy { e -> e.id }) }
+            val shown = list.mapTo(HashSet()) { it.channel.id }
+            saveToCache { c ->
+                c.replace(CacheView.ROOMS, events.distinctBy { it.id })
+                c.keepRooms(shown)
+            }
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) {
                 // The caller left (e.g. a screen's scope); the list must not keep spinning.
@@ -509,13 +524,9 @@ class CommunityClient(
                         profilesLock.withLock { requestedProfiles.removeAll(chunk.toSet()) }
                         return@forEach
                     }
-                cacheWrite { c -> c.add(CommunityCache.PROFILES, "", events, MAX_CACHED_PROFILES) }
-                val found = events.mapNotNull { CommunityProfile.fromEvent(it, owners) }
-                profilesLock.withLock {
-                    val next = _profiles.value.toMutableMap()
-                    found.forEach { p -> if ((next[p.pubkey]?.updatedAt ?: -1) < p.updatedAt) next[p.pubkey] = p }
-                    _profiles.value = next
-                }
+                val shown = events.filter { it.kind == CommunityKinds.PROFILE }
+                saveToCache { it.add(CacheView.PROFILES, shown, CachePolicy.MAX_PROFILES) }
+                mergeProfiles(shown.mapNotNull { CommunityProfile.fromEvent(it, owners) })
             }
         }
     }
@@ -531,6 +542,7 @@ class CommunityClient(
         val base = current?.let(ProfileBase::of) ?: firstBase()
         val result = session.publish(CommunityEventTemplates.displayName(base, displayName, clock.nowSeconds()))
         if (result.accepted) {
+            saveToCache { it.add(CacheView.PROFILES, listOf(result.event), CachePolicy.MAX_PROFILES) }
             CommunityProfile.fromEvent(result.event, owners)?.let { profile ->
                 profilesLock.withLock { _profiles.value = _profiles.value + (me to profile) }
             }
@@ -629,87 +641,88 @@ class CommunityClient(
 
     /**
      * A stream room: the newest top-level rows from the NIP-CW window, then live
-     * events. Falls back to a plain REQ if the window query fails.
+     * events. Falls back to a plain REQ if the window query fails. What the user saw last shows at
+     * once from the cache, also offline, as still loading; from the first network page on the relay
+     * decides what is there (deleted messages and taken-back reactions go), and the cache follows.
      */
     fun streamTimeline(channelId: String, pageSize: Int = 50, older: Flow<Unit> = emptyFlow()): Flow<StreamTimeline> = callbackFlow {
+        val saver = CacheSaver(cache, CacheView.stream(channelId), scope) { CachePolicy.stream(it, clock.nowSeconds()) }
         var buffer = TimelineBuffer(channelId, topLevelOnly = true)
         var state = StreamTimeline()
         fun emit(update: StreamTimeline.() -> StreamTimeline = { this }) {
             state = state.update().copy(messages = buffer.messages(), threads = buffer.threadSummaries())
             trySend(state)
-        }
-        // The last messages seen show at once; the first network page then fills in.
-        val cached = cache?.let { c -> cacheRead { c.events(CommunityCache.TIMELINE, channelId, MAX_CACHED_TIMELINE) } }.orEmpty()
-        if (cached.isNotEmpty() && buffer.add(cached)) emit()
-        awaitReady()
-        val firstPage = CompletableDeferred<Unit>()
-        // Live events until the first page, to lay over it: the page replaces what the cache showed.
-        val liveBeforePage = ArrayList<CommunityEvent>()
-        // From the first page on the relay decides what is there. The cache only bridged the wait,
-        // and what it had may have been deleted, edited or taken back meanwhile.
-        fun replaceWith(events: List<CommunityEvent>, summaries: List<ThreadSummary>) {
-            buffer = TimelineBuffer(channelId, topLevelOnly = true).apply {
-                add(events)
-                addSummaries(summaries)
-                add(liveBeforePage)
-            }
-            liveBeforePage.clear()
-        }
-        // Live first, so nothing falls between the stored page and the live stream.
-        val live = launch {
-            session.subscribe(listOf(CommunityFilters.streamLive(channelId, clock.nowSeconds() - 2))).collect { item ->
-                if (item is SubscriptionItem.Event) {
-                    if (!firstPage.isCompleted) liveBeforePage += item.event
-                    if (buffer.add(listOf(item.event))) {
-                        emit()
-                        cacheWrite { it.add(CommunityCache.TIMELINE, channelId, listOf(item.event), MAX_CACHED_TIMELINE) }
-                    }
-                }
-                if (item is SubscriptionItem.Closed) emit { copy(error = item.reason) }
-            }
-        }
-        // Where the next older window page starts; null without window paging.
-        var next: WindowCursor? = null
-        // Older pages one at a time, each from where the last one ended (NIP-CW cursor). Subscribed
-        // before the first page, so a request right after it is not lost.
-        val olderPages = launch(start = CoroutineStart.UNDISPATCHED) {
-            older.collect {
-                firstPage.await()
-                val cursor = next
-                if (cursor == null || !state.hasMore || state.loadingOlder) return@collect
-                emit { copy(loadingOlder = true, olderError = null) }
-                try {
-                    val page = api.channelWindow(channelId, cursor, pageSize, session.relayPubkey)
-                    buffer.add(page.rows + page.aux)
-                    buffer.addSummaries(page.summaries)
-                    next = page.bounds.nextCursor
-                    emit { copy(loadingOlder = false, hasMore = page.bounds.hasMore && next != null, error = null, olderLoads = olderLoads + 1) }
-                } catch (e: Exception) {
-                    if (e is kotlinx.coroutines.CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
-                    val reason = e.message ?: "loading older messages failed"
-                    emit { copy(loadingOlder = false, error = reason, olderError = reason, olderLoads = olderLoads + 1) }
-                }
-            }
+            saver.changed { buffer.events() }
         }
         try {
-            val page = api.channelWindow(channelId, null, pageSize, session.relayPubkey)
-            replaceWith(page.rows + page.aux, page.summaries)
-            next = page.bounds.nextCursor
-            cacheWrite { it.replaceRoom(CommunityCache.TIMELINE, channelId, page.rows + page.aux) }
-            emit { copy(loading = false, hasMore = page.bounds.hasMore && next != null, error = null) }
-        } catch (e: Exception) {
-            if (e is kotlinx.coroutines.CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
-            runCatching { session.query(listOf(CommunityFilters.streamHistory(channelId))) }
-                .onSuccess { history ->
-                    replaceWith(history, emptyList())
-                    cacheWrite { it.replaceRoom(CommunityCache.TIMELINE, channelId, history) }
-                    emit { copy(loading = false, hasMore = false) }
+            val saved = cached(CacheView.stream(channelId))
+            if (saved.isNotEmpty() && buffer.add(saved)) emit()
+            awaitReady()
+            // Live events until the first page, laid over it: the page replaces what the cache showed.
+            val beforePage = ArrayList<CommunityEvent>()
+            fun replaceWith(events: List<CommunityEvent>, summaries: List<ThreadSummary> = emptyList()) {
+                buffer = TimelineBuffer(channelId, topLevelOnly = true).apply {
+                    add(events)
+                    addSummaries(summaries)
+                    add(beforePage)
                 }
-                // Offline: what the cache showed stays, with the error.
-                .onFailure { emit { copy(loading = false, error = it.message ?: "loading messages failed") } }
+                beforePage.clear()
+                saver.answered()
+            }
+            val firstPage = CompletableDeferred<Unit>()
+            // Live first, so nothing falls between the stored page and the live stream.
+            val live = launch {
+                session.subscribe(listOf(CommunityFilters.streamLive(channelId, clock.nowSeconds() - 2))).collect { item ->
+                    if (item is SubscriptionItem.Event) {
+                        if (!firstPage.isCompleted) beforePage += item.event
+                        if (buffer.add(listOf(item.event))) emit()
+                    }
+                    if (item is SubscriptionItem.Closed) emit { copy(error = item.reason) }
+                }
+            }
+            // Where the next older window page starts; null without window paging.
+            var next: WindowCursor? = null
+            // Older pages one at a time, each from where the last one ended (NIP-CW cursor). Subscribed
+            // before the first page, so a request right after it is not lost.
+            val olderPages = launch(start = CoroutineStart.UNDISPATCHED) {
+                older.collect {
+                    firstPage.await()
+                    val cursor = next
+                    if (cursor == null || !state.hasMore || state.loadingOlder) return@collect
+                    emit { copy(loadingOlder = true, olderError = null) }
+                    try {
+                        val page = api.channelWindow(channelId, cursor, pageSize, session.relayPubkey)
+                        buffer.add(page.rows + page.aux + page.summaryEvents)
+                        buffer.addSummaries(page.summaries)
+                        next = page.bounds.nextCursor
+                        emit { copy(loadingOlder = false, hasMore = page.bounds.hasMore && next != null, error = null, olderLoads = olderLoads + 1) }
+                    } catch (e: Exception) {
+                        if (e is kotlinx.coroutines.CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+                        val reason = e.message ?: "loading older messages failed"
+                        emit { copy(loadingOlder = false, error = reason, olderError = reason, olderLoads = olderLoads + 1) }
+                    }
+                }
+            }
+            try {
+                val page = api.channelWindow(channelId, null, pageSize, session.relayPubkey)
+                replaceWith(page.rows + page.aux + page.summaryEvents, page.summaries)
+                next = page.bounds.nextCursor
+                emit { copy(loading = false, hasMore = page.bounds.hasMore && next != null, error = null) }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+                runCatching { session.query(listOf(CommunityFilters.streamHistory(channelId))) }
+                    .onSuccess { history ->
+                        replaceWith(history)
+                        emit { copy(loading = false, hasMore = false) }
+                    }
+                    // What the cache showed stays, still as loading: no read mark moves on it.
+                    .onFailure { emit { copy(loading = saved.isNotEmpty(), error = it.message ?: "loading messages failed") } }
+            }
+            firstPage.complete(Unit)
+            awaitClose { live.cancel(); olderPages.cancel() }
+        } finally {
+            saver.close()
         }
-        firstPage.complete(Unit)
-        awaitClose { live.cancel(); olderPages.cancel() }
     }.conflate()
 
     /**
@@ -718,7 +731,9 @@ class CommunityClient(
      * the replies back for long. Edits,
      * deletions and reactions of a reply tag only that reply, so they come from a
      * lookup by the replies' ids and from the room's live aux stream. The newest [pageSize]
-     * events come first; earlier replies a page of [olderPageSize] at a time on [older].
+     * events come first; earlier replies a page of [olderPageSize] at a time on [older]. The
+     * replies loaded last show at once from the cache, also offline, as still loading, until the
+     * relay's first page replaces them.
      */
     fun thread(
         channelId: String,
@@ -727,7 +742,28 @@ class CommunityClient(
         pageSize: Int = CommunityFilters.THREAD_PAGE,
         olderPageSize: Int = CommunityFilters.THREAD_OLDER_PAGE,
     ): Flow<ThreadView> = channelFlow {
-        awaitReady()
+        val saver = CacheSaver(cache, CacheView.thread(channelId, rootId), scope) { CachePolicy.thread(it, rootId, clock.nowSeconds()) }
+        try {
+            val saved = cached(CacheView.thread(channelId, rootId))
+            if (saved.isNotEmpty()) {
+                val shown = TimelineBuffer(channelId, topLevelOnly = false).apply { add(saved) }.messages()
+                send(ThreadView(shown.firstOrNull { it.id == rootId }, shown.filter { it.id != rootId }, loading = true))
+            }
+            awaitReady()
+            threadFromRelay(channelId, rootId, older, pageSize, olderPageSize, saver)
+        } finally {
+            saver.close()
+        }
+    }.conflate()
+
+    private suspend fun ProducerScope<ThreadView>.threadFromRelay(
+        channelId: String,
+        rootId: String,
+        older: Flow<Unit>,
+        pageSize: Int,
+        olderPageSize: Int,
+        saver: CacheSaver,
+    ) {
         val buffer = TimelineBuffer(channelId, topLevelOnly = false)
         val lock = Mutex()
         var repliesLoaded = false
@@ -758,6 +794,7 @@ class CommunityClient(
                         loading = !rootLoaded, hasOlder = hasOlder, loadingOlder = loadingOlder, error = error, olderError = olderError,
                     ),
                 )
+                saver.changed { buffer.events() }
             }
         }
         // Edits, deletions and reactions of replies tag only the reply, so they come by the replies' ids.
@@ -815,6 +852,8 @@ class CommunityClient(
                     buffer.add(listOf(item.event))
                 }
                 SubscriptionItem.Eose -> {
+                    // The relay's page replaces what the cache showed, here and in the cache.
+                    saver.answered()
                     // Only the first page decides about older replies: after a reconnect the relay sends
                     // the newest page again, which says nothing about how far paging already got.
                     update {
@@ -829,7 +868,7 @@ class CommunityClient(
                 is SubscriptionItem.Closed -> update { repliesLoaded = true; error = item.reason; true }
             }
         }
-    }.conflate()
+    }
 
     /**
      * A forum room: its newest topics, newest first, with their comments, live. Older topics come
@@ -837,14 +876,26 @@ class CommunityClient(
      * phone app stops at its first 50), each page with its topics' comments. A topic with fresh
      * comments that is older than the loaded pages is looked up by id, so the newest activity is
      * always in the list. Edits and deletions of topics come by the topics' ids and from the
-     * room's live aux stream; deleted topics are left out.
+     * room's live aux stream; deleted topics are left out. The topics and comments loaded last show
+     * at once from the cache, also offline, as still loading, until the relay's replace them.
      */
     fun forum(channelId: String, pageSize: Int = CommunityFilters.FORUM_PAGE, older: Flow<Unit> = emptyFlow()): Flow<ForumView> = channelFlow {
-        awaitReady()
+        val saver = CacheSaver(cache, CacheView.forum(channelId), scope) { CachePolicy.forum(it, clock.nowSeconds()) }
+        try {
+            val saved = cached(CacheView.forum(channelId))
+            if (saved.isNotEmpty()) {
+                send(ForumBuffer(channelId).apply { addAll(saved) }.view(false, false, null, null, null, loading = true))
+            }
+            awaitReady()
+            forumFromRelay(channelId, pageSize, older, saver)
+        } finally {
+            saver.close()
+        }
+    }.conflate()
+
+    private suspend fun ProducerScope<ForumView>.forumFromRelay(channelId: String, pageSize: Int, older: Flow<Unit>, saver: CacheSaver) {
         val lock = Mutex()
-        val topics = TimelineBuffer(channelId, topLevelOnly = false)
-        val comments = HashMap<String, LinkedHashMap<String, ForumComment>>()
-        val deletedComments = HashSet<String>()
+        val forum = ForumBuffer(channelId)
         val lookedUp = HashSet<String>()
         var topicsLoaded = false
         var commentsLoaded = false
@@ -863,30 +914,12 @@ class CommunityClient(
                 cursor = WindowCursor(event.createdAt, event.id)
             }
         }
-        fun addComment(event: CommunityEvent): Boolean {
-            if (event.kind != CommunityKinds.FORUM_COMMENT || event.channelId != channelId) return false
-            val topic = ThreadRef.of(event)?.rootId ?: return false
-            return comments.getOrPut(topic) { LinkedHashMap() }.put(event.id, ForumComment(event.id, event.pubkey, event.createdAt)) == null
-        }
-        fun addAux(events: Collection<CommunityEvent>): Boolean {
-            events.filter { it.kind == CommunityKinds.DELETION || it.kind == CommunityKinds.GROUP_DELETE_EVENT }
-                .forEach { deletedComments += it.tagValues("e") }
-            return topics.add(events)
-        }
-        fun view(): ForumView {
-            val list = topics.messages().filter { it.kind == CommunityKinds.FORUM_POST && !it.isDeleted }
-                .sortedWith(compareByDescending<CommunityMessage> { it.createdAt }.thenBy { it.id })
-            val byTopic = comments.mapValues { (_, all) -> all.values.filter { it.id !in deletedComments }.sortedBy { it.createdAt } }
-                .filterValues { it.isNotEmpty() }
-            val newest = listOfNotNull(list.firstOrNull()?.createdAt, byTopic.values.maxOfOrNull { it.last().createdAt }).maxOrNull()
-            return ForumView(
-                list, byTopic, newestAt = newest, loading = false, hasMore = hasMore, loadingOlder = loadingOlder, error = error,
-                olderError = olderError, pagedThrough = cursor?.createdAt?.takeIf { hasMore },
-            )
-        }
         suspend fun update(change: () -> Boolean) = lock.withLock {
             // The first show waits for topics and comments, so the order by activity does not jump.
-            if (change() && topicsLoaded && commentsLoaded) send(view())
+            if (change() && topicsLoaded && commentsLoaded) {
+                send(forum.view(hasMore, loadingOlder, error, olderError, pagedThrough = cursor?.createdAt?.takeIf { hasMore }))
+                saver.changed { forum.events() }
+            }
         }
         suspend fun auxOf(ids: Collection<String>) {
             if (ids.isEmpty()) return
@@ -895,13 +928,13 @@ class CommunityClient(
             } catch (e: CommunityException) {
                 emptyList()
             }
-            update { addAux(aux) }
+            update { forum.addAux(aux) }
         }
         // Topics with comments that no page brought: one lookup per topic.
         suspend fun lookUpCommentedTopics() {
             val missing = lock.withLock {
-                val known = topics.messages().mapTo(HashSet()) { it.id }
-                (comments.keys - known - lookedUp).toList().also { lookedUp += it }
+                val known = forum.topics.messages().mapTo(HashSet()) { it.id }
+                (forum.commentedTopics - known - lookedUp).toList().also { lookedUp += it }
             }
             if (missing.isEmpty()) return
             val found = try {
@@ -912,7 +945,7 @@ class CommunityClient(
                 return
             }
             val ids = found.filter { it.kind == CommunityKinds.FORUM_POST }.map { it.id }
-            update { topics.add(found.filter { it.kind == CommunityKinds.FORUM_POST }) }
+            update { forum.topics.add(found.filter { it.kind == CommunityKinds.FORUM_POST }) }
             auxOf(ids)
         }
         launch(start = CoroutineStart.UNDISPATCHED) {
@@ -934,8 +967,8 @@ class CommunityClient(
                 }
                 // The composite cursor always moves, so a full page may have more behind it.
                 update {
-                    topics.add(posts)
-                    pageComments.forEach(::addComment)
+                    forum.topics.add(posts)
+                    pageComments.forEach(forum::addComment)
                     page.forEach(::moveCursor)
                     hasMore = page.size >= pageSize
                     loadingOlder = false
@@ -947,14 +980,14 @@ class CommunityClient(
         }
         launch {
             session.subscribe(listOf(CommunityFilters.roomAuxLive(channelId, clock.nowSeconds() - 2))).collect { item ->
-                if (item is SubscriptionItem.Event) update { addAux(listOf(item.event)) }
+                if (item is SubscriptionItem.Event) update { forum.addAux(listOf(item.event)) }
             }
         }
         launch {
             session.subscribe(listOf(CommunityFilters.forumComments(channelId))).collect { item ->
                 when (item) {
                     is SubscriptionItem.Event -> {
-                        update { addComment(item.event) }
+                        update { forum.addComment(item.event) }
                         if (lock.withLock { commentsLoaded }) lookUpCommentedTopics()
                     }
                     SubscriptionItem.Eose -> {
@@ -973,9 +1006,11 @@ class CommunityClient(
                         firstPageEvents++
                         moveCursor(item.event)
                     }
-                    topics.add(listOf(item.event))
+                    forum.topics.add(listOf(item.event))
                 }
                 SubscriptionItem.Eose -> {
+                    // The relay's topics replace what the cache showed, here and in the cache.
+                    saver.answered()
                     // Only the first page decides about older topics: after a reconnect the relay sends
                     // the newest page again, which says nothing about how far paging already got.
                     update {
@@ -985,7 +1020,7 @@ class CommunityClient(
                         true
                     }
                     firstPage.complete(Unit)
-                    val ids = lock.withLock { topics.messages().map { it.id } }
+                    val ids = lock.withLock { forum.topics.messages().map { it.id } }
                     launch { auxOf(ids) }
                 }
                 is SubscriptionItem.Closed -> {
@@ -994,7 +1029,7 @@ class CommunityClient(
                 }
             }
         }
-    }.conflate()
+    }
 }
 
 /** How long a thread waits for its head before showing the replies without it. */
@@ -1026,11 +1061,6 @@ private const val UNREAD_PARALLEL_QUERIES = 3
 
 /** Live deletions remembered for recounts. */
 private const val MAX_LIVE_DELETED = 2_000
-
-/** What the cache keeps: room list events, profiles, and per room the newest timeline events. */
-private const val MAX_CACHED_ROOM_EVENTS = 2_000
-private const val MAX_CACHED_PROFILES = 2_000
-private const val MAX_CACHED_TIMELINE = 300
 
 /** How long a user action waits for the connection before it gives up. */
 private const val READY_TIMEOUT_MS = 15_000L

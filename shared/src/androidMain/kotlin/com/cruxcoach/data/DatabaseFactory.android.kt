@@ -6,6 +6,8 @@ import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.db.SqlDriver
 import app.cash.sqldelight.driver.android.AndroidSqliteDriver
 import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteOpenHelper
+import com.cruxcoach.db.community.CommunityDatabase
 import com.cruxcoach.db.board.BoardDatabase
 import com.cruxcoach.db.secure.SecureDatabase
 
@@ -189,37 +191,58 @@ actual class SecureDriverFactory(
     }
 }
 
-actual class CommunityDriverFactory(
+/**
+ * The driver for one community cache file (#73), encrypted with a key of its own. A cache: a file of
+ * another schema version is emptied and made again instead of migrated, and a file that does not
+ * open at all is the caller's to delete; it never touches the other databases. The file opens here,
+ * so call it off the main thread.
+ */
+class CommunityDriverFactory private constructor(
     private val context: Context,
-    private val dbKey: ByteArray
+    private val factory: SupportSQLiteOpenHelper.Factory?,
 ) {
-    init { require(dbKey.isNotEmpty()) { "Encryption key required" } }
+    /** [dbKey] is the SQLCipher key of this file; the caller wipes it after [createDriver]. */
+    constructor(context: Context, dbKey: ByteArray) : this(
+        context,
+        net.zetetic.database.sqlcipher.SupportOpenHelperFactory(dbKey.also { require(it.isNotEmpty()) { "Encryption key required" } }),
+    )
 
-    actual fun createDriver(dbName: String): SqlDriver {
-        val factory = net.zetetic.database.sqlcipher.SupportOpenHelperFactory(dbKey)
-        val driver = AndroidSqliteDriver(
-            schema = com.cruxcoach.db.community.CommunityDatabase.Schema,
-            context = context,
-            name = dbName,
-            factory = factory,
-            // A cache: on a schema change it starts empty instead of migrating.
-            callback = object : AndroidSqliteDriver.Callback(com.cruxcoach.db.community.CommunityDatabase.Schema) {
-                override fun onUpgrade(db: androidx.sqlite.db.SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = recreate(db)
-                override fun onDowngrade(db: androidx.sqlite.db.SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = recreate(db)
+    fun createDriver(dbName: String): SqlDriver {
+        val schema = CommunityDatabase.Schema
+        val callback = object : AndroidSqliteDriver.Callback(schema) {
+            override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = recreate(db)
+            override fun onDowngrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = recreate(db)
 
-                private fun recreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
-                    db.execSQL("DROP TABLE IF EXISTS cached_event")
-                    onCreate(db)
-                }
-            },
-        )
-        fun SqlDriver.pragma(stmt: String) {
-            executeQuery(null, stmt, { cursor -> cursor.next(); QueryResult.Value(Unit) }, 0)
+            /** Whatever tables an older or newer app made go, then this schema is made. */
+            private fun recreate(db: SupportSQLiteDatabase) {
+                val tables = db.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name != 'android_metadata'")
+                    .use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+                tables.forEach { db.execSQL("DROP TABLE IF EXISTS \"$it\"") }
+                onCreate(db)
+            }
         }
-        driver.pragma("PRAGMA journal_mode = WAL")
-        driver.pragma("PRAGMA cipher_memory_security = OFF")
-        driver.pragma("PRAGMA busy_timeout = 5000")
+        val driver = if (factory == null) {
+            AndroidSqliteDriver(schema = schema, context = context, name = dbName, callback = callback)
+        } else {
+            AndroidSqliteDriver(schema = schema, context = context, name = dbName, factory = factory, callback = callback)
+        }
+        try {
+            fun pragma(stmt: String) {
+                driver.executeQuery(null, stmt, { cursor -> cursor.next(); QueryResult.Value(Unit) }, 0)
+            }
+            pragma("PRAGMA journal_mode = WAL")
+            if (factory != null) pragma("PRAGMA cipher_memory_security = OFF")
+            pragma("PRAGMA busy_timeout = 5000")
+        } catch (e: Exception) {
+            runCatching { driver.close() }
+            throw e
+        }
         return driver
+    }
+
+    companion object {
+        /** Plain SQLite, for JVM tests only: Robolectric has no SQLCipher library. Never in the app. */
+        fun unencryptedForTests(context: Context) = CommunityDriverFactory(context, null)
     }
 }
 

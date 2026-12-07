@@ -174,10 +174,19 @@ Implementation references: [BackupRepository](androidApp/src/main/java/com/cruxc
   model's memory: never in saved state, preferences, logs, crash reports or
   error texts (`CommunityInvite.toString` hides it). Nothing is sent before
   the tap.
+- **Offline cache.** The last room list, the profiles shown and, per room,
+  forum topic and thread, the newest messages loaded (at most 200 of the last
+  30 days, with their reactions, edits and deletions) are kept as the relay
+  sent them in one SQLCipher file per community key
+  (`cruxcoach_community_<16 hex of that key>.db`), keyed from the database
+  master key with its own HKDF label and the community key as salt. No media,
+  no outbox, no read state. Private rooms' messages are cached too, because
+  the file is encrypted.
 - **Leaving and removing.** "Leave community" sends the NIP-43 leave
   (kind 28936) and then removes the community from the device. "Remove from
   device" deletes the community keys (own and earlier), read state,
-  favourites, muted rooms, hidden people and the joined community on this
+  favourites, muted rooms, hidden people, the offline cache of every community
+  key and the joined community on this
   phone; the account on the server stays, and so does the identity choice,
   so a join with the CruxCoach identity does not make a second account.
   Both confirmations say when a key does not come back (random, imported

@@ -2,6 +2,7 @@ package com.cruxcoach.android.communityclient
 
 import android.content.Context
 import android.content.SharedPreferences
+import kotlinx.coroutines.CoroutineScope
 
 /**
  * The feature's own preferences file as "Remove from device" leaves it. Everything the community
@@ -29,4 +30,11 @@ internal object CommunityLocalData {
         open?.wipe()
         CommunityMediaStore.wipeAll(context)
     }
+
+    /**
+     * The offline caches "Remove from device", "Leave" and forgetting the community leave: none, of
+     * any community key on this phone. Deleted off the main thread, after the open file closed
+     * ([SqlCommunityCache.close] goes first on the same queue).
+     */
+    fun wipeCaches(context: Context, scope: CoroutineScope) = CommunityCacheFiles.deleteAllLater(context, scope)
 }
