@@ -66,7 +66,14 @@ internal class DmControls(
                     val pickable = if (chosen.picker == null) emptyList() else pickablePeople(rooms.people, profiles, c.me, gone, exclude = room.channel.participants.toSet(), wording = words)
                     buildDmInfo(room, look, chosen, pickable)
                 }
-                known == null && routeDm -> DmInfo(DmLook("", group = false), gone = chosen.gone)
+                // Not in the list yet (just opened): the user's taps still count until it comes.
+                known == null && routeDm -> DmInfo(
+                    DmLook("", group = false),
+                    menuOpen = chosen.menuOpen,
+                    honestyOpen = chosen.honestyOpen,
+                    busy = chosen.busy,
+                    gone = chosen.gone,
+                )
                 else -> null
             }
         }
