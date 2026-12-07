@@ -47,9 +47,9 @@ who deliberately puts several routes on the wall.
   and no other layer, lighting another climb takes its place under the same
   identity and colour (`QuantumLayerUiPolicy.soleOwnLiveSlot`), as on every
   single-projection board and with eWalls' Play. A second route of the same
-  phone is a deliberate choice of a free layer in the rack. With two layers in
-  use, or a plan staged in the rack, the lamp goes to the first free place as
-  before.
+  phone is a deliberate choice: the plus (see "Colour instead of layers").
+  With several routes of this phone lit, the lamp replaces the one chosen in
+  the wall overview, by default the first.
 - **The lamp turns off.** On the page of a climb that is this phone's confirmed
   route on a live roster (`litLayerFor`), the lamp is drawn in the route's
   colour and sends `TURN_OFF_USER` for that identity, without a question. The
@@ -59,23 +59,24 @@ who deliberately puts several routes on the wall.
   new climb to the same layer once the page has rested for 600 ms
   (`followSlotAfterLeaving`). A swipe never claims a place: with nothing of
   this phone lit, or after the lamp turned the route off, it sends nothing;
-  neither does opening a page or reconnecting. A climb that cannot be lit (a
-  hold shared with another climber's route, more than 92 diodes) leaves the
-  lit route as it is and says why, and the next swipe still follows. This
+  neither does opening a page or reconnecting. The swipe takes the route
+  along only while exactly one route of this phone is lit; with the plus
+  armed, or after a jump from the wall overview, nothing moves. A climb that
+  cannot be lit (a hold shared with another route, more than 92 diodes)
+  leaves the lit route as it is, and the next swipe still follows. This
   holds under both send-mode preferences: the preference is about claiming a
   wall, and the climber did that with the lamp.
-- **The wall is named in one chip, not in a rack** (`wallRoutesToName`).
-  While the wall shows more than the climb on the page, the page's title row
-  carries one chip: a dot in the colour of a lit route and its name, a person
-  for another climber's, "+2" when more are lit. Up there it covers no hold of
-  any board picture and the page does not move when it comes and goes. Routes
-  that are not the page's climb are drawn held back in the picture. A tap
-  opens the wall sheet: the lit routes as a list with an off switch for this
-  phone's, "Light as well" for a second route of this phone next to the lit
-  one, "All mine off" and "Clear wall". The four numbered layers with colours
-  and staged plans are behind "Plan layers" there, and the sheet is also in
-  the page's menu ("Routes on the wall"). The playlist player shows no chip;
-  its picture opens the climb's page.
+- **The wall is named in dots, not in a rack.** While the route list is read
+  live, the page's title row carries one dot per lit route in its wall
+  colour: this phone's first, then other climbers'; a route that is not in
+  the catalogue shows "?". Where the title row is too narrow, the dots fold
+  into one with a segment per route. Up there they cover no hold of any
+  board picture and the page does not move when they come and go. A tap
+  opens the wall overview: every route with its colour and remaining time; a
+  row opens the climb, and a row of this phone unfolds its other colours,
+  "restart the play time" and off. "Clear wall" is there too. See "Colour
+  instead of layers" for the rules. The playlist player shows no dots; its
+  picture opens the climb's page.
 - **Leaving takes the route along.** The climber's own Disconnect in the
   connection sheet first turns off every climb this phone has lit
   (`turnOffOwnQuantumClimbs`), as eWalls does, and the sheet says so before
@@ -94,6 +95,63 @@ who deliberately puts several routes on the wall.
 
 All of it is covered by tests against fakes and by BoardSimulator, not by a
 real board.
+
+## Colour instead of layers
+
+On the climb page a Quantum wall is not four numbered layers. A colour means
+"lit", and the lamp is the only control that changes the wall
+(`QuantumWallColourPolicy`, pure; the view model acts on its decisions). It
+applies while the route list is read live; otherwise the dots show the last
+known wall and the lamp is the ordinary one.
+
+- **The lamp shows the colour before the press.** It is the colour of this
+  phone's lit route, whose place the climb takes, or, with the plus armed,
+  the next colour nobody uses. On the page of this phone's lit climb the lamp
+  turns it off; a climb another climber has lit shows "Lit" and has no
+  button.
+- **The plus adds a route.** It is offered next to a route this phone has
+  lit, while a layer, a place on the wall and a colour are left
+  (`roomForNewColour`). Armed, it shows the colour it has ready as a dashed
+  dot, and the next lamp lights next to the lit routes. It ends by itself
+  when the wall has no room any more.
+- **The lamp never refuses.** When a lit route holds a hold the climb needs,
+  or the wall has four routes, the lamp shows a clock and, where the times
+  are known, how long it takes. A press lets the climb wait. One climb waits
+  at a time.
+- **A waiting climb lights by itself.** Whenever the route list (read every
+  10 s) changes, the page checks whether its holds and a place are free, and
+  then sends it.
+  It keeps the colour the lamp showed: other climbs take that colour only
+  when no other is free. It takes the place of the route it was pressed
+  against; when that route is gone, or another climb was lit there meanwhile,
+  it takes a place of its own (`waitingPlan`).
+- **What ends the wait.** The climb lit, on this phone or on somebody
+  else's; the lamp was pressed again ("stop waiting", which also stops a send
+  that is on its way); the connection ended; the climb pages were left. While
+  a climb waits, the page holds the connection
+  (`BoardConnectionOwner.WAITING_CLIMB`), so the idle timer does not end it.
+  Nothing lights by itself while automatic projection is paused (PaintBox
+  editor).
+- **Refused and lost sends** (`afterFailure`). A refusal by the checks or
+  the controller (a hold, the place or the colour is taken) makes the climb
+  wait until the route list has changed. A waiting climb's send that got lost
+  (no answer, the route list changed under it) is repeated after 5 s, three
+  times at most; then the wait ends. A send that is not of the page's climb
+  has no send line, so the controller keeps its error
+  (`BoardSendController.offPageLightError`).
+- **A command of the climber goes first.** Lighting, restarting the time,
+  switching off and clearing the wall end a waiting climb's send; it is tried
+  again with the next route list.
+- **Remaining times.** The controller's value counts only once it was seen
+  to fall. Until then this phone runs its own clock from the moment the
+  controller accepted the route, and other climbers' routes show no time.
+  Lighting a second route paints the first one again, which starts its play
+  time anew; the app's clock follows.
+- **Unknown routes.** Whether a route whose holds are not known blocks
+  another one is `BoardLayerConflictPolicy.UNKNOWN_OTHER_ROUTE_BLOCKS`. It is
+  off: the climb is sent next to it, and a refusal by the controller makes it
+  wait. The sections below describe the conservative rule that applies when
+  it is on.
 
 ## Identity and colour
 
@@ -433,7 +491,17 @@ unlisted route and PaintBox with several colours are covered by tests against a
 fake GATT controller, not yet by a real board. The paragraph after the known
 limits describes the earlier `ACTIVATE_WALL` evidence.
 
+The colour model ("Colour instead of layers") was exercised on a phone
+against BoardSimulator (Quantum M, several connections, 300 s auto-off):
+light, follow on swipe, wait for a shared hold and light afterwards in the
+promised colour, a second route with the plus, remaining times with two
+routes, an unknown route of a second app, disconnect and reconnect. Not on a
+real wall. Open there: whether the route list counts the play time down, and
+what the controller does with a hold shared with an unknown route.
+
 Known limits:
+- A climb waits only while the climb pages are open: going back to the list
+  ends the wait without a word.
 - An S Fitness is handled like the other models (four layers, one colour per
   route). Start and finish holds get their own colours only when one climb is
   alone on the board (see "Start and finish holds"); middle holds never do.

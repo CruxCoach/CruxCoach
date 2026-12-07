@@ -485,6 +485,8 @@ class BoardClimbDetailViewModel @Inject constructor(
     private var quantumWaitSendJob: Job? = null
     /** Sends of the waiting climb in a row that got lost; see [QuantumWallColourPolicy.afterFailure]. */
     private var quantumWaitFailures = 0
+    /** This page holds the board connection for the climb that waits; see [holdConnectionWhileWaiting]. */
+    private var quantumWaitHoldsConnection = false
     private var quantumFollowJob: Job? = null
     /** The lamp was pressed before a board was connected; see [lightWhenConnected]. */
     private var lightWhenConnectedJob: Job? = null
@@ -1664,6 +1666,23 @@ class BoardClimbDetailViewModel @Inject constructor(
         quantumWaitTriedOn = null
         quantumWaitFailures = 0
         _state.update { it.copy(quantumWaiting = null) }
+        holdConnectionWhileWaiting()
+    }
+
+    /**
+     * A climb that waits can only light while the link is up: the idle timer
+     * (Settings, automatic disconnect) does not end the connection under it.
+     * Called after every change of the waiting climb.
+     */
+    private fun holdConnectionWhileWaiting() {
+        val waits = _state.value.quantumWaiting != null
+        if (waits == quantumWaitHoldsConnection) return
+        quantumWaitHoldsConnection = waits
+        if (waits) {
+            bleConnection.acquireKeepAlive(BoardConnectionOwner.WAITING_CLIMB)
+        } else {
+            bleConnection.releaseKeepAlive(BoardConnectionOwner.WAITING_CLIMB)
+        }
     }
 
     /** The full play time again for one of this phone's lit routes: the same route is sent anew. */
@@ -1759,6 +1778,7 @@ class BoardClimbDetailViewModel @Inject constructor(
                 ble = it.ble.copy(error = null, success = false),
             )
         }
+        holdConnectionWhileWaiting()
     }
 
     /** The send that was started; null when none could be. */
@@ -1798,6 +1818,7 @@ class BoardClimbDetailViewModel @Inject constructor(
                     quantumWaiting = current.quantumWaiting?.takeUnless { it.climbUuid == request.climbUuid },
                 )
             }
+            holdConnectionWhileWaiting()
             return
         }
         // It did not light. There is no rack on screen in which a left-over plan
@@ -1847,6 +1868,7 @@ class BoardClimbDetailViewModel @Inject constructor(
                         ble = if (current.ble.error in QUANTUM_WAIT_ERRORS) current.ble.copy(error = null) else current.ble,
                     )
                 }
+                holdConnectionWhileWaiting()
             }
         }
     }
@@ -2425,6 +2447,11 @@ class BoardClimbDetailViewModel @Inject constructor(
         // The Snackbar belongs to the screen, but persistence finalization
         // must not disappear when Back removes that screen immediately.
         ascentLogger.finishQuickSequence()
+        // The wait ends with the climb pages; the connection is not held for it any longer.
+        if (quantumWaitHoldsConnection) {
+            quantumWaitHoldsConnection = false
+            bleConnection.releaseKeepAlive(BoardConnectionOwner.WAITING_CLIMB)
+        }
         super.onCleared()
         // Don't touch the advertiser here. BleConnectionViewModel fully manages
         // the advertising lifecycle (connected -> climb -> lastClimb -> gone).
