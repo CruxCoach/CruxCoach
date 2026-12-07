@@ -128,12 +128,23 @@ class CommunityNotificationsTest {
     }
 
     @Test
+    fun aDmNotification_saysDirectMessage_namesNoRoom_andOpensTheDm() {
+        val dm = NotifyRoom("4c5d6e7f-8091-4a23-bc4d-5e6f708192a3", "", "dm")
+        val sink = CommunityNotifications(context)
+        val notification = sink.build(endpoint, RoomNotice(dm, 1, item(1, roomId = dm.id), "Mira Stein", null))
+        assertEquals("Direct message", notification.title())
+        assertEquals(Routes.communityRoom(dm.id, "dm"), notification.route())
+        assertEquals(Notification.VISIBILITY_SECRET, notification.visibility)
+        assertEquals(notification.route(), communityNotificationRoute(notification.route()!!))
+    }
+
+    @Test
     fun onlyExactRoomAndThreadRoutes_passTheGate() {
-        val good = listOf(Routes.communityRoom(room.id, "stream"), Routes.communityThread(room.id, "forum", root))
+        val good = listOf(Routes.communityRoom(room.id, "stream"), Routes.communityThread(room.id, "forum", root), Routes.communityRoom(room.id, "dm"))
         good.forEach { assertEquals(it, communityNotificationRoute(it)) }
         val bad = listOf(
             "community_room/${room.id}/stream?focus=$root",
-            "community_room/${room.id}/dm",
+            "community_room/${room.id}/group",
             "community_room/not-a-room/stream",
             "community_room/${room.id.uppercase()}/stream",
             "community_thread/${room.id}/stream/xyz",
