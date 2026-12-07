@@ -131,3 +131,47 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/buzz"
           docker compose logs --no-color --tail 300 relay
+
+  # Advisory: does the minified release build (R8) still build with the community client,
+  # and which classes does R8 miss? It never blocks a merge, uses no secrets and publishes
+  # or uploads nothing. Without a release signing configuration (none on the runner)
+  # androidApp/build.gradle.kts signs the release build with the debug key.
+  r8:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    continue-on-error: true
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      # As in the integration job: the release build's Kotlin compile and R8 need 4 GB.
+      - name: Give Gradle and the Kotlin daemon 4 GB
+        run: |
+          mkdir -p ~/.gradle
+          cat >> ~/.gradle/gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8
+          kotlin.daemon.jvmargs=-Xmx4g
+          EOF
+
+      - name: Minified release build
+        run: |
+          set -o pipefail
+          ./gradlew :androidApp:assembleRelease --console=plain 2>&1 | tee "$RUNNER_TEMP/r8.log"
+
+      - name: R8 warnings about missing classes
+        if: always()
+        run: |
+          rules=androidApp/build/outputs/mapping/release/missing_rules.txt
+          grep -E 'R8: Missing class|Missing classes detected' "$RUNNER_TEMP/r8.log" > "$RUNNER_TEMP/missing.txt" || true
+          if [ -s "$RUNNER_TEMP/missing.txt" ] || [ -s "$rules" ]; then
+            echo "::warning title=R8::R8 reports missing classes (advisory, see this step)"
+            cat "$RUNNER_TEMP/missing.txt"
+            if [ -s "$rules" ]; then cat "$rules"; fi
+            exit 1
+          fi
+          echo "R8 reports no missing classes."
