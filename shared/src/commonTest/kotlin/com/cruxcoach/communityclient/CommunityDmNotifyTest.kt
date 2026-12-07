@@ -7,6 +7,8 @@ import com.cruxcoach.communityclient.CommunityTestEvents.SIG
 import com.cruxcoach.communityclient.CommunityTestEvents.id
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -115,6 +117,97 @@ class CommunityDmNotifyTest {
         // Once.
         now += 900
         assertTrue(poller.poll(check(relay), emptySet(), emptySet(), emptyMap()).post.isEmpty())
+    }
+
+    /** The relay's notice to the user of a DM someone opened (kind:44100, t = dm). */
+    private fun opened(n: Int, room: String, at: Long) = CommunityEvent(
+        id(n), RELAY, at, CommunityKinds.MEMBER_ADDED, listOf(listOf("p", BOB), listOf("h", room), listOf("t", "dm")), "{}", SIG,
+    )
+
+    /** The request that asks only for the messages of [room]: the follow-up for a new or not yet read DM. */
+    private fun followUpFor(room: String): (List<JsonObject>) -> Boolean = { filters ->
+        filters.singleOrNull()?.let { f -> f["#p"] == null && f["authors"] == null && (f["#h"] as? JsonArray)?.map { it.jsonPrimitive.content } == listOf(room) } == true
+    }
+
+    @Test
+    fun aNewDm_whoseFirstMessagesCouldNotBeRead_isAskedAgain_andNotifiesOnce() = runTest {
+        val fresh = "room-dm-new"
+        // Opened and written in long before the next check: the next one asks only from its own time on.
+        val hello = ev(61, t0 + 10, channel = fresh, by = carol)
+        val relay = FakeNotifyRelay(listOf(opened(60, fresh, t0 + 5), hello))
+        val store = MemoryNotifyStateStore(NotifyState(cursor = t0, rooms = rooms, relayKey = RELAY))
+        val poller = CommunityNotifyPoller(store, clock)
+        val isFollowUp = followUpFor(fresh)
+        relay.closing = { if (isFollowUp(it)) "error: query timed out" else null }
+        now = t0 + 7_200
+
+        val failed = poller.poll(check(relay), emptySet(), emptySet(), emptyMap())
+
+        assertEquals(NotifyOutcome.CHECKED, failed.outcome)
+        assertTrue(failed.post.isEmpty())
+        assertTrue(fresh in store.load().rooms.orEmpty().map { it.id }, "asked about from now on")
+        assertEquals(1, store.load().catchUp.getValue(fresh).tries)
+
+        relay.closing = { null }
+        now += 900
+        val caught = poller.poll(check(relay), emptySet(), emptySet(), emptyMap())
+
+        assertEquals(hello.id, caught.post.single().latest.id)
+        assertEquals(NotifyReason.DIRECT, caught.post.single().latest.reason)
+        assertTrue(store.load().catchUp.isEmpty(), "read: not asked again")
+        assertTrue(relay.requests.all { it.size <= MAX_FILTERS_PER_REQ })
+
+        // Once.
+        val asked = relay.requests.size
+        now += 900
+        assertTrue(poller.poll(check(relay), emptySet(), emptySet(), emptyMap()).post.isEmpty())
+        assertTrue(relay.requests.drop(asked).none(isFollowUp), "no follow-up any more")
+    }
+
+    @Test
+    fun aFollowUpThatKeepsFailing_blocksNothing_andIsGivenUpAfterAFewTries() = runTest {
+        val fresh = "room-dm-new"
+        val relay = FakeNotifyRelay(listOf(opened(60, fresh, t0 + 5), ev(61, t0 + 10, channel = fresh, by = carol)))
+        val store = MemoryNotifyStateStore(NotifyState(cursor = t0, rooms = rooms, relayKey = RELAY))
+        val poller = CommunityNotifyPoller(store, clock)
+        val isFollowUp = followUpFor(fresh)
+        relay.closing = { if (isFollowUp(it)) "error: database error" else null }
+        now = t0 + 7_200
+
+        var followUps = 0
+        for (n in 0 until CommunityNotifyPoller.MAX_CATCH_UP_TRIES + 3) {
+            // Someone writes in the DM the user knows before each check: that notifies every time.
+            val word = ev(70 + n, now - 60)
+            relay.events += word
+            val asked = relay.requests.size
+            val plan = poller.poll(check(relay), emptySet(), emptySet(), emptyMap())
+            assertEquals(NotifyOutcome.CHECKED, plan.outcome)
+            assertEquals(word.id, plan.post.single { it.room.id == dm }.latest.id, "check $n")
+            followUps += relay.requests.drop(asked).count(isFollowUp)
+            now += 900
+        }
+
+        assertEquals(1 + CommunityNotifyPoller.MAX_CATCH_UP_TRIES, followUps, "the first try and the ones after it, then no more")
+        assertTrue(store.load().catchUp.isEmpty())
+    }
+
+    @Test
+    fun aNewDm_theUserCannotRead_isNotAskedAbout_andBlocksNothing() = runTest {
+        // Opened with the user, who has left it again since (kind:9001 from another app): the relay refuses its messages.
+        val left = "room-dm-left"
+        val word = ev(81, t0 + 20)
+        val relay = FakeNotifyRelay(listOf(opened(80, left, t0 + 5), ev(82, t0 + 10, channel = left, by = carol), word))
+        val isFollowUp = followUpFor(left)
+        relay.closing = { if (isFollowUp(it)) "restricted: not a channel member" else null }
+        val store = MemoryNotifyStateStore(NotifyState(cursor = t0, rooms = rooms, relayKey = RELAY))
+        val poller = CommunityNotifyPoller(store, clock)
+
+        val plan = poller.poll(check(relay), emptySet(), emptySet(), emptyMap())
+
+        assertEquals(word.id, plan.post.single().latest.id)
+        assertFalse(left in store.load().rooms.orEmpty().map { it.id })
+        assertTrue(store.load().catchUp.isEmpty())
+        assertEquals(t0 + 100, store.load().cursor, "the check moved on")
     }
 
     @Test
