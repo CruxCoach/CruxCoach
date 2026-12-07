@@ -143,8 +143,13 @@ class CommunityClient(
 
     val me: String get() = signer.pubkey
 
-    /** Own room messages from send until the room shows them; they outlive room screens. */
-    val outbox = RoomOutbox(scope, signer::sign, { session.publishSigned(it) }, clock, uploader)
+    /**
+     * Own room messages from send until the room shows them; they outlive room screens. Those that
+     * failed for want of a connection go again by themselves on the next one.
+     */
+    val outbox = RoomOutbox(scope, signer::sign, { session.publishSigned(it) }, clock, uploader) {
+        session.signIns.takeIf { session.state.value == SessionState.Ready }
+    }
 
     private val _rooms = MutableStateFlow(RoomsState())
     val rooms: StateFlow<RoomsState> = _rooms.asStateFlow()
@@ -181,6 +186,8 @@ class CommunityClient(
                 timing("relay_info")
             }
             session.start()
+            // Each sign-in: what failed for want of a connection goes out by itself.
+            launch { session.state.collect { if (it == SessionState.Ready) outbox.reconnected() } }
             launch {
                 combine(session.state, relayKey) { state, key -> state == SessionState.Ready && key != null }
                     .distinctUntilChanged()
