@@ -113,6 +113,7 @@ fun CommunityThreadScreen(
                 onShowReactors = sheets::openReactors,
                 onShowPerson = { viewModel.setHidden(it, false) },
                 onOpenRoom = { onOpenRoom(viewModel.channelId, viewModel.type, null) },
+                dm = dmActions(viewModel.dm),
             )
         }
         AttachHost(viewModel.attach, note = if (timeline.dm != null) stringResource(R.string.community_dm_attach_note) else null) { attach ->
@@ -143,18 +144,22 @@ fun CommunityThreadContent(
         Scaffold(
             snackbarHost = { SnackbarHost(snackbar) },
             topBar = {
-                TopAppBar(
-                    title = {
-                        Text(
-                            stringResource(if (state.isTopic) R.string.community_client_post_title else R.string.community_client_thread_title),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
-                    navigationIcon = {
-                        IconButton(onClick = actions.onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.action_back)) }
-                    },
-                )
+                Column {
+                    TopAppBar(
+                        title = {
+                            Text(
+                                stringResource(if (state.isTopic) R.string.community_client_post_title else R.string.community_client_thread_title),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        navigationIcon = {
+                            IconButton(onClick = actions.onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.action_back)) }
+                        },
+                    )
+                    // A DM's thread is the DM too: "Server can read", always.
+                    timeline.dm?.let { dm -> DmChips(dm, members = null) { actions.dm.onHonesty(true) } }
+                }
             },
             bottomBar = { ThreadBottomBar(state, actions, attach) },
         ) { padding ->
@@ -162,6 +167,7 @@ fun CommunityThreadContent(
                 Timeline(timeline, actions, listState, scroll)
             }
         }
+        timeline.dm?.let { DmOverlays(it, actions.dm) }
     }
 }
 

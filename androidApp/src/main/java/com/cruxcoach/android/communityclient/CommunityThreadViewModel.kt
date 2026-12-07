@@ -68,7 +68,7 @@ class CommunityThreadViewModel @Inject constructor(
     private val wording = MutableStateFlow(PeopleWording())
     val actions = CommunityMessageActions(client, channelId, viewModelScope)
 
-    /** "Message" on a person's sheet: the DM with them. */
+    /** "Message" on a person's sheet: the DM with them; in a DM's thread also "Server can read" and its sheet. */
     internal val dm = DmControls(holder, client, channelId, viewModelScope, wording = wording)
     private val olderRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private val zone: ZoneId = ZoneId.systemDefault()
@@ -122,7 +122,10 @@ class CommunityThreadViewModel @Inject constructor(
         val thread = c.thread(channelId, rootId, older = olderRequests).onEach { onContent(c, it) }
             .stateIn(viewModelScope, SharingStarted.Lazily, null).filterNotNull()
         val view = combine(c.profiles, holder.roomPrefs.map { it.hidden }.distinctUntilChanged(), wording) { p, h, w -> Triple(p, h, w) }
-        combine(thread, rooms, view, local, c.outbox.items) { t, list, (profiles, hidden, words), l, outbox ->
+        // Only whether the honesty sheet is open: a thread shows no DM menu, stranger line or picker.
+        val honesty = dm.info.map { it?.honestyOpen == true }.distinctUntilChanged()
+        combine(thread, rooms, combine(view, honesty) { v, h -> v to h }, local, c.outbox.items) { t, list, (shown, honestyOpen), l, outbox ->
+            val (profiles, hidden, words) = shown
             val room = list.firstOrNull { it.channel.id == channelId }
             // A DM's thread: the chip names its people, as the DM's screen does.
             val dmLook = room?.takeIf { it.channel.type == ChannelType.DM }?.let { dmLooks(listOf(it), profiles, c.me, words)[channelId] }
@@ -134,7 +137,7 @@ class CommunityThreadViewModel @Inject constructor(
                 room = room,
                 isForum = isTopic,
                 header = RoomHeader(name = dmLook?.title ?: room?.channel?.name.orEmpty()),
-                dm = dmLook?.let { DmInfo(it) },
+                dm = dmLook?.let { DmInfo(it, honestyOpen = honestyOpen) },
                 items = buildThreadTimeline(
                     root = t.root,
                     replies = t.replies,
