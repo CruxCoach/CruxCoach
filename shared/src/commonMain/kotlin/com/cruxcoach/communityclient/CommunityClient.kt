@@ -26,8 +26,11 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
@@ -644,8 +647,15 @@ class CommunityClient(
      * events. Falls back to a plain REQ if the window query fails. What the user saw last shows at
      * once from the cache, also offline, as still loading; from the first network page on the relay
      * decides what is there (deleted messages and taken-back reactions go), and the cache follows.
+     * A first page that fails is asked for again once the session is back after a drop, or at once
+     * on [retry] (the room's "Retry"); until it comes, cached rows stay as still loading.
      */
-    fun streamTimeline(channelId: String, pageSize: Int = 50, older: Flow<Unit> = emptyFlow()): Flow<StreamTimeline> = callbackFlow {
+    fun streamTimeline(
+        channelId: String,
+        pageSize: Int = 50,
+        older: Flow<Unit> = emptyFlow(),
+        retry: Flow<Unit> = emptyFlow(),
+    ): Flow<StreamTimeline> = callbackFlow {
         val saver = CacheSaver(cache, CacheView.stream(channelId), scope) { CachePolicy.stream(it, clock.nowSeconds()) }
         var buffer = TimelineBuffer(channelId, topLevelOnly = true)
         var state = StreamTimeline()
@@ -703,21 +713,38 @@ class CommunityClient(
                     }
                 }
             }
-            try {
-                val page = api.channelWindow(channelId, null, pageSize, session.relayPubkey)
-                replaceWith(page.rows + page.aux + page.summaryEvents, page.summaries)
-                next = page.bounds.nextCursor
-                emit { copy(loading = false, hasMore = page.bounds.hasMore && next != null, error = null) }
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
-                runCatching { session.query(listOf(CommunityFilters.streamHistory(channelId))) }
-                    .onSuccess { history ->
-                        replaceWith(history)
-                        emit { copy(loading = false, hasMore = false) }
-                    }
+            // The first page, the window or else the plain history; false if neither came.
+            suspend fun firstPageLoaded(): Boolean {
+                try {
+                    val page = api.channelWindow(channelId, null, pageSize, session.relayPubkey)
+                    replaceWith(page.rows + page.aux + page.summaryEvents, page.summaries)
+                    next = page.bounds.nextCursor
+                    emit { copy(loading = false, hasMore = page.bounds.hasMore && next != null, error = null) }
+                    return true
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+                }
+                val history = try {
+                    session.query(listOf(CommunityFilters.streamHistory(channelId)))
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
                     // What the cache showed stays, still as loading: no read mark moves on it.
-                    .onFailure { emit { copy(loading = saved.isNotEmpty(), error = it.message ?: "loading messages failed") } }
+                    emit { copy(loading = saved.isNotEmpty(), error = e.message ?: "loading messages failed") }
+                    return false
+                }
+                replaceWith(history)
+                emit { copy(loading = false, hasMore = false, error = null) }
+                return true
             }
+            // Until the first page came: again once the session is back after a drop, or at once on "Retry".
+            val asked = Channel<Unit>(Channel.CONFLATED)
+            val retries = launch(start = CoroutineStart.UNDISPATCHED) { retry.collect { asked.trySend(Unit) } }
+            while (!firstPageLoaded()) {
+                merge(asked.receiveAsFlow(), flow<Unit> { session.state.first { it != SessionState.Ready }; this.emit(Unit) }).first()
+                awaitReady()
+                emit { copy(loading = loading || messages.isEmpty(), error = null) }
+            }
+            retries.cancel()
             firstPage.complete(Unit)
             awaitClose { live.cancel(); olderPages.cancel() }
         } finally {

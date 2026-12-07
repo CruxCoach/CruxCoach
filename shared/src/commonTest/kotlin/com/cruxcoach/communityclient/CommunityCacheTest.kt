@@ -130,7 +130,8 @@ class CommunityCacheTest {
             for (frame in factory.last.frames("REQ")) {
                 val parts = CommunityJson.parseToJsonElement(frame).jsonArray
                 val sub = parts[1].jsonPrimitive.content
-                if (!answered.add(sub)) continue
+                // After a reconnect the session sends its subscriptions again, under the same ids.
+                if (!answered.add("${factory.sockets.size}:$sub")) continue
                 val filters = parts.drop(2).map { it.jsonObject }
                 if (filters.any(refuse)) {
                     factory.last.listener.onMessage("""["CLOSED","$sub","error: database error"]""")
@@ -303,6 +304,68 @@ class CommunityCacheTest {
         assertTrue(last.error != null)
         assertTrue(CacheView.stream(CHANNEL) !in cache.replaced, "the cache keeps what it had")
         assertEquals(setOf(id(50)), cache.ids(CacheView.stream(CHANNEL)))
+        job.cancel()
+        client.stop()
+        scope.cancel()
+    }
+
+    @Test
+    fun aFailedFirstPage_isAskedForAgain_onceTheSessionIsBack_andThenReplacesTheCache() = runTest {
+        val cache = MemoryCache().apply { put(CacheView.stream(CHANNEL), message(50, now - 900)) }
+        stored += rooms
+        val http = GatedHttp().apply { fail = true }
+        refuse = { f -> "since" !in f && f["kinds"]?.jsonArray?.any { it.jsonPrimitive.int == CommunityKinds.STREAM_MESSAGE } == true }
+        val (client, scope) = newClient(cache, http)
+        signIn()
+        val views = mutableListOf<StreamTimeline>()
+        val job = scope.launch { client.streamTimeline(CHANNEL).collect { views += it } }
+        http.page.complete(listOf(message(51, now - 60), CommunityTestEvents.windowBounds(hasMore = false, next = null)))
+        runCurrent()
+        answerRelay()
+        assertTrue(views.last().loading && views.last().error != null, "the window and the history failed: the cached rows stay")
+        assertEquals(listOf(id(50)), views.last().messages.map { it.id })
+
+        // The connection drops and comes back; now the relay answers.
+        http.fail = false
+        refuse = { false }
+        factory.last.listener.onClosed(null)
+        runCurrent()
+        client.retryNow()
+        runCurrent()
+        signIn()
+        advanceTimeBy(CacheSaver.WRITE_PAUSE_MS + 1)
+        runCurrent()
+        val shown = views.last()
+        assertTrue(!shown.loading)
+        assertNull(shown.error)
+        assertEquals(listOf(id(51)), shown.messages.map { it.id })
+        assertEquals(setOf(id(51)), cache.ids(CacheView.stream(CHANNEL)), "the page replaced the cache")
+        job.cancel()
+        client.stop()
+        scope.cancel()
+    }
+
+    @Test
+    fun retry_asksForAFailedFirstPageAgain_whileConnected() = runTest {
+        val cache = MemoryCache().apply { put(CacheView.stream(CHANNEL), message(50, now - 900)) }
+        stored += rooms
+        val http = GatedHttp().apply { fail = true }
+        refuse = { f -> "since" !in f && f["kinds"]?.jsonArray?.any { it.jsonPrimitive.int == CommunityKinds.STREAM_MESSAGE } == true }
+        val (client, scope) = newClient(cache, http)
+        signIn()
+        val retry = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        val views = mutableListOf<StreamTimeline>()
+        val job = scope.launch { client.streamTimeline(CHANNEL, retry = retry).collect { views += it } }
+        http.page.complete(listOf(message(51, now - 60), CommunityTestEvents.windowBounds(hasMore = false, next = null)))
+        runCurrent()
+        answerRelay()
+        assertTrue(views.last().loading && views.last().error != null)
+
+        http.fail = false
+        retry.tryEmit(Unit)
+        runCurrent()
+        assertTrue(!views.last().loading)
+        assertEquals(listOf(id(51)), views.last().messages.map { it.id })
         job.cancel()
         client.stop()
         scope.cancel()

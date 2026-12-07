@@ -2,6 +2,7 @@ package com.cruxcoach.android.communityclient
 
 import android.app.Application
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.semantics.SemanticsActions
@@ -13,6 +14,7 @@ import com.cruxcoach.communityclient.RoomListItem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -24,7 +26,8 @@ import org.robolectric.annotation.GraphicsMode
 
 /**
  * The timeline on a small phone: how far it reports the user got, the "↓" count, and which
- * scrolls release the row it holds. Plain texts, invented content, no network.
+ * scrolls release the row it holds; rows from the offline cache, held at the newest until the
+ * user scrolls, also when the screen is made again. Plain texts, invented content, no network.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, qualifiers = "en-w320dp-h640dp-xhdpi")
@@ -52,6 +55,70 @@ class CommunityTimelineTest {
     private fun state(readMark: Long, readUpTo: Long = readMark): RoomScreenState {
         val items = buildTimeline(messages, emptyMap(), emptyList(), me, readMark, emptySet(), emptySet()) { it / 86_400 }
         return RoomScreenState(channelId = room.channel.id, room = room, items = items, loading = false, me = me, today = t0 / 86_400, readUpTo = readUpTo)
+    }
+
+    /** The rows the offline cache had, before the relay answered: still loading, no read mark taken yet, offline. */
+    private fun cached(readUpTo: Long): RoomScreenState {
+        val items = buildTimeline(messages, emptyMap(), emptyList(), me, null, emptySet(), emptySet()) { it / 86_400 }
+        return RoomScreenState(
+            channelId = room.channel.id, room = room, items = items, loading = true, me = me, today = t0 / 86_400, readUpTo = readUpTo,
+            connection = ConnectionProblem.OFFLINE,
+        )
+    }
+
+    @Test
+    fun aCachedRoom_holdsTheNewest_untilTheUserScrolls_andARestoredScreenKeepsTheirPlace() {
+        val restoration = StateRestorationTester(compose)
+        var scroll: TimelineScroll? = null
+        restoration.setContent {
+            val s = rememberTimelineScroll()
+            scroll = s
+            CommunityRoomContent(cached(readUpTo = messages.last().createdAt), RoomActions(), scroll = s)
+        }
+        compose.waitForIdle()
+        assertEquals(BOTTOM, scroll?.anchor)
+        compose.onNodeWithTag("community_to_newest").assertDoesNotExist()
+
+        compose.onNodeWithTag("community_timeline").performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -100_000f) }
+        compose.waitForIdle()
+        assertNull(scroll?.anchor)
+        compose.onNodeWithTag("community_to_newest").assertExists()
+
+        // Back from a thread, turned, or another font size: the screen is made again from what it saved.
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
+        assertNull("the user's place stays", scroll?.anchor)
+        assertFalse(scroll?.positioned ?: true)
+        compose.onNodeWithTag("community_to_newest").assertExists()
+    }
+
+    @Test
+    fun aCachedRoom_readToTheEndBefore_countsNothingOnTheArrow_andMovesNoMark() {
+        val marks = mapOf(room.channel.id to messages.last().createdAt)
+        // While only the cache shows there is no read mark yet: the stored one counts, untouched.
+        val readUpTo = shownReadUpTo(readMark = null, reachedUpTo = 0, marks = marks, channelId = room.channel.id, now = t0 + 3_600)
+        assertEquals(messages.last().createdAt, readUpTo)
+        assertEquals(messages[30].createdAt, shownReadUpTo(messages[30].createdAt, messages[20].createdAt, marks, room.channel.id, t0 + 3_600))
+        assertTrue("without the stored mark every message by others would count", newerCount(cached(0).items, 0, me, 0) > 0)
+        val reached = mutableListOf<Long>()
+        compose.setContent {
+            CommunityRoomContent(cached(readUpTo), RoomActions(onReached = { reached += it }), scroll = rememberTimelineScroll())
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("community_timeline").performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -100_000f) }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(2 * SETTLE_MS)
+        compose.waitForIdle()
+        compose.onNodeWithTag("community_to_newest").assertExists()
+        compose.onNodeWithTag("community_to_newest_count").assertDoesNotExist()
+        assertTrue("a cached view reports nothing read", reached.isEmpty())
+    }
+
+    @Test
+    fun aFailedFirstPage_underCachedRows_showsTheConnectionLine() {
+        assertEquals(ConnectionProblem.OFFLINE, firstPageProblem(loading = true, error = "query: HTTP 500"))
+        assertNull(firstPageProblem(loading = false, error = "query: HTTP 500"))
+        assertNull(firstPageProblem(loading = true, error = null))
     }
 
     @Test

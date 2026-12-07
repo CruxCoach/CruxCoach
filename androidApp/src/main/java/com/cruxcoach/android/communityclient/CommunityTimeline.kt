@@ -92,7 +92,9 @@ class TimelineScroll(positioned: Boolean = false, anchor: String? = null) {
 }
 
 @Composable
-fun rememberTimelineScroll(): TimelineScroll = rememberSaveable(saver = TimelineScroll.Saver) { TimelineScroll() }
+fun rememberTimelineScroll(): TimelineScroll =
+    // Rows from the cache, before the list is positioned, hold the newest row; a restored scroll keeps the user's place.
+    rememberSaveable(saver = TimelineScroll.Saver) { TimelineScroll(anchor = BOTTOM) }
 
 /**
  * The timeline, oldest at the top. It opens once at the message from a link, the first unread
@@ -116,12 +118,9 @@ internal fun Timeline(state: RoomScreenState, actions: RoomActions, listState: L
     }
     val rows by rememberUpdatedState(items)
     val onReached by rememberUpdatedState(actions.onReached)
-    // Only cached rows so far (the network has not answered): the newest held in view as rows grow,
-    // until the user scrolls; nothing counts as read before the list is positioned.
+    // Only cached rows so far (the network has not answered): the anchor holds them (from the start
+    // the newest, see rememberTimelineScroll) until the user scrolls; nothing counts as read yet.
     val cachedOnly by rememberUpdatedState(state.loading && !scroll.positioned)
-    LaunchedEffect(state.loading) {
-        if (!scroll.positioned && state.loading) scroll.anchor = BOTTOM
-    }
     LaunchedEffect(state.loading) {
         if (!scroll.positioned && !state.loading) {
             val start = initialIndex(items, state.focus)

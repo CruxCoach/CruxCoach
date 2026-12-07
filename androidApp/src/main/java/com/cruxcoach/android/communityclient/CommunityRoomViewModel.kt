@@ -94,6 +94,8 @@ class CommunityRoomViewModel @Inject constructor(
     private val wording = MutableStateFlow(PeopleWording())
     val actions = CommunityMessageActions(client, channelId, viewModelScope)
     private val olderRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    /** "Retry" on the connection line: the first page again, if it has not come. */
+    private val firstPageRetries = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private val zone: ZoneId = ZoneId.systemDefault()
     private val outgoingKind = if (isForum) CommunityKinds.FORUM_POST else CommunityKinds.STREAM_MESSAGE
     private val mirror: OutboxMirror? = client?.let { c ->
@@ -142,7 +144,7 @@ class CommunityRoomViewModel @Inject constructor(
         val rooms = c.rooms.map { it.rooms }.distinctUntilChanged()
         val source: Flow<Pair<StreamTimeline, ForumView>> =
             if (isForum) c.forum(channelId, older = olderRequests).map { StreamTimeline(loading = false) to it }
-            else c.streamTimeline(channelId, older = olderRequests).map { it to ForumView(loading = false) }
+            else c.streamTimeline(channelId, older = olderRequests, retry = firstPageRetries).map { it to ForumView(loading = false) }
         // Started once and kept until the view model ends: a restart would load from the newest
         // page again and lose the older pages and the place in the list.
         val content = source.onEach { (s, f) -> onContent(c, s, f) }.stateIn(viewModelScope, SharingStarted.Lazily, null).filterNotNull()
@@ -193,9 +195,10 @@ class CommunityRoomViewModel @Inject constructor(
                 sentCount = l.sentCount,
                 joining = l.joining,
                 feedback = feedback,
-                readUpTo = maxOf(l.readMark ?: 0L, l.reachedUpTo),
+                // While only the cache shows (no read mark yet): the stored marks, read without moving them.
+                readUpTo = shownReadUpTo(l.readMark, l.reachedUpTo, marks, channelId, now),
                 restored = l.restored,
-                connection = problem,
+                connection = problem ?: firstPageProblem(stream.loading, stream.error),
             )
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), RoomScreenState(channelId = channelId, isForum = isForum, me = c.me))
     }
@@ -259,9 +262,10 @@ class CommunityRoomViewModel @Inject constructor(
         local.update { l -> l.copy(catchingUp = false, readMark = l.readMark?.let { placedReadMark(stream.messages, it) }) }
     }
 
-    /** Offline: connects now instead of waiting for the next try. */
+    /** Offline: connects now instead of waiting for the next try; a first page that failed is asked for again. */
     fun retryConnection() {
         client?.retryNow()
+        firstPageRetries.tryEmit(Unit)
     }
 
     /** Loads the next older page when the user scrolls to the oldest message. */
