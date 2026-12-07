@@ -16,6 +16,7 @@ import com.cruxcoach.android.communityclient.DmFixtures.UNREAD
 import com.cruxcoach.communityclient.ChannelType
 import com.cruxcoach.communityclient.CommunityMessage
 import com.cruxcoach.communityclient.NotifyRoom
+import com.cruxcoach.communityclient.RoomUnread
 import com.cruxcoach.communityclient.RoomsState
 import com.cruxcoach.communityclient.SessionState
 import org.junit.Test
@@ -85,7 +86,7 @@ class CommunityDmStateTest {
         val state = buildListState(ROOMS, UNREAD, RoomPrefs(), SessionState.Ready, dmLooks = looks)
         assertEquals(listOf("Jonas Berg, Léna Kraft, Sanne Ost, +1 more", "Mira Stein", "Paul Fink"), state.dms.map { it.name })
         assertEquals(listOf(5L, 2L, 1L), state.dms.map { it.unread })
-        assertTrue(state.dms.first().mentioned)
+        assertFalse(state.dms.first().mentioned, "every DM message is for the user: no \"@\"")
         assertEquals(listOf("boulder-treff", "Training"), state.rooms.map { it.name })
         assertEquals(listOf("Ideen"), state.forums.map { it.name })
         assertTrue(state.showDms)
@@ -105,6 +106,9 @@ class CommunityDmStateTest {
         val hidden = ROOMS.rooms.map { if (it.channel.id == MIRA_DM) it.copy(dmHidden = true) else it }
         assertFalse(hasUnreadForDot(hidden, mapOf(MIRA_DM to UNREAD.getValue(MIRA_DM)), emptySet()))
         assertTrue(hasUnreadForDot(ROOMS.rooms, mapOf(MIRA_DM to UNREAD.getValue(MIRA_DM)), emptySet()))
+        // Muted: a "mention" in a DM (Buzz apps tag its people) lights nothing; in a room it does.
+        assertFalse(hasUnreadForDot(ROOMS.rooms, mapOf(TEAM_DM to UNREAD.getValue(TEAM_DM)), setOf(TEAM_DM)))
+        assertTrue(hasUnreadForDot(ROOMS.rooms, mapOf("training" to RoomUnread(3, mentioned = true)), setOf("training")))
 
         val failure = RoomActionFailure(RoomAction.HIDE, MIRA_DM, PublishError.REFUSED)
         val state = buildListState(ROOMS, UNREAD, RoomPrefs(), SessionState.Ready, RoomListChoices(failure = failure), dmLooks = looks)

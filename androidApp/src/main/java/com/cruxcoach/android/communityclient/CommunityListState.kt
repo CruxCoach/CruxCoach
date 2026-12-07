@@ -176,7 +176,8 @@ private fun RoomListItem.toRow(unread: RoomUnread?, prefs: RoomPrefs, look: DmLo
         isPrivate = channel.isPrivate,
         isMember = isMember,
         unread = counted?.count ?: 0,
-        mentioned = counted?.let { it.mentioned && it.count > 0 } ?: false,
+        // In a DM every message is for the user, and the Buzz apps tag its people in each: no "@" there.
+        mentioned = dm == null && counted?.let { it.mentioned && it.count > 0 } ?: false,
         favorite = isMember && id in prefs.favorites,
         muted = isMember && id in prefs.muted,
         onlyOwner = onlyOwner,
@@ -199,5 +200,6 @@ internal fun connectionProblem(session: SessionState): ConnectionProblem? = when
 internal fun hasUnreadForDot(rooms: List<RoomListItem>, unread: Map<String, RoomUnread>, muted: Set<String>): Boolean =
     rooms.any { room ->
         // A hidden DM keeps its count for when it comes back, but lights nothing meanwhile.
-        room.isMember && !room.dmHidden && unread[room.channel.id]?.let { it.count > 0 && (room.channel.id !in muted || it.mentioned) } == true
+        // A DM's "mention" is any message from a Buzz app (they tag the DM's people): it does not get past mute.
+        room.isMember && !room.dmHidden && unread[room.channel.id]?.let { it.count > 0 && (room.channel.id !in muted || (it.mentioned && room.channel.type != ChannelType.DM)) } == true
     }

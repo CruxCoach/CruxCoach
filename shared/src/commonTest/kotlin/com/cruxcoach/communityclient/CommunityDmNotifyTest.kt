@@ -14,7 +14,8 @@ import kotlin.test.assertTrue
 /**
  * The background check for DMs: every message in a DM is for the user, so it notifies whether or
  * not it names them, also a reply in someone else's thread; never the user's own, never a hidden
- * person's, never a read one, never in a muted DM, never twice. Made-up keys and words.
+ * person's, never a read one, never in a muted DM (not even when it names the user), never twice.
+ * Made-up keys and words.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class CommunityDmNotifyTest {
@@ -69,12 +70,19 @@ class CommunityDmNotifyTest {
     }
 
     @Test
-    fun aMentionInAMutedDm_stillNotifies() = runTest {
-        val mention = ev(1, t0 + 10, channel = quiet, tags = listOf(listOf("p", BOB)))
-        val relay = FakeNotifyRelay(listOf(mention))
+    fun aMutedDm_staysQuiet_evenWhenEveryMessageNamesTheUser() = runTest {
+        // The Buzz apps tag every person of a DM in each of its messages.
+        val tagged = ev(1, t0 + 10, channel = quiet, tags = listOf(listOf("p", BOB), listOf("p", ALICE)))
+        val loud = ev(2, t0 + 20, tags = listOf(listOf("p", BOB)))
+        val relay = FakeNotifyRelay(listOf(tagged, loud))
         val poller = CommunityNotifyPoller(MemoryNotifyStateStore(NotifyState(cursor = t0, rooms = rooms)), clock)
         val plan = poller.poll(check(relay), muted = setOf(quiet), hidden = emptySet(), localMarks = emptyMap())
-        assertEquals(NotifyReason.MENTION, plan.post.single().latest.reason)
+        val notice = plan.post.single()
+        assertEquals(dm, notice.room.id)
+        assertEquals(NotifyReason.DIRECT, notice.latest.reason, "in a DM a p tag is no mention")
+        val mentionRooms = relay.requests.first().single { f -> f["#p"] != null && f["#h"] != null }
+            .getValue("#h").let { it as kotlinx.serialization.json.JsonArray }.map { it.jsonPrimitive.content }
+        assertTrue(quiet !in mentionRooms, "a muted DM is not asked for mentions: $mentionRooms")
     }
 
     @Test
@@ -82,6 +90,8 @@ class CommunityDmNotifyTest {
         val plain = ev(1, t0, channel = room)
         assertEquals(null, NotifyRules.reasonOf(plain, BOB, emptySet(), direct = setOf(dm)))
         assertEquals(NotifyReason.DIRECT, NotifyRules.reasonOf(ev(2, t0), BOB, emptySet(), direct = setOf(dm)))
+        assertEquals(NotifyReason.DIRECT, NotifyRules.reasonOf(ev(4, t0, tags = listOf(listOf("p", BOB))), BOB, emptySet(), direct = setOf(dm)))
+        assertEquals(NotifyReason.MENTION, NotifyRules.reasonOf(ev(5, t0, channel = room, tags = listOf(listOf("p", BOB))), BOB, emptySet(), direct = setOf(dm)))
         assertEquals(null, NotifyRules.reasonOf(ev(3, t0, by = BOB), BOB, emptySet(), direct = setOf(dm)), "never the user's own")
     }
 }
