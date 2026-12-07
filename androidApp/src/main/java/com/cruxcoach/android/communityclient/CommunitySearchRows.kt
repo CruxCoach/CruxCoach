@@ -17,6 +17,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Reply
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -234,12 +235,13 @@ internal fun PersonResultRow(person: PersonResult, names: RoomPeople, actions: S
 }
 
 /**
- * A person's sheet: initials, name and chips, the short key with "Copy key", and "Hide person"
- * (or "Show" once hidden), on this device only as in the room.
+ * A person's sheet: initials, name and chips, "Message", the short key with "Copy npub", and "Hide
+ * person" (or "Show" once hidden), on this device only as in the room. Where "Message" failed
+ * ([failure]), one line under the buttons says why, on the sheet, where the user looks.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-internal fun PersonSheet(person: PersonResult, names: RoomPeople, actions: SearchActions, messaging: Boolean = false) {
+internal fun PersonSheet(person: PersonResult, names: RoomPeople, actions: SearchActions, messaging: Boolean = false, failure: PublishError? = null) {
     val clipboard = LocalClipboardManager.current
     ModalBottomSheet(onDismissRequest = actions.onClosePerson, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(
@@ -275,7 +277,40 @@ internal fun PersonSheet(person: PersonResult, names: RoomPeople, actions: Searc
                     )
                 }
             }
+            if (failure != null && !person.isMe && !person.hidden) {
+                MessageFailedLine(failure, { actions.onMessage(person.pubkey) }, actions.onDismissMessageFailure)
+            }
         }
+    }
+}
+
+/**
+ * "Message: offline" in one line, with "Retry" where trying again can help (as the list's failure
+ * lines), else "OK"; at a large font the button's symbol alone.
+ */
+@Composable
+private fun MessageFailedLine(error: PublishError, onRetry: () -> Unit, onDismiss: () -> Unit) {
+    val retryHelps = error == PublishError.NETWORK || error == PublishError.RATE_LIMITED || error == PublishError.SIGN_REFUSED
+    Row(
+        Modifier.fillMaxWidth().semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }.testTag("community_person_message_failed"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(Icons.Outlined.ErrorOutline, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
+        Text(
+            stringResource(R.string.community_dm_failed, stringResource(R.string.community_dm_message), shortReason(error)),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.error,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        LineButton(
+            stringResource(if (retryHelps) R.string.community_list_retry else R.string.action_ok),
+            if (retryHelps) Icons.Outlined.Refresh else Icons.Outlined.Close,
+            if (retryHelps) onRetry else onDismiss,
+            Modifier.testTag("community_person_message_retry"),
+        )
     }
 }
 

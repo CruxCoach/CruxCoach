@@ -354,11 +354,38 @@ class CommunitySearchViewModelTest {
         runCurrent()
         vm.message(jonas)
         runCurrent()
-        assertEquals(PublishError.NETWORK, vm.dmFailure.value)
+        assertEquals(PublishError.NETWORK, vm.state.value.messageFailure, "the sheet says why")
         assertNull(vm.openedDm.value)
         assertEquals(jonas, vm.state.value.person?.pubkey, "the sheet stays")
         vm.clearDmError()
-        assertNull(vm.dmFailure.value)
+        runCurrent()
+        assertNull(vm.state.value.messageFailure)
+
+        // Trying again clears the line; closing the sheet or another person's sheet does too.
+        vm.message(jonas)
+        runCurrent()
+        assertEquals(PublishError.NETWORK, vm.state.value.messageFailure)
+        vm.openPerson(mira)
+        runCurrent()
+        assertNull(vm.state.value.messageFailure, "not on another person's sheet")
+        vm.closePerson()
+        runCurrent()
+        assertNull(vm.state.value.person)
+    }
+
+    @Test
+    fun aFailure_afterTheSheetWasClosed_orAnotherOpened_showsNowhere() = runTest(main) {
+        port.dmAnswer = null to PublishError.REFUSED
+        val vm = model()
+        vm.openPerson(jonas)
+        runCurrent()
+        vm.message(jonas)
+        // Before the answer: the user went on to Mira's sheet.
+        vm.openPerson(mira)
+        runCurrent()
+        assertEquals(mira, vm.state.value.person?.pubkey)
+        assertNull(vm.state.value.messageFailure)
+        assertFalse(vm.state.value.messaging)
     }
 
     @Test
