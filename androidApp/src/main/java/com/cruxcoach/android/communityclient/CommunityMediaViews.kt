@@ -94,7 +94,10 @@ internal class MediaEnv(
     val audio: AudioControl,
     val openImages: (List<MediaAttachment>, Int) -> Unit,
     val playVideo: (MediaAttachment) -> Unit,
+    /** "Save": downloads and checks the attachment, then opens the system's save dialog. */
     val save: (MediaAttachment) -> Unit,
+    /** "Save" from the player, with the checked body it already holds: nothing is downloaded again. */
+    val saveHeld: (MediaAttachment, MediaBody) -> Unit = { attachment, _ -> save(attachment) },
 )
 
 /** Set by the room and thread screens; without it messages show their text only, links included. */
@@ -250,8 +253,10 @@ internal fun MediaImage(
     }
     val painter = rememberAsyncImagePainter(request, env.store.imageLoader)
     val state = painter.state
-    val problem = (state as? AsyncImagePainter.State.Error)?.let { problemOf(it.result.throwable) }
-    LaunchedEffect(problem) { onProblem(problem) }
+    // Only this request's failure counts: right after "Retry" the painter still holds the last one,
+    // and a new failure of the same kind must be told again, however fast it comes.
+    val problem = problemFor(state, request)
+    LaunchedEffect(problem, request) { onProblem(problem) }
     Box(modifier.then(if (shape != null) Modifier.clip(shape) else Modifier).background(MaterialTheme.colorScheme.surfaceVariant)) {
         val loaded = state is AsyncImagePainter.State.Success
         if (!loaded) BlurhashField(blurhash, widthPx, heightPx, Modifier.matchParentSize())
@@ -384,11 +389,15 @@ private fun VideoCard(attachment: MediaAttachment, env: MediaEnv) {
             .testTag("community_media_video")
         val poster = attachment.poster
         val posterType = poster?.let(MediaAttachment::posterType)
+        val saving by env.store.saving.collectAsState()
         val chips: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit = {
-            Icon(
-                Icons.Outlined.PlayArrow, null, tint = Color.White,
-                modifier = Modifier.align(Alignment.Center).size(52.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape).padding(8.dp),
-            )
+            Box(Modifier.align(Alignment.Center).size(52.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape), contentAlignment = Alignment.Center) {
+                if (saving == attachment.url) {
+                    CircularProgressIndicator(Modifier.size(28.dp), color = Color.White, strokeWidth = 2.dp)
+                } else {
+                    Icon(Icons.Outlined.PlayArrow, null, tint = Color.White, modifier = Modifier.size(36.dp))
+                }
+            }
             Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                 duration?.let { MediaChip(it) } ?: Spacer(Modifier)
                 attachment.size?.takeIf { sizeFits }?.let { MediaChip(Formatter.formatShortFileSize(context, it)) }
@@ -431,9 +440,12 @@ private fun FileChip(attachment: MediaAttachment, env: MediaEnv) {
     val warn = attachment.isExecutable
     val program = stringResource(R.string.community_media_program)
     val description = listOfNotNull(stringResource(R.string.community_media_file, attachment.name), size, program.takeIf { warn }).joinToString(", ")
+    val saving by env.store.saving.collectAsState()
+    val busy = saving == attachment.url
     Box {
         Surface(
             onClick = { menu = true },
+            enabled = !busy,
             shape = MEDIA_SHAPE,
             color = MaterialTheme.colorScheme.surfaceVariant,
             modifier = Modifier.widthIn(max = MAX_IMAGE_WIDTH).semantics { contentDescription = description }.testTag("community_media_file"),
@@ -455,7 +467,11 @@ private fun FileChip(attachment: MediaAttachment, env: MediaEnv) {
                         if (warn) WarningChip(program)
                     }
                 }
-                Icon(Icons.Outlined.Save, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                if (busy) {
+                    CircularProgressIndicator(Modifier.size(20.dp).testTag("community_media_saving"), strokeWidth = 2.dp)
+                } else {
+                    Icon(Icons.Outlined.Save, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                }
             }
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -479,13 +495,4 @@ private fun WarningChip(label: String) {
         Icon(Icons.Outlined.WarningAmber, null, tint = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.size(14.dp))
         Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onErrorContainer, maxLines = 1)
     }
-}
-
-/** `m:ss`, or `h:mm:ss` from an hour on. */
-internal fun formatDuration(seconds: Double): String {
-    val total = seconds.toLong().coerceAtLeast(0)
-    val h = total / 3600
-    val m = total % 3600 / 60
-    val s = total % 60
-    return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
 }

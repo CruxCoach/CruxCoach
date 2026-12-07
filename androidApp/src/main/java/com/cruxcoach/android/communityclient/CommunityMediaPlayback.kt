@@ -3,9 +3,14 @@ package com.cruxcoach.android.communityclient
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaDataSource
 import android.media.MediaPlayer
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.provider.DocumentsContract
 import android.webkit.MimeTypeMap
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContract
@@ -30,6 +35,8 @@ data class AudioState(
     val url: String? = null,
     val loading: Boolean = false,
     val playing: Boolean = false,
+    /** The note is ready to play (a tap plays it on). */
+    val prepared: Boolean = false,
     val positionMs: Int = 0,
     val durationMs: Int = 0,
     val problem: MediaProblem? = null,
@@ -42,20 +49,51 @@ interface AudioControl {
     /** Plays [attachment], pauses it, or plays it on; another voice note stops. */
     fun toggle(attachment: MediaAttachment, privateRoom: Boolean)
 
+    /** Pauses the note that plays and keeps its place (the app went to the background, another app took the sound). */
+    fun pause()
+
     fun stop()
 }
 
 /**
- * Voice notes through [MediaPlayer], from the checked download (a private room's from memory).
- * The file is never handed to another app; it is deleted when the next note starts or the screen goes.
+ * Audio focus while something plays: asked for before each start (for a while only,
+ * [AudioManager.AUDIOFOCUS_GAIN_TRANSIENT]), given back on pause and stop. When another app or a
+ * call takes it, [onLoss] pauses playback; [speech] pauses rather than plays on quieter.
  */
-internal class CommunityAudio(private val store: CommunityMediaStore) : AudioControl {
+internal class MediaFocus(context: Context, attributes: AudioAttributes, speech: Boolean, private val onLoss: () -> Unit) {
+    private val audio = context.getSystemService(AudioManager::class.java)
+    private val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+        .setAudioAttributes(attributes)
+        .setWillPauseWhenDucked(speech)
+        .setOnAudioFocusChangeListener({ change ->
+            val lost = change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT ||
+                (speech && change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
+            if (lost) onLoss()
+        }, Handler(Looper.getMainLooper()))
+        .build()
+
+    /** False when the phone does not give the sound now (a call): then nothing starts. */
+    fun request(): Boolean = audio == null || audio.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+
+    fun abandon() {
+        audio?.abandonAudioFocusRequest(request)
+    }
+}
+
+/**
+ * Voice notes through [MediaPlayer], from the checked download (a private room's from memory).
+ * The file is never handed to another app; it is deleted when the next note starts or the screen
+ * goes. It plays only with audio focus and pauses when the focus or the screen goes.
+ */
+internal class CommunityAudio(private val store: CommunityMediaStore, context: Context) : AudioControl {
     private val main = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val _state = MutableStateFlow(AudioState())
     override val state: StateFlow<AudioState> = _state.asStateFlow()
     private var player: MediaPlayer? = null
     private var body: MediaBody? = null
     private var job: Job? = null
+    private val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+    private val focus = MediaFocus(context, attributes, speech = true, onLoss = ::pause)
 
     override fun toggle(attachment: MediaAttachment, privateRoom: Boolean) {
         val now = _state.value
@@ -63,9 +101,8 @@ internal class CommunityAudio(private val store: CommunityMediaStore) : AudioCon
         if (now.url == attachment.url && now.loading) return
         if (now.url == attachment.url && current != null && now.problem == null) {
             if (now.playing) {
-                current.pause()
-                _state.update { it.copy(playing = false) }
-            } else {
+                pause()
+            } else if (now.prepared && focus.request()) {
                 current.start()
                 _state.update { it.copy(playing = true) }
                 tick()
@@ -82,6 +119,9 @@ internal class CommunityAudio(private val store: CommunityMediaStore) : AudioCon
             } catch (e: Exception) {
                 _state.update { it.copy(loading = false, problem = problemOf(e)) }
                 return@launch
+            } catch (e: OutOfMemoryError) {
+                _state.update { it.copy(loading = false, problem = MediaProblem.TOO_LARGE) }
+                return@launch
             }
             body = downloaded
             start(downloaded)
@@ -92,18 +132,25 @@ internal class CommunityAudio(private val store: CommunityMediaStore) : AudioCon
         val mp = MediaPlayer()
         player = mp
         try {
-            mp.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            mp.setAudioAttributes(attributes)
             when (downloaded) {
                 is MediaBody.OnDisk -> mp.setDataSource(downloaded.file.path)
                 is MediaBody.InMemory -> mp.setDataSource(BytesDataSource(downloaded.bytes))
             }
             mp.setOnPreparedListener {
-                it.start()
-                _state.update { s -> s.copy(loading = false, playing = true, durationMs = it.duration.takeIf { d -> d > 0 } ?: s.durationMs) }
-                tick()
+                val duration = it.duration.takeIf { d -> d > 0 }
+                // Without the sound (a call) the note waits, ready, for the next tap.
+                val go = focus.request()
+                if (go) it.start()
+                _state.update { s -> s.copy(loading = false, prepared = true, playing = go, durationMs = duration ?: s.durationMs) }
+                if (go) tick()
             }
-            mp.setOnCompletionListener { _state.update { s -> s.copy(playing = false, positionMs = 0) } }
+            mp.setOnCompletionListener {
+                focus.abandon()
+                _state.update { s -> s.copy(playing = false, positionMs = 0) }
+            }
             mp.setOnErrorListener { _, _, _ ->
+                focus.abandon()
                 _state.update { s -> s.copy(loading = false, playing = false, problem = MediaProblem.UNPLAYABLE) }
                 true
             }
@@ -111,6 +158,15 @@ internal class CommunityAudio(private val store: CommunityMediaStore) : AudioCon
         } catch (e: Exception) {
             _state.update { it.copy(loading = false, playing = false, problem = MediaProblem.UNPLAYABLE) }
         }
+    }
+
+    override fun pause() {
+        val current = player ?: return
+        if (!_state.value.playing) return
+        runCatching { current.pause() }
+        val position = runCatching { current.currentPosition }.getOrNull()
+        focus.abandon()
+        _state.update { it.copy(playing = false, positionMs = position ?: it.positionMs) }
     }
 
     private fun tick() {
@@ -128,6 +184,7 @@ internal class CommunityAudio(private val store: CommunityMediaStore) : AudioCon
         job = null
         player?.let { runCatching { it.stop() }; it.release() }
         player = null
+        focus.abandon()
         store.release(body)
         body = null
         _state.value = AudioState()
@@ -174,39 +231,48 @@ internal fun saveTargetOf(attachment: MediaAttachment): SaveTarget {
 }
 
 /**
- * Writes [attachment] to [uri], which the save dialog returned: downloaded and checked first
- * (nothing is written if the hash does not match), the download deleted afterwards. Tells how it
- * went in a short toast and returns the problem, if any.
+ * Writes the checked body of [pending] to [uri], which the save dialog created, and lets the body
+ * go. A document that could not be written completely is deleted again, so no empty file stays
+ * where the user chose. Tells how it went in a short toast and returns the problem, if any.
  */
-internal suspend fun saveTo(context: Context, store: CommunityMediaStore, attachment: MediaAttachment, privateRoom: Boolean, uri: Uri): MediaProblem? {
-    var body: MediaBody? = null
+internal suspend fun writeSaved(context: Context, store: CommunityMediaStore, pending: PendingSave, uri: Uri): MediaProblem? {
+    var written = false
     val problem = try {
-        body = store.downloadApproving(attachment, privateRoom)
         withContext(Dispatchers.IO) {
             val out = context.contentResolver.openOutputStream(uri, "w") ?: throw java.io.IOException("no output")
             out.use { stream ->
-                when (val b = body) {
+                when (val b = pending.body) {
                     is MediaBody.OnDisk -> b.file.inputStream().use { it.copyTo(stream) }
                     is MediaBody.InMemory -> stream.write(b.bytes)
-                    null -> Unit
                 }
             }
         }
+        written = true
         null
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
         problemOf(e)
     } finally {
-        store.release(body)
+        store.release(pending.body)
+        if (!written) discardDocument(context, uri)
     }
-    withContext(Dispatchers.Main) {
-        val text = when (problem) {
-            null -> R.string.community_media_saved
-            MediaProblem.CORRUPT -> R.string.community_media_corrupt
-            else -> R.string.community_media_save_failed
-        }
-        Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
-    }
+    toastSave(context, problem)
     return problem
+}
+
+/** The document the save dialog created, when nothing (or not all) could be written into it. */
+internal fun discardDocument(context: Context, uri: Uri) {
+    runCatching { DocumentsContract.deleteDocument(context.contentResolver, uri) }
+}
+
+/** "Saved", or why not, in a short toast. */
+internal suspend fun toastSave(context: Context, problem: MediaProblem?) = withContext(Dispatchers.Main) {
+    val text = when (problem) {
+        null -> R.string.community_media_saved
+        MediaProblem.CORRUPT -> R.string.community_media_corrupt
+        MediaProblem.TOO_LARGE -> R.string.community_media_too_large
+        else -> R.string.community_media_save_failed
+    }
+    Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
 }

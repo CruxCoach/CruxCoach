@@ -14,7 +14,6 @@ import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -119,35 +118,41 @@ internal class CommunityMediaHttp(
         .addNetworkInterceptor(NoRepeatInterceptor)
         .build()
 
-    override suspend fun bytes(ref: MediaRef, mime: String?, maxBytes: Long): ByteArray {
-        val out = ByteArrayOutputStream()
-        fetchInto(ref, mime, maxBytes, out)
-        return out.toByteArray()
-    }
+    /**
+     * In memory, held once: with a Content-Length (the relay sends one) the body is read straight
+     * into an array of that size; only without one does it grow in pieces, joined once at the end.
+     */
+    override suspend fun bytes(ref: MediaRef, mime: String?, maxBytes: Long): ByteArray =
+        fetch(ref, mime, maxBytes) { input, length -> readHashed(input, length, maxBytes) }
 
     override suspend fun toFile(ref: MediaRef, mime: String?, maxBytes: Long, target: File) {
         try {
-            withContext(Dispatchers.IO) { target.outputStream() }.use { fetchInto(ref, mime, maxBytes, it) }
+            withContext(Dispatchers.IO) { target.outputStream() }.use { sink ->
+                fetch(ref, mime, maxBytes) { input, _ -> Unit to copyHashed(input, maxBytes, sink) }
+            }
         } catch (e: Throwable) {
             target.delete()
             throw e
         }
     }
 
-    private suspend fun fetchInto(ref: MediaRef, mime: String?, maxBytes: Long, sink: OutputStream) {
+    /** Requests [ref] and lets [read] take the body (with its announced length, -1 if none) and hash it; the hash must match. */
+    private suspend fun <T> fetch(ref: MediaRef, mime: String?, maxBytes: Long, read: (InputStream, Long) -> Pair<T, String>): T {
         if (!isMediaUrl(ref.url)) throw MediaLoadException.NotAllowed()
         val header = tokens.header() ?: throw MediaLoadException.NeedsApproval()
         val request = Request.Builder().url(ref.url).get().tag(MediaFetchTag::class.java, MediaFetchTag).build()
-        val hash = execute(request) { response ->
+        val (result, hash) = execute(request) { response ->
             if (response.code == 401) tokens.invalidate(header)
             if (response.code != 200) throw MediaLoadException.Refused(response.code)
             val type = response.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase()
             if (mime != null && type != mime) throw MediaLoadException.Corrupt("type")
             val body = response.body ?: throw MediaLoadException.Refused(response.code)
-            if (body.contentLength() > maxBytes) throw MediaLoadException.TooLarge()
-            body.byteStream().use { copyHashed(it, maxBytes, sink) }
+            val length = body.contentLength()
+            if (length > maxBytes) throw MediaLoadException.TooLarge()
+            body.byteStream().use { read(it, length) }
         }
         if (hash != ref.sha256) throw MediaLoadException.Corrupt("hash")
+        return result
     }
 
     private suspend fun <T> execute(request: Request, read: (Response) -> T): T = withContext(Dispatchers.IO) {
@@ -179,8 +184,56 @@ internal fun copyHashed(input: InputStream, maxBytes: Long, sink: OutputStream):
         digest.update(buffer, 0, n)
         sink.write(buffer, 0, n)
     }
-    return digest.digest().joinToString("") { "%02x".format(it) }
+    return digest.hex()
 }
+
+/**
+ * Reads [input] into memory, at most [maxBytes], with its SHA-256 (hex). With a known [length]
+ * the bytes go straight into one array of that size, and a body that runs shorter or longer is
+ * refused; without one they are read in pieces and joined once, so no buffer grows by copying.
+ */
+internal fun readHashed(input: InputStream, length: Long, maxBytes: Long): Pair<ByteArray, String> {
+    val digest = MessageDigest.getInstance("SHA-256")
+    if (length in 0..maxBytes) {
+        val bytes = ByteArray(length.toInt())
+        var filled = 0
+        while (filled < bytes.size) {
+            val n = input.read(bytes, filled, minOf(READ_CHUNK, bytes.size - filled))
+            if (n < 0) throw MediaLoadException.Corrupt("length")
+            digest.update(bytes, filled, n)
+            filled += n
+        }
+        if (input.read() >= 0) throw MediaLoadException.Corrupt("length")
+        return bytes to digest.hex()
+    }
+    val pieces = ArrayList<ByteArray>()
+    var total = 0L
+    while (true) {
+        val piece = ByteArray(READ_CHUNK)
+        var filled = 0
+        while (filled < piece.size) {
+            val n = input.read(piece, filled, piece.size - filled)
+            if (n < 0) break
+            filled += n
+        }
+        total += filled
+        if (total > maxBytes) throw MediaLoadException.TooLarge()
+        digest.update(piece, 0, filled)
+        if (filled == piece.size) pieces += piece else pieces += piece.copyOf(filled)
+        if (filled < READ_CHUNK) break
+    }
+    val bytes = ByteArray(total.toInt())
+    var at = 0
+    for (piece in pieces) {
+        System.arraycopy(piece, 0, bytes, at, piece.size)
+        at += piece.size
+    }
+    return bytes to digest.hex()
+}
+
+private const val READ_CHUNK = 256 * 1024
+
+private fun MessageDigest.hex(): String = digest().joinToString("") { "%02x".format(it) }
 
 /** The bytes start like an image of [mime]: what the decoder sees is what the `imeta` and the server announced. */
 internal fun imageBytesMatch(bytes: ByteArray, mime: String): Boolean {

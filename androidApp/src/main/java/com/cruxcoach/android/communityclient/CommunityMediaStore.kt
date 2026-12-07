@@ -1,7 +1,9 @@
 package com.cruxcoach.android.communityclient
 
+import android.app.ActivityManager
 import android.content.Context
 import coil.ImageLoader
+import coil.compose.AsyncImagePainter
 import coil.decode.DataSource
 import coil.decode.ImageSource
 import coil.disk.DiskCache
@@ -23,9 +25,13 @@ import com.cruxcoach.communityclient.RoomListItem
 import com.cruxcoach.communityclient.UnixClock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
-import okio.Buffer
+import okio.buffer
+import okio.source
 import java.io.File
 
 /**
@@ -41,18 +47,25 @@ internal sealed interface MediaBody {
     class InMemory(val bytes: ByteArray) : MediaBody
 }
 
+/** A checked body waiting for the save dialog's answer. */
+internal class PendingSave(val attachment: MediaAttachment, val body: MediaBody)
+
 /** Why an attachment shows no content, as the screen tells it: one line, and the button that helps. */
 enum class MediaProblem { NEEDS_APPROVAL, FAILED, CORRUPT, TOO_LARGE, UNPLAYABLE }
 
 internal fun problemOf(error: Throwable?): MediaProblem = when (error) {
     is MediaLoadException.NeedsApproval -> MediaProblem.NEEDS_APPROVAL
     is MediaLoadException.Corrupt -> MediaProblem.CORRUPT
-    is MediaLoadException.TooLarge -> MediaProblem.TOO_LARGE
+    is MediaLoadException.TooLarge, is OutOfMemoryError -> MediaProblem.TOO_LARGE
     is kotlinx.coroutines.CancellationException -> MediaProblem.FAILED
     // A checked body the decoder cannot read cannot be shown either.
     is IllegalStateException -> MediaProblem.CORRUPT
     else -> MediaProblem.FAILED
 }
+
+/** What [state] tells about [request]: the failure of an earlier request (before "Retry") counts as none. */
+internal fun problemFor(state: AsyncImagePainter.State, request: ImageRequest): MediaProblem? =
+    (state as? AsyncImagePainter.State.Error)?.takeIf { it.result.request.data == request.data }?.let { problemOf(it.result.throwable) }
 
 /**
  * One community's media on this phone, made with its client in [CommunityClientHolder]: the
@@ -71,6 +84,8 @@ class CommunityMediaStore internal constructor(
     private val callFactory: OkHttpClient? = null,
     private val allowInsecure: Boolean = false,
     private val allowHardware: Boolean = true,
+    /** The most a private room's video, voice note or file may hold in memory ([memoryCapFor] on a phone). */
+    private val memoryCap: Long = PRIVATE_MAX_BYTES,
 ) {
     private val loader = lazy {
         ImageLoader.Builder(context)
@@ -89,8 +104,17 @@ class CommunityMediaStore internal constructor(
     /** A private room's images as checked bytes, in memory only, so the viewer need not fetch them again. */
     private val privateImages = MemoryBytes(PRIVATE_IMAGE_BYTES)
 
-    /** The attachment the system's save dialog is open for; here, so it outlives the screen behind the dialog. */
-    internal var pendingSave: Pair<MediaAttachment, Boolean>? = null
+    /** The checked body the system's save dialog is open for; here, so it outlives the screen behind the dialog. */
+    @Volatile
+    private var pendingSave: PendingSave? = null
+
+    private val _saving = MutableStateFlow<String?>(null)
+
+    /** The address of the attachment a save is being prepared for (downloaded and checked before the dialog opens). */
+    internal val saving: StateFlow<String?> = _saving.asStateFlow()
+
+    /** Holders of each download file beyond the first; [release] deletes the file when the last lets go. */
+    private val holds = HashMap<File, Int>()
 
     init {
         // Downloads left behind by an ended process.
@@ -139,21 +163,36 @@ class CommunityMediaStore internal constructor(
         override fun create(data: MediaImage, options: Options, imageLoader: ImageLoader): Fetcher = object : Fetcher {
             override suspend fun fetch(): SourceResult {
                 val (bytes, source) = imageBytes(data.ref, data.mime, data.privateRoom)
-                return SourceResult(ImageSource(Buffer().write(bytes), options.context), data.mime, source)
+                // Read from the checked array as the decoder goes, not copied into a buffer first.
+                return SourceResult(ImageSource(bytes.inputStream().source().buffer(), options.context), data.mime, source)
             }
         }
     }
 
+    /** The most a download for playing or saving may have: less for a private room's, which stays in memory. */
+    internal fun downloadCap(privateRoom: Boolean): Long = if (privateRoom) memoryCap else FILE_MAX_BYTES
+
+    /** The `imeta` size already says the attachment is over [downloadCap]: nothing is requested. */
+    internal fun tooLargeToDownload(attachment: MediaAttachment, privateRoom: Boolean): Boolean =
+        (attachment.size ?: 0) > downloadCap(privateRoom)
+
     /**
      * A video, voice note or file for playing or saving, checked like an image. A private room's
-     * stays in memory (at most [PRIVATE_MAX_BYTES]); others go to a download file, which
-     * [release] deletes.
+     * stays in memory (at most [downloadCap]); others go to a download file, which [release]
+     * deletes. Running out of memory counts as too large.
      */
-    internal suspend fun download(attachment: MediaAttachment, privateRoom: Boolean): MediaBody {
+    internal suspend fun download(attachment: MediaAttachment, privateRoom: Boolean): MediaBody = try {
+        fetchBody(attachment, privateRoom)
+    } catch (e: OutOfMemoryError) {
+        throw MediaLoadException.TooLarge()
+    }
+
+    private suspend fun fetchBody(attachment: MediaAttachment, privateRoom: Boolean): MediaBody {
+        if (tooLargeToDownload(attachment, privateRoom)) throw MediaLoadException.TooLarge()
         if (attachment.kind == MediaKind.IMAGE) withContext(Dispatchers.IO) { cached(attachment.ref.sha256) }?.let { return MediaBody.InMemory(it) }
         // A file is never decoded, so only its hash must match; what plays must also be of its announced type.
         val mime = attachment.mime.takeIf { attachment.kind != MediaKind.FILE }
-        if (privateRoom) return MediaBody.InMemory(network.bytes(attachment.ref, mime, PRIVATE_MAX_BYTES))
+        if (privateRoom) return MediaBody.InMemory(network.bytes(attachment.ref, mime, memoryCap))
         val target = withContext(Dispatchers.IO) { disk.newDownload(attachment.ref.ext) }
         network.toFile(attachment.ref, mime, FILE_MAX_BYTES, target)
         return MediaBody.OnDisk(target)
@@ -167,9 +206,48 @@ class CommunityMediaStore internal constructor(
         download(attachment, privateRoom)
     }
 
-    internal fun release(body: MediaBody?) {
-        (body as? MediaBody.OnDisk)?.file?.delete()
+    /** One more holder of [body] (the player's video, saved as well): its file goes after the last [release]. */
+    internal fun retain(body: MediaBody) {
+        if (body is MediaBody.OnDisk) synchronized(holds) { holds[body.file] = (holds[body.file] ?: 0) + 1 }
     }
+
+    internal fun release(body: MediaBody?) {
+        val file = (body as? MediaBody.OnDisk)?.file ?: return
+        val last = synchronized(holds) {
+            val others = holds[file] ?: 0
+            if (others > 0) holds[file] = others - 1 else holds.remove(file)
+            others == 0
+        }
+        if (last) file.delete()
+    }
+
+    /**
+     * "Save": downloads and checks [attachment] (or takes the body [held] that is already here),
+     * so the save dialog opens only for bytes that can be written. Over the `imeta` size cap,
+     * nothing is requested. While it runs, [saving] names the attachment.
+     */
+    internal suspend fun prepareSave(attachment: MediaAttachment, privateRoom: Boolean, held: MediaBody? = null): MediaBody {
+        if (held != null) {
+            retain(held)
+            return held
+        }
+        if (tooLargeToDownload(attachment, privateRoom)) throw MediaLoadException.TooLarge()
+        if (!_saving.compareAndSet(null, attachment.url)) throw MediaLoadException.Refused(0)
+        try {
+            return downloadApproving(attachment, privateRoom)
+        } finally {
+            _saving.value = null
+        }
+    }
+
+    /** The dialog opens for [attachment] with its checked [body]. */
+    internal fun holdForSave(attachment: MediaAttachment, body: MediaBody) {
+        pendingSave?.let { release(it.body) }
+        pendingSave = PendingSave(attachment, body)
+    }
+
+    /** What the dialog was opened for, once; null when nothing waits (the process ended meanwhile). */
+    internal fun takePendingSave(): PendingSave? = pendingSave.also { pendingSave = null }
 
     /** The user tapped "Load images" (Amber): one signature for the next hour. */
     suspend fun approve(): Boolean = tokens.approve()
@@ -178,7 +256,7 @@ class CommunityMediaStore internal constructor(
     fun wipe() {
         if (loader.isInitialized()) imageLoader.memoryCache?.clear()
         privateImages.clear()
-        pendingSave = null
+        dropDownloads()
         disk.wipe()
         tokens.clear()
     }
@@ -187,7 +265,13 @@ class CommunityMediaStore internal constructor(
     internal fun close() {
         if (loader.isInitialized()) imageLoader.memoryCache?.clear()
         privateImages.clear()
+        dropDownloads()
         disk.clearDownloads()
+    }
+
+    private fun dropDownloads() {
+        takePendingSave()?.let { release(it.body) }
+        synchronized(holds) { holds.clear() }
     }
 
     override fun toString(): String = "CommunityMediaStore(${endpoint.host})"
@@ -196,8 +280,14 @@ class CommunityMediaStore internal constructor(
         /** Images above this are refused. */
         const val IMAGE_MAX_BYTES = 25L * 1024 * 1024
 
-        /** A private room's videos, voice notes and files, which stay in memory. */
+        /** A private room's videos, voice notes and files, which stay in memory: at most this, less on a phone with a small heap ([memoryCapFor]). */
         const val PRIVATE_MAX_BYTES = 64L * 1024 * 1024
+
+        /** A quarter of the app's heap, at most [PRIVATE_MAX_BYTES]: 32 MB at a 128 MB heap, 48 MB at 192 MB. */
+        internal fun memoryCapFor(context: Context): Long {
+            val heapMb = context.getSystemService(ActivityManager::class.java)?.memoryClass ?: 128
+            return minOf(PRIVATE_MAX_BYTES, heapMb * 1024L * 1024 / 4)
+        }
 
         /** Other videos, voice notes and files (downloaded to a file). */
         const val FILE_MAX_BYTES = 256L * 1024 * 1024
@@ -214,7 +304,10 @@ class CommunityMediaStore internal constructor(
         fun create(context: Context, endpoint: CommunityEndpoint, signer: CommunitySigner, clock: UnixClock, needsUser: () -> Boolean, scope: CoroutineScope): CommunityMediaStore {
             val tokens = MediaReadTokens(endpoint.host, signer, clock, needsUser)
             val http = CommunityMediaHttp(endpoint, tokens)
-            return CommunityMediaStore(context.applicationContext, endpoint, tokens, http, MediaDiskCache(dirFor(context, endpoint)), scope, callFactory = http.client)
+            return CommunityMediaStore(
+                context.applicationContext, endpoint, tokens, http, MediaDiskCache(dirFor(context, endpoint)), scope,
+                callFactory = http.client, memoryCap = memoryCapFor(context),
+            )
         }
 
         /** Wipes [endpoint]'s disk cache while no store is open for it. */

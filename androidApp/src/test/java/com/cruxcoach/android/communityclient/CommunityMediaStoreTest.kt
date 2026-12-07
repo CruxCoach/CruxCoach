@@ -49,11 +49,11 @@ class CommunityMediaStoreTest {
 
     private fun tokens(amber: Boolean = false) = MediaReadTokens(endpoint.host, signer, clock) { amber }
 
-    private fun store(network: MediaNetwork, tokens: MediaReadTokens = tokens()) =
-        CommunityMediaStore(context, endpoint, tokens, network, MediaDiskCache(dir), CoroutineScope(Job()), allowHardware = false)
+    private fun store(network: MediaNetwork, tokens: MediaReadTokens = tokens(), memoryCap: Long = CommunityMediaStore.PRIVATE_MAX_BYTES) =
+        CommunityMediaStore(context, endpoint, tokens, network, MediaDiskCache(dir), CoroutineScope(Job()), allowHardware = false, memoryCap = memoryCap)
 
-    private fun attachment(hash: String, ext: String, kind: MediaKind, mime: String?) = MediaAttachment(
-        requireNotNull(CommunityMediaUrls.parse("https://community.cruxcoach.org/media/$hash.$ext", endpoint)), kind, mime,
+    private fun attachment(hash: String, ext: String, kind: MediaKind, mime: String?, size: Long? = null) = MediaAttachment(
+        requireNotNull(CommunityMediaUrls.parse("https://community.cruxcoach.org/media/$hash.$ext", endpoint)), kind, mime, size = size,
     )
 
     private fun files() = if (dir.exists()) dir.walkTopDown().filter { it.isFile }.toList() else emptyList()
@@ -201,5 +201,88 @@ class CommunityMediaStoreTest {
         // And a forgotten community's folder goes even without an open store.
         CommunityMediaStore.wipeDisk(context, endpoint)
         assertFalse(CommunityMediaStore.dirFor(context, endpoint).exists())
+    }
+
+    @Test
+    fun save_overTheImetaCap_requestsNothing() = runBlocking<Unit> {
+        val network = FakeMediaNetwork()
+        val video = network.add(ByteArray(100) { 3 })
+        val store = store(network, memoryCap = 1000)
+        assertFailsWith<MediaLoadException.TooLarge> {
+            store.prepareSave(attachment(video, "mp4", MediaKind.VIDEO, "video/mp4", size = 5000), privateRoom = true)
+        }
+        // The same for playing; an open room's download may be larger.
+        assertFailsWith<MediaLoadException.TooLarge> { store.download(attachment(video, "mp4", MediaKind.VIDEO, "video/mp4", size = 5000), privateRoom = true) }
+        assertEquals(0, network.requests)
+        assertIs<MediaBody.OnDisk>(store.prepareSave(attachment(video, "mp4", MediaKind.VIDEO, "video/mp4", size = 5000), privateRoom = false))
+        // A quarter of the heap, at most 64 MB.
+        val heapMb = context.getSystemService(android.app.ActivityManager::class.java).memoryClass
+        assertEquals(minOf(CommunityMediaStore.PRIVATE_MAX_BYTES, heapMb * 1024L * 1024 / 4), CommunityMediaStore.memoryCapFor(context))
+    }
+
+    @Test
+    fun save_aFailedDownload_leavesNothingAndEndsTheBusyState() = runBlocking<Unit> {
+        val network = FakeMediaNetwork()
+        val file = network.add("%PDF-1.4 plan".encodeToByteArray())
+        network.corrupt += file
+        val store = store(network)
+        assertFailsWith<MediaLoadException.Corrupt> { store.prepareSave(attachment(file, "pdf", MediaKind.FILE, "application/pdf"), privateRoom = false) }
+        assertNull(store.saving.value)
+        assertNull(store.takePendingSave())
+        assertTrue(File(dir, "downloads").listFiles().orEmpty().isEmpty())
+    }
+
+    @Test
+    fun save_ofThePlayersVideo_reusesItsBody_whichGoesAfterBothLetGo() = runBlocking<Unit> {
+        val network = FakeMediaNetwork()
+        val video = network.add(ByteArray(3000) { (it % 7).toByte() })
+        val store = store(network)
+        val clip = attachment(video, "mp4", MediaKind.VIDEO, "video/mp4")
+        val playing = assertIs<MediaBody.OnDisk>(store.downloadApproving(clip, privateRoom = false))
+        val saved = store.prepareSave(clip, privateRoom = false, held = playing)
+        assertTrue(saved === playing)
+        assertEquals(1, network.requests)
+        store.holdForSave(clip, saved)
+        // The dialog's answer comes: the save lets go, the player still plays from the file.
+        store.release(assertNotNull(store.takePendingSave()).body)
+        assertTrue(playing.file.exists())
+        store.release(playing)
+        assertFalse(playing.file.exists())
+    }
+
+    @Test
+    fun aWipe_dropsTheBodyWaitingForTheSaveDialog() = runBlocking<Unit> {
+        val network = FakeMediaNetwork()
+        val file = network.add(ByteArray(200) { 5 })
+        val store = store(network)
+        val pdf = attachment(file, "pdf", MediaKind.FILE, "application/pdf")
+        val body = assertIs<MediaBody.OnDisk>(store.prepareSave(pdf, privateRoom = false))
+        store.holdForSave(pdf, body)
+        store.wipe()
+        assertNull(store.takePendingSave())
+        assertFalse(body.file.exists())
+    }
+
+    @Test
+    fun runningOutOfMemory_countsAsTooLarge() = runBlocking<Unit> {
+        val network = FakeMediaNetwork()
+        val video = network.add(ByteArray(100) { 1 })
+        network.exhausting += video
+        val store = store(network)
+        assertFailsWith<MediaLoadException.TooLarge> { store.download(attachment(video, "mp4", MediaKind.VIDEO, "video/mp4"), privateRoom = true) }
+        assertEquals(MediaProblem.TOO_LARGE, problemOf(OutOfMemoryError()))
+    }
+
+    @Test
+    fun afterRetry_theLastRequestsFailureNoLongerCounts() {
+        val store = store(FakeMediaNetwork())
+        val ref = attachment("ab".repeat(32), "png", MediaKind.IMAGE, "image/png").ref
+        val first = store.imageRequest(ref, "image/png", false, 100, 100, "0-0")
+        val retry = store.imageRequest(ref, "image/png", false, 100, 100, "1-0")
+        val failed = coil.compose.AsyncImagePainter.State.Error(null, coil.request.ErrorResult(null, first, MediaLoadException.Refused(404)))
+        assertEquals(MediaProblem.FAILED, problemFor(failed, first))
+        // Right after "Retry" the painter still holds the first failure: it is not the retry's.
+        assertNull(problemFor(failed, retry))
+        assertNull(problemFor(coil.compose.AsyncImagePainter.State.Empty, retry))
     }
 }

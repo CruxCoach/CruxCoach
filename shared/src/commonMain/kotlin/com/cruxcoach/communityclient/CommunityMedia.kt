@@ -192,10 +192,14 @@ internal fun withoutLinksTo(content: String, urls: List<String>): String {
     for (url in urls.distinct()) {
         if (!text.contains(url)) continue
         val address = Regex.escape(url)
-        val link = Regex("""!?\[(?:[^\[\]\\\n]|\\.)*]\(\s*<?$address>?(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)""")
+        val linkPattern = """!?\[(?:[^\[\]\\\n]|\\.)*]\(\s*<?$address>?(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)"""
+        // A spoiler wrapped around exactly the link (Buzz desktop's `||![image](url)||`) goes with it.
+        val wrapped = Regex("""\|\|[ \t]*$linkPattern[ \t]*\|\|""")
         val bare = Regex("""(?m)^[ \t]*<?$address>?[ \t]*$""")
-        text = bare.replace(link.replace(text, ""), "")
+        text = bare.replace(Regex(linkPattern).replace(wrapped.replace(text, ""), ""), "")
     }
     if (text == content) return content
+    // `||` delimiter lines with nothing left between them (a spoiler block around a removed link).
+    text = text.replace(Regex("""(?m)^[ \t]*\|\|[ \t]*\n(?:[ \t]*\n)*[ \t]*\|\|[ \t]*$"""), "")
     return text.replace(Regex("""\n[ \t]*(?:\n[ \t]*)+\n"""), "\n\n").trim()
 }
