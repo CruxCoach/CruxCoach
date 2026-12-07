@@ -56,6 +56,15 @@ SELECT view_key, MAX(created_at) AS newest, MAX(saved_at) AS saved FROM cached_e
 clearAll:
 DELETE FROM cached_event;
 
+-- Offline search: the room views with an event whose stored JSON is LIKE :pattern (SQLite ignores
+-- ASCII case), in :room only unless it is empty, the views with the newest events first.
+viewsMatching:
+SELECT view_key, room FROM cached_event
+WHERE room != '' AND (:room = '' OR room = :room) AND json LIKE :pattern
+GROUP BY view_key, room
+ORDER BY MAX(created_at) DESC
+LIMIT :limit;
+
 meta:
 SELECT meta_value FROM cache_meta WHERE meta_key = ?;
 

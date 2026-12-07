@@ -5,8 +5,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
 import kotlin.io.encoding.Base64
 
 /** What the relay says about itself (NIP-11). */
@@ -77,6 +79,25 @@ class CommunityApi(
         return withContext(work) { parseVerified(answer) }
     }
 
+    /**
+     * People whose name or display name start with the words of [query]: `POST /profiles/search`
+     * with exactly `query` (1 to 100 characters) and `limit` (1 to 100), NIP-98 with the body's
+     * hash, as the Buzz phone app asks (crates/buzz-relay/src/api/profiles.rs). The relay answers
+     * with their kind:0 events, best match first; events with a bad signature are dropped. Read
+     * and checked on [work], as a query's.
+     */
+    suspend fun searchProfiles(query: String, limit: Int): List<CommunityEvent> {
+        val url = endpoint.httpUrl("/profiles/search")
+        val body = buildJsonObject {
+            put("query", query)
+            put("limit", limit)
+        }.toString()
+        val result = http.post(url, body, JSON_HEADERS + authHeader(url, "POST", body))
+        // Never the body: it may repeat what was asked.
+        if (result.status !in 200..299) throw CommunityException("people search: HTTP ${result.status}")
+        return withContext(work) { parseVerified(result.body, "people search") }.filter { it.kind == CommunityKinds.PROFILE }
+    }
+
     /** One NIP-CW channel window page (top-level rows, newest first). */
     suspend fun channelWindow(channelId: String, cursor: WindowCursor?, limit: Int = 50, relayPubkey: String?): WindowPage {
         val answer = post(listOf(CommunityFilters.channelWindow(channelId, limit, cursor)))
@@ -94,9 +115,9 @@ class CommunityApi(
     }
 
     /** The events of a `/query` answer whose signatures hold: tens of milliseconds for a page on a phone. */
-    private fun parseVerified(answer: String): List<CommunityEvent> {
+    private fun parseVerified(answer: String, what: String = "query"): List<CommunityEvent> {
         val array = runCatching { CommunityJson.parseToJsonElement(answer).jsonArray }.getOrNull()
-            ?: throw CommunityException("query: not a JSON array")
+            ?: throw CommunityException("$what: not a JSON array")
         return array.mapNotNull { CommunityEvent.fromJson(it) }.filter { runCatching { verifier.verify(it) }.getOrDefault(false) }
     }
 
