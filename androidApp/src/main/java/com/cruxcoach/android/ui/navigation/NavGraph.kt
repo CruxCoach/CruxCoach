@@ -217,6 +217,9 @@ object Routes {
 
     /** A deep link that opens Community (an invite link from outside, see `communityInviteRoute`). */
     fun isCommunity(route: String) = route == COMMUNITY
+
+    /** A community notification's room or thread (`communityNotificationRoute`). */
+    fun isCommunityTarget(route: String) = com.cruxcoach.android.communityclient.communityNotificationRoute(route) != null
     fun communityRoom(channelId: String, type: String, focus: String? = null) =
         "community_room/$channelId/$type" + (focus?.let { "?focus=$it" } ?: "")
     fun communityThread(channelId: String, type: String, rootId: String) = "community_thread/$channelId/$type/$rootId"
@@ -315,6 +318,9 @@ fun CruxCoachNavHost(
         val route = deepLinkRoute ?: return@LaunchedEffect
         navController.currentBackStackEntryFlow.first()
         when {
+            // A community notification: its room or thread, a fresh screen unless it is on top.
+            Routes.isCommunityTarget(route) && com.cruxcoach.android.communityclient.CommunityClientHolder.isAvailable ->
+                com.cruxcoach.android.communityclient.openCommunityTarget(navController, route)
             route.startsWith("board_climb_detail/") ->
                 // Replace an already-open climb detail. The detail VM reads its
                 // climbUuid once at init from SavedStateHandle, so reusing the

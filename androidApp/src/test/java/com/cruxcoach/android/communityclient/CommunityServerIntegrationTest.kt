@@ -295,6 +295,9 @@ class CommunityServerIntegrationTest {
             assertTrue(topicIds.containsAll(topics.map { it.id }), "paging reached the first topic: ${topicIds.size} topics")
             assertEquals(1, allTopics.commentCounts[post.id], "the first topic's comment is counted")
 
+            // Notifications (S11): the joiner's background check reports a mention and a reply in its thread.
+            checkNotify(endpoint, owner, joiner, joinerSigner, streamId, clock, http)
+
             // Roles from the relay's member list; the owner cannot leave the community.
             assertEquals("owner", owner.relayRole())
             assertEquals("member", joiner.relayRole())

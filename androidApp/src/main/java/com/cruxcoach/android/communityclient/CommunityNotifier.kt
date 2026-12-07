@@ -1,0 +1,133 @@
+package com.cruxcoach.android.communityclient
+
+import android.util.Log
+import com.cruxcoach.communityclient.CommunityEndpoint
+import com.cruxcoach.communityclient.CommunityNotifyCheck
+import com.cruxcoach.communityclient.CommunityNotifyPoller
+import com.cruxcoach.communityclient.NotifyOutcome
+import com.cruxcoach.communityclient.NotifyStateStore
+import com.cruxcoach.communityclient.RoomNotice
+import com.cruxcoach.communityclient.UnixClock
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
+import javax.inject.Inject
+
+/** The community and the key whose messages notify. */
+internal data class NotifyTarget(val endpoint: CommunityEndpoint, val pubkey: String) {
+    /** Where its notification state lives, as the read state does: per key and community. */
+    val scope: String get() = "$pubkey@${endpoint.host}"
+}
+
+/** What the phone lets the app show. */
+enum class NotifyPermission { ALLOWED, NOT_ALLOWED, CHANNEL_BLOCKED }
+
+/** What the background check reads from the app; nothing of it names a Quartz type, so tests fake it. */
+internal interface CommunityNotifyPort {
+    /** The joined community and the key it knows, when the feature is on; null otherwise. */
+    fun target(): NotifyTarget?
+
+    /** Signatures need Amber: the background never asks for one. */
+    val usesAmber: Boolean
+
+    /** The switch "Benachrichtigungen" (on by default). */
+    fun switchOn(): Boolean
+    fun permission(): NotifyPermission
+
+    /** The app is on screen: it shows unread itself. */
+    suspend fun onScreen(): Boolean
+    fun store(target: NotifyTarget): NotifyStateStore
+
+    /** Muted rooms and hidden people of this key and community on this device. */
+    fun roomPrefs(target: NotifyTarget): RoomPrefs
+
+    /** The read marks this device keeps (the room list's merged view). */
+    fun localMarks(target: NotifyTarget): Map<String, Long>
+
+    /** One check, signed with the target's key on this phone. */
+    fun check(target: NotifyTarget): CommunityNotifyCheck
+}
+
+/** Where notifications go: the phone's notification shade, or a list in tests. */
+internal interface CommunityNoticeSink {
+    fun post(target: NotifyTarget, notices: List<RoomNotice>)
+    fun cancel(rooms: Set<String>)
+    fun cancelAll()
+}
+
+/** How a background run of the community leg ended; logged, nothing else. */
+internal enum class NotifyRun { OFF, AMBER, SWITCH_OFF, NOT_ALLOWED, ON_SCREEN, TOO_SOON, FIRST_RUN, NO_ROOMS, NO_ANSWER, CHECKED, TIMEOUT, FAILED }
+
+/**
+ * The community leg of the notification worker: every 15 minutes, while the app is not on screen,
+ * one short check for mentions and replies ([CommunityNotifyPoller], [CommunityNotifyCheck]).
+ * It runs only for a joined community with the feature on, a key on this phone (never Amber), the
+ * switch on and notifications allowed; otherwise it connects to nothing and signs nothing. It
+ * never throws and never logs a message, a name or a room: only how it ended.
+ */
+class CommunityNotifier internal constructor(
+    private val port: CommunityNotifyPort,
+    private val sink: CommunityNoticeSink,
+    private val clock: UnixClock,
+    private val legTimeoutMs: Long = LEG_TIMEOUT_MS,
+) {
+    @Inject
+    constructor(holder: CommunityClientHolder) : this(holder.notifyPort, holder.notices.sink, holder.unixClock)
+
+    /** One run; whatever happens, the worker's own result stays as it is. */
+    suspend fun run() {
+        val started = System.nanoTime()
+        val outcome = try {
+            withTimeoutOrNull(legTimeoutMs) { runGated() } ?: NotifyRun.TIMEOUT
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // The class only: a message could carry content.
+            Log.w(TAG, "event=community_notify_error type=${e.javaClass.simpleName}")
+            NotifyRun.FAILED
+        }
+        Log.i(TAG, "event=community_notify outcome=$outcome ms=${(System.nanoTime() - started) / 1_000_000}")
+    }
+
+    internal suspend fun runGated(): NotifyRun {
+        val target = port.target() ?: return NotifyRun.OFF
+        val poller = CommunityNotifyPoller(port.store(target), clock)
+        val blocked = when {
+            port.usesAmber -> NotifyRun.AMBER
+            !port.switchOn() -> NotifyRun.SWITCH_OFF
+            port.permission() != NotifyPermission.ALLOWED -> NotifyRun.NOT_ALLOWED
+            else -> null
+        }
+        if (blocked != null) {
+            // Nothing shows now; the next run that may ask starts from then.
+            poller.skip(onScreen = false)
+            sink.cancelAll()
+            return blocked
+        }
+        if (port.onScreen()) {
+            poller.skip(onScreen = true)
+            return NotifyRun.ON_SCREEN
+        }
+        if (!poller.mayAsk(MIN_GAP_SECONDS)) return NotifyRun.TOO_SOON
+        val prefs = port.roomPrefs(target)
+        val plan = poller.poll(port.check(target), prefs.muted, prefs.hidden, port.localMarks(target))
+        if (plan.cancel.isNotEmpty()) sink.cancel(plan.cancel)
+        if (plan.post.isNotEmpty()) sink.post(target, plan.post)
+        Log.i(TAG, "event=community_notify_plan posted=${plan.post.size} cancelled=${plan.cancel.size}")
+        return when (plan.outcome) {
+            NotifyOutcome.FIRST_RUN -> NotifyRun.FIRST_RUN
+            NotifyOutcome.NO_ROOMS -> NotifyRun.NO_ROOMS
+            NotifyOutcome.NO_ANSWER -> NotifyRun.NO_ANSWER
+            NotifyOutcome.CHECKED -> NotifyRun.CHECKED
+        }
+    }
+
+    companion object {
+        private const val TAG = "CommunityNotify"
+
+        /** The whole leg, gates to the last notification; the check itself gives up a little earlier. */
+        const val LEG_TIMEOUT_MS = 20_000L
+
+        /** A retry of the worker (its other legs failed) or a second run soon after asks nothing again. */
+        const val MIN_GAP_SECONDS = 10 * 60L
+    }
+}

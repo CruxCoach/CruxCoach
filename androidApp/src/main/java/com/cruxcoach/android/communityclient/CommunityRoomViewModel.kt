@@ -82,6 +82,9 @@ class CommunityRoomViewModel @Inject constructor(
     private val focus: String? = savedState.get<String>("focus")?.takeIf { it.isNotBlank() }
     private val client: CommunityClient? = holder.client()
 
+    // On screen (also from a notification): the room's notification goes.
+    init { holder.roomOpened(channelId) }
+
     /** The community's media (images, videos, voice notes, files) on this phone. */
     val media: CommunityMediaStore? = holder.media()
     private val local = MutableStateFlow(RoomLocal())

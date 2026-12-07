@@ -385,6 +385,11 @@ class MainActivity : AppCompatActivity() {
             raw.startsWith("message_thread/") &&
                 raw.removePrefix("message_thread/")
                     .matches(Regex("^[0-9a-fA-F]{1,128}$")) -> raw
+            // A community notification: Community, or one room or thread by its ids (feature and
+            // development builds only). Opens a screen; sends nothing by itself.
+            com.cruxcoach.android.communityclient.CommunityClientHolder.isAvailable &&
+                (raw == com.cruxcoach.android.ui.navigation.Routes.COMMUNITY ||
+                    com.cruxcoach.android.ui.navigation.Routes.isCommunityTarget(raw)) -> raw
             else -> {
                 android.util.Log.w(
                     "MainActivity",

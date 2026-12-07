@@ -183,6 +183,11 @@ Implementation references: [BackupRepository](androidApp/src/main/java/com/cruxc
   Both confirmations say when a key does not come back (random, imported
   or earlier keys without a backup, whatever the mode); the backup is
   offered whenever an own key exists.
+- **Notifications.** With the switch on (default), the notification worker
+  connects every 15 minutes while the app is not on screen, signs in with the
+  community key on this phone (never Amber) and asks only for new messages in
+  the user's rooms; the lock screen shows no room, name or text, and the
+  worker logs none. Off, Amber or not allowed: no connection, no signature.
 - Leakage of the community key from `CommunityAccounts`,
   `EncryptedCommunityKeyVault` or the export dialogs, and of an invite code
   from the join pass, is in scope.
