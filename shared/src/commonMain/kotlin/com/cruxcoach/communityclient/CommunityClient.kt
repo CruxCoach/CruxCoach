@@ -196,6 +196,19 @@ class CommunityClient(
     private val profilesLock = Mutex()
     private val requestedProfiles = HashSet<String>()
 
+    /** Search: messages on the relay (offline: in the cache), rooms in the list, people ([CommunitySearch]). */
+    val search: CommunitySearch = CommunitySearch(
+        find = { api.query(listOf(it)) },
+        changes = { session.query(listOf(it), timeoutMs = CommunitySearch.CHANGES_TIMEOUT_MS) },
+        findPeople = { query, limit -> api.searchProfiles(query, limit) },
+        cache = cache,
+        roomList = { _rooms.value.rooms },
+        hidden = { hiddenAuthors.value },
+        profiles = { _profiles.value },
+        profileOf = { CommunityProfile.fromEvent(it, owners) },
+        me = signer.pubkey,
+    )
+
     fun start() {
         if (watcher != null) return
         startedAt = elapsedMillis()
