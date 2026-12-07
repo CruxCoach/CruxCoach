@@ -218,6 +218,35 @@ class CommunityNotifyTest {
     }
 
     @Test
+    fun afterAFreshStart_theOverlapNeverReachesBackBeforeIt() = runTest {
+        // From before the user turned notifications on: never notified, also not by a later check.
+        val before = ev(1, t0 + 50, tags = listOf(namesMe))
+        val relay = FakeNotifyRelay(listOf(before))
+        val state = store(cursor = null)
+        val poller = CommunityNotifyPoller(state, clock)
+        assertEquals(NotifyOutcome.FIRST_RUN, poller.poll(check(relay), emptySet(), emptySet(), emptyMap()).outcome)
+        assertEquals(t0 + 100, state.load().startedAt)
+
+        now = t0 + 500
+        assertTrue(poller.poll(check(relay), emptySet(), emptySet(), emptyMap()).post.isEmpty())
+        now = t0 + 1_400
+        assertTrue(poller.poll(check(relay), emptySet(), emptySet(), emptyMap()).post.isEmpty())
+        val sinces = relay.requests.map { request -> request.first { it["#p"] != null }.getValue("since").jsonPrimitive.long }
+        assertEquals(listOf(t0 + 100, t0 + 100), sinces, "cursor - overlap would be ${t0 + 500 - CommunityNotifyPoller.OVERLAP_SECONDS}")
+
+        // Once the window has moved past the start, the overlap counts in full.
+        now = t0 + 2_300
+        poller.poll(check(relay), emptySet(), emptySet(), emptyMap())
+        assertEquals(t0 + 1_400 - CommunityNotifyPoller.OVERLAP_SECONDS, relay.requests.last().first { it["#p"] != null }.getValue("since").jsonPrimitive.long)
+
+        // The switch going on again is a fresh start too.
+        poller.skip(onScreen = false)
+        now = t0 + 5_000
+        poller.skip(onScreen = true)
+        assertEquals(t0 + 5_000, state.load().startedAt)
+    }
+
+    @Test
     fun aRelayThatNeverAnswers_endsWithinTheTimeout_andClosesTheConnection() = runTest {
         val relay = FakeNotifyRelay(silent = true)
         val signer = FakeSigner()

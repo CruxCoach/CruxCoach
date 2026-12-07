@@ -43,7 +43,7 @@ internal suspend fun checkNotify(
     val rooms = listOf(NotifyRoom(streamId, "notify"))
     fun poller(store: MemoryNotifyStateStore) = CommunityNotifyPoller(store, clock)
     // As after a first run: the check asks from the cursor itself, here from `start`.
-    fun fresh() = MemoryNotifyStateStore(NotifyState(cursor = start, fromCursor = true, rooms = rooms))
+    fun fresh() = MemoryNotifyStateStore(NotifyState(cursor = start, startedAt = start, rooms = rooms))
     fun check() = CommunityNotifyCheck(endpoint, OkHttpCommunitySocketFactory(http), joinerSigner, JvmTestVerifier, clock)
 
     val joinerRoot = accepted(joiner.sendMessage(streamId, "a question from the joiner"))
