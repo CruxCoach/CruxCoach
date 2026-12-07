@@ -90,8 +90,16 @@ sealed interface TimelineItem {
 /** The key of a run of joins (or a single join) whose newest join is [newestJoinId]. */
 fun joinsKey(newestJoinId: String): String = "joins-$newestJoinId"
 
-/** A failed message's text on its way back into the composer; [id] is the message's local id, so it goes in once. */
-data class RestoredDraft(val id: String, val text: String, val mentions: List<MentionCandidate>)
+/**
+ * A failed message's text on its way back into the composer; [id] is the message's local id, so it
+ * goes in once. Its [attachments] go back to the composer's picks through the view model.
+ */
+data class RestoredDraft(
+    val id: String,
+    val text: String,
+    val mentions: List<MentionCandidate>,
+    val attachments: List<com.cruxcoach.communityclient.OutgoingAttachment> = emptyList(),
+)
 
 /** The room as the bar above the timeline shows it, and what the info card shows. */
 data class RoomHeader(

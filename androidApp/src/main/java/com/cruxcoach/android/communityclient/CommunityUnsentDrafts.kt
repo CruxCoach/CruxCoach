@@ -1,13 +1,22 @@
 package com.cruxcoach.android.communityclient
 
 import com.cruxcoach.communityclient.MentionCandidate
+import com.cruxcoach.communityclient.OutgoingAttachment
 
 /**
  * An own room message that has not reached the relay, as the room screen keeps it in its saved
  * state: if Android ends the app in the background, the text comes back as a failed message.
- * No signed event: it is signed anew when sent again. Nothing goes to disk here (that is S19).
+ * No signed event: it is signed anew when sent again. Nothing goes to disk here (that is S19);
+ * its [attachments] are files in the community's outgoing folder, named, with what the server
+ * answered for those already uploaded (they are not uploaded again).
  */
-internal data class UnsentDraft(val localId: String, val text: String, val createdAt: Long, val mentions: List<MentionCandidate>)
+internal data class UnsentDraft(
+    val localId: String,
+    val text: String,
+    val createdAt: Long,
+    val mentions: List<MentionCandidate>,
+    val attachments: List<OutgoingAttachment> = emptyList(),
+)
 
 internal object UnsentDrafts {
     /** Saved state goes through a Binder transaction, which has about 1 MB for everything. */
@@ -26,7 +35,13 @@ internal object UnsentDrafts {
         return kept.reversed()
     }
 
-    /** One flat list of strings, a type saved state takes as it is. */
+    /** Marks a draft's attachments after its mentions; a local id never looks like it. */
+    private const val ATTACHMENTS = "\u0001attachments"
+
+    /**
+     * One flat list of strings, a type saved state takes as it is. A draft with attachments gets
+     * [ATTACHMENTS], their count and their fields after its mentions; one without is written as before.
+     */
     fun encode(drafts: List<UnsentDraft>): ArrayList<String> = ArrayList<String>().apply {
         for (draft in drafts) {
             add(draft.localId)
@@ -34,6 +49,11 @@ internal object UnsentDrafts {
             add(draft.text)
             add(draft.mentions.size.toString())
             draft.mentions.forEach { add(it.pubkey); add(it.label) }
+            if (draft.attachments.isNotEmpty()) {
+                add(ATTACHMENTS)
+                add(draft.attachments.size.toString())
+                addAll(OutgoingAttachments.encode(draft.attachments))
+            }
         }
     }
 
@@ -46,8 +66,16 @@ internal object UnsentDrafts {
             val createdAt = flat[i + 1].toLongOrNull() ?: break
             val count = flat[i + 3].toIntOrNull()?.takeIf { it >= 0 && i + 4 + 2 * it <= flat.size } ?: break
             val mentions = (0 until count).map { MentionCandidate(flat[i + 4 + 2 * it], flat[i + 5 + 2 * it]) }
-            drafts += UnsentDraft(flat[i], flat[i + 2], createdAt, mentions)
-            i += 4 + 2 * count
+            var next = i + 4 + 2 * count
+            var attachments = emptyList<OutgoingAttachment>()
+            if (next < flat.size && flat[next] == ATTACHMENTS) {
+                val n = flat.getOrNull(next + 1)?.toIntOrNull() ?: break
+                attachments = OutgoingAttachments.decode(flat, next + 2, n)
+                if (attachments.size != n) break
+                next += 2 + n * OutgoingAttachments.FIELDS
+            }
+            drafts += UnsentDraft(flat[i], flat[i + 2], createdAt, mentions, attachments)
+            i = next
         }
         return drafts
     }

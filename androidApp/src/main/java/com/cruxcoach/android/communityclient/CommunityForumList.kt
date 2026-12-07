@@ -269,6 +269,7 @@ private fun PendingTopicCard(item: OutgoingMessage, onResend: () -> Unit, onRest
                     )
                 }
             }
+            Box(Modifier.padding(end = 8.dp)) { OutgoingAttachments(item) }
             if (item.state == OutgoingState.FAILED) FailedLine(item, onResend, onRestore)
         }
     }

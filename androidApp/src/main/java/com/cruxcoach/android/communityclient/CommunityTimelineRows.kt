@@ -264,7 +264,7 @@ internal fun OutgoingRow(
         Column(Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             if (showHeader) HeaderLine(authorName(me, people, me), people.suffix(me), rememberTimeFormat().ofSeconds(item.createdAt), own = true, edited = false)
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Box(Modifier.weight(1f)) { RichText(style = linkStyle()) { CommunityMarkdown(item.text) } }
+                Box(Modifier.weight(1f)) { if (item.text.isNotEmpty()) RichText(style = linkStyle()) { CommunityMarkdown(item.text) } }
                 if (item.state == OutgoingState.SENDING) {
                     Icon(
                         Icons.Outlined.Schedule,
@@ -274,6 +274,7 @@ internal fun OutgoingRow(
                     )
                 }
             }
+            OutgoingAttachments(item)
             if (item.state == OutgoingState.FAILED) FailedLine(item, onResend, onRestore)
         }
     }

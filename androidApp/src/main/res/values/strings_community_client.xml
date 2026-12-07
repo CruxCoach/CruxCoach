@@ -293,4 +293,28 @@
     <string name="community_media_pause">Pause</string>
     <string name="community_media_voice_playing">Voice message, %1$s, playing</string>
     <string name="community_media_voice_paused">Voice message, %1$s, paused</string>
+
+    <!-- S10: sending pictures and files -->
+    <string name="community_attach_add">Add picture or file</string>
+    <string name="community_attach_photo">Photo</string>
+    <string name="community_attach_camera">Camera</string>
+    <string name="community_attach_file">File</string>
+    <string name="community_attach_image_item">Picture %1$d</string>
+    <string name="community_attach_preparing">Preparing</string>
+    <string name="community_attach_remove">Remove %1$s</string>
+    <string name="community_attach_too_big_image">Too big · max. 40 MB</string>
+    <string name="community_attach_too_big_file">Too big · max. 100 MB</string>
+    <string name="community_attach_audio">No audio files</string>
+    <string name="community_attach_program">No programs</string>
+    <string name="community_attach_video">No videos yet</string>
+    <string name="community_attach_unsupported">Type not possible</string>
+    <string name="community_attach_unreadable">Not readable</string>
+    <string name="community_attach_limit">At most 10</string>
+    <string name="community_attach_camera_refused">Camera not allowed</string>
+    <string name="community_attach_settings">Settings</string>
+    <string name="community_attach_dismiss">Hide</string>
+    <string name="community_camera_shutter">Take photo</string>
+    <string name="community_camera_unavailable">No camera</string>
+    <string name="community_upload_percent">%1$d%%</string>
+    <string name="community_upload_progress">Uploading, %1$d%%</string>
 </resources>
