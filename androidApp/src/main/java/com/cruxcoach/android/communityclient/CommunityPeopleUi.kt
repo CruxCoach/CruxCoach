@@ -52,7 +52,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.cruxcoach.android.R
-import com.cruxcoach.communityclient.AgentWording
 import com.cruxcoach.communityclient.CommunityProfile
 import com.cruxcoach.communityclient.ThreadSummary
 import androidx.compose.foundation.layout.Spacer
@@ -270,7 +269,5 @@ internal fun rememberPeopleWording(): PeopleWording {
     val marked = stringResource(R.string.community_agent_name_marked)
     val you = stringResource(R.string.community_client_you)
     val more = stringResource(R.string.community_dm_more)
-    return remember(ofOwner, marked, you, more) {
-        PeopleWording(AgentWording({ owner, name -> String.format(ofOwner, owner, name) }, { name -> String.format(marked, name) }), you) { n -> String.format(more, n) }
-    }
+    return remember(ofOwner, marked, you, more) { PeopleWording(ofOwner, marked, you, more) }
 }
