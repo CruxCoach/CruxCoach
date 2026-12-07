@@ -230,6 +230,30 @@ class CommunityParsingTest {
         assertFalse(buffer.add(listOf(CommunityTestEvents.reply)))
     }
 
+    /** A reply deleted after it came live no longer counts: the only one deleted, the head shows no replies. */
+    @Test
+    fun timelineBuffer_aDeletedLiveReply_leavesTheCount() {
+        fun deletion(kind: Int, target: String, n: Int) =
+            event(kind, listOf(listOf("h", CHANNEL), listOf("e", target)), pubkey = BOB, createdAt = 1_760_025_900, id = id(n))
+        val buffer = TimelineBuffer(CHANNEL, topLevelOnly = true)
+        buffer.add(listOf(CommunityTestEvents.message, CommunityTestEvents.reply))
+        assertEquals(1, buffer.threadSummaries().getValue(id(10)).replyCount)
+        // Its author deletes the only reply: nothing is left to count, so the head has no chip.
+        assertTrue(buffer.add(listOf(deletion(CommunityKinds.DELETION, id(11), 40))))
+        assertNull(buffer.threadSummaries()[id(10)])
+
+        // On top of the relay's summary: a room admin removes one of two live replies.
+        val withSummary = TimelineBuffer(CHANNEL, topLevelOnly = true)
+        withSummary.add(listOf(CommunityTestEvents.message))
+        withSummary.addSummaries(listOfNotNull(ThreadSummary.fromEvent(CommunityTestEvents.threadSummary)))
+        withSummary.add(listOf(CommunityTestEvents.reply, CommunityTestEvents.nestedReply))
+        withSummary.add(listOf(deletion(CommunityKinds.GROUP_DELETE_EVENT, id(12), 41)))
+        val summary = withSummary.threadSummaries().getValue(id(10))
+        assertEquals(5, summary.replyCount)
+        assertEquals(8, summary.descendantCount)
+        assertEquals(1_760_025_700L, summary.lastReplyAt)
+    }
+
     @Test
     fun systemNotices_parseKnownTypes_andHideUnknownOnes() {
         val joined = assertNotNull(CommunityMessage.fromEvent(CommunityTestEvents.memberJoined))

@@ -55,24 +55,29 @@ class TimelineBuffer(private val channelId: String, private val topLevelOnly: Bo
 
     /**
      * Reply stats per thread head: the relay's summary plus replies that arrived live
-     * after it. A live reply no newer than the summary's last reply is already counted.
+     * after it. A live reply no newer than the summary's last reply is already counted;
+     * one deleted since (by its author or a room admin) no longer counts, as on the relay. A head
+     * without a summary whose live replies were all deleted has none.
      */
     fun threadSummaries(): Map<String, ThreadSummary> {
+        val deleted = aux.values.filter { it.kind == CommunityKinds.DELETION || it.kind == CommunityKinds.GROUP_DELETE_EVENT }
+            .flatMapTo(HashSet()) { it.tagValues("e") }
         val keys = summaries.keys + liveReplies.keys
-        return keys.associateWith { root ->
+        return keys.mapNotNull { root ->
             val base = summaries[root]
             val newer = liveReplies[root]?.values.orEmpty()
-                .filter { base?.lastReplyAt == null || it.createdAt > base.lastReplyAt }
+                .filter { it.id !in deleted && (base?.lastReplyAt == null || it.createdAt > base.lastReplyAt) }
                 .sortedByDescending { it.createdAt }
+            if (base == null && newer.isEmpty()) return@mapNotNull null
             val directNew = newer.count { it.thread?.parentId == root }
-            ThreadSummary(
+            root to ThreadSummary(
                 rootId = root,
                 replyCount = (base?.replyCount ?: 0) + directNew,
                 descendantCount = (base?.descendantCount ?: 0) + newer.size,
                 lastReplyAt = listOfNotNull(base?.lastReplyAt, newer.firstOrNull()?.createdAt).maxOrNull(),
                 participants = (newer.map { it.author } + base?.participants.orEmpty()).distinct().take(10),
             )
-        }
+        }.toMap()
     }
 
     val size: Int get() = rows.size
