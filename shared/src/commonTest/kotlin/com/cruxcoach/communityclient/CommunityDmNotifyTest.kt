@@ -192,6 +192,64 @@ class CommunityDmNotifyTest {
     }
 
     @Test
+    fun aDmNotReadYet_isNotAskedAgain_afterNotificationsWereTurnedOffAndOn() = runTest {
+        val fresh = "room-dm-new"
+        val hello = ev(61, t0 + 10, channel = fresh, by = carol)
+        val relay = FakeNotifyRelay(listOf(opened(60, fresh, t0 + 5), hello))
+        val store = MemoryNotifyStateStore(NotifyState(cursor = t0, rooms = rooms, relayKey = RELAY))
+        val poller = CommunityNotifyPoller(store, clock)
+        val isFollowUp = followUpFor(fresh)
+        relay.closing = { if (isFollowUp(it)) "error: query timed out" else null }
+        now = t0 + 7_200
+        poller.poll(check(relay), emptySet(), emptySet(), emptyMap())
+        assertTrue(fresh in store.load().catchUp)
+        relay.closing = { null }
+
+        // Off, and on again days later: from then on, without what came before.
+        poller.skip(onScreen = false)
+        now += 9 * 86_400
+        poller.skip(onScreen = true)
+        now += 900
+        val asked = relay.requests.size
+        assertTrue(poller.poll(check(relay), emptySet(), emptySet(), emptyMap()).post.isEmpty())
+        assertTrue(relay.requests.drop(asked).none(isFollowUp))
+
+        // One kept from before the start (a check that ended after the switch went off) is not asked either.
+        store.update { it.copy(catchUp = mapOf(fresh to NotifyCatchUp(t0 - 900))) }
+        now += 900
+        val later = relay.requests.size
+        assertTrue(poller.poll(check(relay), emptySet(), emptySet(), emptyMap()).post.isEmpty())
+        assertTrue(relay.requests.drop(later).none(isFollowUp))
+    }
+
+    @Test
+    fun aDmReadOnlyOnALaterTry_notifiesEachMessageOnce() = runTest {
+        val fresh = "room-dm-new"
+        // Opened and written in just before the first check, so the next one's own request reads it.
+        val hello = ev(61, t0 + 50, channel = fresh, by = carol)
+        val relay = FakeNotifyRelay(listOf(opened(60, fresh, t0 + 5), hello))
+        val store = MemoryNotifyStateStore(NotifyState(cursor = t0, rooms = rooms, relayKey = RELAY))
+        val poller = CommunityNotifyPoller(store, clock)
+        val isFollowUp = followUpFor(fresh)
+        relay.closing = { if (isFollowUp(it)) "error: query timed out" else null }
+
+        val posts = buildList {
+            addAll(poller.poll(check(relay), emptySet(), emptySet(), emptyMap()).post)
+            now += 900
+            addAll(poller.poll(check(relay), emptySet(), emptySet(), emptyMap()).post)
+            assertEquals(2, store.load().catchUp.getValue(fresh).tries, "failed twice")
+            relay.closing = { null }
+            now += 900
+            val asked = relay.requests.size
+            addAll(poller.poll(check(relay), emptySet(), emptySet(), emptyMap()).post)
+            assertTrue(relay.requests.drop(asked).any(isFollowUp), "read on the third try")
+        }
+
+        assertEquals(listOf(hello.id), posts.map { it.latest.id }, "once")
+        assertTrue(store.load().catchUp.isEmpty())
+    }
+
+    @Test
     fun aNewDm_theUserCannotRead_isNotAskedAbout_andBlocksNothing() = runTest {
         // Opened with the user, who has left it again since (kind:9001 from another app): the relay refuses its messages.
         val left = "room-dm-left"
