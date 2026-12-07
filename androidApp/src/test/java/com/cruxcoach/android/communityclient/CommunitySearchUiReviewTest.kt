@@ -35,8 +35,9 @@ import org.robolectric.annotation.GraphicsMode
 
 /**
  * Design review of the search (S15): the empty screen with its one line, messages with the match
- * in bold, rooms, people, a search in one room, results from the offline cache, the failed line,
- * and a search whose pages so far had nothing to show, paging on.
+ * in bold (one in a DM, by the DM's name), rooms, people, a search in one room and one in a DM,
+ * results from the offline cache, the failed line, and a search whose pages so far had nothing to
+ * show, paging on.
  * Dark and light, English and German, at 320 and 411 dp and font scale 1.0 and 2.0 into
  * `CRUXCOACH_UI_REVIEW_DIR`. Skipped unless that variable is set. Invented names, no people.
  */
@@ -67,9 +68,17 @@ class CommunitySearchUiReviewTest(
             .associate { (key, name) -> key to CommunityProfile(key, name, null, null, 1) }
         const val NOW = 1_800_000_000L
 
-        private fun channel(id: String, name: String, type: ChannelType = ChannelType.STREAM, private: Boolean = false, topic: String? = null) = CommunityChannel(
+        private fun channel(
+            id: String,
+            name: String,
+            type: ChannelType = ChannelType.STREAM,
+            private: Boolean = false,
+            topic: String? = null,
+            participants: List<String> = emptyList(),
+        ) = CommunityChannel(
             id = id, name = name, type = type, about = "", topic = topic, isPrivate = private, isHidden = false,
             isArchived = false, joinRole = "member", labels = emptyList(), creator = null, createdAt = null, revisionAt = 1,
+            participants = participants,
         )
 
         val ROOMS = listOf(
@@ -78,6 +87,12 @@ class CommunitySearchUiReviewTest(
             RoomListItem(channel("qa", "Fragen & Antworten", ChannelType.FORUM, topic = "Technik, Training, Material"), isMember = true, lastActivityAt = null),
             RoomListItem(channel("setters", "Routensetzer", private = true), isMember = true, lastActivityAt = null),
             RoomListItem(channel("kb-west", "Kilterboard West", topic = "Halle West, Kilterboard 12×12"), isMember = false, lastActivityAt = null),
+            RoomListItem(channel("dm-mira", "", ChannelType.DM, private = true, participants = listOf(ME, MIRA)), isMember = true, lastActivityAt = null),
+            RoomListItem(
+                channel("dm-group", "Group DM (5)", ChannelType.DM, private = true, participants = listOf(ME, MIRA, JONAS, LENA, NOAH)),
+                isMember = true,
+                lastActivityAt = null,
+            ),
         )
     }
 
@@ -147,15 +162,17 @@ class CommunitySearchUiReviewTest(
             term = term, scope = scope, room = room, failed = failed, offline = offline, messages = messages, hasMore = hasMore,
             rooms = if (scope == SearchScope.ROOMS && term != null) CommunitySearch.matchRooms(ROOMS, term) else emptyList(), people = people,
         )
-        val words = PeopleWording(you = if (locale == "de") "Du" else "You")
+        val words = PeopleWording(you = if (locale == "de") "Du" else "You", moreOf = if (locale == "de") "+%1\$d weitere" else "+%1\$d more")
         return buildSearchState(found, scope, room, null, online, ROOMS, PROFILES, emptySet(), ME, words, NOW).copy(input = input)
     }
 
     private val kilterMessages
         get() = listOf(
             msg(MIRA, 4 * 60, "Wer ist heute Abend am **Kilterboard**? Ich wäre ab 19 Uhr da."),
+            msg(MIRA, 30 * 60, "Bringst du die Kilter-Bürste mit?", room = "dm-mira"),
             msg(JONAS, 3 * 3_600, "Am Kilterboard sind neue Probleme im 40°-Bereich geschraubt, vor allem Leisten und ein paar Sloper.", room = "kilter"),
             msg(LENA, 26 * 3_600, "Kilter ist heute zu.", thread = true),
+            msg(JONAS, 2 * 86_400, "Samstag Kilter, wer kommt mit?", room = "dm-group"),
             msg(ME, 9 * 86_400, "Weiß jemand, wie man am Kilterboard die Neigung verstellt?", room = "qa", kind = CommunityKinds.FORUM_POST),
         )
 
@@ -181,6 +198,11 @@ class CommunitySearchUiReviewTest(
     @Test
     fun inRoom() = shoot("in-room", "community_search_message") {
         CommunitySearchContent(state("tape", messages = listOf(msg(JONAS, 50 * 60, "Ich bringe Tape mit."), msg(MIRA, 2 * 86_400, "Hat jemand noch Tape übrig?")), room = ROOM), SearchActions())
+    }
+
+    @Test
+    fun inDm() = shoot("in-dm", "community_search_message") {
+        CommunitySearchContent(state("tape", messages = listOf(msg(MIRA, 20 * 60, "Hast du noch Tape?", room = "dm-mira"), msg(ME, 19 * 60, "Ja, Tape bringe ich mit.", room = "dm-mira")), room = "dm-mira"), SearchActions())
     }
 
     @Test

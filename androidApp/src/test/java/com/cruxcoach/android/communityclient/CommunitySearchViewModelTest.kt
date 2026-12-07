@@ -100,6 +100,12 @@ class CommunitySearchViewModelTest {
         override val hidden = MutableStateFlow(emptySet<String>())
         val requested = mutableListOf<String>()
         val hides = mutableListOf<Pair<String, Boolean>>()
+        val dms = mutableListOf<String>()
+        var dmAnswer: Pair<String?, PublishError?> = "dm-new" to null
+        override suspend fun openDm(pubkey: String): Pair<String?, PublishError?> {
+            dms += pubkey
+            return dmAnswer
+        }
         override fun requestProfiles(pubkeys: Collection<String>) {
             requested += pubkeys
         }
@@ -290,6 +296,69 @@ class CommunitySearchViewModelTest {
         vm.closePerson()
         runCurrent()
         assertNull(vm.state.value.person)
+    }
+
+    private fun dm(id: String, people: List<String>, name: String = "", hidden: Boolean = false) = RoomListItem(
+        CommunityChannel(
+            id, name, ChannelType.DM, "", null, isPrivate = true, isHidden = true, isArchived = false, joinRole = null, labels = emptyList(),
+            creator = me, createdAt = null, revisionAt = 1, participants = people,
+        ),
+        isMember = true,
+        lastActivityAt = null,
+        dmHidden = hidden,
+    )
+
+    @Test
+    fun dms_showByTheListsName_aHiddenOneNot_andTheChipOfADm() = runTest(main) {
+        val lena = "d3".repeat(32)
+        val noah = "e4".repeat(32)
+        port.profiles.value = listOf(mira to "Mira Stein", jonas to "Jonas Berg", lena to "Lena Kraft", noah to "Noah Weiss")
+            .associate { (key, name) -> key to CommunityProfile(key, name, null, null, 1) }
+        port.rooms.value = port.list + dm("dm-1", listOf(me, mira)) + dm("dm-g", listOf(me, mira, jonas, lena, noah), "Group DM (5)") +
+            dm("dm-h", listOf(me, jonas), hidden = true)
+        port.fake.found = listOf(
+            message(1, mira, "Kilter morgen?", channel = "dm-1"),
+            message(2, jonas, "Kilter heute?", channel = "dm-g"),
+            message(3, jonas, "Kilter, nur wir zwei", channel = "dm-h"),
+        )
+        val vm = model()
+        type(vm, "kilter")
+        val shown = vm.state.value.messages
+        assertEquals(listOf("Mira Stein", "Jonas Berg, Lena Kraft, Mira Stein, +1 more"), shown.map { it.roomName })
+        assertEquals(listOf(false, true), shown.map { it.groupDm })
+        assertEquals(listOf("dm", "dm"), shown.map { it.roomType })
+
+        val fromDm = model(SavedStateHandle(mapOf("room" to "dm-1")))
+        assertEquals(SearchRoom("dm-1", "Mira Stein", dm = true), fromDm.state.value.room)
+    }
+
+    @Test
+    fun message_opensTheDm_closesTheSheet_andTheScreenGoesThere_neverWithTheUser() = runTest(main) {
+        val vm = model()
+        vm.openPerson(jonas)
+        runCurrent()
+        vm.message(me)
+        runCurrent()
+        assertTrue(port.dms.isEmpty())
+        vm.message(jonas)
+        runCurrent()
+        assertEquals(listOf(jonas), port.dms)
+        assertEquals("dm-new", vm.openedDm.value)
+        assertNull(vm.state.value.person)
+        assertFalse(vm.state.value.messaging)
+        vm.openedDmShown()
+        assertNull(vm.openedDm.value)
+
+        port.dmAnswer = null to PublishError.NETWORK
+        vm.openPerson(jonas)
+        runCurrent()
+        vm.message(jonas)
+        runCurrent()
+        assertEquals(PublishError.NETWORK, vm.dmFailure.value)
+        assertNull(vm.openedDm.value)
+        assertEquals(jonas, vm.state.value.person?.pubkey, "the sheet stays")
+        vm.clearDmError()
+        assertNull(vm.dmFailure.value)
     }
 
     @Test

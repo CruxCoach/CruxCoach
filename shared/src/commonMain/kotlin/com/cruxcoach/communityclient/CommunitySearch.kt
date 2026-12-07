@@ -138,7 +138,8 @@ class CommunitySearch internal constructor(
 
     override fun rooms(term: SearchTerm): List<RoomListItem> = matchRooms(roomList(), term)
 
-    private fun visibleRooms(): Set<String> = roomList().mapTo(HashSet()) { it.channel.id }
+    /** The rooms and DMs the list shows: not a DM the user hid (until someone writes in it again). */
+    private fun visibleRooms(): Set<String> = roomList().filter { !it.dmHidden }.mapTo(HashSet()) { it.channel.id }
 
     companion object {
         /** People per search (the relay takes 1 to 100). */
@@ -206,10 +207,11 @@ class CommunitySearch internal constructor(
 
         /**
          * The rooms whose name or topic hold every word of [term] (case and accents aside): those
-         * whose name does first, then the user's own, then by name.
+         * whose name does first, then the user's own, then by name. Not DMs: their people are
+         * found under "People".
          */
         fun matchRooms(rooms: List<RoomListItem>, term: SearchTerm): List<RoomListItem> = rooms
-            .filter { term.matches(it.channel.name + "\n" + it.channel.topic.orEmpty()) }
+            .filter { it.channel.type != ChannelType.DM && term.matches(it.channel.name + "\n" + it.channel.topic.orEmpty()) }
             .sortedWith(
                 compareByDescending<RoomListItem> { term.matches(it.channel.name) }
                     .thenByDescending { it.isMember }
