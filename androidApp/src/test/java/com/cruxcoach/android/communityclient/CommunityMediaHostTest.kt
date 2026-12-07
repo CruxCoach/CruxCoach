@@ -13,6 +13,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
 import com.cruxcoach.android.R
 import com.cruxcoach.communityclient.CommunityEndpoint
@@ -21,6 +22,7 @@ import com.cruxcoach.communityclient.MediaAttachment
 import com.cruxcoach.communityclient.MediaKind
 import com.cruxcoach.communityclient.MediaReadTokens
 import com.cruxcoach.communityclient.UnixClock
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import org.junit.Rule
@@ -32,9 +34,11 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowActivity
+import org.robolectric.shadows.ShadowMediaPlayer
 import org.robolectric.shadows.ShadowToast
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.time.Duration
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -45,7 +49,8 @@ import kotlin.test.assertTrue
 /**
  * The media host on a screen: "Save" downloads and checks before the system's save dialog opens
  * (a failed download opens none, so no empty document is left), "Retry" stays when the retry
- * fails as fast as the first try, and audio focus pauses playback when it goes.
+ * fails as fast as the first try, audio focus pauses playback when it goes, and a voice note or
+ * video that gets ready while the app is in the background waits there for a tap.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, qualifiers = "en")
@@ -192,5 +197,73 @@ class CommunityMediaHostTest {
         // During a call the phone keeps the sound: nothing starts.
         audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
         assertFalse(focus.request())
+    }
+
+    /** Runs the paused main looper (the download's return, the player's "prepared") until [condition] holds. */
+    private fun onMainUntil(condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + 10_000
+        while (!condition()) {
+            check(System.currentTimeMillis() < deadline) { "condition not met in 10 s" }
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(5)
+        }
+    }
+
+    @Test
+    fun voice_pausedWhileItLoads_staysPausedWhenReady_andTheNextTapPlaysIt() {
+        val players = mutableListOf<ShadowMediaPlayer>()
+        ShadowMediaPlayer.setMediaInfoProvider { ShadowMediaPlayer.MediaInfo(4_000, 0) }
+        ShadowMediaPlayer.setCreateListener { _, shadow -> players += shadow }
+        val network = FakeMediaNetwork().apply { gate = CompletableDeferred() }
+        val note = MediaAttachment(ref(network.add("voice note".encodeToByteArray()), "mp4"), MediaKind.VOICE, "audio/mp4", durationSeconds = 4.0)
+        val audio = CommunityAudio(store(network), context)
+        val sound = shadowOf(context.getSystemService(AudioManager::class.java))
+        try {
+            audio.toggle(note, privateRoom = true)
+            assertTrue(audio.state.value.loading)
+            // The app goes to the background while the note still downloads.
+            audio.pause()
+            requireNotNull(network.gate).complete(Unit)
+            onMainUntil { audio.state.value.prepared || audio.state.value.problem != null }
+            assertNull(audio.state.value.problem)
+            assertFalse(audio.state.value.playing)
+            assertFalse(players.single().isReallyPlaying)
+            assertNull(sound.lastAudioFocusRequest)
+            // Back in the app, the next tap plays it.
+            audio.toggle(note, privateRoom = true)
+            assertTrue(audio.state.value.playing)
+            assertTrue(players.single().isReallyPlaying)
+            assertNotNull(sound.lastAudioFocusRequest)
+        } finally {
+            audio.stop()
+            ShadowMediaPlayer.resetStaticState()
+        }
+    }
+
+    @Test
+    fun video_readyWhileTheAppIsInTheBackground_waitsForATap() {
+        val players = mutableListOf<ShadowMediaPlayer>()
+        // Preparing takes a minute, so the app goes to the background before the video is ready.
+        ShadowMediaPlayer.setMediaInfoProvider { ShadowMediaPlayer.MediaInfo(10_000, 60_000) }
+        ShadowMediaPlayer.setCreateListener { _, shadow -> players += shadow }
+        val network = FakeMediaNetwork()
+        val clip = MediaAttachment(ref(network.add("video clip".encodeToByteArray()), "mp4"), MediaKind.VIDEO, "video/mp4", durationSeconds = 10.0)
+        val sound = shadowOf(context.getSystemService(AudioManager::class.java))
+        try {
+            show(store(network), listOf(clip))
+            compose.onNodeWithTag("community_media_video").performClick()
+            await { players.isNotEmpty() }
+            compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(61))
+            assertFalse(players.single().isReallyPlaying)
+            assertNull(sound.lastAudioFocusRequest)
+            // Back in the app, a tap plays it.
+            compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+            compose.onNodeWithTag("community_media_video_toggle").performClick()
+            assertTrue(players.single().isReallyPlaying)
+            assertNotNull(sound.lastAudioFocusRequest)
+        } finally {
+            ShadowMediaPlayer.resetStaticState()
+        }
     }
 }

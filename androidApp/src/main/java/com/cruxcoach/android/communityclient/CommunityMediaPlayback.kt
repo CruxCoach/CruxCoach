@@ -92,17 +92,23 @@ internal class CommunityAudio(private val store: CommunityMediaStore, context: C
     private var player: MediaPlayer? = null
     private var body: MediaBody? = null
     private var job: Job? = null
+    /** Whether the note should play: a pause or stop while it still loads keeps it from starting, in the background, once ready. */
+    private var wanted = false
     private val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
     private val focus = MediaFocus(context, attributes, speech = true, onLoss = ::pause)
 
     override fun toggle(attachment: MediaAttachment, privateRoom: Boolean) {
         val now = _state.value
         val current = player
-        if (now.url == attachment.url && now.loading) return
+        if (now.url == attachment.url && now.loading) {
+            wanted = true
+            return
+        }
         if (now.url == attachment.url && current != null && now.problem == null) {
             if (now.playing) {
                 pause()
             } else if (now.prepared && focus.request()) {
+                wanted = true
                 current.start()
                 _state.update { it.copy(playing = true) }
                 tick()
@@ -111,6 +117,7 @@ internal class CommunityAudio(private val store: CommunityMediaStore, context: C
         }
         stop()
         _state.value = AudioState(url = attachment.url, loading = true, durationMs = ((attachment.durationSeconds ?: 0.0) * 1000).toInt())
+        wanted = true
         job = main.launch {
             val downloaded = try {
                 store.downloadApproving(attachment, privateRoom)
@@ -139,8 +146,9 @@ internal class CommunityAudio(private val store: CommunityMediaStore, context: C
             }
             mp.setOnPreparedListener {
                 val duration = it.duration.takeIf { d -> d > 0 }
-                // Without the sound (a call) the note waits, ready, for the next tap.
-                val go = focus.request()
+                // Paused while it loaded (the app went to the background) or without the sound (a call):
+                // the note waits, ready, for the next tap.
+                val go = wanted && focus.request()
                 if (go) it.start()
                 _state.update { s -> s.copy(loading = false, prepared = true, playing = go, durationMs = duration ?: s.durationMs) }
                 if (go) tick()
@@ -161,6 +169,7 @@ internal class CommunityAudio(private val store: CommunityMediaStore, context: C
     }
 
     override fun pause() {
+        wanted = false
         val current = player ?: return
         if (!_state.value.playing) return
         runCatching { current.pause() }
@@ -180,6 +189,7 @@ internal class CommunityAudio(private val store: CommunityMediaStore, context: C
     }
 
     override fun stop() {
+        wanted = false
         job?.cancel()
         job = null
         player?.let { runCatching { it.stop() }; it.release() }

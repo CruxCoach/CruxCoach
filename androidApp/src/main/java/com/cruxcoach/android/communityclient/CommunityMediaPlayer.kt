@@ -181,7 +181,8 @@ internal fun VideoPlayer(attachment: MediaAttachment, env: MediaEnv, onClose: ()
         val current = body
         DisposableEffect(current) { onDispose { env.store.release(current) } }
         val saving by env.store.saving.collectAsState()
-        // The checked video that plays is what gets saved: nothing is downloaded a second time.
+        // The checked video that plays is what gets saved: nothing is downloaded a second time, and
+        // nothing is offered while the player's own download runs.
         val save = { if (current != null) env.saveHeld(attachment, current) else env.save(attachment) }
         Box(Modifier.fillMaxSize().background(Color.Black).testTag("community_media_player"), contentAlignment = Alignment.Center) {
             val shown = problem
@@ -194,7 +195,9 @@ internal fun VideoPlayer(attachment: MediaAttachment, env: MediaEnv, onClose: ()
                 current == null -> CircularProgressIndicator(color = Color.White)
                 else -> VideoSurface(current, onUnplayable = { problem = MediaProblem.UNPLAYABLE })
             }
-            Box(Modifier.align(Alignment.TopCenter)) { ViewerBar(position = null, onClose = onClose, onSave = save, saving = saving == attachment.url) }
+            Box(Modifier.align(Alignment.TopCenter)) {
+                ViewerBar(position = null, onClose = onClose, onSave = save.takeIf { current != null || shown != null }, saving = saving == attachment.url)
+            }
         }
     }
 }
@@ -222,6 +225,7 @@ private fun VideoSurface(body: MediaBody, onUnplayable: () -> Unit) {
         playing = false
         focus.abandon()
     }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(player) {
         try {
             player.setAudioAttributes(attributes)
@@ -232,7 +236,8 @@ private fun VideoSurface(body: MediaBody, onUnplayable: () -> Unit) {
             player.setOnPreparedListener {
                 duration = it.duration.coerceAtLeast(0)
                 prepared = true
-                if (focus.request()) {
+                // Ready while the app is in the background: it waits there for a tap instead of starting.
+                if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) && focus.request()) {
                     it.start()
                     playing = true
                 }
@@ -258,7 +263,6 @@ private fun VideoSurface(body: MediaBody, onUnplayable: () -> Unit) {
             focus.abandon()
         }
     }
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle, player) {
         val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) pause() }
         lifecycle.addObserver(observer)
@@ -298,7 +302,7 @@ private fun VideoSurface(body: MediaBody, onUnplayable: () -> Unit) {
             modifier = Modifier.fillMaxWidth().aspectRatio(aspect).clickable(onClick = toggle),
         )
         Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = toggle) {
+            IconButton(onClick = toggle, modifier = Modifier.testTag("community_media_video_toggle")) {
                 Icon(
                     if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
                     stringResource(if (playing) R.string.community_media_pause else R.string.community_media_play),
