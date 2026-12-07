@@ -8,7 +8,6 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import app.cash.sqldelight.db.SqlDriver
-import com.cruxcoach.android.BuildConfig
 import com.cruxcoach.android.data.SqlCipherKeyManager
 import com.cruxcoach.android.nostr.NostrSigner
 import com.cruxcoach.android.payment.NostrProfileManager
@@ -226,8 +225,8 @@ class CommunityClientHolder @Inject constructor(
     private var clientKey: Pair<CommunityEndpoint, String>? = null
 
     /**
-     * The app is on screen. A minute after it left the screen the session disconnects
-     * (no notifications in the preview). The minute covers a trip to Amber for a signature.
+     * The app is on screen. A minute after it left the screen the session disconnects (the
+     * background check brings notifications). The minute covers a trip to Amber for a signature.
      */
     private var foreground = true
     private var pauseJob: Job? = null
@@ -646,9 +645,6 @@ class CommunityClientHolder @Inject constructor(
     companion object {
         /** The CruxCoach community. Invites name their own host; this is the default for members. */
         val DEFAULT_COMMUNITY = CommunityEndpoint("community.cruxcoach.org")
-
-        /** The preview is in feature and development builds only. */
-        val isAvailable: Boolean get() = BuildConfig.DEBUG
 
         private const val TAG = "CommunityClient"
         private const val CLOSE_GRACE_MS = 2_000L

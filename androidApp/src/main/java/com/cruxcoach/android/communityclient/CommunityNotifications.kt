@@ -202,6 +202,12 @@ internal fun communityNotificationRoute(raw: String): String? {
 }
 
 /**
+ * A `navigate_to` extra MainActivity takes from outside: Community itself, or a notification's room
+ * or thread ([communityNotificationRoute]). In every build.
+ */
+internal fun isCommunityNavigateTo(raw: String): Boolean = raw == Routes.COMMUNITY || communityNotificationRoute(raw) != null
+
+/**
  * Opens a notification's room or thread: a fresh screen (the screens read their room once), unless
  * that very room or thread is on top already.
  */

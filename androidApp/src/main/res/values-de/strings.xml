@@ -3152,17 +3152,11 @@
     <string name="settings_summary_support">Fehler melden, Funktionen vorschlagen und den Entwickler kontaktieren. Benachrichtigungen und automatische Absturzberichte einstellen.</string>
     <string name="settings_page_about">Über CruxCoach</string>
     <string name="settings_summary_about">Version, Lizenzen, Datenschutz und Quellcode oder die App teilen.</string>
-    <!-- Community auf Buzz (0.2.5): Der Link öffnet nur den Browser; es wird nichts gesendet. -->
+    <!-- Einstellungen → Community öffnet den Community-Client in der App. -->
     <string name="settings_page_community">Community</string>
-    <string name="settings_summary_community">Tritt der CruxCoach-Community auf Buzz bei: Sprich mit den Entwicklern, teste neue Versionen zuerst und bestimme mit, was als Nächstes kommt.</string>
-    <string name="community_join_title">Werde Teil der CruxCoach-Community</string>
-    <string name="community_point_talk">Sprich mit den Entwicklern</string>
-    <string name="community_point_test">Teste neue Versionen zuerst</string>
-    <string name="community_point_shape">Bestimme mit, was als Nächstes kommt</string>
-    <string name="community_join_action">Auf Buzz beitreten</string>
-    <string name="community_join_note">Buzz ist eine separate App mit eigenem Konto. CruxCoach gibt nichts weiter.</string>
-    <string name="community_report_hint">Verfolge deine Meldung und teste die Lösung früh: Tritt der Community auf Buzz bei.</string>
-    <string name="community_report_hint_feature">Sprich über deine Idee und teste neue Versionen zuerst: Tritt der Community auf Buzz bei.</string>
+    <string name="settings_summary_community">Sprich mit den Entwicklern, teste neue Versionen zuerst und bestimme mit, was als Nächstes kommt.</string>
+    <string name="community_report_hint">Verfolge deine Meldung und teste die Lösung früh in der Community (Einstellungen&#160;→ Community).</string>
+    <string name="community_report_hint_feature">Sprich über deine Idee und teste neue Versionen zuerst in der Community (Einstellungen&#160;→ Community).</string>
     <string name="community_report_hint_join">Beitreten</string>
     <string name="community_report_hint_member">Bereits Mitglied</string>
     <string name="community_report_hint_later">Später</string>

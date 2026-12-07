@@ -13,7 +13,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollToNode
@@ -40,9 +39,10 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * Design review of the community entry points: Settings → Community, its row
- * in the overview, the hint after a sent report and the line in What's new,
- * next to the About and Support pages and the 0.2.4 What's new for comparison.
+ * Design review of the community entry points: the Community row in the
+ * settings overview (it opens the in-app community client), the hint after a
+ * sent report and the line in What's new, next to the About and Support pages
+ * and the 0.2.4 What's new for comparison.
  * Renders every screen dark and light, English and German, at 320 and 411 dp
  * and font scale 1.0 and 2.0 into `CRUXCOACH_UI_REVIEW_DIR`. Skipped unless
  * that variable is set.
@@ -130,9 +130,9 @@ class CommunityUiReviewTest(
         startPage = page,
         onNavigateBack = {},
         onNavigateToAppShare = {},
+        externalPages = mapOf(SettingsPage.COMMUNITY to {}),
     ) { current ->
         when (current) {
-            SettingsPage.COMMUNITY -> SettingsSectionCard { CommunityJoinSection(onJoin = {}) }
             SettingsPage.SUPPORT -> SettingsSectionCard {
                 DevContactSection(
                     unreadChat = 0, unreadBugs = 1, unreadFeatures = 0, crashReportOptIn = true,
@@ -161,16 +161,6 @@ class CommunityUiReviewTest(
     fun overview() = shoot("overview", ready = {
         compose.onNodeWithTag("settings_content").performScrollToNode(hasTestTag("settings_open_ABOUT"))
     }) { Settings(null) }
-
-    @Test
-    fun community() = shoot("community") { Settings(SettingsPage.COMMUNITY) }
-
-    /** The bottom of the page, for large fonts on small screens. */
-    @Test
-    fun communityEnd() = shoot("community-end", ready = {
-        val note = RuntimeEnvironment.getApplication().getString(R.string.community_join_note)
-        compose.onNodeWithTag("settings_content").performScrollToNode(hasText(note))
-    }) { Settings(SettingsPage.COMMUNITY) }
 
     @Test
     fun reportHintBug() = shoot("hint-bug") {
