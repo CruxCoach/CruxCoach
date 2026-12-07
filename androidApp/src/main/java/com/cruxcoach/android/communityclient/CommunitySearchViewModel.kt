@@ -15,6 +15,8 @@ import com.cruxcoach.communityclient.SearchSource
 import com.cruxcoach.communityclient.SessionState
 import com.cruxcoach.communityclient.searchResults
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,6 +26,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.shareIn
@@ -77,12 +80,13 @@ private data class SearchChoices(
  * The community search: messages (on the server, offline in the cache), rooms and people, with
  * the room from the route as a removable limit. The text field's text lives here ([input]), as
  * Compose state, so typing never waits for a flow; the search itself waits for a pause and runs
- * one at a time ([searchResults]).
+ * one at a time ([searchResults]), on [work], not the main thread.
  */
 @HiltViewModel
 class CommunitySearchViewModel internal constructor(
     private val port: SearchPort,
     savedState: SavedStateHandle,
+    work: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
     @Inject
     constructor(holder: CommunityClientHolder, savedState: SavedStateHandle) : this(HolderSearchPort(holder), savedState)
@@ -107,6 +111,8 @@ class CommunitySearchViewModel internal constructor(
         }
         // Kept while the screen is in the back stack: back from a result, the results are still there.
         searchResults(queries, more, source)
+            // Offline it builds and folds the cached timelines, online it reads and checks each page.
+            .flowOn(work)
             .onEach { r -> port.requestProfiles(r.messages.map { it.author }.distinct()) }
             .shareIn(viewModelScope, SharingStarted.Lazily, replay = 1)
     } ?: emptyFlow()

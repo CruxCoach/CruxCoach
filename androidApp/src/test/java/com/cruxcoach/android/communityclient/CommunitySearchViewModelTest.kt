@@ -116,7 +116,7 @@ class CommunitySearchViewModelTest {
     }
 
     private fun TestScope.model(saved: SavedStateHandle = SavedStateHandle()): CommunitySearchViewModel {
-        val vm = CommunitySearchViewModel(port, saved)
+        val vm = CommunitySearchViewModel(port, saved, work = main)
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
         runCurrent()
         return vm

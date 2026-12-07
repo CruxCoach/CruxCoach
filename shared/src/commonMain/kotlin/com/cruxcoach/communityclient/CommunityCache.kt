@@ -46,6 +46,7 @@ interface CommunityCache {
     /**
      * Offline search: the room views (in [room] only, when given) holding an event whose stored
      * JSON is SQL `LIKE` [pattern], the views with the newest events first, at most [limit].
+     * [CommunitySearch.likePattern] makes a pattern that matches inside the message text only.
      */
     suspend fun viewsMatching(pattern: String, room: String?, limit: Int): List<CacheView> = emptyList()
 }
