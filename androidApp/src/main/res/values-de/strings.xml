@@ -3241,6 +3241,7 @@
     <string name="account_delete_copy_body">Entferne die Kopie nur, wenn du diesen Schlüssel anderweitig sicher aufbewahrt hast. Er kann zu einem anderen Konto als deinem Amber-Konto gehören. Ohne ihn kannst du zu diesem Konto nicht zurückkehren. Dein Schlüssel in Amber bleibt erhalten.</string>
     <string name="account_remove_local_copy">Lokale Schlüsselkopie entfernen…</string>
     <string name="account_import_replaces_local">Dabei wird ein anderer, in CruxCoach gespeicherter Schlüssel ersetzt. Sichere ihn vorher, um den Zugang zu diesem Konto zu behalten.</string>
+    <string name="account_community_stays">Community-Konto bleibt</string>
     <string name="account_import_error">Schlüssel konnte nicht eingelesen werden. Prüfe den vollständigen Schlüssel und gegebenenfalls das Passwort.</string>
     <string name="account_import_checking">Schlüssel wird geprüft…</string>
     <string name="account_recovery_words">Wiederherstellungswörter</string>

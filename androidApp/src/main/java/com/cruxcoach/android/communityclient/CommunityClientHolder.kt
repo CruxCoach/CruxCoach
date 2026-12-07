@@ -98,6 +98,14 @@ data class CommunitySetup(
     val canConnect: Boolean = false,
 )
 
+/**
+ * Whether the community account on this phone stays when the app's own key changes (importing
+ * a key, switching between Amber and the key in the app, deleting the local key): the own
+ * community account, once the server confirmed it as a member. A derived key that is no member
+ * yet follows the app key, and with the CruxCoach identity the community sees the app key itself.
+ */
+internal fun CommunitySetup.accountStaysOnKeyChange(): Boolean = mode == CommunityAccountMode.OWN && ownIsMember
+
 /** The user's public profile, as the app's relays hold it. */
 sealed interface PublicProfile {
     /** Its newest signed kind:0, and the name it shows (empty if none). */
@@ -571,6 +579,9 @@ class CommunityClientHolder @Inject constructor(
             cipher = QuartzSelfCipher(signer = signer, publicKey = { target.pubkey }),
         )
     }
+
+    /** For the app's key dialogs: the community account stays ([accountStaysOnKeyChange]). */
+    internal fun accountStaysOnKeyChange(): Boolean = _setup.value.accountStaysOnKeyChange()
 
     /** The pre-membership API for the join steps. */
     fun joinSteps(endpoint: CommunityEndpoint): CommunityJoin =

@@ -274,6 +274,33 @@ class AccountScreensTest {
         compose.runOnIdle { assertEquals(1, removed) }
     }
 
+    @Test fun `a method change says the community account stays, only with one on the phone`() {
+        val stays = mutableStateOf(false)
+        compose.setContent {
+            CruxCoachTheme {
+                AccountAccessConfirmation("PUBLIC-TARGET", false, false, {}, {}, communityStays = stays.value)
+            }
+        }
+        compose.onNodeWithText(text(R.string.account_access_to_local)).assertIsDisplayed()
+        compose.onNodeWithTag("key_dialog_community_stays").assertDoesNotExist()
+        compose.runOnIdle { stays.value = true }
+        compose.onNodeWithTag("key_dialog_community_stays").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Community-Konto bleibt").assertIsDisplayed()
+    }
+
+    @Test fun `removing the key copy says the community account stays, only with one on the phone`() {
+        val stays = mutableStateOf(true)
+        compose.setContent { CruxCoachTheme { AmberSuccessDialog({}, {}, communityStays = stays.value) } }
+        // The first step is about Amber taking over; the line belongs to removing the copy.
+        compose.onNodeWithTag("key_dialog_community_stays").assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.account_remove_local_copy)).performClick()
+        compose.onNodeWithText(text(R.string.account_delete_copy_body)).assertIsDisplayed()
+        compose.onNodeWithTag("key_dialog_community_stays").performScrollTo().assertIsDisplayed()
+        compose.runOnIdle { stays.value = false }
+        compose.onNodeWithTag("key_dialog_community_stays").assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.account_delete_copy_body)).assertIsDisplayed()
+    }
+
     @Test fun `Amber without retained key offers import without a local disconnect`() {
         compose.setContent {
             CruxCoachTheme {
