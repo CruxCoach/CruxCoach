@@ -188,10 +188,11 @@ class RoomOutbox(
         val done = _items.value.filter { it.channelId == channelId && it.shownIn(eventIds) }
         if (done.isEmpty()) return
         val gone = done.mapTo(HashSet()) { it.localId }
-        _items.update { all -> all.filterNot { it.localId in gone } }
         // Shown, so signed after all its uploads: the prepared files can go, also when the relay's answer was lost.
+        // They go first, so nobody sees the message leave the outbox while its files are still there.
         val files = done.flatMap { it.attachments }
         if (files.isNotEmpty()) uploader?.sent(files)
+        _items.update { all -> all.filterNot { it.localId in gone } }
     }
 
     /** The conversation a message keeps its order in: its thread or topic, else its room (a forum: its new topics). */
@@ -217,12 +218,13 @@ class RoomOutbox(
         // `duplicate:` answers a second try of an event the relay already stored.
         val taken = result.accepted || relayReasonPrefix(result.message) == "duplicate"
         val mayBeStored = outcomeUnknown(result.message)
+        // Taken: the prepared files go before the message counts as sent, so "sent" never shows with its files still there.
+        if (taken && item.attachments.isNotEmpty()) uploader?.sent(item.attachments)
         change(localId) {
             val prior = if (mayBeStored && signed.id !in it.priorIds) it.priorIds + signed.id else it.priorIds
             if (taken) it.copy(state = OutgoingState.SENT, error = null, priorIds = prior)
             else it.copy(state = OutgoingState.FAILED, error = result.message, priorIds = prior)
         }
-        if (taken && item.attachments.isNotEmpty()) uploader?.sent(item.attachments)
     }
 
     /**

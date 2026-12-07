@@ -81,6 +81,23 @@ class RoomOutboxMediaTest {
     }
 
     @Test
+    fun thePreparedFilesGo_beforeTheMessageCountsAsSent() = runTest {
+        lateinit var box: RoomOutbox
+        val stateAtRelease = mutableListOf<OutgoingState>()
+        val uploader = object : MediaUploader {
+            override suspend fun upload(attachment: OutgoingAttachment, progress: (Float) -> Unit) = blobOf(attachment)
+            override fun sent(attachments: List<OutgoingAttachment>) {
+                stateAtRelease += box.items.value.single().state
+            }
+        }
+        box = outbox(FakeSigner(), Relay(), uploader)
+        box.send(CHANNEL, "Neuer Boulder", emptyList(), attachments = listOf(photo))
+        runCurrent()
+        assertEquals(listOf(OutgoingState.SENDING), stateAtRelease, "whoever sees it sent finds its files gone")
+        assertEquals(OutgoingState.SENT, box.items.value.single().state)
+    }
+
+    @Test
     fun progress_coversAllFiles_onThePendingMessage() = runTest {
         val uploader = FakeUploader()
         val gate = CompletableDeferred<Unit>()
