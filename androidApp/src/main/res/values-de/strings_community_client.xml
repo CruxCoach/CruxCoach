@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Community client preview (issue #61). Kept in its own file while it is a spike. -->
+<!-- The in-app community client (issue #61), in a file of its own. -->
 <resources>
 
     <string name="community_client_title">Community</string>

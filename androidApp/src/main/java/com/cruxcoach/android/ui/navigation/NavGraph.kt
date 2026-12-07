@@ -206,7 +206,7 @@ object Routes {
     const val MY_KILTER_CLIMBS = "my_kilter_climbs"
     const val MESSAGE_THREAD = "message_thread/{eventId}"
     /**
-     * Community client preview (#61). An invite link opened from outside waits in memory
+     * The in-app community client (#61). An invite link opened from outside waits in memory
      * (`CommunityInviteInbox`), never in the route, which Android keeps in saved state.
      */
     const val COMMUNITY = "community"
@@ -319,7 +319,7 @@ fun CruxCoachNavHost(
         navController.currentBackStackEntryFlow.first()
         when {
             // A community notification: its room or thread, a fresh screen unless it is on top.
-            Routes.isCommunityTarget(route) && com.cruxcoach.android.communityclient.CommunityClientHolder.isAvailable ->
+            Routes.isCommunityTarget(route) ->
                 com.cruxcoach.android.communityclient.openCommunityTarget(navController, route)
             route.startsWith("board_climb_detail/") ->
                 // Replace an already-open climb detail. The detail VM reads its
@@ -1025,12 +1025,8 @@ fun CruxCoachNavHost(
                     val paymentViewModel: PaymentViewModel = hiltViewModel()
                     val paymentState by paymentViewModel.state.collectAsStateWithLifecycle()
                     val context = LocalContext.current
-                    // A constant per build, so the composition keeps its shape.
-                    val communityDot = if (com.cruxcoach.android.communityclient.CommunityClientHolder.isAvailable) {
-                        hiltViewModel<com.cruxcoach.android.communityclient.CommunityDotViewModel>().dot.collectAsStateWithLifecycle().value
-                    } else {
-                        false
-                    }
+                    val communityDot = hiltViewModel<com.cruxcoach.android.communityclient.CommunityDotViewModel>()
+                        .dot.collectAsStateWithLifecycle().value
 
                     SettingsScreen(
                         startPage = when (settingsRoute) {
@@ -1069,11 +1065,7 @@ fun CruxCoachNavHost(
                         onNavigateToTrainingSettings = {
                             navController.navigate(com.cruxcoach.android.ui.training.TrainingRoutes.ATHLETE_SETTINGS) { launchSingleTop = true }
                         },
-                        onNavigateToCommunity = if (com.cruxcoach.android.communityclient.CommunityClientHolder.isAvailable) {
-                            { navController.navigate(Routes.community()) { launchSingleTop = true } }
-                        } else {
-                            null
-                        },
+                        onNavigateToCommunity = { navController.navigate(Routes.community()) { launchSingleTop = true } },
                         communityDot = communityDot,
                         onDonateClick = {
                             paymentViewModel.initForDonation(NostrConfig.DEV_PUBKEY)
@@ -1127,38 +1119,36 @@ fun CruxCoachNavHost(
                 )
             }
 
-            if (com.cruxcoach.android.communityclient.CommunityClientHolder.isAvailable) {
-                composable(Routes.COMMUNITY) {
-                    com.cruxcoach.android.communityclient.CommunityHomeScreen(
-                        onNavigateBack = { navController.goBack() },
-                        onOpenRoom = { id, type -> navController.navigate(Routes.communityRoom(id, type)) },
-                    )
-                }
-                composable(
-                    Routes.COMMUNITY_ROOM,
-                    arguments = listOf(navArgument("focus") { type = NavType.StringType; nullable = true; defaultValue = null }),
-                ) {
-                    com.cruxcoach.android.communityclient.CommunityRoomScreen(
-                        onNavigateBack = { navController.goBack() },
-                        onOpenThread = { id, type, root -> navController.navigate(Routes.communityThread(id, type, root)) },
-                        onOpenRoom = { id, type, focus -> navController.navigate(Routes.communityRoom(id, type, focus)) },
-                    )
-                }
-                composable(Routes.COMMUNITY_THREAD) {
-                    com.cruxcoach.android.communityclient.CommunityThreadScreen(
-                        onNavigateBack = { navController.goBack() },
-                        onOpenThread = { id, type, root -> navController.navigate(Routes.communityThread(id, type, root)) },
-                        onOpenRoom = { id, type, focus ->
-                            // The room the thread was opened from is right below: back to it, where it was.
-                            val below = navController.previousBackStackEntry
-                            if (focus == null && below?.destination?.route == Routes.COMMUNITY_ROOM && below.arguments?.getString("channelId") == id) {
-                                navController.goBack()
-                            } else {
-                                navController.navigate(Routes.communityRoom(id, type, focus))
-                            }
-                        },
-                    )
-                }
+            composable(Routes.COMMUNITY) {
+                com.cruxcoach.android.communityclient.CommunityHomeScreen(
+                    onNavigateBack = { navController.goBack() },
+                    onOpenRoom = { id, type -> navController.navigate(Routes.communityRoom(id, type)) },
+                )
+            }
+            composable(
+                Routes.COMMUNITY_ROOM,
+                arguments = listOf(navArgument("focus") { type = NavType.StringType; nullable = true; defaultValue = null }),
+            ) {
+                com.cruxcoach.android.communityclient.CommunityRoomScreen(
+                    onNavigateBack = { navController.goBack() },
+                    onOpenThread = { id, type, root -> navController.navigate(Routes.communityThread(id, type, root)) },
+                    onOpenRoom = { id, type, focus -> navController.navigate(Routes.communityRoom(id, type, focus)) },
+                )
+            }
+            composable(Routes.COMMUNITY_THREAD) {
+                com.cruxcoach.android.communityclient.CommunityThreadScreen(
+                    onNavigateBack = { navController.goBack() },
+                    onOpenThread = { id, type, root -> navController.navigate(Routes.communityThread(id, type, root)) },
+                    onOpenRoom = { id, type, focus ->
+                        // The room the thread was opened from is right below: back to it, where it was.
+                        val below = navController.previousBackStackEntry
+                        if (focus == null && below?.destination?.route == Routes.COMMUNITY_ROOM && below.arguments?.getString("channelId") == id) {
+                            navController.goBack()
+                        } else {
+                            navController.navigate(Routes.communityRoom(id, type, focus))
+                        }
+                    },
+                )
             }
 
             composable(Routes.DEV_CHAT) {
@@ -1172,6 +1162,7 @@ fun CruxCoachNavHost(
                 val initialDescription = backStackEntry.arguments?.getString("description") ?: ""
                 BugReportScreen(
                     onNavigateBack = { navController.goBack() },
+                    onOpenCommunity = { navController.navigate(Routes.community()) { launchSingleTop = true } },
                     initialTitle = initialTitle,
                     initialDescription = initialDescription,
                     initialAttachDiagnostics = backStackEntry.arguments?.getString("kilterDiagnostics") == "1",
@@ -1190,7 +1181,8 @@ fun CruxCoachNavHost(
 
             composable(Routes.FEATURE_REQUEST) {
                 FeatureRequestScreen(
-                    onNavigateBack = { navController.goBack() }
+                    onNavigateBack = { navController.goBack() },
+                    onOpenCommunity = { navController.navigate(Routes.community()) { launchSingleTop = true } },
                 )
             }
 

@@ -50,6 +50,8 @@ import java.util.Locale
 @Composable
 fun BugReportScreen(
     onNavigateBack: () -> Unit,
+    /** "Join" in the hint after a sent report: the in-app Community. */
+    onOpenCommunity: () -> Unit,
     initialTitle: String = "",
     initialDescription: String = "",
     /** Pre-ticks the Kilter upload diagnostics, e.g. when reporting entries Kilter did not take. */
@@ -73,6 +75,7 @@ fun BugReportScreen(
         hideForGood = viewModel::hideCommunityHintForGood,
         onResultConsumed = viewModel::dismissSendResult,
         onNavigateBack = onNavigateBack,
+        onOpenCommunity = onOpenCommunity,
     )
 
     Scaffold(

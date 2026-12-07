@@ -16,7 +16,10 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
+import com.cruxcoach.android.R
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -35,8 +38,15 @@ class SettingsNavigationTest {
     private lateinit var backDispatcher: OnBackPressedDispatcher
 
     private var trainingOpened = 0
+    private var communityOpened = 0
 
-    private fun render(startPage: SettingsPage? = null, withTraining: Boolean = false, dots: Map<SettingsPage, String> = emptyMap()): StateRestorationTester {
+    /** [withCommunity]: as SettingsScreen passes it in every build, the row leads to the in-app Community. */
+    private fun render(
+        startPage: SettingsPage? = null,
+        withTraining: Boolean = false,
+        withCommunity: Boolean = true,
+        dots: Map<SettingsPage, String> = emptyMap(),
+    ): StateRestorationTester {
         val restoration = StateRestorationTester(compose)
         restoration.setContent {
             backDispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
@@ -50,7 +60,10 @@ class SettingsNavigationTest {
                         onNavigateToAppShare = { shares++ },
                         onNavigateToPaintBox = { paintBoxOpens++ },
                         banners = { Text("Connection status", Modifier.testTag("banner")) },
-                        externalPages = if (withTraining) mapOf(SettingsPage.TRAINING to { trainingOpened++ }) else emptyMap(),
+                        externalPages = buildMap {
+                            if (withTraining) put(SettingsPage.TRAINING) { trainingOpened++ }
+                            if (withCommunity) put(SettingsPage.COMMUNITY) { communityOpened++ }
+                        },
                         dots = dots,
                     ) { page ->
                         Text(page.name, Modifier.testTag("page_${page.name}"))
@@ -76,6 +89,26 @@ class SettingsNavigationTest {
     @Test fun `no dot without unread messages`() {
         render()
         compose.onAllNodesWithTag("settings_dot", useUnmergedTree = true).assertCountEquals(0)
+    }
+
+    @Test fun `the community row opens the in-app Community, never a page here`() {
+        assertTrue(SettingsPage.COMMUNITY.external)
+        render()
+        compose.onNodeWithTag("settings_open_COMMUNITY").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(1, communityOpened) }
+        compose.onNodeWithTag("page_COMMUNITY").assertDoesNotExist()
+        compose.onNodeWithTag("settings_open_COMMUNITY").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(0, exits) }
+    }
+
+    @Test fun `the community row says nothing about Buzz, and the Buzz join page is gone`() {
+        render()
+        compose.onNodeWithTag("settings_open_COMMUNITY").performScrollTo()
+        compose.onNodeWithText("Buzz", substring = true).assertDoesNotExist()
+        // The page that sent people to the separate Buzz app (0.2.5) has no strings left.
+        for (gone in listOf("community_join_title", "community_join_action", "community_join_note", "community_point_talk")) {
+            assertNull(gone, runCatching { R.string::class.java.getField(gone) }.getOrNull())
+        }
     }
 
     @Test fun `the training row is hidden when the caller gives it no place to go`() {
