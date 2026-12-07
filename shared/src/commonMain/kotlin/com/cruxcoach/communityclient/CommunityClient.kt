@@ -116,8 +116,8 @@ class CommunityClient(
     /** DM id → whether the user wrote there; a DM not looked up yet is missing. */
     private val dmWrote = MutableStateFlow<Map<String, Boolean>>(emptyMap())
 
-    /** DMs this client is opening again everywhere after someone wrote ([resurface]), one try loop each. */
-    private val resurfacing = MutableStateFlow<Set<String>>(emptySet())
+    /** DMs this client is opening again everywhere after someone wrote ([resurface]): one try loop each. */
+    private val resurfacing = MutableStateFlow<Map<String, Job>>(emptyMap())
 
     /**
      * Room id → unread messages by others (member rooms only), as the Buzz phone app counts
@@ -637,6 +637,8 @@ class CommunityClient(
      * membership stays. What is unread there now does not bring it back.
      */
     suspend fun hideDm(channelId: String): PublishResult {
+        // A try to open it again everywhere would undo this hide.
+        resurfacing.value[channelId]?.cancel()
         val result = session.publish(DirectMessages.hideRequest(channelId, clock.nowSeconds()))
         if (result.accepted) {
             val newest = unreadIds.value[channelId]?.values?.maxOfOrNull { it.createdAt } ?: 0
@@ -655,12 +657,12 @@ class CommunityClient(
         dmHides.update { it.show(id, at) }
         val channel = _rooms.value.rooms.firstOrNull { it.channel.id == id }?.channel ?: return
         if (!DirectMessages.canReopen(channel, me)) return
-        if (id in resurfacing.getAndUpdate { it + id }) return
-        scope.launch {
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 for ((n, wait) in RESURFACE_WAITS_MS.withIndex()) {
                     delay(wait)
-                    if (n > 0 && !dmHides.value.listed(id)) return@launch
+                    // Again only while the relay still lists it and it still shows here: never over a new hide.
+                    if (n > 0 && dmHides.value.let { !it.listed(id) || it.hiddenSince(id) != null }) return@launch
                     val result = try {
                         session.publish(DirectMessages.openRequest(DirectMessages.others(channel, me), clock.nowSeconds()))
                     } catch (e: kotlinx.coroutines.CancellationException) {
@@ -674,9 +676,13 @@ class CommunityClient(
                     }
                 }
             } finally {
-                resurfacing.update { it - id }
+                val self = coroutineContext[Job]
+                resurfacing.update { if (it[id] === self) it - id else it }
             }
         }
+        var mine = false
+        resurfacing.update { loops -> if (loops[id]?.isCompleted == false) loops.also { mine = false } else (loops + (id to job)).also { mine = true } }
+        if (mine) job.start() else job.cancel()
     }
 
     /** Reports a step until the first room list is there. */
