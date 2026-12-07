@@ -53,6 +53,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -115,12 +116,20 @@ fun CommunitySearchScreen(
     viewModel: CommunitySearchViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    // The field's text lives here and changes as the user types, never through the state the view
+    // model builds off the main thread (that would lose or reorder letters). The view model only
+    // hears it and hands it back when the screen returns (from a result, after a rotation); not
+    // saveable, so the term stays out of saved state.
+    val input = remember(viewModel) { mutableStateOf(viewModel.input) }
     val wording = rememberPeopleWording()
     LaunchedEffect(wording) { viewModel.setWording(wording) }
     val actions = remember(viewModel, onNavigateBack, onOpenRoom, onOpenThread) {
         SearchActions(
             onBack = onNavigateBack,
-            onInput = viewModel::onInput,
+            onInput = { text ->
+                input.value = text
+                viewModel.onInput(text)
+            },
             onScope = viewModel::setScope,
             onClearRoom = viewModel::clearRoom,
             onRetry = viewModel::retry,
@@ -142,7 +151,7 @@ fun CommunitySearchScreen(
             onOpenRoom(id, ChannelType.DM.wire, null)
         }
     }
-    CommunitySearchContent(state.copy(input = viewModel.input), actions)
+    CommunitySearchContent(state.copy(input = input.value), actions)
 }
 
 /** A message found opens where it is: its thread, or its room at it ([searchTarget]). */
@@ -329,11 +338,13 @@ private fun androidx.compose.foundation.layout.FlowRowScope.ScopeChip(
 
 @Composable
 private fun Results(state: SearchScreenState, actions: SearchActions, listState: LazyListState) {
+    // Once for all rows.
+    val ago = rememberAgo(state.now)
     LazyColumn(Modifier.fillMaxSize().testTag("community_search_results"), state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
         if (state.offline) item(key = "offline") { OfflineChip() }
         when (state.scope) {
             SearchScope.MESSAGES -> {
-                items(state.messages, key = { "m" + it.id }) { MessageResultRow(it, state, actions) }
+                items(state.messages, key = { "m" + it.id }) { MessageResultRow(it, state.names, state.room?.id == it.roomId, ago, actions) }
                 if (state.hasMore || state.moreFailed) item(key = "more") { MoreRow(state, actions) }
             }
             SearchScope.ROOMS -> items(state.rooms, key = { "r" + it.id }) { RoomResultRow(it, actions) }

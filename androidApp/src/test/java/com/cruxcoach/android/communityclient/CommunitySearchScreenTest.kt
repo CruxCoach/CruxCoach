@@ -22,11 +22,18 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.viewModelScope
 import com.cruxcoach.communityclient.CommunityProfile
+import com.cruxcoach.communityclient.RoomListItem
 import com.cruxcoach.communityclient.RoomsState
 import com.cruxcoach.communityclient.SearchScope
 import com.cruxcoach.communityclient.SearchSnippet
+import com.cruxcoach.communityclient.SearchSource
 import com.cruxcoach.communityclient.SessionState
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -87,6 +94,38 @@ class CommunitySearchScreenTest {
         compose.onNodeWithTag("community_search_field").performTextInput("ta")
         assertEquals(listOf("scope:PEOPLE", "input:ta"), events)
         compose.onNodeWithTag("community_search_room_chip").assertDoesNotExist()
+    }
+
+    /** No client: nothing to search with, so only the field matters. */
+    private class NoSearchPort : SearchPort {
+        override val me = ""
+        override val source: SearchSource? = null
+        override val online = flowOf(false)
+        override val rooms = flowOf(emptyList<RoomListItem>())
+        override val profiles = flowOf(emptyMap<String, CommunityProfile>())
+        override val hidden = flowOf(emptySet<String>())
+        override fun requestProfiles(pubkeys: Collection<String>) = Unit
+        override fun setHidden(pubkey: String, on: Boolean) = Unit
+        override suspend fun openDm(pubkey: String): Pair<String?, PublishError?> = null to PublishError.REFUSED
+    }
+
+    @Test
+    fun typing_showsEachLetterAtOnce_inOrder_whileTheStateIsBuiltElsewhere() {
+        // The view model's work never runs here: its state does not follow the typing at all.
+        val vm = CommunitySearchViewModel(NoSearchPort(), SavedStateHandle(), work = StandardTestDispatcher())
+        try {
+            compose.setContent {
+                MaterialTheme { CommunitySearchScreen(onNavigateBack = {}, onOpenRoom = { _, _, _ -> }, onOpenThread = { _, _, _ -> }, viewModel = vm) }
+            }
+            val field = compose.onNodeWithTag("community_search_field")
+            field.performTextInput("k")
+            field.performTextInput("i")
+            field.performTextInput("l")
+            field.assert(hasText("kil"))
+            assertEquals("kil", vm.input, "the view model hears the text")
+        } finally {
+            vm.viewModelScope.cancel()
+        }
     }
 
     @Test
