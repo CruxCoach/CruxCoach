@@ -420,7 +420,12 @@ fun CruxCoachNavHost(
             modifier = Modifier
                 .padding(innerPadding)
                 .consumeWindowInsets(innerPadding)
-                .imePadding()
+                .imePadding(),
+            // Short into, out of and within the community; every other move keeps the default cross-fade.
+            enterTransition = { CommunityTransitions.enter(initialState.destination.route, targetState.destination.route) },
+            exitTransition = { CommunityTransitions.exit(initialState.destination.route, targetState.destination.route) },
+            popEnterTransition = { CommunityTransitions.popEnter(initialState.destination.route, targetState.destination.route) },
+            popExitTransition = { CommunityTransitions.popExit(initialState.destination.route, targetState.destination.route) },
         ) {
             composable(Routes.ONBOARDING) {
                 // Onboarding is the highest-blast-radius first-launch flow:
