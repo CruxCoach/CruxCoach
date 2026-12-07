@@ -201,16 +201,19 @@ Implementation references: [BackupRepository](androidApp/src/main/java/com/cruxc
   master key with its own HKDF label and the community key as salt. No media,
   no outbox, no read state. Private rooms' messages are cached too, because
   the file is encrypted.
-- **Search.** Message and people search runs on the community's server, which
-  sees the words searched, who searched and when: after a pause in typing
-  (0.3 s, at least 2 characters) the term goes there, signed with the
-  community key (NIP-98): `POST /query` with a NIP-50 filter for messages,
-  `POST /profiles/search` for people. The search screen says so in one line.
-  Rooms are searched on the phone. Offline, messages are searched in the
-  offline cache and the people this phone knows, and nothing is sent; when
-  the connection returns, a term still in the search field is searched on
-  the server. The term lives only in the screen's memory: never in saved
-  state, preferences or logs.
+- **Search.** Message and people search runs on the community's server,
+  which sees the words searched, the room or DM a search is limited to (one
+  started from a room's or a DM's magnifier), who searched and when. The term
+  goes there signed with the community key (NIP-98): `POST /query` with a
+  NIP-50 filter for messages, `POST /profiles/search` for people; the edits
+  and deletions of a page of results are then asked for by the rooms and ids
+  found. A changed text waits for a pause in typing (0.3 s, at least 2
+  characters); another scope, the room chip's "x" or "Retry" search at once.
+  The search screen says so in one line. Rooms are searched on the phone.
+  Offline, messages are searched in the offline cache and the people this
+  phone knows, and nothing is sent; when the connection returns, a term still
+  in the search field is searched on the server. The term lives only in the
+  screen's memory: never in saved state, preferences or logs.
 - **Leaving and removing.** "Leave community" sends the NIP-43 leave
   (kind 28936) and then removes the community from the device. "Remove from
   device" deletes the community keys (own and earlier), read state,
