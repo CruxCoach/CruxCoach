@@ -313,6 +313,21 @@ fun openReadMark(marks: Map<String, Long>, channelId: String, now: Long): Long =
     marks[ReadStateBlob.legacyActivityKey(channelId)],
 ).max()
 
+/**
+ * How far the room counts as read for the "↓" count: the read mark the screen took ([readMark]), or
+ * while the view still loads (rows from the offline cache) the stored [marks] as [openReadMark]
+ * reads them; never less than the user reached. Only read: no mark moves here.
+ */
+fun shownReadUpTo(readMark: Long?, reachedUpTo: Long, marks: Map<String, Long>, channelId: String, now: Long): Long =
+    maxOf(readMark ?: openReadMark(marks, channelId, now), reachedUpTo)
+
+/**
+ * Connected, but the first page failed while cached rows show: the connection line with "Retry"
+ * (which asks for the page again), so the room does not stay on stale rows without a way out.
+ */
+fun firstPageProblem(loading: Boolean, error: String?): ConnectionProblem? =
+    if (loading && error != null) ConnectionProblem.OFFLINE else null
+
 /** The row to show first: the message from a link, else the first unread one (with the "New" line), else the newest row. */
 fun initialIndex(items: List<TimelineItem>, focus: String?): Int {
     if (items.isEmpty()) return 0

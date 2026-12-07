@@ -147,7 +147,8 @@ class CommunityThreadViewModel @Inject constructor(
                 hidden = hidden,
                 me = c.me,
                 today = dayOf(now),
-                readUpTo = maxOf(l.readMark ?: 0L, l.reachedUpTo),
+                // While only the cache shows (no read mark yet): the stored marks, read without moving them.
+                readUpTo = maxOf(l.readMark ?: openMark(c.readState.readAt.value, now), l.reachedUpTo),
                 restored = l.restored,
                 roomNames = list.associate { it.channel.id to it.channel.name },
                 members = members.map { it.pubkey },
@@ -164,15 +165,17 @@ class CommunityThreadViewModel @Inject constructor(
         c.requestProfiles((listOfNotNull(thread.root?.author) + thread.replies.map { it.author }).distinct())
         if (!thread.loading && local.value.readMark == null) {
             // Before the screen marks anything read: what was unread when the thread opened.
-            val marks = c.readState.readAt.value
-            val now = System.currentTimeMillis() / 1000
-            val mark = handedMark?.let { openTopicMark(marks, rootId, it, now) } ?: openThreadMark(marks, channelId, rootId, now)
+            val mark = openMark(c.readState.readAt.value, System.currentTimeMillis() / 1000)
             local.update { if (it.readMark == null) it.copy(readMark = mark) else it }
         }
         // Own replies the thread now shows are done.
         c.outbox.delivered(channelId, thread.replies.mapTo(HashSet()) { it.id })
         mirror?.shown(thread.replies)
     }
+
+    /** The thread's mark as it opens: the topic card's handed mark, else the room and thread marks. */
+    private fun openMark(marks: Map<String, Long>, now: Long): Long =
+        handedMark?.let { openTopicMark(marks, rootId, it, now) } ?: openThreadMark(marks, channelId, rootId, now)
 
     /** Loads earlier replies when the user scrolls up to the oldest one loaded. */
     fun loadOlder() {
