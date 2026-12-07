@@ -62,6 +62,7 @@ class CommunitySearchScreenTest {
         onClosePerson = { events += "close" },
         onHidePerson = { key, on -> events += "hide:$key:$on" },
         onMessage = { events += "dm:$it" },
+        onDismissMessageFailure = { events += "dmOk" },
     )
 
     private fun show(state: SearchScreenState) {
@@ -212,6 +213,27 @@ class CommunitySearchScreenTest {
         // "Message", as on a person in a room.
         compose.onNodeWithTag("community_person_message").assert(hasText("Nachricht")).performSemanticsAction(SemanticsActions.OnClick)
         assertEquals("dm:$mira", events.last())
+    }
+
+    @Test
+    fun aFailedMessage_saysWhyOnTheOpenSheet_withRetry_orOk() {
+        val person = PersonResult(mira, "Mira Stein", emptyList(), "npub1abc…xyz", hidden = false, isAgent = false)
+        show(SearchScreenState(scope = SearchScope.PEOPLE, phase = SearchPhase.RESULTS, people = listOf(person), names = names, person = person))
+        compose.waitForIdle()
+        compose.onNodeWithTag("community_person_message_failed").assertDoesNotExist()
+        // Offline: trying again can help.
+        shown = shown.copy(messageFailure = PublishError.NETWORK)
+        compose.waitForIdle()
+        compose.onNodeWithTag("community_person_sheet").assertExists()
+        compose.onNodeWithTag("community_person_message_failed").assertExists().assert(hasText("Nachricht: offline"))
+        compose.onNodeWithTag("community_person_message_retry").assert(hasText("Nochmal")).performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals("dm:$mira", events.last())
+        // Refused (a DM the user left): "OK" puts the line away.
+        shown = shown.copy(messageFailure = PublishError.REFUSED)
+        compose.waitForIdle()
+        compose.onNodeWithTag("community_person_message_failed").assert(hasText("Nachricht: abgelehnt"))
+        compose.onNodeWithTag("community_person_message_retry").assert(hasText("OK")).performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals("dmOk", events.last())
     }
 
     @Test
