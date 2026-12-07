@@ -234,7 +234,7 @@ internal fun ViewerBar(position: String?, onClose: () -> Unit, onSave: (() -> Un
             val label = stringResource(R.string.community_media_save)
             if (saving) {
                 Box(Modifier.size(48.dp).testTag("community_media_saving"), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp)
+                    CircularProgressIndicator(Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp, trackColor = Color.White.copy(alpha = 0.3f))
                 }
             } else if (LocalDensity.current.fontScale > COMPACT_FONT_SCALE) {
                 IconButton(onClick = onSave, modifier = Modifier.testTag("community_media_save")) { Icon(Icons.Outlined.Save, label, tint = Color.White) }

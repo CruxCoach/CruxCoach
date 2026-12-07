@@ -298,7 +298,7 @@ class CommunityMediaStore internal constructor(
 
         /** The folder of [endpoint]'s media under the app's cache directory. */
         fun dirFor(context: Context, endpoint: CommunityEndpoint): File =
-            File(File(context.cacheDir, "community-media"), endpoint.host.lowercase().map { if (it.isLetterOrDigit() || it == '.' || it == '-') it else '_' }.joinToString(""))
+            File(root(context), endpoint.host.lowercase().map { if (it.isLetterOrDigit() || it == '.' || it == '-') it else '_' }.joinToString(""))
 
         /** The store for [endpoint], signing read tokens with [signer]; [needsUser]: each signature asks the user (Amber). */
         fun create(context: Context, endpoint: CommunityEndpoint, signer: CommunitySigner, clock: UnixClock, needsUser: () -> Boolean, scope: CoroutineScope): CommunityMediaStore {
@@ -314,6 +314,13 @@ class CommunityMediaStore internal constructor(
         fun wipeDisk(context: Context, endpoint: CommunityEndpoint) {
             dirFor(context, endpoint).deleteRecursively()
         }
+
+        /** Wipes the media folders of every community. */
+        fun wipeAll(context: Context) {
+            root(context).deleteRecursively()
+        }
+
+        private fun root(context: Context) = File(context.cacheDir, "community-media")
     }
 }
 

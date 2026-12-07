@@ -27,7 +27,9 @@ import com.cruxcoach.communityclient.RoomListItem
 import com.cruxcoach.communityclient.ThreadRef
 import com.cruxcoach.communityclient.UnixClock
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assume
 import org.junit.Rule
@@ -48,7 +50,7 @@ import java.time.ZoneId
  * Design review of media in the room: one image, three images as a grid and five with "+1", an
  * image still loading (its blurhash), Amber's "Load images", video cards (with and without
  * poster), voice notes paused, playing and unplayable, file chips (a PDF, an APK with its
- * warning), a damaged and a failed image, the viewer with "Save", and a thread with an image
+ * warning), a file being saved, a damaged and a failed image, the viewer with "Save", and a thread with an image
  * reply. Every screen dark and light, English and German, at 320 and 411 dp and font scale 1.0
  * and 2.0 into `CRUXCOACH_UI_REVIEW_DIR`. Skipped unless that variable is set. Drawn pictures
  * without people, invented names; nothing comes from a network.
@@ -351,6 +353,26 @@ class CommunityMediaUiReviewTest(
                     ),
                 ),
             )
+        }
+    }
+
+    /** "Save" on the plan: downloaded and checked before the save dialog opens, a spinner in place of the save symbol meanwhile. */
+    @Test
+    fun saving() {
+        val pdf = MediaFixtures.sha256("plan".encodeToByteArray())
+        val env = media { hanging += pdf }
+        val message = msg(
+            TOBI, at(0, 8, 15), "Hallenplan für den Winter:",
+            listOf(listOf("imeta", "url ${url(pdf, "pdf")}", "m application/pdf", "filename Hallenplan-Winter-2026.pdf", "size 1240000")),
+        )
+        val attachment = env.store.media(message.content, message.carriedTags).attachments.single()
+        val job = CoroutineScope(Dispatchers.IO).launch { runCatching { env.store.prepareSave(attachment, privateRoom = false) } }
+        try {
+            shoot("saving", { compose.onAllNodes(hasTestTag("community_media_saving"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }) {
+                Room(env, message)
+            }
+        } finally {
+            job.cancel()
         }
     }
 

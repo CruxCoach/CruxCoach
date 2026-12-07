@@ -392,10 +392,13 @@ class CommunityClientHolder @Inject constructor(
      * "Remove from device": the community keys, read state, favourites, muted rooms, hidden people,
      * the joined community and the switch go from this phone ([CommunityLocalData]); the identity
      * choice stays, so the next join does not make a second account. The account on the server
-     * stays. Throws when the key store cannot be written; then nothing else is removed.
+     * stays. Media of every community go first (they are only a cache: images in memory, the disk
+     * cache, downloads in progress, the read token). Throws when the key store cannot be written;
+     * then nothing else is removed.
      */
     @Synchronized
     fun removeFromDevice() {
+        CommunityLocalData.wipeMedia(context, media)
         closeClient()
         // A mode that only follows from the legacy marker is saved first, so the wipe keeps it.
         runCatching { accounts.mode() }
@@ -420,7 +423,8 @@ class CommunityClientHolder @Inject constructor(
 
     /**
      * Wipes the joined community's images and files from this phone: memory, disk cache,
-     * downloads and the read token. (Slice 8's "forget" calls it; until then [forgetCommunity] does.)
+     * downloads and the read token. [forgetCommunity] calls it, also when the relay no longer
+     * lets the key in: the media are only a cache, and the community's server refuses them now.
      */
     @Synchronized
     fun wipeMedia() {
