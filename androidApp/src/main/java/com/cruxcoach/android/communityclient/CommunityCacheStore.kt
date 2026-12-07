@@ -140,6 +140,11 @@ internal class SqlCommunityCache(
         }
     }
 
+    override suspend fun viewsMatching(pattern: String, room: String?, limit: Int): List<CacheView> = withContext(io) {
+        val q = queries() ?: return@withContext emptyList()
+        q.viewsMatching(room = room.orEmpty(), pattern = pattern, limit = limit.toLong()) { key, inRoom -> CacheView(key, inRoom) }.executeAsList()
+    }
+
     override suspend fun keepRooms(rooms: Set<String>) {
         withContext<Unit>(io) {
             val q = queries() ?: return@withContext
