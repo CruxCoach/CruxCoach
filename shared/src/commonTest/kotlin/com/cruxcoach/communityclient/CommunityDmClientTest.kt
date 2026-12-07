@@ -297,6 +297,33 @@ class CommunityDmClientTest {
     }
 
     @Test
+    fun aFailedOpen_isNotTriedAgain_onceTheUserHidesTheDmAgain() = runTest {
+        hidden = setOf(PAIR)
+        val (client, scope) = startedClient()
+        factory.last.listener.onMessage("""["EVENT","${liveSubscription()}",${message(2, PAIR, now).toJson()}]""")
+        runCurrent()
+        val first = signer.signed.single { it.kind == CommunityKinds.DM_OPEN }
+        factory.last.listener.onMessage("""["OK","${first.id}",false,"error: try again"]""")
+        runCurrent()
+        assertFalse(client.dm(PAIR).dmHidden)
+        // The user hides it again: the relay still lists it, a second on.
+        now += 1
+        val hiding = async { client.hideDm(PAIR) }
+        runCurrent()
+        factory.last.listener.onMessage("""["OK","${signer.signed.last { it.kind == CommunityKinds.DM_HIDE }.id}",true,"{}"]""")
+        runCurrent()
+        assertTrue(hiding.await().accepted)
+        snapshotAt = now
+        answerRelay()
+        advanceTimeBy(35_001)
+        runCurrent()
+        assertEquals(1, signer.signed.count { it.kind == CommunityKinds.DM_OPEN }, "a try again would undo the hide everywhere")
+        assertTrue(client.dm(PAIR).dmHidden)
+        client.stop()
+        scope.cancel()
+    }
+
+    @Test
     fun aDmHiddenAgainElsewhere_whileThisDeviceWasAway_staysHidden_forAMessageFromBefore() = runTest {
         hidden = setOf(PAIR)
         val (client, scope) = startedClient()
