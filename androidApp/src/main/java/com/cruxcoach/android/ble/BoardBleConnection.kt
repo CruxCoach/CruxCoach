@@ -852,6 +852,16 @@ class BoardBleConnection(
     fun hasOtherKeepAliveOwners(owner: String): Boolean =
         synchronized(keepAliveLock) { keepAliveOwners.any { it != owner } }
 
+    /**
+     * As [hasOtherKeepAliveOwners] for a session that takes the wall over: a
+     * climb that waits for its holds gives way and does not keep the
+     * controller from the session's host.
+     */
+    fun hasOwnersASessionMustNotInterrupt(): Boolean =
+        synchronized(keepAliveLock) {
+            keepAliveOwners.any { it != BoardConnectionOwner.SESSION && it != BoardConnectionOwner.WAITING_CLIMB }
+        }
+
     fun isKeptAliveBy(owner: String): Boolean =
         synchronized(keepAliveLock) { owner in keepAliveOwners }
 

@@ -29,6 +29,10 @@ data class QuantumWaitingClimb(
     /** The route that was lit on [slot] when the lamp was pressed, see
      * [QuantumWallColourPolicy.replaceKey]: only that one is replaced. */
     val replaces: String? = null,
+    /** For the history of climbs sent to the board: it is written when the climb lights, and no page may be open then. */
+    val difficultyAverage: Double? = null,
+    val boardBrand: String? = null,
+    val layoutId: Long? = null,
 )
 
 /** A lit route that holds a hold the climb needs. */
@@ -303,6 +307,15 @@ internal object QuantumWallColourPolicy {
     fun isLit(state: BoardLayerState, climbUuid: String): Boolean =
         ownLit(state).any { it.confirmedClimbUuid == climbUuid } ||
             state.externalLayers.any { it.climbUuid == climbUuid }
+
+    /**
+     * Who is on the wall, without the countdowns: a climb the wall refused is
+     * tried again only on a different wall.
+     */
+    fun wallSignature(state: BoardLayerState): List<String> =
+        (state.layers.mapNotNull { layer ->
+            layer.confirmedRouteUuid?.let { "${layer.userUuid}|$it|${layer.confirmedColor}" }
+        } + state.externalLayers.map { "${it.userUuid}|${it.routeUuid}|${it.color}" }).sorted()
 
     /** What the lamp of the page showing [climbUuid] does. Null on a wall that is not read live. */
     fun lampPlan(

@@ -142,6 +142,7 @@ class BoardClimbDetailOwnPublishTest {
             userPreferences = userPreferences,
             bleConnection = bleConnection,
             boardLayerManager = boardLayerManager,
+            quantumWaitingClimbs = idleQuantumWaitingClimbs(),
             sessionManager = sessionManager,
             zoneManager = zoneManager,
             climbAdvertiser = climbAdvertiser,
