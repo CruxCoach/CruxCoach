@@ -323,10 +323,10 @@ private fun FilterLine(filter: RoomFilter, anyUnread: Boolean, actions: Communit
     }
 }
 
-/** Only while not connected: "Offline" with "Retry", or "Connecting…". */
+/** Only while not connected: "Offline" with "Retry", or "Connecting…" (the list and the room screen). */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ConnectionLine(problem: ConnectionProblem, onRetry: () -> Unit) {
+internal fun ConnectionLine(problem: ConnectionProblem, onRetry: () -> Unit) {
     val offline = problem == ConnectionProblem.OFFLINE
     FlowRow(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).testTag("community_connection"),

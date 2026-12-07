@@ -170,6 +170,8 @@ data class RoomScreenState(
     val joining: Boolean = false,
     /** The outcome of the last reaction, edit, deletion or report, until it was shown. */
     val feedback: ActionFeedback? = null,
+    /** Not connected: the chip the room list has too. Rows may come from the offline cache then. */
+    val connection: ConnectionProblem? = null,
 )
 
 /** Messages of one author within this many seconds share one name and time, as in the phone app. */
