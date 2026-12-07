@@ -354,7 +354,6 @@
     <string name="community_dm_message">Nachricht</string>
     <string name="community_dm_hint">Nachricht an %1$s</string>
     <string name="community_dm_untitled">Direktnachricht</string>
-    <string name="community_dm_leave_title">%1$s verlassen?</string>
     <string name="community_dm_search">Namen suchen</string>
     <string name="community_dm_open">Öffnen</string>
     <string name="community_dm_nobody">Niemand gefunden</string>

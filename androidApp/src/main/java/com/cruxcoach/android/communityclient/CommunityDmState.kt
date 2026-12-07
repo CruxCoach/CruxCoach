@@ -119,12 +119,11 @@ data class DmInfo(
     val stranger: String? = null,
     val menuOpen: Boolean = false,
     val honestyOpen: Boolean = false,
-    val confirmLeave: Boolean = false,
     /** A group DM with room for more: "Add person". */
     val canAdd: Boolean = false,
     val picker: PeoplePicker? = null,
     val busy: Boolean = false,
-    /** Hidden or left: the screen goes back. */
+    /** Hidden: the screen goes back. */
     val gone: Boolean = false,
 )
 
@@ -132,7 +131,6 @@ data class DmInfo(
 data class DmChoices(
     val menuOpen: Boolean = false,
     val honestyOpen: Boolean = false,
-    val confirmLeave: Boolean = false,
     val picker: PickerChoices? = null,
     val busy: Boolean = false,
     val gone: Boolean = false,
@@ -147,7 +145,6 @@ fun buildDmInfo(room: RoomListItem?, look: DmLook?, choices: DmChoices, pickable
         stranger = room.channel.creator?.takeIf { room.dmStranger },
         menuOpen = choices.menuOpen,
         honestyOpen = choices.honestyOpen,
-        confirmLeave = choices.confirmLeave && look.group,
         canAdd = look.group && people < DirectMessages.MAX_PEOPLE,
         picker = choices.picker?.let { buildPicker(pickable, it) },
         busy = choices.busy,

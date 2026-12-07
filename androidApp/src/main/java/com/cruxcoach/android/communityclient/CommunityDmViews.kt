@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Group
@@ -24,12 +23,10 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.PersonOff
 import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -38,7 +35,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -64,9 +60,6 @@ data class DmActions(
     val onHonesty: (Boolean) -> Unit = {},
     /** Out of the list (kind:41012) until someone writes. */
     val onHide: () -> Unit = {},
-    val onAskLeave: () -> Unit = {},
-    val onCancelLeave: () -> Unit = {},
-    val onLeave: () -> Unit = {},
     /** "Hide person" on the stranger line. */
     val onHidePerson: (String) -> Unit = {},
     /** "Add person": the picker. */
@@ -100,7 +93,8 @@ internal fun DmChips(info: DmInfo, members: Int?, onHonesty: () -> Unit) {
 
 /**
  * The DM's menu in the app bar: Hide (for the user, until someone writes), and for a group "Add
- * person" (while there is room) and Leave.
+ * person" (while there is room). No Leave, as in the Buzz apps: the relay finds a DM by everyone it
+ * started with, so after leaving, the same people would open the old DM without the user in it.
  */
 @Composable
 internal fun DmMenuButton(info: DmInfo, actions: DmActions) {
@@ -121,15 +115,6 @@ internal fun DmMenuButton(info: DmInfo, actions: DmActions) {
                     leadingIcon = { Icon(Icons.Outlined.PersonAdd, null) },
                     onClick = actions.onAdd,
                     modifier = Modifier.testTag("community_dm_menu_add"),
-                )
-            }
-            if (info.look.group) {
-                HorizontalDivider()
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.community_list_leave), color = MaterialTheme.colorScheme.error) },
-                    leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Logout, null, tint = MaterialTheme.colorScheme.error) },
-                    onClick = actions.onAskLeave,
-                    modifier = Modifier.testTag("community_dm_menu_leave"),
                 )
             }
         }
@@ -184,23 +169,10 @@ private fun StrangerButton(icon: ImageVector, label: String, enabled: Boolean, t
     }
 }
 
-/** The sheets and dialogs of a DM's screen: what "Server can read" means, the leave question, the picker. */
+/** The sheets of a DM's screen: what "Server can read" means, the picker. */
 @Composable
 internal fun DmOverlays(info: DmInfo, actions: DmActions) {
     if (info.honestyOpen) HonestySheet(onDismiss = { actions.onHonesty(false) })
-    if (info.confirmLeave) {
-        AlertDialog(
-            onDismissRequest = actions.onCancelLeave,
-            title = { Text(stringResource(R.string.community_dm_leave_title, dmTitle(info.look))) },
-            text = { Text(stringResource(R.string.community_list_leave_private)) },
-            confirmButton = {
-                TextButton(onClick = actions.onLeave, modifier = Modifier.testTag("community_leave_confirm")) {
-                    Text(stringResource(R.string.community_list_leave), color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = { TextButton(onClick = actions.onCancelLeave) { Text(stringResource(R.string.action_cancel)) } },
-        )
-    }
     info.picker?.let { PeoplePickerSheet(it, actions.picker) }
 }
 
@@ -243,9 +215,6 @@ internal fun dmActions(controls: DmControls): DmActions = DmActions(
     onMenu = controls::setMenu,
     onHonesty = controls::setHonesty,
     onHide = controls::hide,
-    onAskLeave = controls::askLeave,
-    onCancelLeave = controls::cancelLeave,
-    onLeave = controls::leave,
     onHidePerson = controls::hidePerson,
     onAdd = controls::startAdd,
     picker = PickerActions(controls::pickerQuery, controls::togglePick, controls::addPicked, controls::closePicker),

@@ -11,7 +11,6 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Group
@@ -19,7 +18,6 @@ import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -94,9 +92,9 @@ internal fun NewChip() {
     }
 }
 
-/** Long press on a DM: Mute (ticked when on), Hide, and Leave for a group DM. */
+/** Long press on a DM: Mute (ticked when on) and Hide; no Leave (see [DmMenuButton]). */
 @Composable
-internal fun DmRowMenu(row: RoomRow, look: DmLook, expanded: Boolean, actions: CommunityListActions) {
+internal fun DmRowMenu(row: RoomRow, expanded: Boolean, actions: CommunityListActions) {
     DropdownMenu(expanded = expanded, onDismissRequest = actions.onCloseMenu, modifier = Modifier.testTag("community_room_menu")) {
         DropdownMenuItem(
             text = { Text(stringResource(R.string.community_list_mute)) },
@@ -111,14 +109,5 @@ internal fun DmRowMenu(row: RoomRow, look: DmLook, expanded: Boolean, actions: C
             onClick = { actions.onHideDm(row.id) },
             modifier = Modifier.testTag("community_menu_hide_dm"),
         )
-        if (look.group) {
-            HorizontalDivider()
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.community_list_leave), color = MaterialTheme.colorScheme.error) },
-                leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Logout, null, tint = MaterialTheme.colorScheme.error) },
-                onClick = { actions.onAskLeave(row.id) },
-                modifier = Modifier.testTag("community_menu_leave"),
-            )
-        }
     }
 }

@@ -82,7 +82,7 @@ class CommunityDmScreensTest {
     }
 
     @Test
-    fun aDmsMenu_offersHide_andLeaveOnlyForAGroup() {
+    fun aDmsMenu_offersHide_andNoLeave() {
         var hidden: String? = null
         showList(list(RoomListChoices(menuFor = MIRA_DM)), CommunityListActions(onHideDm = { hidden = it }))
         compose.onNodeWithTag("community_room_list").performScrollToNode(hasTestTag("community_room_$MIRA_DM"))
@@ -93,11 +93,11 @@ class CommunityDmScreensTest {
     }
 
     @Test
-    fun aGroupDmsMenu_inTheList_offersLeave() {
+    fun aGroupDmsMenu_inTheList_offersNoLeaveEither() {
         showList(list(RoomListChoices(menuFor = TEAM_DM)), CommunityListActions())
         compose.onNodeWithTag("community_room_list").performScrollToNode(hasTestTag("community_room_$TEAM_DM"))
         compose.onNodeWithTag("community_menu_hide_dm").assertIsDisplayed()
-        compose.onNodeWithTag("community_menu_leave").assertIsDisplayed()
+        compose.onNodeWithTag("community_menu_leave").assertDoesNotExist()
     }
 
     @Test
@@ -173,16 +173,15 @@ class CommunityDmScreensTest {
     }
 
     @Test
-    fun aGroupDmsMenu_hasHideAddAndLeave() {
+    fun aGroupDmsMenu_hasHideAndAdd_noLeave() {
         var hid = 0
         var added = 0
-        var leave = 0
         val group = buildDmInfo(DmFixtures.teamDm, looks.getValue(TEAM_DM), DmChoices(menuOpen = true), emptyList())!!
-        dmScreen(DmFixtures.teamDm, group, RoomActions(dm = DmActions(onHide = { hid++ }, onAdd = { added++ }, onAskLeave = { leave++ })))
+        dmScreen(DmFixtures.teamDm, group, RoomActions(dm = DmActions(onHide = { hid++ }, onAdd = { added++ })))
+        compose.onNodeWithTag("community_dm_menu_leave").assertDoesNotExist()
         compose.onNodeWithTag("community_dm_menu_hide").performClick()
         compose.onNodeWithTag("community_dm_menu_add").performClick()
-        compose.onNodeWithTag("community_dm_menu_leave").performClick()
-        assertEquals(listOf(1, 1, 1), listOf(hid, added, leave))
+        assertEquals(listOf(1, 1), listOf(hid, added))
         compose.onNodeWithText("Person hinzufügen").assertIsDisplayed()
     }
 

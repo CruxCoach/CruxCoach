@@ -212,6 +212,21 @@ class CommunityDmClientTest {
     }
 
     @Test
+    fun anOldDmTheUserIsNoLongerIn_isNotOpened() = runTest {
+        val (client, scope) = startedClient()
+        val opening = async { client.openDm(listOf(carol)) }
+        runCurrent()
+        val open = signer.signed.last { it.kind == CommunityKinds.DM_OPEN }
+        // The relay found an old DM of these people that the user left; it does not add them back.
+        factory.last.listener.onMessage("""["OK","${open.id}",true,"response:{\"channel_id\":\"$NEW\",\"created\":false}"]""")
+        runCurrent()
+        answerRelay()
+        assertEquals(null, opening.await().channelId, "not one of the user's DMs, even after the list came again")
+        client.stop()
+        scope.cancel()
+    }
+
+    @Test
     fun hideDm_hidesAtOnce_andTheSnapshotKeepsItHidden() = runTest {
         http.messages = listOf(message(1, PAIR, now - 600))
         val (client, scope) = startedClient()
