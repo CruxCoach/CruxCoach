@@ -120,19 +120,20 @@ fun whoReacted(message: CommunityMessage, emoji: String, people: RoomPeople, me:
     message.reactions[emoji].orEmpty().sortedWith(compareBy<String> { it != me }.thenBy { (people.name(it) ?: "\uFFFF$it").lowercase() })
 
 /** What the action sheet offers below the quick reactions, in this order. */
-enum class MessageAction { REPLY, COPY, EDIT, DELETE, REPORT, HIDE, REMOVE }
+enum class MessageAction { REPLY, COPY, SAVE, EDIT, DELETE, REPORT, HIDE, REMOVE }
 
 /**
  * The actions for [message]: reply where a thread opens ([canReply]) and copy for every
- * message; edit and delete for the user's own; report and hide for others'; remove (kind:9005)
+ * message, save where it has exactly one attachment ([canSave]); edit and delete for the user's own; report and hide for others'; remove (kind:9005)
  * for room owners and admins on others'. A deleted message offers nothing.
  */
-fun messageActions(message: CommunityMessage, me: String, myRole: String?, canReply: Boolean): List<MessageAction> {
+fun messageActions(message: CommunityMessage, me: String, myRole: String?, canReply: Boolean, canSave: Boolean = false): List<MessageAction> {
     if (message.isDeleted) return emptyList()
     val own = message.author == me
     return buildList {
         if (canReply) add(MessageAction.REPLY)
         add(MessageAction.COPY)
+        if (canSave) add(MessageAction.SAVE)
         if (own) {
             add(MessageAction.EDIT)
             add(MessageAction.DELETE)

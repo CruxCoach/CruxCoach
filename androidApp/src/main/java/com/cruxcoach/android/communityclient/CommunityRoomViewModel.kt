@@ -81,6 +81,9 @@ class CommunityRoomViewModel @Inject constructor(
     private val isForum: Boolean = savedState.get<String>("type") == ChannelType.FORUM.wire
     private val focus: String? = savedState.get<String>("focus")?.takeIf { it.isNotBlank() }
     private val client: CommunityClient? = holder.client()
+
+    /** The community's media (images, videos, voice notes, files) on this phone. */
+    val media: CommunityMediaStore? = holder.media()
     private val local = MutableStateFlow(RoomLocal())
     private val wording = MutableStateFlow(PeopleWording())
     val actions = CommunityMessageActions(client, channelId, viewModelScope)
