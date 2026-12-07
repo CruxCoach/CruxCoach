@@ -17,8 +17,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -99,10 +99,16 @@ data class AttachUi(
 
     /** Something picked and nothing still being prepared. */
     val canSend: Boolean get() = state.ready.isNotEmpty() && !state.preparing
+
+    /** No more picks than a message takes: sending is refused past it (see [AttachmentDraft.take]). */
+    val withinLimit: Boolean get() = state.ready.size <= OutgoingMedia.MAX_ATTACHMENTS
 }
 
 private val PICK_SIDE = 72.dp
 private val PICK_SHAPE = RoundedCornerShape(10.dp)
+
+/** The picked files' lines take at most this height; more scroll. */
+private val FILES_MAX_HEIGHT = 168.dp
 
 /** "+" next to the text field: opens the sheet with photo, camera and file. */
 @Composable
@@ -142,26 +148,34 @@ private fun SheetEntry(icon: ImageVector, label: String, tag: String, onClick: (
 }
 
 /**
- * Above the composer: the line about the last pick that did not work, then the picks as
- * thumbnails and file chips, each with ×. [inset]: the space at the sides (none in a sheet that
+ * Above the composer: the line about the last pick that did not work, then the pictures as a row
+ * of thumbnails and the files below, each on a line of its own as wide as the composer (the name
+ * ends in „…“ on the screen), each with ×. [inset]: the space at the sides (none in a sheet that
  * has its own).
  */
 @Composable
 internal fun AttachStrip(ui: AttachUi, inset: Dp = 12.dp) {
     val notice = ui.state.notice
     if (notice == null && ui.state.items.isEmpty()) return
+    val (pictures, others) = ui.state.items.partition { it.image }
     Column(Modifier.fillMaxWidth().testTag("community_attach_strip")) {
         notice?.let { AttachNoticeLine(it, ui.onDismissNotice, ui.onSettings, inset) }
-        if (ui.state.items.isNotEmpty()) {
+        if (pictures.isNotEmpty()) {
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = inset, end = inset, top = 8.dp, bottom = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.Top,
             ) {
-                var pictures = 0
-                for (item in ui.state.items) {
-                    if (item.image) PickedImage(item, ++pictures, ui) else PickedFile(item, ui)
-                }
+                pictures.forEachIndexed { i, item -> PickedImage(item, i + 1, ui) }
+            }
+        }
+        if (others.isNotEmpty()) {
+            Column(
+                Modifier.fillMaxWidth().heightIn(max = FILES_MAX_HEIGHT).verticalScroll(rememberScrollState())
+                    .padding(start = inset, end = inset, top = if (pictures.isEmpty()) 8.dp else 2.dp, bottom = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                others.forEach { PickedFile(it, ui) }
             }
         }
     }
@@ -191,24 +205,26 @@ private fun PickedFile(item: PickedItem, ui: AttachUi) {
     val label = stringResource(R.string.community_media_file, name)
     val program = stringResource(R.string.community_media_program)
     val size = a?.size?.let { Formatter.formatShortFileSize(context, it) }
-    Box {
+    Box(Modifier.fillMaxWidth()) {
         Surface(
             shape = PICK_SHAPE,
             color = MaterialTheme.colorScheme.surfaceVariant,
-            modifier = Modifier.padding(top = 6.dp, end = 6.dp).heightIn(min = PICK_SIDE).widthIn(min = 120.dp, max = 220.dp)
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp, end = 6.dp).heightIn(min = 52.dp)
                 .semantics { contentDescription = listOfNotNull(label, size, program.takeIf { a?.isExecutable == true }).joinToString(", ") }
                 .testTag("community_attach_item"),
         ) {
-            Row(Modifier.padding(start = 10.dp, end = 18.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // The end leaves room for × on the corner.
+            Row(Modifier.padding(start = 10.dp, end = 22.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (a == null) {
                     Preparing()
+                    Text(name, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 } else {
                     FileIcon(a)
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        size?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1) }
                         if (a.isExecutable) ProgramWarning(program)
                     }
+                    size?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1) }
                 }
             }
         }
@@ -339,34 +355,36 @@ private fun noticeText(notice: AttachNotice): Int = when (notice) {
 }
 
 /**
- * An own message's attachments while it is on its way: small thumbnails and file names from the
- * outgoing folder, and while they upload a thin bar with the share as a chip.
+ * An own message's attachments while it is on its way: a row of small thumbnails, the file names
+ * below, each on a line of its own no wider than the message (the name ends in „…“ on the
+ * screen), all from the outgoing folder; while they upload a thin bar with the share as a chip.
  */
 @Composable
 internal fun OutgoingAttachments(item: OutgoingMessage) {
     if (item.attachments.isEmpty()) return
     val files = LocalCommunityMedia.current?.store?.outgoing
+    val (pictures, others) = item.attachments.partition { it.kind == MediaKind.IMAGE }
     Column(Modifier.fillMaxWidth().padding(top = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            var pictures = 0
-            for (a in item.attachments) {
-                if (a.kind == MediaKind.IMAGE) {
-                    val label = stringResource(R.string.community_attach_image_item, ++pictures)
+        if (pictures.isNotEmpty()) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                pictures.forEachIndexed { i, a ->
+                    val label = stringResource(R.string.community_attach_image_item, i + 1)
                     Box(Modifier.size(56.dp).clip(MEDIA_SHAPE).background(MaterialTheme.colorScheme.surfaceVariant).semantics { contentDescription = label }) {
                         LocalThumbnail(files?.fileOf(a.localName), Modifier.fillMaxSize())
                     }
-                } else {
-                    val label = stringResource(R.string.community_media_file, a.filename.orEmpty())
-                    Row(
-                        Modifier.heightIn(min = 40.dp).widthIn(max = 200.dp).background(MaterialTheme.colorScheme.surfaceVariant, MEDIA_SHAPE)
-                            .padding(horizontal = 8.dp, vertical = 6.dp).semantics(mergeDescendants = true) { contentDescription = label },
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        FileIcon(a, 20.dp)
-                        Text(a.filename.orEmpty(), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
                 }
+            }
+        }
+        for (a in others) {
+            val label = stringResource(R.string.community_media_file, a.filename.orEmpty())
+            Row(
+                Modifier.heightIn(min = 40.dp).background(MaterialTheme.colorScheme.surfaceVariant, MEDIA_SHAPE)
+                    .padding(horizontal = 8.dp, vertical = 6.dp).semantics(mergeDescendants = true) { contentDescription = label },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                FileIcon(a, 20.dp)
+                Text(a.filename.orEmpty(), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
             }
         }
         val progress = item.uploadProgress

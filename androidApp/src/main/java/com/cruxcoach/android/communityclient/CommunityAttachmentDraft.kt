@@ -102,21 +102,37 @@ internal class AttachmentDraft(
         save()
     }
 
-    /** The ready picks for a message being sent: they leave the composer, their files stay for the upload. */
-    fun take(): List<OutgoingAttachment> {
+    /**
+     * The ready picks for a message being sent: they leave the composer, their files stay for the
+     * upload. Null, with the line about the limit, when there are more than a message takes: then
+     * nothing leaves and nothing is sent.
+     */
+    fun take(): List<OutgoingAttachment>? {
         val taken = _state.value.ready
+        if (taken.size > OutgoingMedia.MAX_ATTACHMENTS) {
+            _state.update { it.copy(notice = AttachNotice.LIMIT) }
+            return null
+        }
         _state.update { s -> s.copy(items = s.items.filter { it.attachment == null }, notice = null) }
         save()
         return taken
     }
 
-    /** A failed message's attachments, back in the composer after its text. */
-    fun putBack(attachments: List<OutgoingAttachment>) {
-        if (attachments.isEmpty()) return
+    /**
+     * A failed message's attachments, back in the composer after its text. False, with the line
+     * about the limit, when they do not fit next to what is picked: then nothing changes.
+     */
+    fun putBack(attachments: List<OutgoingAttachment>): Boolean {
+        if (attachments.isEmpty()) return true
         val known = _state.value.ready.mapTo(HashSet()) { it.localName }
         val back = attachments.filter { it.localName !in known }.map { PickedItem(it.localName, it, it.kind == MediaKind.IMAGE) }
+        if (_state.value.items.size + back.size > OutgoingMedia.MAX_ATTACHMENTS) {
+            _state.update { it.copy(notice = AttachNotice.LIMIT) }
+            return false
+        }
         _state.update { s -> s.copy(items = s.items + back) }
         save()
+        return true
     }
 
     /** The screen is gone for good: what was picked and not sent goes, files and all. */

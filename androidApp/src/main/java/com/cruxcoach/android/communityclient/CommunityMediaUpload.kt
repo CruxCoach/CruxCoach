@@ -1,6 +1,7 @@
 package com.cruxcoach.android.communityclient
 
 import com.cruxcoach.communityclient.CommunityEndpoint
+import com.cruxcoach.communityclient.CommunityEvent
 import com.cruxcoach.communityclient.CommunityEventTemplates
 import com.cruxcoach.communityclient.CommunitySigner
 import com.cruxcoach.communityclient.MediaKind
@@ -15,6 +16,7 @@ import com.cruxcoach.communityclient.UploadedBlob
 import com.cruxcoach.communityclient.uploadToken
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -65,7 +67,9 @@ internal class UploadGuardInterceptor(private val uploadUrl: HttpUrl) : Intercep
  * is a blob of the same server under the file's own hash ([OutgoingMedia.checkedBlob]).
  *
  * A token is signed through the signer port when its upload starts, which is after the user's
- * send tap; with Amber each one asks. It lives only in its request: never logged, kept or shown.
+ * send tap; with Amber each one asks. It lives only in its request (and its file's retries):
+ * never logged, kept or shown. "Slow down" (429) is tried again after a short pause, twice,
+ * with the same token while it has time left, so Amber does not ask again for it.
  */
 internal class CommunityMediaUpload(
     private val endpoint: CommunityEndpoint,
@@ -73,6 +77,8 @@ internal class CommunityMediaUpload(
     private val clock: UnixClock,
     private val files: OutgoingFiles,
     private val allowInsecure: Boolean = false,
+    /** Waits before a try after "slow down"; tests pass their own. */
+    private val pause: suspend (Long) -> Unit = { delay(it) },
 ) : MediaUploader {
     private val uploadUrl: HttpUrl = endpoint.httpUrl("/upload").toHttpUrl()
 
@@ -94,13 +100,28 @@ internal class CommunityMediaUpload(
         if (!endpoint.secure && !allowInsecure) throw MediaUploadException("restricted: no secure media server")
         val file = files.fileOf(attachment.localName)?.takeIf { it.isFile && it.length() == attachment.size }
             ?: throw MediaUploadException("invalid: the prepared file is gone")
-        val token = try {
-            signer.sign(CommunityEventTemplates.uploadToken(endpoint.host, attachment.sha256, clock.nowSeconds() - OutgoingMedia.UPLOAD_BACKDATE_SECONDS))
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            throw UploadSignException()
+        var token: CommunityEvent? = null
+        var tries = 0
+        while (true) {
+            val current = token?.takeIf { clock.nowSeconds() - it.createdAt <= TOKEN_REUSE_SECONDS } ?: signToken(attachment).also { token = it }
+            try {
+                return put(file, attachment, current, progress)
+            } catch (e: MediaUploadException) {
+                if (e.reason != RATE_LIMITED || tries >= RATE_LIMIT_PAUSES_MS.size) throw e
+                pause(RATE_LIMIT_PAUSES_MS[tries++])
+            }
         }
+    }
+
+    private suspend fun signToken(attachment: OutgoingAttachment): CommunityEvent = try {
+        signer.sign(CommunityEventTemplates.uploadToken(endpoint.host, attachment.sha256, clock.nowSeconds() - OutgoingMedia.UPLOAD_BACKDATE_SECONDS))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        throw UploadSignException()
+    }
+
+    private suspend fun put(file: File, attachment: OutgoingAttachment, token: CommunityEvent, progress: (Float) -> Unit): UploadedBlob {
         // The phone app's content types: an image's own, any other file as plain bytes (the server sniffs).
         val type = if (attachment.kind == MediaKind.IMAGE) attachment.mime else "application/octet-stream"
         val request = Request.Builder()
@@ -153,6 +174,13 @@ internal class CommunityMediaUpload(
     companion object {
         private const val MAX_ANSWER_BYTES = 64L * 1024
         private const val ANSWER_INVALID = "invalid: upload answer"
+        private const val RATE_LIMITED = "rate-limited: upload (429)"
+
+        /** The pauses before the second and third try after "slow down". */
+        val RATE_LIMIT_PAUSES_MS = listOf(2_000L, 5_000L)
+
+        /** A token goes again only this long after its time, well inside the server's 60 s. */
+        private const val TOKEN_REUSE_SECONDS = OutgoingMedia.UPLOAD_TOKEN_SECONDS - 20
 
         /**
          * The server's status as a relay-style reason (buzz-media `error.rs`): the screens show
@@ -164,7 +192,7 @@ internal class CommunityMediaUpload(
             413 -> "invalid: upload too large (413)"
             415 -> "invalid: upload type refused (415)"
             422 -> "invalid: upload refused (422)"
-            429 -> "rate-limited: upload (429)"
+            429 -> RATE_LIMITED
             502, 503, 504 -> "$PUBLISH_NOT_SENT: upload ($code)"
             in 300..399 -> "invalid: upload redirected ($code)"
             else -> "error: upload ($code)"

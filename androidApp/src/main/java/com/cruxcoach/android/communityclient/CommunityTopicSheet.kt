@@ -82,9 +82,11 @@ fun rememberTopicDraft(): TopicDraft = rememberSaveable(saver = TopicDraft.Saver
  * Keeps [draft] in step with the forum: a failed topic taken back ([restored]) goes into the
  * sheet once (after what is written, a blank line between) and opens it; the text clears when
  * [sentCount] goes up (a topic went into the list, where it waits until the relay has it).
+ * [limitReached]: the picks show the line about the limit (a failed topic whose attachments do
+ * not fit next to them stayed in the list): the sheet opens on it.
  */
 @Composable
-internal fun TopicDraftEffects(draft: TopicDraft, restored: RestoredDraft?, sentCount: Int) {
+internal fun TopicDraftEffects(draft: TopicDraft, restored: RestoredDraft?, sentCount: Int, limitReached: Boolean = false) {
     LaunchedEffect(restored?.id) {
         val back = restored ?: return@LaunchedEffect
         if (back.id == draft.restoredId) return@LaunchedEffect
@@ -100,6 +102,9 @@ internal fun TopicDraftEffects(draft: TopicDraft, restored: RestoredDraft?, sent
         draft.mentions = (draft.mentions + back.mentions).distinct()
         draft.open = true
     }
+    LaunchedEffect(limitReached) {
+        if (limitReached) draft.open = true
+    }
     // After process death the view model starts again at 0 while the draft is restored: keep it.
     LaunchedEffect(sentCount) {
         if (sentCount > draft.sentCount) draft.clear()
@@ -110,14 +115,18 @@ internal fun TopicDraftEffects(draft: TopicDraft, restored: RestoredDraft?, sent
 /**
  * The new-topic sheet: a title line (the topic's first line, its card's title), the body with
  * `@` suggestions, "+" for pictures and files ([attach], shown under the body), and send.
- * Sending closes it; the topic shows at once in the list.
+ * Sending closes it; the topic shows at once in the list. Closing it takes the line about the
+ * picks with it, so the next one opens it again.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun TopicSheet(draft: TopicDraft, mentionable: List<MentionCandidate>, onSend: (String, List<MentionCandidate>) -> Unit, attach: AttachUi? = null) {
     if (!draft.open) return
     ModalBottomSheet(
-        onDismissRequest = { draft.open = false },
+        onDismissRequest = {
+            draft.open = false
+            attach?.onDismissNotice?.invoke()
+        },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         modifier = Modifier.testTag("community_topic_sheet"),
     ) {
@@ -135,7 +144,8 @@ internal fun TopicSheet(draft: TopicDraft, mentionable: List<MentionCandidate>, 
                 FilledIconButton(
                     onClick = {
                         onSend(topicText(draft.title.text, draft.body.text), draft.mentions)
-                        draft.open = false
+                        // More picks than a topic takes: nothing went, the sheet stays on the line about the limit.
+                        if (attach?.withinLimit != false) draft.open = false
                     },
                     enabled = draft.title.text.isNotBlank() && attach?.state?.preparing != true,
                     colors = IconButtonDefaults.filledIconButtonColors(containerColor = OrangeAccent, contentColor = CruxCoachDesign.colors.onBrandAccent),

@@ -1,9 +1,13 @@
 package com.cruxcoach.communityclient
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlin.random.Random
@@ -72,6 +76,11 @@ data class OutgoingMessage(
  * A message with attachments uploads them first through [uploader], one after the other, then
  * signs the event with one `imeta` tag and one Markdown link per attachment. A file the server
  * took is not uploaded again when the message is sent again.
+ *
+ * Messages go one at a time in the order they were sent (or sent again): each uploads, is signed
+ * and handed to the relay before the next one starts, so a text sent after a photo waits behind
+ * its upload and gets a later time, and only one upload runs at a time (Buzz allows two per key).
+ * The relay's answer is awaited outside that turn.
  */
 class RoomOutbox(
     private val scope: CoroutineScope,
@@ -84,6 +93,12 @@ class RoomOutbox(
 
     /** Every message on its way, oldest first. */
     val items: StateFlow<List<OutgoingMessage>> = _items.asStateFlow()
+
+    /** Deliveries waiting for their turn, first in line first. */
+    private val turns = MutableStateFlow<List<Any>>(emptyList())
+
+    /** The time of the last event signed here: the next one is signed at least a second later, so the timeline keeps the send order. */
+    private var lastSignedAt = 0L
 
     /**
      * Adds [text] to [channelId]'s outbox at once and sends it; returns its local id. [replyTo]:
@@ -105,7 +120,8 @@ class RoomOutbox(
         require(attachments.size <= OutgoingMedia.MAX_ATTACHMENTS) { "too many attachments" }
         val item = OutgoingMessage(localId, channelId, text, mentions.distinct(), clock.nowSeconds(), replyTo = replyTo, kind = kind, attachments = attachments)
         _items.update { (it + item).capped() }
-        scope.launch { deliver(localId) }
+        val turn = queueTurn()
+        scope.launch { deliver(localId, turn) }
         return localId
     }
 
@@ -129,7 +145,10 @@ class RoomOutbox(
                 item.copy(state = OutgoingState.SENDING, error = null, event = same)
             }
         }
-        if (again) scope.launch { deliver(localId) }
+        if (again) {
+            val turn = queueTurn()
+            scope.launch { deliver(localId, turn) }
+        }
     }
 
     /**
@@ -153,29 +172,27 @@ class RoomOutbox(
      * state, also when it shows an earlier try the text was signed again after ([OutgoingMessage.priorIds]).
      */
     fun delivered(channelId: String, eventIds: Set<String>) {
-        if (_items.value.none { it.channelId == channelId && it.shownIn(eventIds) }) return
-        _items.update { all -> all.filterNot { it.channelId == channelId && it.shownIn(eventIds) } }
+        val done = _items.value.filter { it.channelId == channelId && it.shownIn(eventIds) }
+        if (done.isEmpty()) return
+        val gone = done.mapTo(HashSet()) { it.localId }
+        _items.update { all -> all.filterNot { it.localId in gone } }
+        // Shown, so signed after all its uploads: the prepared files can go, also when the relay's answer was lost.
+        val files = done.flatMap { it.attachments }
+        if (files.isNotEmpty()) uploader?.sent(files)
     }
 
-    private suspend fun deliver(localId: String) {
-        if (!uploadAll(localId)) return
-        val item = _items.value.firstOrNull { it.localId == localId } ?: return
-        val signed = item.event ?: try {
-            sign(template(item, clock.nowSeconds()))
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            change(localId) { it.copy(state = OutgoingState.FAILED, error = null) }
-            return
+    /** A place at the end of the line, taken when the message is sent so the order is the user's. */
+    private fun queueTurn(): Any = Any().also { turn -> turns.update { it + turn } }
+
+    private suspend fun deliver(localId: String, turn: Any) {
+        val started = try {
+            turns.first { it.firstOrNull() === turn }
+            start(localId)
+        } finally {
+            turns.update { all -> all.filterNot { it === turn } }
         }
-        change(localId) { it.copy(event = signed, createdAt = signed.createdAt) }
-        val result = try {
-            publish(signed)
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            PublishResult(signed, false, "$PUBLISH_NOT_SENT: ${e.message.orEmpty()}")
-        }
+        val (item, signed, answer) = started ?: return
+        val result = answer.await()
         // `duplicate:` answers a second try of an event the relay already stored.
         val taken = result.accepted || relayReasonPrefix(result.message) == "duplicate"
         val mayBeStored = outcomeUnknown(result.message)
@@ -185,6 +202,36 @@ class RoomOutbox(
             else it.copy(state = OutgoingState.FAILED, error = result.message, priorIds = prior)
         }
         if (taken && item.attachments.isNotEmpty()) uploader?.sent(item.attachments)
+    }
+
+    /**
+     * The message's turn: uploads what the server does not have yet, signs it (unless the same
+     * event goes again) and hands it to the relay. Null when it failed on the way (it is failed then).
+     */
+    private suspend fun start(localId: String): Triple<OutgoingMessage, CommunityEvent, Deferred<PublishResult>>? {
+        if (!uploadAll(localId)) return null
+        val item = _items.value.firstOrNull { it.localId == localId } ?: return null
+        val signed = item.event ?: try {
+            sign(template(item, maxOf(clock.nowSeconds(), lastSignedAt + 1)))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            change(localId) { it.copy(state = OutgoingState.FAILED, error = null) }
+            return null
+        }
+        lastSignedAt = maxOf(lastSignedAt, signed.createdAt)
+        change(localId) { it.copy(event = signed, createdAt = signed.createdAt) }
+        // Started at once, so it is in the session's queue before the next message is.
+        val answer = scope.async(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                publish(signed)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                PublishResult(signed, false, "$PUBLISH_NOT_SENT: ${e.message.orEmpty()}")
+            }
+        }
+        return Triple(item, signed, answer)
     }
 
     /**
