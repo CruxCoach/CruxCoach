@@ -314,12 +314,44 @@ class CommunityAccountsTest {
         app.usesAmber = true
         assertFalse(accounts.ownComesBack())
 
+        assertFalse(accounts.removalKeepsKeys())
+
         accounts.forgetAll()
         assertNull(vault.stored)
         assertEquals(0, accounts.earlierCount())
         assertNull(accounts.own())
         app.usesAmber = false
         assertEquals(derived.pubkey, accounts.ensureOwn().pubkey, "a later join derives the same key again")
+    }
+
+    @Test
+    fun removalKeepsKeys_onlyForADerivedOwnKey_withoutEarlierOnes_whateverTheMode() {
+        val app = FakeApp(secret = "01".repeat(32).hexToBytes())
+        val modes = FakeModes()
+        val accounts = accounts(app, FakeVault(), modes)
+        assertTrue(accounts.removalKeepsKeys(), "nothing made yet")
+        assertTrue(accounts.ownIsDerived(), "a join would derive it")
+        accounts.ensureOwn()
+        accounts.setMode(CommunityAccountMode.APP_IDENTITY)
+        assertTrue(accounts.removalKeepsKeys(), "the derived key comes back, also with the identity in use")
+
+        // An imported key replaced the derived one: both would go with the removal.
+        accounts.importOwn("03".repeat(32).hexToBytes())
+        assertFalse(accounts.ownIsDerived())
+        assertFalse(accounts.removalKeepsKeys(), "also while the identity is in use")
+        accounts.setMode(CommunityAccountMode.OWN)
+        assertFalse(accounts.removalKeepsKeys())
+    }
+
+    @Test
+    fun amber_aRandomOwnKey_isLostWithTheRemoval_evenWithTheIdentityInUse() {
+        val modes = FakeModes()
+        val accounts = accounts(FakeApp(secret = null, usesAmber = true), FakeVault(), modes, random = { "04".repeat(32).hexToBytes() })
+        assertFalse(accounts.ownIsDerived(), "Amber hands out no key to derive from")
+        assertTrue(accounts.removalKeepsKeys(), "no own key yet: nothing to lose")
+        accounts.ensureOwn()
+        accounts.setMode(CommunityAccountMode.APP_IDENTITY)
+        assertFalse(accounts.removalKeepsKeys())
     }
 
     private fun accounts(

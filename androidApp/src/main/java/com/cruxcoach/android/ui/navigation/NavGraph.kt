@@ -205,13 +205,18 @@ object Routes {
     const val SETTERS_LIST = "setters_list"
     const val MY_KILTER_CLIMBS = "my_kilter_climbs"
     const val MESSAGE_THREAD = "message_thread/{eventId}"
-    /** Community client preview (#61); `invite` is an opened invite link. */
-    const val COMMUNITY = "community?invite={invite}"
+    /**
+     * Community client preview (#61). An invite link opened from outside waits in memory
+     * (`CommunityInviteInbox`), never in the route, which Android keeps in saved state.
+     */
+    const val COMMUNITY = "community"
     /** `focus`: a message to show first, opened from a buzz:// link. */
     const val COMMUNITY_ROOM = "community_room/{channelId}/{type}?focus={focus}"
     const val COMMUNITY_THREAD = "community_thread/{channelId}/{type}/{rootId}"
-    fun community(invite: String? = null) =
-        if (invite == null) "community" else "community?invite=${android.net.Uri.encode(invite)}"
+    fun community() = COMMUNITY
+
+    /** A deep link that opens Community (an invite link from outside, see `communityInviteRoute`). */
+    fun isCommunity(route: String) = route == COMMUNITY
     fun communityRoom(channelId: String, type: String, focus: String? = null) =
         "community_room/$channelId/$type" + (focus?.let { "?focus=$it" } ?: "")
     fun communityThread(channelId: String, type: String, rootId: String) = "community_thread/$channelId/$type/$rootId"
@@ -329,7 +334,7 @@ fun CruxCoachNavHost(
             route == Routes.APP_SHARE ||
             route == Routes.MOONBOARD_CSV_IMPORT ||
             route.startsWith("message_thread/") ||
-            route.startsWith("community?invite=") ||
+            Routes.isCommunity(route) ||
             route.startsWith("playlist_import/") ->
                 navController.navigate(route) { launchSingleTop = true }
             // Training reminder: back to the training area's Today, never a second one on the stack.
@@ -1117,10 +1122,7 @@ fun CruxCoachNavHost(
             }
 
             if (com.cruxcoach.android.communityclient.CommunityClientHolder.isAvailable) {
-                composable(
-                    Routes.COMMUNITY,
-                    arguments = listOf(navArgument("invite") { type = NavType.StringType; nullable = true; defaultValue = null }),
-                ) {
+                composable(Routes.COMMUNITY) {
                     com.cruxcoach.android.communityclient.CommunityHomeScreen(
                         onNavigateBack = { navController.goBack() },
                         onOpenRoom = { id, type -> navController.navigate(Routes.communityRoom(id, type)) },

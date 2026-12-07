@@ -53,6 +53,8 @@ data class CommunityHomeState(
     val ownIsMember: Boolean = false,
     val earlierKeys: Int = 0,
     val mode: CommunityAccountMode = CommunityAccountMode.OWN,
+    /** This device's key may be a member: "Already a member?" connects with it before asking for a Buzz key. */
+    val canConnect: Boolean = false,
     val account: AccountEdit = AccountEdit(),
     val name: NameEdit = NameEdit(),
 ) {
@@ -118,6 +120,13 @@ class CommunityHomeViewModel internal constructor(private val port: CommunityHom
     /** An invite link opened from outside, until it is used or fails. */
     private var outsideInvite: CommunityInvite? = null
     private var lastAgeConfirmed = false
+
+    /**
+     * A claim of this pass failed after it was sent (no answer, or a refused signature that may be
+     * a replay): the server may have let the key in. A later "already a member" still asks for the
+     * nickname then.
+     */
+    private var claimMayHaveLanded = false
     private var job: Job? = null
     private var waitJob: Job? = null
 
@@ -130,6 +139,7 @@ class CommunityHomeViewModel internal constructor(private val port: CommunityHom
             ownIsMember = setup.ownIsMember,
             earlierKeys = setup.earlierKeys,
             mode = setup.mode,
+            canConnect = setup.canConnect,
         )
         combine(member?.session ?: flowOf(SessionState.Idle), pass, nameEdit, account, port.saidAlreadyMember) { session, p, name, edit, first ->
             base.copy(
@@ -209,11 +219,17 @@ class CommunityHomeViewModel internal constructor(private val port: CommunityHom
         }
     }
 
-    /** The rules sheet was closed without accepting. */
+    /** The rules sheet was closed without accepting. A running wait stays visible next to "Join". */
     fun closeRules() {
         job?.cancel()
         invite = null
-        pass.update { PassState(waitSeconds = it.waitSeconds, hasInvite = outsideInvite != null) }
+        pass.update {
+            PassState(
+                waitSeconds = it.waitSeconds,
+                hasInvite = outsideInvite != null,
+                problem = if (it.waitSeconds > 0) JoinProblem.RATE_LIMITED else null,
+            )
+        }
     }
 
     private fun renewAndClaim() {
@@ -237,7 +253,12 @@ class CommunityHomeViewModel internal constructor(private val port: CommunityHom
                     return rulesChanged(target, policy, sure = false)
                 }
             }
-            port.claim(target, receipt)
+            try {
+                port.claim(target, receipt)
+            } catch (e: java.io.IOException) {
+                claimMayHaveLanded = true
+                throw e
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -248,8 +269,10 @@ class CommunityHomeViewModel internal constructor(private val port: CommunityHom
                 invite = null
                 outsideInvite = null
                 pass.value = PassState()
-                // A key that was a member already has its name; asking again would overwrite it.
-                port.markJoined(target.endpoint, askName = !result.alreadyMember)
+                // A key that was a member already has its name; asking again would overwrite it. Unless
+                // an earlier claim of this pass may have let it in without the answer arriving.
+                port.markJoined(target.endpoint, askName = !result.alreadyMember || claimMayHaveLanded)
+                claimMayHaveLanded = false
             }
             is ClaimResult.Refused -> when (result.reason) {
                 ClaimRefusal.EXHAUSTED, ClaimRefusal.EXPIRED -> {
@@ -264,7 +287,11 @@ class CommunityHomeViewModel internal constructor(private val port: CommunityHom
                 ClaimRefusal.RATE_LIMITED -> stop(JoinProblem.RATE_LIMITED)
                 ClaimRefusal.POLICY_REQUIRED -> rulesChanged(target, policy, sure = true)
                 ClaimRefusal.INVALID, ClaimRefusal.RESTRICTED -> stop(JoinProblem.INVALID)
-                ClaimRefusal.AUTH_FAILED, ClaimRefusal.OTHER -> stop(if (result.status == HTTP_UNAVAILABLE) JoinProblem.PAUSED else JoinProblem.SERVER)
+                ClaimRefusal.AUTH_FAILED, ClaimRefusal.OTHER -> {
+                    // A refused signature may be a replay of a claim that went through.
+                    if (result.reason == ClaimRefusal.AUTH_FAILED) claimMayHaveLanded = true
+                    stop(if (result.status == HTTP_UNAVAILABLE) JoinProblem.PAUSED else JoinProblem.SERVER)
+                }
             }
         }
     }
@@ -328,8 +355,12 @@ class CommunityHomeViewModel internal constructor(private val port: CommunityHom
         else -> if (signing) JoinProblem.SIGN_REFUSED else JoinProblem.SERVER
     }
 
-    /** "Already a member?" with an own key that is a member: connect with it. */
+    /**
+     * "Already a member?" with a key this device may be a member with: connect with it. When the
+     * relay does not know it, the start screen offers the Buzz key and earlier keys.
+     */
     fun connectAsMember() {
+        claimMayHaveLanded = false
         if (!port.setup.value.enabled) port.setEnabled(true)
         // Fails only if the stored community key cannot be read; then the screen stays as it is.
         runCatching { port.connectAsMember() }
@@ -339,6 +370,7 @@ class CommunityHomeViewModel internal constructor(private val port: CommunityHom
     fun importAccount(input: String, password: String?) {
         if (account.value.importing) return
         account.update { it.copy(importing = true, importError = null) }
+        claimMayHaveLanded = false
         viewModelScope.launch {
             if (!port.setup.value.enabled) port.setEnabled(true)
             // A key the relay refused as no member makes way for the one brought in.
@@ -354,6 +386,7 @@ class CommunityHomeViewModel internal constructor(private val port: CommunityHom
 
     /** "Not a member": tries the community key this device used before. */
     fun useEarlierAccount() {
+        claimMayHaveLanded = false
         // Fails only if a stored key cannot be read; then the screen stays as it is.
         runCatching { port.useEarlierAccount() }
     }

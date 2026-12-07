@@ -1,5 +1,6 @@
 package com.cruxcoach.android.communityclient
 
+import com.cruxcoach.android.ui.navigation.Routes
 import com.cruxcoach.communityclient.CommunityEndpoint
 import com.cruxcoach.communityclient.JoinRedirect
 import com.cruxcoach.communityclient.PublicInvite
@@ -76,4 +77,14 @@ internal object CommunityInviteInbox {
     }
 
     fun take(): CommunityInvite? = pending.getAndUpdate { null }
+}
+
+/**
+ * An invite link of [community] opened from outside: it waits in [CommunityInviteInbox] and the
+ * route opens Community, where "Join" uses it (nothing is sent before). Null for anything else.
+ */
+internal fun communityInviteRoute(link: String, community: CommunityEndpoint): String? {
+    val invite = CommunityInvite.parse(link)?.takeIf { it.endpoint == community } ?: return null
+    CommunityInviteInbox.put(invite)
+    return Routes.community()
 }

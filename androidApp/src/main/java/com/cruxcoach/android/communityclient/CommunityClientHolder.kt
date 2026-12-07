@@ -82,6 +82,13 @@ data class CommunitySetup(
     val ownIsMember: Boolean = false,
     /** Keys that were the own key before, to try when the server does not know the current one. */
     val earlierKeys: Int = 0,
+    /** An own key exists (whatever the mode): it can be backed up. */
+    val hasOwnKey: Boolean = false,
+    /**
+     * This device's key may be a member already: the CruxCoach identity, a confirmed own key, or
+     * the own key the app key derives. "Already a member?" then connects with it first.
+     */
+    val canConnect: Boolean = false,
 )
 
 /** The user's public profile, as the app's relays hold it. */
@@ -373,21 +380,22 @@ class CommunityClientHolder @Inject constructor(
     }
 
     /**
-     * Whether a join after [removeFromDevice] brings the same key back: the CruxCoach identity, or
-     * the own key the app key derives. Otherwise only a backup keeps it.
+     * Whether [removeFromDevice] (also after a leave) loses no key: it deletes the own key and every
+     * earlier key whatever the mode, so only a derived own key and no earlier one are safe.
      */
-    fun keyComesBack(): Boolean = runCatching {
-        accounts.mode() == CommunityAccountMode.APP_IDENTITY || accounts.ownComesBack()
-    }.getOrDefault(false)
+    fun keyComesBack(): Boolean = runCatching { accounts.removalKeepsKeys() }.getOrDefault(false)
 
     /**
      * "Remove from device": the community keys, read state, favourites, muted rooms, hidden people,
-     * the joined community and the switch go from this phone ([CommunityLocalData]). The account on
-     * the server stays. Throws when the key store cannot be written; then nothing else is removed.
+     * the joined community and the switch go from this phone ([CommunityLocalData]); the identity
+     * choice stays, so the next join does not make a second account. The account on the server
+     * stays. Throws when the key store cannot be written; then nothing else is removed.
      */
     @Synchronized
     fun removeFromDevice() {
         closeClient()
+        // A mode that only follows from the legacy marker is saved first, so the wipe keeps it.
+        runCatching { accounts.mode() }
         try {
             accounts.forgetAll()
             ownSigner = null
@@ -496,6 +504,9 @@ class CommunityClientHolder @Inject constructor(
             pubkey = current,
             ownIsMember = runCatching { accounts.ownIsMember() }.getOrDefault(false),
             earlierKeys = runCatching { accounts.earlierCount() }.getOrDefault(0),
+            hasOwnKey = runCatching { accounts.own() != null }.getOrDefault(false),
+            canConnect = mode == CommunityAccountMode.APP_IDENTITY ||
+                runCatching { accounts.ownIsMember() || accounts.ownIsDerived() }.getOrDefault(false),
         )
     }
 

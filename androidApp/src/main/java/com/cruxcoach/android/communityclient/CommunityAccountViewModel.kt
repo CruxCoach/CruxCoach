@@ -36,8 +36,10 @@ data class CommunityAccountState(
     val role: String? = null,
     val leaving: Boolean = false,
     val leaveProblem: LeaveProblem? = null,
-    /** A join after "Remove from device" brings the same key back; else only a backup keeps it. */
+    /** "Remove from device" (and leaving, which ends with it) loses no key; else only a backup keeps it. */
     val keyComesBack: Boolean = true,
+    /** An own key exists, whatever the mode: it can be backed up. */
+    val hasOwnKey: Boolean = false,
     val account: AccountEdit = AccountEdit(),
     /** People hidden on this device, with the profiles loaded for their names. */
     val hidden: List<String> = emptyList(),
@@ -77,6 +79,7 @@ class CommunityAccountViewModel internal constructor(private val port: Community
             mode = setup.mode,
             usesAmber = port.usesAmber,
             keyComesBack = port.keyComesBack(),
+            hasOwnKey = setup.hasOwnKey,
         )
         member?.requestProfiles(listOf(member.me))
         val hidden = if (member == null) flowOf(emptyList()) else port.hidden.onEach { member.requestProfiles(it) }

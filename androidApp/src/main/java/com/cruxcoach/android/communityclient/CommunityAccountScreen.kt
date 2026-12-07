@@ -135,7 +135,7 @@ internal fun CommunityAccountScreen(
             if (advanced) {
                 Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     IdentityRow(state)
-                    AccountSection(state.mode, hasOwnKey = state.pubkey.isNotEmpty(), edit = state.account, actions = actions.keys)
+                    AccountSection(state.mode, hasOwnKey = state.hasOwnKey, edit = state.account, actions = actions.keys)
                     HiddenPeopleRow(state.hidden, state.profiles, actions.onShowPerson)
                 }
             }
@@ -157,6 +157,8 @@ internal fun CommunityAccountScreen(
             lines = listOfNotNull(
                 stringResource(R.string.community_account_leave_body) to false,
                 if (state.isAdmin) (stringResource(R.string.community_account_leave_admin) to false) else null,
+                // Leaving removes the keys from this device as well.
+                if (state.keyComesBack) null else (stringResource(R.string.community_account_remove_key_lost) to true),
             ),
             confirmLabel = stringResource(R.string.community_account_leave_confirm),
             onConfirm = { confirm = null; actions.onLeave() },
