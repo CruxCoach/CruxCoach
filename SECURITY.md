@@ -117,7 +117,11 @@ Implementation references: [BackupRepository](androidApp/src/main/java/com/cruxc
   failures retry on a 6-hour periodic worker; the token is refreshed on
   401/expired-token responses.
 
-### Community Account (preview, feature and development builds only)
+### Community Client and Account
+- **In every build.** Release builds include the in-app community client
+  (*Settings → Community*); before, it was in feature and development builds
+  only. Nothing reaches the community server before the user joins or signs
+  in there.
 - **A second key, apart from the CruxCoach Account key.** The in-app
   community client (Buzz, community.cruxcoach.org) signs with its own
   community account by default, so the community does not learn the
@@ -174,6 +178,21 @@ Implementation references: [BackupRepository](androidApp/src/main/java/com/cruxc
   model's memory: never in saved state, preferences, logs, crash reports or
   error texts (`CommunityInvite.toString` hides it). Nothing is sent before
   the tap.
+- **Invite links.** In release builds `https://community.cruxcoach.org/invite/<code>`
+  opens the website, where the web join flow works; in the app, *Settings →
+  Community → Join* works without a link. The community server serves no
+  `assetlinks.json` yet, and on Android 11 and older the system verifies the
+  app's App Links only if every web host in the manifest serves one, so an
+  unverified community link in the release manifest would stop the verified
+  `cruxcoach.org` `/c/` and `/l/` links from opening the app. Once the server
+  serves `assetlinks.json`, the filter moves to the main manifest with
+  `autoVerify`. Until then only debug and feature builds declare it (debug
+  manifest, not verified). Wherever a link reaches `MainActivity`, also sent
+  explicitly by another app, the app takes only an exact invite of its own
+  community (https, that host, `/invite/<code>`, no query, fragment or
+  credentials), keeps the code in memory like the join pass
+  (`CommunityInviteInbox`, never in the navigation route or saved state) and
+  only opens Community: nothing is sent before "Join".
 - **Offline cache.** The last room list, the profiles shown and, per room,
   forum topic and thread, the newest messages loaded (at most 200 of the last
   30 days, with their reactions, edits and deletions) are kept as the relay
@@ -205,9 +224,15 @@ Implementation references: [BackupRepository](androidApp/src/main/java/com/cruxc
   message, name or room. Off, Amber or not allowed: no connection, no
   signature. When the relay refuses the key, later runs connect to nothing
   until the app loads the room list again.
+- **Release build check.** The community integration workflow
+  (`.github/workflows/community-integration.yml`) has an advisory job, `r8`,
+  that builds the minified release APK (signed with the debug key, because
+  the runner has no release signing configuration) and lists R8's warnings
+  about missing classes. It does not block a merge, uses no secrets and
+  never publishes or uploads an APK.
 - Leakage of the community key from `CommunityAccounts`,
   `EncryptedCommunityKeyVault` or the export dialogs, and of an invite code
-  from the join pass, is in scope.
+  from the join pass or an invite link, is in scope.
 
 ### Shiny Wall Account Import (0.2.5+)
 - **Shiny Wall account import (read-only).** When the user connects a Shiny
