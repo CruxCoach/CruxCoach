@@ -44,8 +44,9 @@ data class NotifyItem(
  * never a mass mention. A muted room notifies only for a message that names the user, as Buzz pushes
  * a mention whatever the room's mute. Buzz itself pushes replies and comments only when they name
  * the user; like its unread rules, these count them in the user's own threads and topics too.
- * Every message in a DM ([direct] rooms) is for the user: it notifies like a mention, but not in a
- * muted DM.
+ * Every message in a DM ([direct] rooms) is for the user: it notifies like a mention, but never in a
+ * muted DM, also when it names the user (the Buzz apps name every person of a DM in each message,
+ * and Buzz pushes nothing from a muted DM).
  */
 object NotifyRules {
     /** More `p` tags than this make a message a mass mention, which Buzz never pushes (`suppress.p_tags_max`). */
@@ -54,8 +55,9 @@ object NotifyRules {
     fun reasonOf(event: CommunityEvent, me: String, myThreads: Set<String>, direct: Set<String> = emptySet()): NotifyReason? {
         if (event.kind !in UnreadRules.KINDS || event.pubkey == me) return null
         if (event.tags.count { it.size >= 2 && it[0] == "p" } > MAX_P_TAGS) return null
-        if (event.tags.any { it.size >= 2 && it[0] == "p" && it[1] == me }) return NotifyReason.MENTION
+        // Before the mention: in a DM a `p` tag for the user says nothing more, and must not get past mute.
         if (event.channelId in direct) return NotifyReason.DIRECT
+        if (event.tags.any { it.size >= 2 && it[0] == "p" && it[1] == me }) return NotifyReason.MENTION
         val root = ThreadRef.of(event)?.rootId ?: return null
         if (root !in myThreads) return null
         return if (event.kind == CommunityKinds.FORUM_COMMENT) NotifyReason.TOPIC_COMMENT else NotifyReason.THREAD_REPLY
@@ -239,12 +241,14 @@ class CommunityNotifyCheck(
         // A muted room notifies only for mentions: the second filter covers those.
         val loud = rooms.filter { it !in ask.muted }
         val loudDirect = loud.filter { it in direct }
+        // A muted DM stays quiet whatever names the user, so it need not take up the mentions' limit.
+        val mentionable = rooms.filter { it !in direct || it !in ask.muted }
         val filters = buildList {
             if (loud.isNotEmpty()) add(RelayFilter(kinds = UnreadRules.KINDS, tags = mapOf('h' to loud), since = since, limit = NEW_LIMIT))
             // DMs again on their own, like mentions: a busy room must not push them out of the limit above.
             if (loudDirect.isNotEmpty()) add(RelayFilter(kinds = UnreadRules.KINDS, tags = mapOf('h' to loudDirect), since = since, limit = DIRECT_LIMIT))
             // Mentions again on their own: a busy hour must not push them out of the limit above.
-            add(RelayFilter(kinds = UnreadRules.KINDS, tags = mapOf('h' to rooms, 'p' to listOf(me)), since = since, limit = MENTION_LIMIT))
+            if (mentionable.isNotEmpty()) add(RelayFilter(kinds = UnreadRules.KINDS, tags = mapOf('h' to mentionable, 'p' to listOf(me)), since = since, limit = MENTION_LIMIT))
             if (ask.seedThreads) add(RelayFilter(kinds = UnreadRules.KINDS, authors = listOf(me), tags = mapOf('h' to rooms), since = floor, limit = OWN_LIMIT))
             if (cipher != null) add(CommunityFilters.readStates(me).copy(since = since))
         }
