@@ -337,4 +337,28 @@
     <string name="community_camera_unavailable">No camera</string>
     <string name="community_upload_percent">%1$d%%</string>
     <string name="community_upload_progress">Uploading, %1$d%%</string>
+
+    <!-- Direct messages (DMs): not end-to-end encrypted, the chip and sheet say so. -->
+    <string name="community_dm_section">Direct</string>
+    <string name="community_dm_new">New message</string>
+    <string name="community_dm_new_chip">New</string>
+    <string name="community_dm_server_reads">Server can read</string>
+    <string name="community_dm_honesty_e2e">Not end-to-end encrypted.</string>
+    <string name="community_dm_honesty_operator">The server operator can read it.</string>
+    <string name="community_dm_honesty_links">Attachments: any member with the link can open them.</string>
+    <string name="community_dm_attach_note">Attachment: any member with the link can open it</string>
+    <string name="community_dm_hide">Hide</string>
+    <string name="community_dm_hide_failed">Not hidden</string>
+    <string name="community_dm_add">Add person</string>
+    <string name="community_dm_add_done">Add</string>
+    <string name="community_dm_message">Message</string>
+    <string name="community_dm_hint">Message %1$s</string>
+    <string name="community_dm_untitled">Direct message</string>
+    <string name="community_dm_leave_title">Leave %1$s?</string>
+    <string name="community_dm_search">Search names</string>
+    <string name="community_dm_open">Open</string>
+    <string name="community_dm_nobody">No one found</string>
+    <string name="community_dm_unpick">Remove %1$s</string>
+    <string name="community_dm_failed">%1$s: %2$s</string>
+    <string name="community_dm_more">+%1$d more</string>
 </resources>

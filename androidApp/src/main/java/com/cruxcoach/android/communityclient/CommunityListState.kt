@@ -14,8 +14,8 @@ enum class RoomFilter { ALL, UNREAD }
 /** A connection problem, shown as a chip above the list; none while connected. */
 enum class ConnectionProblem { CONNECTING, OFFLINE }
 
-/** What the user did to a room from the list. */
-enum class RoomAction { JOIN, LEAVE }
+/** What the user did to a room from the list: join, leave, or hide a DM. */
+enum class RoomAction { JOIN, LEAVE, HIDE }
 
 /**
  * One row of the room list. There is no last-message line: the client keeps only ids and times
@@ -36,6 +36,8 @@ data class RoomRow(
     val muted: Boolean = false,
     /** The user is the room's only owner: the relay refuses the leave, so the menu does not offer it. */
     val onlyOwner: Boolean = false,
+    /** A DM: its look (name, avatar or group symbol, "New"); null for a room. */
+    val dm: DmLook? = null,
 )
 
 /** A join or leave the relay did not take, until the user tries again or dismisses it. */
@@ -46,6 +48,10 @@ data class CommunityListState(
     val favorites: List<RoomRow> = emptyList(),
     val rooms: List<RoomRow> = emptyList(),
     val forums: List<RoomRow> = emptyList(),
+    /** The user's DMs, without the hidden ones. */
+    val dms: List<RoomRow> = emptyList(),
+    /** The "Direct" section shows, with its "+": also without DMs, unless the unread filter leaves none. */
+    val showDms: Boolean = false,
     /** Open rooms the user is not in. Folded away unless [moreOpen]; left out with the unread filter. */
     val more: List<RoomRow> = emptyList(),
     val moreOpen: Boolean = false,
@@ -70,9 +76,15 @@ data class CommunityListState(
     val menuFor: String? = null,
     /** The room the user is asked about before leaving it. */
     val confirmLeave: RoomRow? = null,
+    /** [failure]'s room is a DM: its line names it without "#". */
+    val failureIsDm: Boolean = false,
+    /** The people picker for a new DM, while open. */
+    val picker: PeoplePicker? = null,
+    /** A DM the picker opened: the screen goes there once. */
+    val openDm: String? = null,
 ) {
     /** No row to show: no rooms yet, or nothing unread with the filter on. */
-    val isEmpty: Boolean get() = favorites.isEmpty() && rooms.isEmpty() && forums.isEmpty() && more.isEmpty()
+    val isEmpty: Boolean get() = favorites.isEmpty() && rooms.isEmpty() && forums.isEmpty() && dms.isEmpty() && more.isEmpty()
 }
 
 /** What the user chose on the list screen; the view model keeps it. */
@@ -87,10 +99,11 @@ data class RoomListChoices(
 )
 
 /**
- * Sorts the client's rooms into the list's sections: favourites, rooms, forums, each by name
- * (case and accents aside), then the open rooms the user may join. With the unread filter only
- * rooms with unread messages show, muted ones included (they keep their count). [now]: the
- * device's clock in unix seconds, for messages dated ahead of it.
+ * Sorts the client's rooms into the list's sections: favourites, rooms, forums, DMs (without the
+ * hidden ones, named by [dmLooks]), each by name (case and accents aside), then the open rooms
+ * the user may join. With the unread filter only rooms with unread messages show, muted ones
+ * included (they keep their count). [now]: the device's clock in unix seconds, for messages dated
+ * ahead of it.
  */
 internal fun buildListState(
     rooms: RoomsState,
@@ -99,10 +112,12 @@ internal fun buildListState(
     session: SessionState,
     choices: RoomListChoices = RoomListChoices(),
     now: Long = System.currentTimeMillis() / 1000,
+    dmLooks: Map<String, DmLook> = emptyMap(),
 ): CommunityListState {
     val collator = Collator.getInstance(Locale.ROOT).apply { strength = Collator.SECONDARY }
     val byName = Comparator<RoomRow> { a, b -> collator.compare(a.name, b.name) }.thenBy { it.id }
-    val rows = rooms.rooms.map { it.toRow(unread[it.channel.id], prefs) }
+    // A hidden DM is not in the list until someone writes in it again.
+    val rows = rooms.rooms.filter { !it.dmHidden }.map { it.toRow(unread[it.channel.id], prefs, dmLooks[it.channel.id]) }
     val mine = rows.filter { it.isMember }
     val shown = mine.filter { choices.filter == RoomFilter.ALL || it.unread > 0 }
     val connection = connectionProblem(session)
@@ -112,17 +127,20 @@ internal fun buildListState(
     // A failure the list already settled goes: the room was left, or joined, after all.
     val failure = choices.failure?.takeIf { f ->
         when (f.action) {
-            RoomAction.LEAVE -> mine.any { it.id == f.roomId }
+            RoomAction.LEAVE, RoomAction.HIDE -> mine.any { it.id == f.roomId }
             RoomAction.JOIN -> rows.any { it.id == f.roomId && !it.isMember }
         }
     }
-    val favorites = shown.filter { it.favorite }.sortedWith(byName)
-    val roomRows = shown.filter { !it.favorite && !it.isForum }.sortedWith(byName)
-    val forums = shown.filter { !it.favorite && it.isForum }.sortedWith(byName)
+    val favorites = shown.filter { it.favorite && it.dm == null }.sortedWith(byName)
+    val roomRows = shown.filter { !it.favorite && !it.isForum && it.dm == null }.sortedWith(byName)
+    val forums = shown.filter { !it.favorite && it.isForum && it.dm == null }.sortedWith(byName)
+    val dms = shown.filter { it.dm != null }.sortedWith(byName)
     return CommunityListState(
         favorites = favorites,
         rooms = roomRows,
         forums = forums,
+        dms = dms,
+        showDms = dms.isNotEmpty() || (choices.filter == RoomFilter.ALL && listLoaded && !loadFailed),
         more = if (choices.filter == RoomFilter.ALL) rows.filter { !it.isMember }.sortedWith(byName) else emptyList(),
         moreOpen = choices.moreOpen,
         filter = choices.filter,
@@ -137,19 +155,22 @@ internal fun buildListState(
         busy = choices.busy,
         failure = failure,
         failureRoom = failure?.let { f -> rows.first { it.id == f.roomId }.name }.orEmpty(),
+        failureIsDm = failure?.let { f -> rows.first { it.id == f.roomId }.dm != null } ?: false,
         // Only for a row on screen: with the unread filter a row can go while its menu is open.
-        menuFor = choices.menuFor?.takeIf { id -> listOf(favorites, roomRows, forums).any { section -> section.any { it.id == id } } },
+        menuFor = choices.menuFor?.takeIf { id -> listOf(favorites, roomRows, forums, dms).any { section -> section.any { it.id == id } } },
         confirmLeave = choices.confirmLeave?.let { id -> mine.firstOrNull { it.id == id && !it.onlyOwner } },
     )
 }
 
-private fun RoomListItem.toRow(unread: RoomUnread?, prefs: RoomPrefs): RoomRow {
+private fun RoomListItem.toRow(unread: RoomUnread?, prefs: RoomPrefs, look: DmLook?): RoomRow {
     val id = channel.id
     // A room the user is not in has no count (the client counts member rooms only).
     val counted = unread?.takeIf { isMember }
+    // A DM is named after its people, never by the relay's "DM" / "Group DM (n)".
+    val dm = if (channel.type == ChannelType.DM) look ?: DmLook("", group = channel.participants.size > 2, stranger = dmStranger) else null
     return RoomRow(
         id = id,
-        name = channel.name,
+        name = dm?.title ?: channel.name,
         type = channel.type.wire,
         isForum = channel.type == ChannelType.FORUM,
         isPrivate = channel.isPrivate,
@@ -159,6 +180,7 @@ private fun RoomListItem.toRow(unread: RoomUnread?, prefs: RoomPrefs): RoomRow {
         favorite = isMember && id in prefs.favorites,
         muted = isMember && id in prefs.muted,
         onlyOwner = onlyOwner,
+        dm = dm,
     )
 }
 
@@ -176,5 +198,6 @@ internal fun connectionProblem(session: SessionState): ConnectionProblem? = when
  */
 internal fun hasUnreadForDot(rooms: List<RoomListItem>, unread: Map<String, RoomUnread>, muted: Set<String>): Boolean =
     rooms.any { room ->
-        room.isMember && unread[room.channel.id]?.let { it.count > 0 && (room.channel.id !in muted || it.mentioned) } == true
+        // A hidden DM keeps its count for when it comes back, but lights nothing meanwhile.
+        room.isMember && !room.dmHidden && unread[room.channel.id]?.let { it.count > 0 && (room.channel.id !in muted || it.mentioned) } == true
     }

@@ -67,6 +67,9 @@ class CommunityThreadViewModel @Inject constructor(
     private val local = MutableStateFlow(ThreadVisit())
     private val wording = MutableStateFlow(PeopleWording())
     val actions = CommunityMessageActions(client, channelId, viewModelScope)
+
+    /** "Message" on a person's sheet: the DM with them. */
+    internal val dm = DmControls(holder, client, channelId, viewModelScope, wording = wording)
     private val olderRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private val zone: ZoneId = ZoneId.systemDefault()
     private val replyKind = if (isTopic) CommunityKinds.FORUM_COMMENT else CommunityKinds.STREAM_MESSAGE
@@ -121,6 +124,8 @@ class CommunityThreadViewModel @Inject constructor(
         val view = combine(c.profiles, holder.roomPrefs.map { it.hidden }.distinctUntilChanged(), wording) { p, h, w -> Triple(p, h, w) }
         combine(thread, rooms, view, local, c.outbox.items) { t, list, (profiles, hidden, words), l, outbox ->
             val room = list.firstOrNull { it.channel.id == channelId }
+            // A DM's thread: the chip names its people, as the DM's screen does.
+            val dmLook = room?.takeIf { it.channel.type == ChannelType.DM }?.let { dmLooks(listOf(it), profiles, c.me, words)[channelId] }
             val now = System.currentTimeMillis() / 1000
             val members = l.members.orEmpty()
             val messages = listOfNotNull(t.root) + t.replies
@@ -128,7 +133,8 @@ class CommunityThreadViewModel @Inject constructor(
                 channelId = channelId,
                 room = room,
                 isForum = isTopic,
-                header = RoomHeader(name = room?.channel?.name.orEmpty()),
+                header = RoomHeader(name = dmLook?.title ?: room?.channel?.name.orEmpty()),
+                dm = dmLook?.let { DmInfo(it) },
                 items = buildThreadTimeline(
                     root = t.root,
                     replies = t.replies,

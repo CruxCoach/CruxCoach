@@ -59,7 +59,12 @@ data class RoomPeople(
 }
 
 /** How names read in the app's language: agents meeting others' names ([agents]), and the user without a name ([you]). */
-data class PeopleWording(val agents: AgentWording = AgentWording.BUZZ, val you: String = "You")
+data class PeopleWording(
+    val agents: AgentWording = AgentWording.BUZZ,
+    val you: String = "You",
+    /** The rest of a group DM's people after three names ("+2 more"). */
+    val more: (Int) -> String = { "+$it more" },
+)
 
 /**
  * The people of one room: everyone in the member list and everyone the loaded messages and
@@ -120,14 +125,15 @@ fun whoReacted(message: CommunityMessage, emoji: String, people: RoomPeople, me:
     message.reactions[emoji].orEmpty().sortedWith(compareBy<String> { it != me }.thenBy { (people.name(it) ?: "\uFFFF$it").lowercase() })
 
 /** What the action sheet offers below the quick reactions, in this order. */
-enum class MessageAction { REPLY, COPY, SAVE, EDIT, DELETE, REPORT, HIDE, REMOVE }
+enum class MessageAction { REPLY, COPY, SAVE, EDIT, DELETE, MESSAGE, REPORT, HIDE, REMOVE }
 
 /**
  * The actions for [message]: reply where a thread opens ([canReply]) and copy for every
- * message, save where it has exactly one attachment ([canSave]); edit and delete for the user's own; report and hide for others'; remove (kind:9005)
+ * message, save where it has exactly one attachment ([canSave]); edit and delete for the user's own; a DM with the author
+ * where one can open ([canMessage]), report and hide for others'; remove (kind:9005)
  * for room owners and admins on others'. A deleted message offers nothing.
  */
-fun messageActions(message: CommunityMessage, me: String, myRole: String?, canReply: Boolean, canSave: Boolean = false): List<MessageAction> {
+fun messageActions(message: CommunityMessage, me: String, myRole: String?, canReply: Boolean, canSave: Boolean = false, canMessage: Boolean = false): List<MessageAction> {
     if (message.isDeleted) return emptyList()
     val own = message.author == me
     return buildList {
@@ -138,6 +144,7 @@ fun messageActions(message: CommunityMessage, me: String, myRole: String?, canRe
             add(MessageAction.EDIT)
             add(MessageAction.DELETE)
         } else {
+            if (canMessage) add(MessageAction.MESSAGE)
             add(MessageAction.REPORT)
             add(MessageAction.HIDE)
             if (canModerate(myRole)) add(MessageAction.REMOVE)

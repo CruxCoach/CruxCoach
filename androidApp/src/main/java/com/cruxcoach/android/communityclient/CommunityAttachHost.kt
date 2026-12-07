@@ -73,10 +73,10 @@ private const val PHOTOS_PER_PICK = 4
  * images only; without one, as on phones without Google, the document picker for images), „Kamera“
  * (the in-app camera; CAMERA is asked for only on this tap) and „Datei“ (the document picker, one
  * file). No storage or photo permission is ever needed. [content] gets the picks to show, or null
- * without [draft] or without media.
+ * without [draft] or without media. [note]: one line above the three (a DM: who can open attachments).
  */
 @Composable
-internal fun AttachHost(draft: AttachmentDraft?, content: @Composable (AttachUi?) -> Unit) {
+internal fun AttachHost(draft: AttachmentDraft?, note: String? = null, content: @Composable (AttachUi?) -> Unit) {
     if (draft == null || !draft.available) {
         content(null)
         return
@@ -120,6 +120,7 @@ internal fun AttachHost(draft: AttachmentDraft?, content: @Composable (AttachUi?
                 document.launch(arrayOf("*/*"))
             },
             onDismiss = { sheet = false },
+            note = note,
         )
     }
     if (camera) {

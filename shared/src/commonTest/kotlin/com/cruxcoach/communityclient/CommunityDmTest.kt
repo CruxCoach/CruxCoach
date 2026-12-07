@@ -114,10 +114,11 @@ class CommunityDmTest {
     fun names_theOtherPerson_orUpToThreeAndTheRest() {
         val names = mapOf(ALICE to "Anna", me to "Ich", carol to "carla", dave to "Ben", erin to "Dora")
         val nameOf = { key: String -> names.getValue(key) }
-        assertEquals("Anna", DirectMessages.title(listOf(ALICE, me), me, nameOf))
-        assertEquals("Anna, Ben, carla", DirectMessages.title(listOf(me, carol, dave, ALICE), me, nameOf))
-        assertEquals("Anna, Ben, carla +1", DirectMessages.title(listOf(me, carol, dave, ALICE, erin), me, nameOf))
-        assertEquals("", DirectMessages.title(listOf(me), me, nameOf), "everyone else left")
+        assertEquals("Anna", DirectMessages.title(listOf(ALICE, me), me, nameOf = nameOf))
+        assertEquals("Anna, Ben, carla", DirectMessages.title(listOf(me, carol, dave, ALICE), me, nameOf = nameOf))
+        assertEquals("Anna, Ben, carla, +1 more", DirectMessages.title(listOf(me, carol, dave, ALICE, erin), me, nameOf = nameOf))
+        assertEquals("Anna, Ben, carla, +1 weitere", DirectMessages.title(listOf(me, carol, dave, ALICE, erin), me, { "+$it weitere" }, nameOf))
+        assertEquals("", DirectMessages.title(listOf(me), me, nameOf = nameOf), "everyone else left")
     }
 
     @Test

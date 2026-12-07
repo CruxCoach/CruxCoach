@@ -56,6 +56,7 @@ import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.cruxcoach.android.R
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
@@ -190,10 +191,13 @@ private fun HeaderLine(name: String, suffix: String?, time: String, own: Boolean
 
 /** Initials on a colour from the key; a person symbol for a key without a name. Never a picture. */
 @Composable
-internal fun Avatar(pubkey: String, people: RoomPeople) {
-    val label = people.plain(pubkey)
+internal fun Avatar(pubkey: String, people: RoomPeople) = Avatar(pubkey, people.plain(pubkey))
+
+/** [Avatar] for the profile name [label] (null: none); a DM in the list and the people picker have no room's people. */
+@Composable
+internal fun Avatar(pubkey: String, label: String?, size: Dp = AVATAR) {
     val color = AVATAR_COLORS[(pubkey.hashCode() and Int.MAX_VALUE) % AVATAR_COLORS.size]
-    Box(Modifier.size(AVATAR).background(color, CircleShape), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(size).background(color, CircleShape), contentAlignment = Alignment.Center) {
         val initials = label?.let(::initialsOf).orEmpty()
         if (initials.isEmpty()) {
             Icon(Icons.Outlined.Person, null, tint = Color.White, modifier = Modifier.size(18.dp))

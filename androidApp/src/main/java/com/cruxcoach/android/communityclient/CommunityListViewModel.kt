@@ -11,11 +11,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -33,13 +36,31 @@ class CommunityListViewModel @Inject constructor(
 ) : ViewModel() {
     private val choices = MutableStateFlow(RoomListChoices())
 
+    /** The people picker for a new DM, while open. */
+    private val picker = MutableStateFlow<PickerChoices?>(null)
+
+    /** A DM the picker opened, until the screen went there. */
+    private val opened = MutableStateFlow<String?>(null)
+
+    /** Words for DM names in the user's language ("+2 more"), from the screen. */
+    private val wording = MutableStateFlow(PeopleWording())
+
     val state: StateFlow<CommunityListState> = holder.setup.flatMapLatest {
         val client = holder.client()
         if (client == null) {
             flowOf(CommunityListState(loading = true))
         } else {
-            combine(client.rooms, client.unreadRooms, client.session.state, holder.roomPrefs, choices) { rooms, unread, session, prefs, chosen ->
-                buildListState(rooms, unread, prefs, session, chosen)
+            // DMs are named after their people: their profiles are asked for as DMs come in.
+            val looks = combine(client.rooms.onEach { r -> client.requestProfiles(r.rooms.flatMap { it.channel.participants }) }, client.profiles, wording) { rooms, profiles, words ->
+                dmLooks(rooms.rooms, profiles, client.me, words)
+            }
+            val people = combine(picker, client.rooms.map { it.people }.distinctUntilChanged(), client.profiles, holder.roomPrefs.map { it.hidden }.distinctUntilChanged(), wording) { chosen, keys, profiles, hidden, words ->
+                chosen?.let { buildPicker(pickablePeople(keys, profiles, client.me, hidden, wording = words), it) }
+            }
+            val dm = combine(looks, people, opened) { l, p, o -> Triple(l, p, o) }
+            val chosen = combine(choices, dm) { c, d -> c to d }
+            combine(client.rooms, client.unreadRooms, client.session.state, holder.roomPrefs, chosen) { rooms, unread, session, prefs, (choice, d) ->
+                buildListState(rooms, unread, prefs, session, choice, dmLooks = d.first).copy(picker = d.second, openDm = d.third)
             }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CommunityListState(loading = true))
@@ -69,6 +90,52 @@ class CommunityListViewModel @Inject constructor(
     fun cancelLeave() = choices.update { it.copy(confirmLeave = null) }
 
     fun leave(channelId: String) = act(RoomAction.LEAVE, channelId)
+
+    /** A DM out of the list for the user (kind:41012) until someone writes in it. */
+    fun hideDm(channelId: String) {
+        closeMenu()
+        act(RoomAction.HIDE, channelId)
+    }
+
+    /** "+" at "Direct": the people picker, with everyone's names asked for. */
+    fun startDm() {
+        val client = holder.client() ?: return
+        client.requestProfiles(client.rooms.value.people)
+        picker.value = PickerChoices()
+    }
+
+    fun pickerQuery(query: String) = picker.update { it?.copy(query = query) }
+
+    fun togglePick(pubkey: String) = picker.update { it?.toggle(pubkey) }
+
+    fun closePicker() {
+        if (picker.value?.busy != true) picker.value = null
+    }
+
+    /** Opens the DM with the people picked (or the one the user has with them); the screen goes there. */
+    fun openPicked() {
+        val client = holder.client() ?: return
+        val chosen = picker.value?.takeIf { !it.busy && it.picked.isNotEmpty() } ?: return
+        picker.value = chosen.copy(busy = true, error = null)
+        viewModelScope.launch {
+            val (id, error) = openDmOrError { client.openDm(chosen.picked) }
+            if (id != null) {
+                picker.value = null
+                opened.value = id
+            } else {
+                picker.update { it?.copy(busy = false, error = error) }
+            }
+        }
+    }
+
+    /** The screen went to the DM the picker opened. */
+    fun dmOpened() {
+        opened.value = null
+    }
+
+    fun setWording(words: PeopleWording) {
+        wording.value = words
+    }
 
     fun join(channelId: String) = act(RoomAction.JOIN, channelId)
 
@@ -117,6 +184,7 @@ class CommunityListViewModel @Inject constructor(
                 when (action) {
                     RoomAction.JOIN -> client.joinRoom(channelId)
                     RoomAction.LEAVE -> client.leaveRoom(channelId)
+                    RoomAction.HIDE -> client.hideDm(channelId)
                 }
             }
             // Left: favourite and mute belonged to that membership.

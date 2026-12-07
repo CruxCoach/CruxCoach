@@ -100,15 +100,16 @@ object DirectMessages {
     }
 
     /**
-     * The DM's name: the other person, or for a group up to three of the others by name and "+n"
-     * for the rest ("Anna, Ben, Carla +2"). [nameOf] gives a person's name as the app shows it.
-     * Empty when nobody else is left.
+     * The DM's name: the other person, or for a group up to three of the others by name and the
+     * rest counted, as the Buzz apps write it ("Anna, Ben, Carla, +2 more", dm_channel_labels.dart
+     * at d676c7b). [nameOf] gives a person's name as the app shows it, [more] the count in the
+     * app's language. Empty when nobody else is left.
      */
-    fun title(participants: Collection<String>, me: String, nameOf: (String) -> String): String {
+    fun title(participants: Collection<String>, me: String, more: (Int) -> String = { "+$it more" }, nameOf: (String) -> String): String {
         val names = participants.filter { it != me }.distinct().map(nameOf).sortedWith(compareBy({ it.lowercase() }, { it }))
         return when {
             names.size <= SHOWN_NAMES -> names.joinToString(", ")
-            else -> names.take(SHOWN_NAMES).joinToString(", ") + " +" + (names.size - SHOWN_NAMES)
+            else -> (names.take(SHOWN_NAMES) + more(names.size - SHOWN_NAMES)).joinToString(", ")
         }
     }
 
