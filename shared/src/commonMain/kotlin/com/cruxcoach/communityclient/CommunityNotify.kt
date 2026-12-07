@@ -1,0 +1,296 @@
+package com.cruxcoach.communityclient
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.Serializable
+
+/** Why a message reaches the user as a notification ([NotifyRules]). */
+enum class NotifyReason { MENTION, THREAD_REPLY, TOPIC_COMMENT }
+
+/** A room the user is in, as the app last saw it: the notification's title and where a tap goes. */
+@Serializable
+data class NotifyRoom(val id: String, val name: String, val type: String = ChannelType.STREAM.wire)
+
+/**
+ * One message for the user. [unread] checks it against later read marks, as the room list counts
+ * it. [content] and [tags] stay in memory, for the excerpt; nothing of them is kept or logged.
+ */
+data class NotifyItem(
+    val id: String,
+    val channelId: String,
+    val author: String,
+    val createdAt: Long,
+    val reason: NotifyReason,
+    /** The thread it answers (a forum comment: its topic); null for a top-level message. */
+    val rootId: String?,
+    val content: String,
+    val tags: List<List<String>>,
+    val unread: UnreadRules.Item,
+)
+
+/**
+ * Which messages notify, as the Buzz relay pushes them at the pinned version: a message that names
+ * the user (`p` tag), a reply in a thread the user started or answered, a comment on the user's
+ * forum topic. Never the user's own, never one of a person the user hid, never one at or before its
+ * read mark ([UnreadRules.isUnread], the same marks as the room list), never one notified before,
+ * never a mass mention. A muted room notifies only for a message that names the user, as Buzz pushes
+ * a mention whatever the room's mute. Buzz itself pushes replies and comments only when they name
+ * the user; like its unread rules, these count them in the user's own threads and topics too.
+ */
+object NotifyRules {
+    /** More `p` tags than this make a message a mass mention, which Buzz never pushes (`suppress.p_tags_max`). */
+    const val MAX_P_TAGS = 20
+
+    fun reasonOf(event: CommunityEvent, me: String, myThreads: Set<String>): NotifyReason? {
+        if (event.kind !in UnreadRules.KINDS || event.pubkey == me) return null
+        if (event.tags.count { it.size >= 2 && it[0] == "p" } > MAX_P_TAGS) return null
+        if (event.tags.any { it.size >= 2 && it[0] == "p" && it[1] == me }) return NotifyReason.MENTION
+        val root = ThreadRef.of(event)?.rootId ?: return null
+        if (root !in myThreads) return null
+        return if (event.kind == CommunityKinds.FORUM_COMMENT) NotifyReason.TOPIC_COMMENT else NotifyReason.THREAD_REPLY
+    }
+
+    fun item(event: CommunityEvent, me: String, myThreads: Set<String>): NotifyItem? {
+        val reason = reasonOf(event, me, myThreads) ?: return null
+        val room = event.channelId ?: return null
+        val unread = UnreadRules.item(event, me, myThreads) ?: return null
+        return NotifyItem(event.id, room, event.pubkey, event.createdAt, reason, ThreadRef.of(event)?.rootId, event.content, event.tags, unread)
+    }
+
+    /** What of [items] the user gets, oldest first, each once. */
+    fun select(
+        items: Collection<NotifyItem>,
+        marks: Map<String, Long>,
+        floor: Long,
+        muted: Set<String>,
+        hidden: Set<String>,
+        notified: Set<String>,
+    ): List<NotifyItem> = items.asSequence()
+        .distinctBy { it.id }
+        .filter { it.id !in notified && it.author !in hidden }
+        .filter { it.channelId !in muted || it.reason == NotifyReason.MENTION }
+        .filter { UnreadRules.isUnread(it.unread, it.channelId, marks, floor) }
+        .sortedWith(compareBy<NotifyItem> { it.createdAt }.thenBy { it.id })
+        .toList()
+}
+
+/** A notification's text: plain words, and what the message carries besides. */
+data class NotifyExcerpt(val text: String, val attachment: MediaKind? = null)
+
+object NotifyText {
+    /** The most characters of a message a notification shows. */
+    const val MAX_CHARS = 100
+
+    /**
+     * [content] as one plain line of at most [max] characters: Markdown marks, links and code fences
+     * out, link texts kept, spoilers hidden, whitespace folded. The first attachment the message carries (its `imeta`
+     * on [endpoint]'s media server) is named by kind; its link leaves the text.
+     */
+    fun excerpt(content: String, tags: List<List<String>>, endpoint: CommunityEndpoint, max: Int = MAX_CHARS): NotifyExcerpt {
+        val media = MessageMedia.of(content, tags, endpoint)
+        val plain = plain(media.text)
+        val text = if (plain.length <= max) plain else plain.take(max - 1).trimEnd() + "…"
+        return NotifyExcerpt(text, media.attachments.firstOrNull()?.kind)
+    }
+
+    /** Markdown as plain text, one line. */
+    fun plain(markdown: String): String {
+        var text = markdown
+            // Code fences: their content stays, the fence lines go.
+            .replace(FENCE, " ")
+            // Images and links: their words stay, the address goes.
+            .replace(IMAGE, "$1")
+            .replace(LINK, "$1")
+            .replace(AUTOLINK, "$1")
+            // A spoiler stays hidden, also on the lock screen of whoever reads along.
+            .replace(SPOILER, "…")
+        text = text.lines().joinToString(" ") { line ->
+            line.trim().replace(LINE_MARK, "").replace(HEADING, "")
+        }
+        return text.replace(EMPHASIS, "").replace(WHITESPACE, " ").trim()
+    }
+
+    private val SPOILER = Regex("\\|\\|[^|\\n]+\\|\\|")
+    private val FENCE = Regex("(?m)^\\s*(```|~~~)[^\\n]*$")
+    private val IMAGE = Regex("!\\[([^\\]]*)]\\([^)]*\\)")
+    private val LINK = Regex("\\[([^\\]]*)]\\([^)]*\\)")
+    private val AUTOLINK = Regex("<((?:https?|mailto):[^>\\s]*)>")
+    private val HEADING = Regex("^#{1,6}\\s+")
+    private val LINE_MARK = Regex("^(?:>\\s?)+|^(?:[-*+]|\\d{1,3}[.)])\\s+")
+    private val EMPHASIS = Regex("\\*\\*|__|~~|[*`]|(?<![\\p{L}\\p{N}])_|_(?![\\p{L}\\p{N}])")
+    private val WHITESPACE = Regex("\\s+")
+}
+
+/** What one check asks the relay about, besides the user's key. */
+data class NotifyAsk(
+    /** The rooms the user is in; only these are asked about. */
+    val rooms: List<NotifyRoom>,
+    /** Messages from this time on (unix seconds; the 30-day retention floor at most). */
+    val since: Long,
+    /** Threads the user started or answered, as far as earlier checks saw. */
+    val myThreads: Set<String> = emptySet(),
+    /** Also look back to the retention floor for the user's own messages, to learn their threads (once). */
+    val seedThreads: Boolean = false,
+    /** Read marks this device has (the room list's merged view). */
+    val localMarks: Map<String, Long> = emptyMap(),
+    val muted: Set<String> = emptySet(),
+    val hidden: Set<String> = emptySet(),
+    val notified: Set<String> = emptySet(),
+)
+
+/** What a check found: the messages to notify and what the next check builds on. */
+data class NotifyFindings(
+    /** New for the user, unread and not notified before, oldest first. */
+    val items: List<NotifyItem>,
+    /** The read marks: this device's merged with the relay's read state of the user's devices. */
+    val marks: Map<String, Long>,
+    /** Threads the user started or answered in what this check saw, root → the user's newest message there. */
+    val myThreads: Map<String, Long>,
+    /** Display names of the newest senders, by pubkey. */
+    val names: Map<String, String>,
+    /** When the check asked (unix seconds). */
+    val at: Long,
+)
+
+/**
+ * One short, bounded check for notifications: connect, sign in (NIP-42) once, ask in one request
+ * for what is new in the user's rooms since the last check, close. A second small request only
+ * when something will notify: the names of the newest senders. It never keeps the connection,
+ * never retries, and gives up after [timeoutMs]. A full [CommunityClient] would load the member
+ * lists, the room directory, the read state and up to 1 000 messages per room, over HTTP with a
+ * signature per request, and stay connected; this asks only what changed since the last check.
+ */
+class CommunityNotifyCheck(
+    private val endpoint: CommunityEndpoint,
+    socketFactory: CommunitySocketFactory,
+    private val signer: CommunitySigner,
+    private val verifier: EventVerifier,
+    private val clock: UnixClock,
+    /** Decrypts the user's read state from the relay; without it only [NotifyAsk.localMarks] count. */
+    private val cipher: SelfCipher? = null,
+    private val timeoutMs: Long = TIMEOUT_MS,
+) {
+    private val sockets = ClosingSockets(socketFactory)
+
+    /** The findings, or null when the relay did not let the key in or did not answer in time. */
+    suspend fun run(ask: NotifyAsk): NotifyFindings? {
+        if (ask.rooms.isEmpty()) return null
+        return try {
+            withTimeoutOrNull(timeoutMs) { session(ask) }
+        } finally {
+            // Whatever ended the check, the connection goes with it.
+            sockets.closeAll()
+        }
+    }
+
+    private suspend fun session(ask: NotifyAsk): NotifyFindings? = coroutineScope {
+        val scope = CoroutineScope(coroutineContext + Job(coroutineContext.job))
+        val session = CommunitySession(endpoint, sockets, signer, verifier, clock, scope, authChallengeTimeoutMs = AUTH_TIMEOUT_MS)
+        try {
+            session.start()
+            val state = session.state.first { it == SessionState.Ready || it is SessionState.NotMember || it is SessionState.Offline }
+            if (state != SessionState.Ready) return@coroutineScope null
+            findings(session, ask)
+        } catch (e: CommunityException) {
+            null
+        } finally {
+            session.close()
+            scope.cancel()
+        }
+    }
+
+    private suspend fun findings(session: CommunitySession, ask: NotifyAsk): NotifyFindings {
+        val me = signer.pubkey
+        val at = clock.nowSeconds()
+        val floor = ReadStateBlob.floor(at)
+        val since = maxOf(floor, ask.since)
+        val rooms = ask.rooms.map { it.id }
+        // A muted room notifies only for mentions: the second filter covers those.
+        val loud = rooms.filter { it !in ask.muted }
+        val filters = buildList {
+            if (loud.isNotEmpty()) add(RelayFilter(kinds = UnreadRules.KINDS, tags = mapOf('h' to loud), since = since, limit = NEW_LIMIT))
+            // Mentions again on their own: a busy hour must not push them out of the limit above.
+            add(RelayFilter(kinds = UnreadRules.KINDS, tags = mapOf('h' to rooms, 'p' to listOf(me)), since = since, limit = MENTION_LIMIT))
+            if (ask.seedThreads) add(RelayFilter(kinds = UnreadRules.KINDS, authors = listOf(me), tags = mapOf('h' to rooms), since = floor, limit = OWN_LIMIT))
+            if (cipher != null) add(CommunityFilters.readStates(me).copy(since = since))
+        }
+        val events = session.query(filters).distinctBy { it.id }
+        val messages = events.filter { it.kind in UnreadRules.KINDS && it.channelId in rooms }
+        val mine = messages.filter { it.pubkey == me }
+        val newThreads = HashMap<String, Long>()
+        for (event in mine) {
+            val root = ThreadRef.of(event)?.rootId ?: event.id
+            newThreads[root] = maxOf(newThreads[root] ?: 0, event.createdAt)
+        }
+        val threads = ask.myThreads + newThreads.keys
+        val marks = mergeReadState(ask.localMarks, remoteMarks(events.filter { it.kind == CommunityKinds.APP_DATA }, me))
+        val candidates = messages.mapNotNull { NotifyRules.item(it, me, threads) }
+        val items = NotifyRules.select(candidates, marks, floor, ask.muted, ask.hidden, ask.notified)
+        return NotifyFindings(items, marks, newThreads, names(session, items), at)
+    }
+
+    /** The marks in the user's read-state blobs (any device), as [ReadStateSync] takes them in. */
+    private suspend fun remoteMarks(blobs: List<CommunityEvent>, me: String): Map<String, Long> {
+        val c = cipher ?: return emptyMap()
+        var marks = emptyMap<String, Long>()
+        for (event in blobs) {
+            if (event.pubkey != me || ReadStateBlob.slotOf(event) == null) continue
+            val plaintext = try {
+                c.decryptFromSelf(event.content)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                continue
+            }
+            val blob = ReadStateBlob.parse(plaintext) ?: continue
+            marks = mergeReadState(marks, blob.contexts.filterKeys { ReadStateBlob.isUsedContext(it) })
+        }
+        return marks
+    }
+
+    /** The names the newest sender of each room shows; none when the request fails. */
+    private suspend fun names(session: CommunitySession, items: List<NotifyItem>): Map<String, String> {
+        val senders = items.groupBy { it.channelId }.values.map { room -> room.maxBy { it.createdAt }.author }.distinct()
+        if (senders.isEmpty()) return emptyMap()
+        val profiles = try {
+            session.query(listOf(CommunityFilters.profiles(senders)), NAMES_TIMEOUT_MS)
+        } catch (e: CommunityException) {
+            return emptyMap()
+        }
+        return profiles.mapNotNull { CommunityProfile.fromEvent(it) }
+            .filter { it.pubkey in senders }
+            .groupBy { it.pubkey }
+            .mapNotNull { (pubkey, all) -> all.maxBy { it.updatedAt }.label?.let { pubkey to it } }
+            .toMap()
+    }
+
+    companion object {
+        /** The whole check, connection to close; the worker's leg ends at 20 s whatever happens. */
+        const val TIMEOUT_MS = 18_000L
+        private const val AUTH_TIMEOUT_MS = 8_000L
+        private const val NAMES_TIMEOUT_MS = 5_000L
+        private const val NEW_LIMIT = 500
+        private const val MENTION_LIMIT = 100
+        private const val OWN_LIMIT = 500
+    }
+}
+
+/** Opens sockets through [base] and remembers them, so a check can close every one it opened. */
+private class ClosingSockets(private val base: CommunitySocketFactory) : CommunitySocketFactory {
+    private val open = MutableStateFlow<List<CommunitySocket>>(emptyList())
+
+    override fun open(url: String, listener: CommunitySocketListener): CommunitySocket =
+        base.open(url, listener).also { socket -> open.update { it + socket } }
+
+    fun closeAll() {
+        open.getAndUpdate { emptyList() }.forEach { runCatching { it.close() } }
+    }
+}
