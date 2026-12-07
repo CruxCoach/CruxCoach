@@ -7,6 +7,7 @@ import com.cruxcoach.communityclient.CommunityFilters
 import com.cruxcoach.communityclient.CommunityNotifyCheck
 import com.cruxcoach.communityclient.CommunityNotifyPoller
 import com.cruxcoach.communityclient.DirectMessages
+import com.cruxcoach.communityclient.DmVisibility
 import com.cruxcoach.communityclient.MemoryNotifyStateStore
 import com.cruxcoach.communityclient.NotifyOutcome
 import com.cruxcoach.communityclient.NotifyRoom
@@ -66,18 +67,19 @@ internal suspend fun checkDms(
     val hiddenAt = clock.nowSeconds()
     withTimeout(30_000) { joiner.rooms.first { s -> s.rooms.any { it.channel.id == dmId && it.dmHidden } } }
     val snapshot = withTimeout(30_000) {
-        var hidden: Set<String> = emptySet()
-        while (dmId !in hidden) {
-            hidden = DirectMessages.visibilityOf(joiner.session.query(listOf(CommunityFilters.dmVisibility(joiner.me))), joiner.session.relayPubkey, joiner.me)?.hidden.orEmpty()
-            if (dmId !in hidden) delay(500)
+        var seen: DmVisibility? = null
+        while (seen == null || dmId !in seen.hidden) {
+            seen = DirectMessages.visibilityOf(joiner.session.query(listOf(CommunityFilters.dmVisibility(joiner.me))), joiner.session.relayPubkey, joiner.me)
+            if (seen == null || dmId !in seen.hidden) delay(500)
         }
-        hidden
+        seen
     }
-    assertTrue(dmId in snapshot)
+    assertTrue(dmId in snapshot.hidden)
     println("community-it: the joiner hid the DM; kind:30622 lists it")
 
-    // The owner writes again: the DM is back for the joiner.
-    while (clock.nowSeconds() <= hiddenAt) delay(200)
+    // The owner writes again, after the hide and after the snapshot (the relay may date it a second on): the DM is back for the joiner.
+    val past = maxOf(hiddenAt, snapshot.at)
+    while (clock.nowSeconds() <= past) delay(200)
     val back = accepted(owner.sendMessage(dmId, "still there?"))
     withTimeout(30_000) { joiner.rooms.first { s -> s.rooms.any { it.channel.id == dmId && !it.dmHidden } } }
     println("community-it: a new message brought the DM back (${back.id.take(8)})")
