@@ -16,6 +16,9 @@ import com.cruxcoach.communityclient.CommunityClient
 import com.cruxcoach.communityclient.CommunityEndpoint
 import com.cruxcoach.communityclient.CommunityEvent
 import com.cruxcoach.communityclient.CommunityJoin
+import com.cruxcoach.communityclient.ChannelType
+import com.cruxcoach.communityclient.CommunityNotifyCheck
+import com.cruxcoach.communityclient.NotifyRoom
 import com.cruxcoach.communityclient.CommunityProfile
 import com.cruxcoach.communityclient.ProfileBase
 import com.cruxcoach.communityclient.ReadStateBlob
@@ -44,10 +47,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -141,6 +146,11 @@ class CommunityClientHolder @Inject constructor(
     val setup: StateFlow<CommunitySetup> = _setup.asStateFlow()
 
     private val roomPrefsStore = RoomPrefsStore(prefs)
+
+    /** The switch "Benachrichtigungen", the background check's state and the notifications on show. */
+    internal val notices = CommunityNotices(prefs, CommunityNotifications(context), clock)
+    internal val unixClock: UnixClock get() = clock
+    internal val notifyPort: CommunityNotifyPort by lazy { HolderNotifyPort(this) }
 
     /** Favourites, muted rooms and hidden people of the key and community in use, on this device. */
     val roomPrefs: Flow<RoomPrefs> = combine(setup, roomPrefsStore.changes) { current, _ ->
@@ -283,6 +293,7 @@ class CommunityClientHolder @Inject constructor(
      * belongs to one key, so the user joins again with the other one.
      */
     fun setAccountMode(mode: CommunityAccountMode) {
+        notices.clear(notifyTarget())
         accounts.setMode(mode)
         closeClient()
         _setup.value = readSetup()
@@ -321,6 +332,7 @@ class CommunityClientHolder @Inject constructor(
     fun exportAccountNsec(): String? = accounts.own()?.let { nsecOf(it.secret) }
 
     fun setEnabled(enabled: Boolean) {
+        if (!enabled) notices.clear(notifyTarget())
         prefs.edit().putBoolean(KEY_ENABLED, enabled).apply()
         if (!enabled) closeClient()
         _setup.value = readSetup()
@@ -377,6 +389,8 @@ class CommunityClientHolder @Inject constructor(
         RoomPrefsStore.scopeOf(readSetup())?.let(roomPrefsStore::clear)
         // So do its images and files: memory, disk cache, downloads, read token.
         wipeMedia()
+        // And its notifications.
+        notices.clear(notifyTarget(fresh = true))
         prefs.edit().remove(KEY_HOST).remove(KEY_SECURE).remove(KEY_JOINED_PUBKEY).remove(KEY_ASK_NAME_PUBKEY).apply()
         closeClient()
         _setup.value = readSetup()
@@ -406,6 +420,8 @@ class CommunityClientHolder @Inject constructor(
             accounts.forgetAll()
             ownSigner = null
             CommunityLocalData.wipe(prefs)
+            // The switch went with the file (back to on); the notifications on show go too.
+            notices.wiped()
         } finally {
             _setup.value = readSetup()
         }
@@ -480,6 +496,15 @@ class CommunityClientHolder @Inject constructor(
                 // Hidden people never count as unread, in the list and at the dot alike.
                 ownScope.launch { roomPrefs.collect { started.setHiddenAuthors(it.hidden) } }
                 if (!foreground) schedulePause(started)
+                // Notifications: the rooms they name, and the ones that go once read here or on another device.
+                val notifyTarget = NotifyTarget(endpoint, pubkey)
+                ownScope.launch(Dispatchers.IO) {
+                    started.rooms.filter { it.firstListAfterSeconds != null && it.error == null }
+                        .map { list -> list.rooms.filter { it.isMember && it.channel.type != ChannelType.DM }.map { NotifyRoom(it.channel.id, it.channel.name, it.channel.type.wire) } }
+                        .distinctUntilChanged()
+                        .collect { notices.roomsLoaded(notifyTarget, it) }
+                }
+                ownScope.launch(Dispatchers.IO) { started.readState.readAt.collect { notices.marksMoved(notifyTarget, it) } }
                 // Time to the first room list, for the spike report (logcat only, no content).
                 ownScope.launch {
                     val seconds = started.rooms.first { it.firstListAfterSeconds != null }.firstListAfterSeconds
@@ -490,6 +515,46 @@ class CommunityClientHolder @Inject constructor(
             _running.value = client
         }
         return client
+    }
+
+    /** The community and key notifications are for: the feature on and a community joined. [fresh]: read the file again. */
+    internal fun notifyTarget(fresh: Boolean = false): NotifyTarget? {
+        val current = if (fresh) readSetup() else _setup.value
+        val endpoint = current.joined?.takeIf { current.enabled } ?: return null
+        return NotifyTarget(endpoint, current.pubkey ?: return null)
+    }
+
+    /** Turns community notifications on or off for this key and community. */
+    fun setNotify(on: Boolean) = notices.setSwitch(on, notifyTarget())
+
+    /** A room (or a thread in it) is on screen: its notification goes. */
+    fun roomOpened(channelId: String) {
+        val target = notifyTarget() ?: return
+        scope.launch(Dispatchers.IO) { notices.roomOpened(target, channelId) }
+    }
+
+    internal fun roomPrefsOf(target: NotifyTarget): RoomPrefs = roomPrefsStore.load(target.scope)
+
+    /** The read marks this device keeps for [target], without making read state where there is none. */
+    internal fun localMarks(target: NotifyTarget): Map<String, Long> {
+        val key = "$KEY_READ_STATE_PREFIX${target.scope}"
+        return if (prefs.contains(key)) PrefsReadStateStore(prefs, key).load().contexts else emptyMap()
+    }
+
+    /**
+     * One background check for [target], signed with its key on this phone; refuses to sign once
+     * the key in use is another. Never with Amber: the notifier asks [usesAmber] first.
+     */
+    internal fun notifyCheck(target: NotifyTarget): CommunityNotifyCheck {
+        val signer = { currentQuartzSigner().also { check(it.pubKey == target.pubkey) { "the signing key changed" } } }
+        return CommunityNotifyCheck(
+            endpoint = target.endpoint,
+            socketFactory = sockets,
+            signer = QuartzCommunitySigner(signer = signer, publicKey = { target.pubkey }),
+            verifier = QuartzEventVerifier,
+            clock = clock,
+            cipher = QuartzSelfCipher(signer = signer, publicKey = { target.pubkey }),
+        )
     }
 
     /** The pre-membership API for the join steps. */

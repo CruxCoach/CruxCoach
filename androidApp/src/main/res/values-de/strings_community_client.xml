@@ -234,7 +234,7 @@
 
     <!-- Start, joining in one pass, nickname, account (S8) -->
     <string name="community_start_info_title">Beitritt</string>
-    <string name="community_start_info">Für alle Mitglieder sichtbar\nDein Community-Schlüssel und dein Spitzname.\n\nBegrüßung\nEin Bot begrüßt dich mit Namen und einer Erwähnung in #welcome-everyone.\n\nTest-Builds\nSchlüssel, Spitzname und Beitrittszeit gehen an den Test-Build-Dienst von CruxCoach, damit Mitglieder Test-Builds teilen und installieren können.\n\nBetreiber\nDer Betreiber des Servers kann alles lesen.\n\nLöschen\nLöschen blendet einen Beitrag nur aus; er bleibt auf dem Server.\n\nVor dem Tippen\nBevor du auf „Beitreten“ tippst, wird nichts gesendet.</string>
+    <string name="community_start_info">Für alle Mitglieder sichtbar\nDein Community-Schlüssel und dein Spitzname.\n\nBegrüßung\nEin Bot begrüßt dich mit Namen und einer Erwähnung in #welcome-everyone.\n\nTest-Builds\nSchlüssel, Spitzname und Beitrittszeit gehen an den Test-Build-Dienst von CruxCoach, damit Mitglieder Test-Builds teilen und installieren können.\n\nBetreiber\nDer Betreiber des Servers kann alles lesen.\n\nLöschen\nLöschen blendet einen Beitrag nur aus; er bleibt auf dem Server.\n\nBenachrichtigungen\nMit Benachrichtigungen fragt die App alle 15 Minuten beim Community-Server nach, mit deinem Community-Schlüssel signiert.\n\nVor dem Tippen\nBevor du auf „Beitreten“ tippst, wird nichts gesendet.</string>
     <string name="community_start_point_read">Räume lesen</string>
     <string name="community_start_point_talk">Mitreden</string>
     <string name="community_start_point_ask">Fragen stellen</string>
@@ -272,6 +272,26 @@
     <string name="community_account_leave_admin">Deine Admin-Rolle endet.</string>
     <string name="community_account_leave_confirm">Verlassen</string>
     <string name="community_account_leave_failed">Nicht verlassen: %1$s</string>
+
+    <!-- Benachrichtigungen (Slice 11) -->
+    <string name="community_notify_channel">Community</string>
+    <string name="community_notify_channel_desc">Erwähnungen und Antworten in der Community</string>
+    <string name="community_notify_row">Benach\u00ADrich\u00ADti\u00ADgungen</string>
+    <string name="community_notify_interval">15 min</string>
+    <string name="community_notify_interval_spoken">alle 15 Minuten</string>
+    <string name="community_notify_amber">Nur bei offener App</string>
+    <string name="community_notify_off">Benach\u00ADrich\u00ADti\u00ADgungen aus</string>
+    <string name="community_notify_allow">Erlauben</string>
+    <string name="community_notify_settings">Einstellungen</string>
+    <string name="community_notify_public">Neue Nachricht in der Community</string>
+    <string name="community_notify_picture">Bild</string>
+    <string name="community_notify_file">Datei</string>
+    <string name="community_notify_video">Video</string>
+    <string name="community_notify_voice">Sprachnachricht</string>
+    <plurals name="community_notify_count">
+        <item quantity="one">%d neue Nachricht</item>
+        <item quantity="other">%d neue Nachrichten</item>
+    </plurals>
 
     <!-- Media (slice 9) -->
     <string name="community_media_load_images">Bilder laden</string>

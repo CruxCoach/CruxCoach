@@ -234,7 +234,7 @@
 
     <!-- Start, joining in one pass, nickname, account (S8) -->
     <string name="community_start_info_title">Joining</string>
-    <string name="community_start_info">Visible to all members\nYour community key and your nickname.\n\nWelcome\nA bot welcomes you by name, with a mention in #welcome-everyone.\n\nTest builds\nYour key, nickname and join time go to the CruxCoach test-build service, so members can share and install test builds.\n\nOperator\nThe operator of the server can read everything.\n\nDeleting\nDeleting only hides a post; it stays on the server.\n\nBefore you tap\nNothing is sent before you tap Join.</string>
+    <string name="community_start_info">Visible to all members\nYour community key and your nickname.\n\nWelcome\nA bot welcomes you by name, with a mention in #welcome-everyone.\n\nTest builds\nYour key, nickname and join time go to the CruxCoach test-build service, so members can share and install test builds.\n\nOperator\nThe operator of the server can read everything.\n\nDeleting\nDeleting only hides a post; it stays on the server.\n\nNotifications\nWith notifications on, the app asks the community server every 15 minutes, signed with your community key.\n\nBefore you tap\nNothing is sent before you tap Join.</string>
     <string name="community_start_point_read">Read the rooms</string>
     <string name="community_start_point_talk">Join in</string>
     <string name="community_start_point_ask">Ask questions</string>
@@ -272,6 +272,26 @@
     <string name="community_account_leave_admin">Your admin role ends.</string>
     <string name="community_account_leave_confirm">Leave</string>
     <string name="community_account_leave_failed">Not left: %1$s</string>
+
+    <!-- Notifications (slice 11) -->
+    <string name="community_notify_channel">Community</string>
+    <string name="community_notify_channel_desc">Mentions and replies in the community</string>
+    <string name="community_notify_row">Notifications</string>
+    <string name="community_notify_interval">15 min</string>
+    <string name="community_notify_interval_spoken">every 15 minutes</string>
+    <string name="community_notify_amber">Only while the app is open</string>
+    <string name="community_notify_off">Notifications off</string>
+    <string name="community_notify_allow">Allow</string>
+    <string name="community_notify_settings">Settings</string>
+    <string name="community_notify_public">New message in the community</string>
+    <string name="community_notify_picture">Picture</string>
+    <string name="community_notify_file">File</string>
+    <string name="community_notify_video">Video</string>
+    <string name="community_notify_voice">Voice message</string>
+    <plurals name="community_notify_count">
+        <item quantity="one">%d new message</item>
+        <item quantity="other">%d new messages</item>
+    </plurals>
 
     <!-- Media (slice 9) -->
     <string name="community_media_load_images">Load images</string>

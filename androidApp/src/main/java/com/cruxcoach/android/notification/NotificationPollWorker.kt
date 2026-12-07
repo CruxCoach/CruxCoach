@@ -7,10 +7,12 @@ import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ListenableWorker
 import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.cruxcoach.android.communityclient.CommunityNotifier
 import com.cruxcoach.android.data.AnnouncementRepository
 import com.cruxcoach.android.data.NostrMessageRepository
 import com.cruxcoach.android.data.UserPreferences
@@ -25,6 +27,7 @@ import com.vitorpamplona.quartz.nip01Core.crypto.verifyId
 import com.vitorpamplona.quartz.nip01Core.crypto.verifySignature
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.TimeUnit
@@ -41,11 +44,12 @@ class NotificationPollWorker @AssistedInject constructor(
     private val messageIngestor: NostrMessageIngestor,
     private val notificationHelper: NotificationHelper,
     private val userPreferences: UserPreferences,
-    private val queueManager: OfflineQueueManager
+    private val queueManager: OfflineQueueManager,
+    private val communityNotifier: CommunityNotifier,
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result {
-        return try {
+        val result = try {
             queueManager.cleanupExpired()
             queueManager.drainQueue()
             pollAnnouncements()
@@ -55,6 +59,8 @@ class NotificationPollWorker @AssistedInject constructor(
             Log.e(TAG, "Poll failed", e)
             Result.retry()
         }
+        // Community mentions and replies: its own short leg, which never changes the result.
+        return withCommunityLeg(result) { communityNotifier.run() }
     }
 
     private suspend fun pollAnnouncements() {
@@ -291,6 +297,21 @@ class NotificationPollWorker @AssistedInject constructor(
             )
         }
     }
+}
+
+/**
+ * Runs [leg] after the worker's own legs and returns [result] as they left it: the community leg
+ * never fails the worker and never asks WorkManager for a retry.
+ */
+internal suspend fun withCommunityLeg(result: ListenableWorker.Result, leg: suspend () -> Unit): ListenableWorker.Result {
+    try {
+        leg()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w("NotificationPollWorker", "event=community_leg_error type=${e.javaClass.simpleName}")
+    }
+    return result
 }
 
 internal object AnnouncementPollingPolicy {
