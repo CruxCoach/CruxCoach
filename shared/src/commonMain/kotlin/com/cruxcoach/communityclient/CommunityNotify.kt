@@ -157,6 +157,8 @@ data class NotifyAsk(
     val notified: Set<String> = emptySet(),
     /** The relay's own key, as the app learned it: its notices of new DMs count only with it. */
     val relayKey: String? = null,
+    /** DMs whose messages an earlier check could not read: room → from when to ask (unix seconds). */
+    val catchUp: Map<String, Long> = emptyMap(),
 )
 
 /** How a check ended: findings, a key the relay does not let in, or no answer in time. */
@@ -184,6 +186,10 @@ data class NotifyFindings(
     val at: Long,
     /** DMs others opened with the user that the app has not loaded yet: asked about from now on, without a name. */
     val newRooms: List<NotifyRoom> = emptyList(),
+    /** DMs whose messages this check read (or the relay lets the user read none of): no need to ask again. */
+    val followedUp: Set<String> = emptySet(),
+    /** DMs whose messages this check could not read: room → from when the next check asks. */
+    val askAgain: Map<String, Long> = emptyMap(),
 )
 
 /**
@@ -263,8 +269,13 @@ class CommunityNotifyCheck(
         }
         val first = session.query(filters).distinctBy { it.id }
         val newDms = newDmsIn(first, me, rooms.toSet())
-        val events = if (newDms.isEmpty()) first else (first + messagesIn(session, newDms, since)).distinctBy { it.id }
-        val asked = rooms + newDms
+        // The new DMs from this check's start, and those an earlier check could not read from where they were left.
+        val followUp = ask.catchUp.filter { (id, from) -> id in rooms && from >= floor } + newDms.associateWith { since }
+        val answer = if (followUp.isEmpty()) null else messagesIn(session, followUp)
+        val events = if (answer !is FollowUp.Read) first else (first + answer.events).distinctBy { it.id }
+        // New DMs the relay lets the user read none of (left again meanwhile): not asked about.
+        val added = if (answer == FollowUp.Unreadable) emptyList() else newDms
+        val asked = rooms + added
         val messages = events.filter { it.kind in UnreadRules.KINDS && it.channelId in asked }
         val mine = messages.filter { it.pubkey == me }
         val newThreads = HashMap<String, Long>()
@@ -274,9 +285,15 @@ class CommunityNotifyCheck(
         }
         val threads = ask.myThreads + newThreads.keys
         val marks = mergeReadState(ask.localMarks, remoteMarks(events.filter { it.kind == CommunityKinds.APP_DATA }, me))
-        val candidates = messages.mapNotNull { NotifyRules.item(it, me, threads, direct + newDms) }
+        val candidates = messages.mapNotNull { NotifyRules.item(it, me, threads, direct + added) }
         val items = NotifyRules.select(candidates, marks, floor, ask.muted, ask.hidden, ask.notified)
-        return NotifyFindings(items, marks, newThreads, names(session, items), at, newDms.map { NotifyRoom(it, "", ChannelType.DM.wire) })
+        val failed = answer == FollowUp.Failed
+        return NotifyFindings(
+            items, marks, newThreads, names(session, items), at,
+            newRooms = added.map { NotifyRoom(it, "", ChannelType.DM.wire) },
+            followedUp = if (failed) emptySet() else followUp.keys,
+            askAgain = if (failed) followUp else emptyMap(),
+        )
     }
 
     /** The DMs the relay's notices in [events] add the user to that are not in [known], newest first. */
@@ -290,11 +307,29 @@ class CommunityNotifyCheck(
             .distinct()
             .take(NEW_DM_LIMIT)
 
-    /** The messages since [since] in [dms]; none when the request fails (the next check asks again). */
-    private suspend fun messagesIn(session: CommunitySession, dms: List<String>, since: Long): List<CommunityEvent> = try {
-        session.query(listOf(RelayFilter(kinds = UnreadRules.KINDS, tags = mapOf('h' to dms), since = since, limit = DIRECT_LIMIT)), NEW_DMS_TIMEOUT_MS)
+    /**
+     * The messages in the DMs of [from] (room → from when), in one small request. When it fails, the
+     * poller keeps the rooms with their times for the next check ([NotifyFindings.askAgain]), a few
+     * times at most. The relay leaves out the DMs the user cannot read, and refuses the request
+     * (`restricted: not a channel member`) only when that is all of them (req.rs at d676c7b):
+     * nothing to ask again then.
+     */
+    private suspend fun messagesIn(session: CommunitySession, from: Map<String, Long>): FollowUp = try {
+        val filter = RelayFilter(kinds = UnreadRules.KINDS, tags = mapOf('h' to from.keys.toList()), since = from.values.min(), limit = DIRECT_LIMIT)
+        FollowUp.Read(session.query(listOf(filter), NEW_DMS_TIMEOUT_MS))
     } catch (e: CommunityException) {
-        emptyList()
+        if (e.message == "closed: $NOT_A_MEMBER") FollowUp.Unreadable else FollowUp.Failed
+    }
+
+    /** How the request for the messages in new (or not yet read) DMs went. */
+    private sealed interface FollowUp {
+        data class Read(val events: List<CommunityEvent>) : FollowUp
+
+        /** The relay lets the user read none of them. */
+        data object Unreadable : FollowUp
+
+        /** No answer in time, or the relay could not answer: asked again next time. */
+        data object Failed : FollowUp
     }
 
     /** The marks in the user's read-state blobs (any device), as [ReadStateSync] takes them in. */
@@ -344,6 +379,9 @@ class CommunityNotifyCheck(
         private const val MENTION_LIMIT = 100
         private const val DIRECT_LIMIT = 100
         private const val OWN_LIMIT = 500
+
+        /** The relay's refusal when the user can read none of the rooms asked (req.rs at d676c7b). */
+        private const val NOT_A_MEMBER = "restricted: not a channel member"
     }
 }
 

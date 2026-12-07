@@ -49,6 +49,8 @@ data class NotifyState(
     val asked: Long? = null,
     /** The relay's own key as the app learned it (NIP-11 `self`): only notices it signed count. */
     val relayKey: String? = null,
+    /** DMs whose messages a check could not read yet (a new DM's first ones): asked again from where they were left. */
+    val catchUp: Map<String, NotifyCatchUp> = emptyMap(),
 ) {
     fun encode(): String = CommunityJson.encodeToString(serializer(), this)
 
@@ -57,6 +59,10 @@ data class NotifyState(
             text?.let { runCatching { CommunityJson.decodeFromString(serializer(), it) }.getOrNull() } ?: NotifyState()
     }
 }
+
+/** A DM whose messages a check could not read: from when the next check asks, and how often it failed. */
+@Serializable
+data class NotifyCatchUp(val from: Long, val tries: Int = 1)
 
 /** Where the state lives. The poller and the app both change it, each through [update]. */
 interface NotifyStateStore {
@@ -147,6 +153,7 @@ class CommunityNotifyPoller(private val store: NotifyStateStore, private val clo
             hidden = hidden,
             notified = state.notified.keys,
             relayKey = state.relayKey,
+            catchUp = state.catchUp.mapValues { it.value.from },
         )
         store.update { it.copy(asked = clock.nowSeconds()) }
         val found = when (val result = check.run(ask)) {
@@ -156,7 +163,7 @@ class CommunityNotifyPoller(private val store: NotifyStateStore, private val clo
                 // Left or removed: no room list, so no run connects or signs again until the app loads
                 // one (a new membership); that one starts from then, as after joining.
                 var shown = emptySet<String>()
-                store.update { s -> shown = s.posted.keys; s.copy(rooms = null, posted = emptyMap(), cursor = null, startedAt = null, seeded = false) }
+                store.update { s -> shown = s.posted.keys; s.copy(rooms = null, posted = emptyMap(), cursor = null, startedAt = null, seeded = false, catchUp = emptyMap()) }
                 return NotifyPlan(NotifyOutcome.NOT_MEMBER, cancel = shown)
             }
         }
@@ -191,7 +198,12 @@ class CommunityNotifyPoller(private val store: NotifyStateStore, private val clo
         val threads = (state.threads + found.myThreads.mapValues { (root, at) -> maxOf(at, state.threads[root] ?: 0) })
             .filterValues { it > floor }
             .newest(MAX_THREADS)
+        // Read now, or left: done. Not read: asked again from where it was left, a few times, while kept.
+        val failedAgain = found.askAgain.mapValues { (id, from) -> NotifyCatchUp(from, (state.catchUp[id]?.tries ?: 0) + 1) }
+        val catchUp = (state.catchUp - found.followedUp - found.askAgain.keys + failedAgain)
+            .filter { (id, c) -> id in rooms && c.tries <= MAX_CATCH_UP_TRIES && c.from >= floor }
         val next = state.copy(
+            catchUp = catchUp,
             rooms = if (withNew.size == known.size) state.rooms else withNew,
             cursor = maxOf(state.cursor ?: 0, found.at),
             seeded = true,
@@ -256,6 +268,9 @@ class CommunityNotifyPoller(private val store: NotifyStateStore, private val clo
          * [NotifyState.startedAt].
          */
         const val OVERLAP_SECONDS = 900L
+
+        /** How often a check asks again for the messages of a DM it could not read, after the first try. */
+        const val MAX_CATCH_UP_TRIES = 3
         private const val MAX_NOTIFIED = 2_000
         private const val MAX_THREADS = 500
         private const val MAX_POSTED_PER_ROOM = 100

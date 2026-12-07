@@ -34,6 +34,9 @@ internal class FakeNotifyRelay(
     val requests = mutableListOf<List<JsonObject>>()
     val sockets = mutableListOf<Socket>()
 
+    /** The reason the relay closes a request with instead of answering it; null answers it. */
+    var closing: (List<JsonObject>) -> String? = { null }
+
     override fun open(url: String, listener: CommunitySocketListener): CommunitySocket {
         opened++
         return Socket(listener).also { socket ->
@@ -62,6 +65,10 @@ internal class FakeNotifyRelay(
                     requests += filters
                     if (filters.size > MAX_FILTERS_PER_REQ) {
                         listener.onMessage("""["NOTICE","invalid message: REQ contains ${filters.size} filters, maximum is 10"]""")
+                        return true
+                    }
+                    closing(filters)?.let { reason ->
+                        listener.onMessage("""["CLOSED","$sub","$reason"]""")
                         return true
                     }
                     filters.flatMap(::matching).distinctBy { it.id }.forEach { listener.onMessage("""["EVENT","$sub",${it.toJson()}]""") }
