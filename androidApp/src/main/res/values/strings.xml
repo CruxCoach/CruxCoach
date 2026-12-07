@@ -3257,6 +3257,8 @@
     <string name="account_delete_copy_body">Remove this copy only if you have stored the key safely elsewhere. It may belong to a different account than your Amber account. Without it, you cannot return to that account. Your key in Amber is kept.</string>
     <string name="account_remove_local_copy">Remove local key copy…</string>
     <string name="account_import_replaces_local">This replaces a different key stored in CruxCoach. Back it up first to keep access to that account.</string>
+    <!-- Key dialogs, only with a community account on this phone: it has a key of its own, which they never touch. -->
+    <string name="account_community_stays">Community account stays</string>
     <string name="account_import_error">Could not read the key. Check the complete key and, if needed, its password.</string>
     <string name="account_import_checking">Checking key…</string>
     <string name="account_recovery_words">Recovery words</string>
