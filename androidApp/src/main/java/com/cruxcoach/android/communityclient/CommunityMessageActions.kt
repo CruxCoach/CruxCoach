@@ -2,6 +2,7 @@ package com.cruxcoach.android.communityclient
 
 import com.cruxcoach.communityclient.CommunityClient
 import com.cruxcoach.communityclient.CommunityMessage
+import com.cruxcoach.communityclient.OutgoingMedia
 import com.cruxcoach.communityclient.PublishResult
 import com.cruxcoach.communityclient.ReportTarget
 import com.cruxcoach.communityclient.ReportType
@@ -65,16 +66,19 @@ class CommunityMessageActions(
     /**
      * Saves new text for your own message; [editStatus] tells how it went. The edit keeps the
      * message's mentions, attachments and custom emoji. It adds no mentions: the edit dialog has
-     * no member picker, and guessing from names could notify the wrong people.
+     * no member picker, and guessing from names could notify the wrong people. [text] is what
+     * [editableText] gave to change: the attachments' links go after it again, so the edit keeps
+     * every attachment with its `imeta` (none can be added or removed here).
      */
     fun edit(message: CommunityMessage, text: String) {
         val c = client ?: return
-        if (text.isBlank() || text.trim() == message.displayContent.trim()) return
+        val content = OutgoingMedia.editedContent(text.trim(), message.displayContent, message.carriedTags, c.endpoint)
+        if (text.isBlank() || content.trim() == message.displayContent.trim()) return
         if (_edits.value[message.id]?.saving == true) return
         _edits.update { it + (message.id to EditStatus(message.id, text.trim(), saving = true)) }
         scope.launch {
             val error = publishError {
-                c.editMessage(channelId, message.id, text.trim(), message.mentions, message.isBroadcast, message.carriedTags)
+                c.editMessage(channelId, message.id, content, message.mentions, message.isBroadcast, message.carriedTags)
             }
             var unseen = false
             _edits.update { all ->
@@ -97,6 +101,10 @@ class CommunityMessageActions(
      * The user opened the edit dialog for [messageId] (once per tap, not again after a recreation):
      * a save still running belongs to it again; an old answer is dropped.
      */
+    /** The text the edit dialog offers: the message without the links to its attachments. */
+    fun editableText(message: CommunityMessage): String =
+        client?.let { OutgoingMedia.editableText(message.displayContent, message.carriedTags, it.endpoint) } ?: message.displayContent
+
     fun editOpened(messageId: String) {
         _edits.update { all ->
             val current = all[messageId] ?: return@update all

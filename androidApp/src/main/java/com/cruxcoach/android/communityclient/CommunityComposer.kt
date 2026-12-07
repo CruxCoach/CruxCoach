@@ -56,7 +56,8 @@ import kotlinx.coroutines.launch
  * goes up; in a stream room that is at once, as the message waits in the timeline (with its
  * text) until the relay has it. [sending] and [error] are the forum's: a topic waits here.
  * [restored] is a failed message taken back from the timeline: its text goes in once, after
- * what is already written (a blank line between), with its mentions.
+ * what is already written (a blank line between), with its mentions. [attach]: "+" for pictures
+ * and files, shown above the field; a message may then go without text.
  */
 @Composable
 internal fun Composer(
@@ -68,6 +69,7 @@ internal fun Composer(
     /** Room members the user can mention with `@`, without the user. */
     mentionable: List<MentionCandidate> = emptyList(),
     restored: RestoredDraft? = null,
+    attach: AttachUi? = null,
 ) {
     var value by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
     // People picked from the suggestions; only those still named in the text are tagged.
@@ -98,6 +100,7 @@ internal fun Composer(
     Surface(tonalElevation = 2.dp, modifier = Modifier.fillMaxWidth().imePadding()) {
         Column(Modifier.fillMaxWidth()) {
             error?.let { ErrorLine(stringResource(R.string.community_client_send_failed, shortReason(it))) }
+            attach?.let { AttachStrip(it) }
             if (query != null && suggestions.isNotEmpty()) {
                 MentionSuggestions(suggestions) { picked ->
                     val before = value.text.substring(0, query.start)
@@ -108,10 +111,11 @@ internal fun Composer(
                 }
             }
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                Modifier.fillMaxWidth().padding(start = if (attach != null) 0.dp else 8.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (attach != null) 2.dp else 6.dp),
             ) {
+                attach?.let { AttachButton(it, enabled = !sending) }
                 TextField(
                     value = value,
                     onValueChange = { value = it },
@@ -131,9 +135,11 @@ internal fun Composer(
                     CircularProgressIndicator(Modifier.padding(8.dp).size(24.dp), color = OrangeAccent, strokeWidth = 2.dp)
                 } else {
                     val text = value.text
+                    // Pictures still being prepared hold the send; prepared ones may go without text.
+                    val canSend = attach?.state?.preparing != true && (text.isNotBlank() || attach?.canSend == true)
                     FilledIconButton(
                         onClick = { onSend(text.trim(), chosen) },
-                        enabled = text.isNotBlank(),
+                        enabled = canSend,
                         colors = IconButtonDefaults.filledIconButtonColors(
                             containerColor = OrangeAccent,
                             contentColor = CruxCoachDesign.colors.onBrandAccent,

@@ -160,14 +160,18 @@ fun CommunityRoomScreen(
                 onSeenTopics = viewModel::seenTopics,
             )
         }
-        CommunityRoomContent(state, actions, listState, snackbar, scroll)
+        // "+" for pictures and files: in the composer, in a forum in the new-topic sheet.
+        AttachHost(viewModel.attach) { attach ->
+            CommunityRoomContent(state, actions, listState, snackbar, scroll, attach = attach)
+        }
     }
 }
 
 /**
  * A room: the header with the room's chips (a tap opens the canvas or description), the
  * timeline and the composer, or the forum's topics with "+" for a new topic (in a sheet whose
- * text [topicDraft] keeps); the join bar or read-only bar where the user cannot write.
+ * text [topicDraft] keeps); the join bar or read-only bar where the user cannot write. [attach]:
+ * pictures and files for the composer or the new-topic sheet.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -179,6 +183,7 @@ fun CommunityRoomContent(
     scroll: TimelineScroll = rememberTimelineScroll(),
     forumState: LazyListState = rememberLazyListState(),
     topicDraft: TopicDraft = rememberTopicDraft(),
+    attach: AttachUi? = null,
 ) {
     val handler = remember(state.roomNames, actions.onLink) { BuzzLinkHandler(state.roomNames, actions.onLink) }
     val canPost = state.isForum && state.room?.canWrite == true
@@ -223,7 +228,7 @@ fun CommunityRoomContent(
                     RoomChips(state.header, actions.onOpenInfo)
                 }
             },
-            bottomBar = { BottomBar(state, actions) },
+            bottomBar = { BottomBar(state, actions, attach) },
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) {
                 if (state.isForum) ForumList(state, actions, forumState, onNewTopic = if (canPost) ({ topicDraft.open = true }) else null)
@@ -231,12 +236,12 @@ fun CommunityRoomContent(
             }
         }
         if (state.infoOpen) RoomInfoCard(state.header, actions.onCloseInfo)
-        if (canPost) TopicSheet(topicDraft, mentionCandidates(state.members, state.people, state.me), actions.onSend)
+        if (canPost) TopicSheet(topicDraft, mentionCandidates(state.members, state.people, state.me), actions.onSend, attach)
     }
 }
 
 @Composable
-private fun BottomBar(state: RoomScreenState, actions: RoomActions) {
+private fun BottomBar(state: RoomScreenState, actions: RoomActions, attach: AttachUi?) {
     val room = state.room ?: return
     when {
         !room.isMember && room.channel.isReadOnlyOnJoin -> ReadOnlyBar(onJoin = actions.onJoin, joining = state.joining, error = state.sendError)
@@ -252,6 +257,7 @@ private fun BottomBar(state: RoomScreenState, actions: RoomActions) {
             onSend = actions.onSend,
             mentionable = mentionCandidates(state.members, state.people, state.me),
             restored = state.restored,
+            attach = attach,
         )
     }
 }

@@ -4,6 +4,8 @@ import androidx.lifecycle.SavedStateHandle
 import com.cruxcoach.communityclient.CommunityClient
 import com.cruxcoach.communityclient.CommunityMessage
 import com.cruxcoach.communityclient.MentionCandidate
+import com.cruxcoach.communityclient.OutgoingAttachment
+import com.cruxcoach.communityclient.OutgoingMedia
 import com.cruxcoach.communityclient.OutgoingMessage
 import com.cruxcoach.communityclient.OutgoingState
 import kotlinx.coroutines.CoroutineScope
@@ -11,9 +13,11 @@ import kotlinx.coroutines.launch
 
 /**
  * One screen's own messages on their way: room messages, thread replies or forum topics, picked
- * by [belongs]. Mirrors the unsent ones into the saved state under [key] (text and mentions,
- * never the signed event) and puts back those the client lost when Android ended the app, as
- * failed messages ([rebuild] gives them their room, thread and kind), signed anew when sent again.
+ * by [belongs]. Mirrors the unsent ones into the saved state under [key] (text, mentions and the
+ * attachments' local names, never the signed event) and puts back those the client lost when
+ * Android ended the app, as failed messages ([rebuild] gives them their room, thread and kind),
+ * signed anew when sent again. [release] gets the attachments of a put-back message that went
+ * out after all: their prepared files can go.
  */
 internal class OutboxMirror(
     private val client: CommunityClient,
@@ -21,6 +25,7 @@ internal class OutboxMirror(
     private val key: String,
     private val belongs: (OutgoingMessage) -> Boolean,
     private val rebuild: (UnsentDraft) -> OutgoingMessage,
+    private val release: (List<OutgoingAttachment>) -> Unit = {},
 ) {
     /** Mentions as the user picked them, by local id: the text names them by these labels. */
     private val picked = HashMap<String, List<MentionCandidate>>()
@@ -40,7 +45,7 @@ internal class OutboxMirror(
         scope.launch {
             client.outbox.items.collect { all ->
                 val unsent = all.filter { belongs(it) && it.state != OutgoingState.SENT }
-                val drafts = unsent.map { UnsentDraft(it.localId, it.text, it.createdAt, mentionsOf(it)) }
+                val drafts = unsent.map { UnsentDraft(it.localId, it.text, it.createdAt, mentionsOf(it), it.attachments) }
                 savedState[key] = UnsentDrafts.encode(UnsentDrafts.bounded(drafts))
             }
         }
@@ -58,17 +63,22 @@ internal class OutboxMirror(
     fun shown(messages: List<CommunityMessage>) {
         if (restoredFromSaved.isEmpty()) return
         val mine = messages.filter { it.author == client.me }
-        restoredFromSaved.values.filter { draft -> mine.any { it.content == draft.text && it.createdAt >= draft.createdAt - CLOCK_SLACK_SECONDS } }
+        restoredFromSaved.values.filter { draft -> mine.any { it.content == sentContent(draft) && it.createdAt >= draft.createdAt - CLOCK_SLACK_SECONDS } }
             .forEach { draft ->
                 restoredFromSaved.remove(draft.localId)
                 client.outbox.discard(draft.localId)
+                release(draft.attachments)
             }
     }
 
-    /** A failed message taken back (text and mentions) and out of the outbox; null if it is not failed. */
+    /** What a put-back message was sent as: its text with the attachments' links; null if one was never uploaded (it cannot have gone). */
+    private fun sentContent(draft: UnsentDraft): String? =
+        if (draft.attachments.all { it.uploaded != null }) OutgoingMedia.content(draft.text, draft.attachments) else null
+
+    /** A failed message taken back (text, mentions and attachments) and out of the outbox; null if it is not failed. */
     fun takeBack(localId: String): RestoredDraft? {
         val item = client.outbox.items.value.firstOrNull { it.localId == localId && it.state == OutgoingState.FAILED } ?: return null
-        val draft = RestoredDraft(localId, item.text, mentionsOf(item))
+        val draft = RestoredDraft(localId, item.text, mentionsOf(item), item.attachments)
         restoredFromSaved.remove(localId)
         client.outbox.discard(localId)
         return draft

@@ -109,11 +109,12 @@ internal fun TopicDraftEffects(draft: TopicDraft, restored: RestoredDraft?, sent
 
 /**
  * The new-topic sheet: a title line (the topic's first line, its card's title), the body with
- * `@` suggestions, and send. Sending closes it; the topic shows at once in the list.
+ * `@` suggestions, "+" for pictures and files ([attach], shown under the body), and send.
+ * Sending closes it; the topic shows at once in the list.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun TopicSheet(draft: TopicDraft, mentionable: List<MentionCandidate>, onSend: (String, List<MentionCandidate>) -> Unit) {
+internal fun TopicSheet(draft: TopicDraft, mentionable: List<MentionCandidate>, onSend: (String, List<MentionCandidate>) -> Unit, attach: AttachUi? = null) {
     if (!draft.open) return
     ModalBottomSheet(
         onDismissRequest = { draft.open = false },
@@ -130,12 +131,13 @@ internal fun TopicSheet(draft: TopicDraft, mentionable: List<MentionCandidate>, 
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                attach?.let { AttachButton(it) }
                 FilledIconButton(
                     onClick = {
                         onSend(topicText(draft.title.text, draft.body.text), draft.mentions)
                         draft.open = false
                     },
-                    enabled = draft.title.text.isNotBlank(),
+                    enabled = draft.title.text.isNotBlank() && attach?.state?.preparing != true,
                     colors = IconButtonDefaults.filledIconButtonColors(containerColor = OrangeAccent, contentColor = CruxCoachDesign.colors.onBrandAccent),
                     modifier = Modifier.size(48.dp).testTag("community_topic_send"),
                 ) {
@@ -170,6 +172,7 @@ internal fun TopicSheet(draft: TopicDraft, mentionable: List<MentionCandidate>, 
                 maxLines = 8,
                 modifier = Modifier.fillMaxWidth().testTag("community_topic_body"),
             )
+            attach?.let { AttachStrip(it, inset = 0.dp) }
         }
     }
 }

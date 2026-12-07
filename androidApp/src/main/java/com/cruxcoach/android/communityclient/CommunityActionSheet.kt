@@ -199,9 +199,11 @@ internal fun MessageActionsHost(
                     onDismiss()
                 }
             }
+            // The text without the attachments' links: they stay as they are (S10 adds or removes none in an edit).
+            val editable = remember(message.displayContent, message.carriedTags) { actions.editableText(message) }
             EditDialog(
-                original = message.displayContent,
-                start = mine?.text ?: message.displayContent,
+                original = editable,
+                start = mine?.text ?: editable,
                 saving = mine?.saving == true,
                 error = mine?.error?.let { publishErrorText(it) },
                 onSave = { text -> actions.edit(message, text) },

@@ -79,8 +79,16 @@ class CommunityThreadViewModel @Inject constructor(
         OutboxMirror(
             c, savedState, UNSENT_REPLIES_KEY,
             belongs = { it.channelId == channelId && it.inThread(rootId) },
-            rebuild = { OutgoingMessage(it.localId, channelId, it.text, it.mentions.map { m -> m.pubkey }, it.createdAt, replyTo = replyTo, kind = replyKind) },
+            rebuild = { OutgoingMessage(it.localId, channelId, it.text, it.mentions.map { m -> m.pubkey }, it.createdAt, replyTo = replyTo, kind = replyKind, attachments = it.attachments) },
+            release = { gone -> media?.outgoing?.delete(gone.map { a -> a.localName }) },
         )
+    }
+
+    /** Pictures and files picked for the reply (a forum: the comment); null without a client or media. */
+    internal val attach: AttachmentDraft? = if (client != null && media != null) {
+        AttachmentDraft(media.preparer, media.outgoing, savedState, ATTACH_REPLY_KEY, viewModelScope)
+    } else {
+        null
     }
 
     init {
@@ -181,8 +189,10 @@ class CommunityThreadViewModel @Inject constructor(
     /** A reply (in a forum: a comment). It shows at once at the end, and keeps its text until the relay has it. */
     fun send(text: String, chosen: List<MentionCandidate>) {
         val c = client ?: return
+        val attachments = attach?.take().orEmpty()
+        if (text.isBlank() && attachments.isEmpty()) return
         val mentions = Mentions.recipients(text, chosen, state.value.timeline.members.toSet())
-        val localId = c.outbox.send(channelId, text, mentions, replyTo = replyTo, kind = replyKind)
+        val localId = c.outbox.send(channelId, text, mentions, replyTo = replyTo, kind = replyKind, attachments = attachments)
         mirror?.sent(localId, chosen, mentions)
         local.update { it.copy(sentCount = it.sentCount + 1) }
     }
@@ -191,10 +201,16 @@ class CommunityThreadViewModel @Inject constructor(
         client?.outbox?.resend(localId)
     }
 
-    /** A failed reply goes back into the composer (text and mentions) and leaves the thread. */
+    /** A failed reply goes back into the composer (text, mentions and attachments) and leaves the thread. */
     fun restore(localId: String) {
         val draft = mirror?.takeBack(localId) ?: return
+        attach?.putBack(draft.attachments)
         local.update { it.copy(restored = draft) }
+    }
+
+    /** The thread screen is gone for good: pictures and files picked and not sent go with it, as the composer's text does. */
+    override fun onCleared() {
+        attach?.discardAll()
     }
 
     /** "Hide person" from the action sheet, or "Show" on a hidden line: in every room on this device. */
@@ -224,6 +240,9 @@ class CommunityThreadViewModel @Inject constructor(
 
 /** Saved-state key of the thread's unsent replies. */
 private const val UNSENT_REPLIES_KEY = "unsentReplies"
+
+/** Saved-state key of the pictures and files picked for the reply. */
+private const val ATTACH_REPLY_KEY = "pickedReplyAttachments"
 
 /** Saved-state key of the mark a topic got from its forum card. */
 private const val HANDED_MARK_KEY = "handedMark"

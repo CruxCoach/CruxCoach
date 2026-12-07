@@ -94,8 +94,16 @@ class CommunityRoomViewModel @Inject constructor(
         OutboxMirror(
             c, savedState, UNSENT_KEY,
             belongs = { it.channelId == channelId && if (isForum) it.isTopic else it.inRoomTimeline },
-            rebuild = { OutgoingMessage(it.localId, channelId, it.text, it.mentions.map { m -> m.pubkey }, it.createdAt, kind = outgoingKind) },
+            rebuild = { OutgoingMessage(it.localId, channelId, it.text, it.mentions.map { m -> m.pubkey }, it.createdAt, kind = outgoingKind, attachments = it.attachments) },
+            release = { gone -> media?.outgoing?.delete(gone.map { a -> a.localName }) },
         )
+    }
+
+    /** Pictures and files picked for the composer (a forum: the new-topic sheet); null without a client or media. */
+    internal val attach: AttachmentDraft? = if (client != null && media != null) {
+        AttachmentDraft(media.preparer, media.outgoing, savedState, ATTACH_KEY, viewModelScope)
+    } else {
+        null
     }
 
     // The catch-up before the list is placed: done, pages asked for, and the count of ended
@@ -298,8 +306,10 @@ class CommunityRoomViewModel @Inject constructor(
      */
     fun send(text: String, chosen: List<MentionCandidate>) {
         val c = client ?: return
+        val attachments = attach?.take().orEmpty()
+        if (text.isBlank() && attachments.isEmpty()) return
         val mentions = Mentions.recipients(text, chosen, state.value.members.toSet())
-        val localId = c.outbox.send(channelId, text, mentions, kind = outgoingKind)
+        val localId = c.outbox.send(channelId, text, mentions, kind = outgoingKind, attachments = attachments)
         mirror?.sent(localId, chosen, mentions)
         local.update { it.copy(sendError = null, sentCount = it.sentCount + 1) }
     }
@@ -308,10 +318,16 @@ class CommunityRoomViewModel @Inject constructor(
         client?.outbox?.resend(localId)
     }
 
-    /** A failed message goes back into the composer (a forum: the new-topic sheet), text and mentions, and leaves the list. */
+    /** A failed message goes back into the composer (a forum: the new-topic sheet), text, mentions and attachments, and leaves the list. */
     fun restore(localId: String) {
         val draft = mirror?.takeBack(localId) ?: return
+        attach?.putBack(draft.attachments)
         local.update { it.copy(restored = draft) }
+    }
+
+    /** The room screen is gone for good: pictures and files picked and not sent go with it, as the composer's text does. */
+    override fun onCleared() {
+        attach?.discardAll()
     }
 
     fun join() {
@@ -357,6 +373,9 @@ private const val CATCH_UP_TIMEOUT_MS = 15_000L
 
 /** Saved-state key of the room's unsent messages. */
 private const val UNSENT_KEY = "unsentMessages"
+
+/** Saved-state key of the pictures and files picked for the composer or the new-topic sheet. */
+private const val ATTACH_KEY = "pickedAttachments"
 
 private suspend fun <T> runCatchingNotCancelled(block: suspend () -> T): T? = try {
     block()

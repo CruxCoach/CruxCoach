@@ -110,15 +110,17 @@ fun CommunityThreadScreen(
                 onOpenRoom = { onOpenRoom(viewModel.channelId, viewModel.type, null) },
             )
         }
-        CommunityThreadContent(state, actions, listState, snackbar, scroll)
+        AttachHost(viewModel.attach) { attach ->
+            CommunityThreadContent(state, actions, listState, snackbar, scroll, attach)
+        }
     }
 }
 
 /**
  * A thread on the room's timeline: the head (with its room as a chip), the replies with day
  * labels, runs, reactions and hidden runs, the "New" line, "↓" with the unread count, earlier
- * replies when scrolled to the top, and the composer, whose replies wait in the list until the
- * relay has them.
+ * replies when scrolled to the top, and the composer (with "+" for pictures and files, [attach]),
+ * whose replies wait in the list until the relay has them.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -128,6 +130,7 @@ fun CommunityThreadContent(
     listState: LazyListState = rememberLazyListState(),
     snackbar: SnackbarHostState = remember { SnackbarHostState() },
     scroll: TimelineScroll = rememberTimelineScroll(),
+    attach: AttachUi? = null,
 ) {
     val timeline = state.timeline
     val handler = remember(timeline.roomNames, actions.onLink) { BuzzLinkHandler(timeline.roomNames, actions.onLink) }
@@ -148,7 +151,7 @@ fun CommunityThreadContent(
                     },
                 )
             },
-            bottomBar = { ThreadBottomBar(state, actions) },
+            bottomBar = { ThreadBottomBar(state, actions, attach) },
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding).testTag("community_thread")) {
                 Timeline(timeline, actions, listState, scroll)
@@ -158,7 +161,7 @@ fun CommunityThreadContent(
 }
 
 @Composable
-private fun ThreadBottomBar(state: ThreadScreenState, actions: RoomActions) {
+private fun ThreadBottomBar(state: ThreadScreenState, actions: RoomActions, attach: AttachUi?) {
     val timeline = state.timeline
     val room = timeline.room ?: return
     when {
@@ -170,6 +173,7 @@ private fun ThreadBottomBar(state: ThreadScreenState, actions: RoomActions) {
             onSend = actions.onSend,
             mentionable = mentionCandidates(timeline.members, timeline.people, timeline.me),
             restored = timeline.restored,
+            attach = attach,
         )
         room.isMember -> ReadOnlyBar(onJoin = null)
         else -> Unit
