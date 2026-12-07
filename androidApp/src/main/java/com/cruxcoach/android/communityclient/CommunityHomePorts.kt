@@ -84,6 +84,13 @@ internal interface CommunityHomePort {
     /** "Remove from device" (also after a leave) loses no key: the own key is derived and there is no earlier one. */
     fun keyComesBack(): Boolean
     fun removeFromDevice()
+
+    /** The switch "Benachrichtigungen" (on by default); "Remove from device" resets it. */
+    val notifyOn: Flow<Boolean>
+    fun setNotify(on: Boolean)
+
+    /** What the phone lets the app show now. */
+    fun notifyPermission(): NotifyPermission
 }
 
 /** The port over the app's holder, its preferences and the `/join` client. */
@@ -135,6 +142,9 @@ internal class HolderHomePort(
     override fun setHidden(pubkey: String, on: Boolean) = holder.setHidden(pubkey, on)
     override fun keyComesBack(): Boolean = holder.keyComesBack()
     override fun removeFromDevice() = holder.removeFromDevice()
+    override val notifyOn: Flow<Boolean> get() = holder.notices.switchOn
+    override fun setNotify(on: Boolean) = holder.setNotify(on)
+    override fun notifyPermission(): NotifyPermission = holder.notices.permission()
 }
 
 private class ClientMember(private val client: CommunityClient, private val holder: CommunityClientHolder) : CommunityMember {

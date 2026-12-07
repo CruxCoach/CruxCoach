@@ -155,4 +155,22 @@ class CommunityAccountViewModelTest {
         vm.showPerson(mira)
         assertEquals("hidden a1a1=false", port.calls.last())
     }
+
+    @Test
+    fun theNotificationSwitch_andWhatThePhoneAllows_showInTheRow() = runTest(main) {
+        val vm = viewModel()
+        assertEquals(NotifyRowState(), vm.state.value.notify)
+        vm.setNotify(false)
+        runCurrent()
+        assertEquals(listOf("notify=false"), port.calls)
+        assertFalse(vm.state.value.notify.on)
+        assertNull(vm.state.value.notify.blocked, "off: no line about the phone")
+
+        vm.setNotify(true)
+        port.permission = NotifyPermission.CHANNEL_BLOCKED
+        vm.refreshNotify()
+        runCurrent()
+        assertEquals(NotifyPermission.CHANNEL_BLOCKED, vm.state.value.notify.blocked)
+        assertFalse(vm.state.value.notify.running)
+    }
 }

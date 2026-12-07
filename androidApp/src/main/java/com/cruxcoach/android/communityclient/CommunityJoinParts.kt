@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.text.style.TextOverflow
@@ -71,7 +72,8 @@ internal fun StatusLine(
             Column(Modifier.weight(1f)) {
                 Text(
                     text,
-                    style = MaterialTheme.typography.bodyMedium,
+                    // A long German word at a large font breaks at a hyphen, not anywhere.
+                    style = MaterialTheme.typography.bodyMedium.copy(hyphens = Hyphens.Auto),
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )

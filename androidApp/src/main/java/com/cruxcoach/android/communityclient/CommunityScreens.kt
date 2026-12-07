@@ -67,7 +67,12 @@ private fun rememberStartActions(viewModel: CommunityHomeViewModel, onBack: () -
 }
 
 @Composable
-private fun rememberAccountActions(viewModel: CommunityAccountViewModel, onBack: () -> Unit): AccountActions = remember(viewModel) {
+private fun rememberAccountActions(viewModel: CommunityAccountViewModel, onBack: () -> Unit): AccountActions {
+    val notify = rememberNotifyActions(onSwitch = viewModel::setNotify, onChanged = viewModel::refreshNotify)
+    return remember(viewModel, notify) { accountActions(viewModel, onBack, notify) }
+}
+
+private fun accountActions(viewModel: CommunityAccountViewModel, onBack: () -> Unit, notify: NotifyActions) =
     AccountActions(
         onBack = onBack,
         onShown = viewModel::loadRole,
@@ -77,5 +82,5 @@ private fun rememberAccountActions(viewModel: CommunityAccountViewModel, onBack:
         onLeave = viewModel::leave,
         onShowPerson = viewModel::showPerson,
         keys = AccountKeyActions(viewModel::exportAccount, viewModel::showNsec, viewModel::closeExport, viewModel::setUseAppIdentity),
+        notify = notify,
     )
-}
