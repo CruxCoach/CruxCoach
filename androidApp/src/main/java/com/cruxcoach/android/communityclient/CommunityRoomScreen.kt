@@ -114,51 +114,54 @@ fun CommunityRoomScreen(
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     ActionFeedbackEffect(state.feedback, snackbar, viewModel.actions::clearFeedback)
-    val sheets = rememberMessageSheets()
-    MessageSheetsHost(
-        sheets, { id -> state.items.firstNotNullOfOrNull { (it as? TimelineItem.Message)?.message?.takeIf { m -> m.id == id } } },
-        state.me, state.room?.myRole, canReact = state.room?.canWrite == true, state.people, viewModel.actions,
-        onReply = { m: CommunityMessage -> onOpenThread(viewModel.channelId, type, m.thread?.rootId ?: m.id) }.takeIf { !state.isForum },
-        onHide = { viewModel.setHidden(it, true) }, onWording = viewModel::setWording,
-    )
-    val actions = remember(viewModel, onNavigateBack, onOpenThread, onOpenRoom, type, scroll) {
-        RoomActions(
-            onBack = onNavigateBack,
-            onOpenThread = { root ->
-                viewModel.openedTopic(root)
-                onOpenThread(viewModel.channelId, type, root)
-            },
-            onLoadOlder = viewModel::loadOlder,
-            onReached = viewModel::reached,
-            onSend = viewModel::send,
-            onResend = viewModel::resend,
-            onRestore = viewModel::restore,
-            onJoin = viewModel::join,
-            onToggleJoins = viewModel::toggleJoins,
-            onOpenInfo = viewModel::openInfo,
-            onCloseInfo = viewModel::closeInfo,
-            onLink = { link ->
-                viewModel.closeInfo()
-                when (val target = viewModel.route(link)) {
-                    is LinkTarget.ScrollTo -> scope.launch {
-                        val index = viewModel.state.value.items.indexOfFirst { it.key == target.messageId }
-                        if (index >= 0) scroll.showMessage(listState, index, target.messageId)
-                    }
-                    is LinkTarget.OpenRoom -> onOpenRoom(target.channelId, target.type, target.focus)
-                    is LinkTarget.OpenThread -> onOpenThread(target.channelId, target.type, target.rootId)
-                    LinkTarget.Here -> Unit
-                    LinkTarget.Unsupported -> Toast.makeText(context, R.string.community_room_link_unsupported, Toast.LENGTH_SHORT).show()
-                }
-            },
-            onMenu = sheets::openMenu,
-            onToggleReaction = { message, emoji -> viewModel.actions.toggleReaction(message, emoji) },
-            onShowReactors = sheets::openReactors,
-            onShowPerson = { viewModel.setHidden(it, false) },
-            onSort = viewModel::setSort,
-            onSeenTopics = viewModel::seenTopics,
+    // Images, videos, voice notes and files of this community; a private room's stay in memory.
+    CommunityMediaHost(viewModel.media, privateRoom = state.room.keepsMediaInMemory()) {
+        val sheets = rememberMessageSheets()
+        MessageSheetsHost(
+            sheets, { id -> state.items.firstNotNullOfOrNull { (it as? TimelineItem.Message)?.message?.takeIf { m -> m.id == id } } },
+            state.me, state.room?.myRole, canReact = state.room?.canWrite == true, state.people, viewModel.actions,
+            onReply = { m: CommunityMessage -> onOpenThread(viewModel.channelId, type, m.thread?.rootId ?: m.id) }.takeIf { !state.isForum },
+            onHide = { viewModel.setHidden(it, true) }, onWording = viewModel::setWording,
         )
+        val actions = remember(viewModel, onNavigateBack, onOpenThread, onOpenRoom, type, scroll) {
+            RoomActions(
+                onBack = onNavigateBack,
+                onOpenThread = { root ->
+                    viewModel.openedTopic(root)
+                    onOpenThread(viewModel.channelId, type, root)
+                },
+                onLoadOlder = viewModel::loadOlder,
+                onReached = viewModel::reached,
+                onSend = viewModel::send,
+                onResend = viewModel::resend,
+                onRestore = viewModel::restore,
+                onJoin = viewModel::join,
+                onToggleJoins = viewModel::toggleJoins,
+                onOpenInfo = viewModel::openInfo,
+                onCloseInfo = viewModel::closeInfo,
+                onLink = { link ->
+                    viewModel.closeInfo()
+                    when (val target = viewModel.route(link)) {
+                        is LinkTarget.ScrollTo -> scope.launch {
+                            val index = viewModel.state.value.items.indexOfFirst { it.key == target.messageId }
+                            if (index >= 0) scroll.showMessage(listState, index, target.messageId)
+                        }
+                        is LinkTarget.OpenRoom -> onOpenRoom(target.channelId, target.type, target.focus)
+                        is LinkTarget.OpenThread -> onOpenThread(target.channelId, target.type, target.rootId)
+                        LinkTarget.Here -> Unit
+                        LinkTarget.Unsupported -> Toast.makeText(context, R.string.community_room_link_unsupported, Toast.LENGTH_SHORT).show()
+                    }
+                },
+                onMenu = sheets::openMenu,
+                onToggleReaction = { message, emoji -> viewModel.actions.toggleReaction(message, emoji) },
+                onShowReactors = sheets::openReactors,
+                onShowPerson = { viewModel.setHidden(it, false) },
+                onSort = viewModel::setSort,
+                onSeenTopics = viewModel::seenTopics,
+            )
+        }
+        CommunityRoomContent(state, actions, listState, snackbar, scroll)
     }
-    CommunityRoomContent(state, actions, listState, snackbar, scroll)
 }
 
 /**

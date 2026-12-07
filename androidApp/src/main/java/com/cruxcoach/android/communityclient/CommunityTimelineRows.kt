@@ -78,7 +78,7 @@ private val AVATAR = 32.dp
 
 /**
  * A message: initials, name (with a short key where two share one), role and agent chips and
- * time where a run of one author starts; then the text, the reactions and "↩ 3" for a thread. A
+ * time where a run of one author starts; then the text, the attachments, the reactions and "↩ 3" for a thread. A
  * tap opens the thread, a long press the action sheet, a long press on a reaction who reacted.
  * A message that names the user has an orange edge and tint.
  */
@@ -132,7 +132,13 @@ internal fun MessageRow(
             if (message.isDeleted) {
                 Text(stringResource(R.string.community_client_deleted), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
-                RichText(style = linkStyle()) { CommunityMarkdown(message.displayContent) }
+                // Attachments from the newest edit's imeta; their links leave the text.
+                val media = LocalCommunityMedia.current
+                val shown = remember(media, message.displayContent, message.carriedTags) { media?.store?.media(message.displayContent, message.carriedTags) }
+                val text = shown?.text ?: message.displayContent
+                val attachments = shown?.attachments.orEmpty()
+                if (text.isNotBlank() || attachments.isEmpty()) RichText(style = linkStyle()) { CommunityMarkdown(text) }
+                if (media != null && attachments.isNotEmpty()) MessageAttachments(attachments, media)
                 ReactionChips(message, me, onToggleReaction, onShowReactors)
             }
             val replies = thread?.let { maxOf(it.replyCount, it.descendantCount) } ?: 0

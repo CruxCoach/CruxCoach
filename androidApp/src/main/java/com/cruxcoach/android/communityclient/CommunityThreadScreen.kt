@@ -67,49 +67,51 @@ fun CommunityThreadScreen(
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     ActionFeedbackEffect(timeline.feedback, snackbar, viewModel.actions::clearFeedback)
-    val sheets = rememberMessageSheets()
-    MessageSheetsHost(
-        sheets,
-        { id ->
-            timeline.items.firstNotNullOfOrNull { item ->
-                when (item) {
-                    is TimelineItem.Message -> item.message
-                    is TimelineItem.Head -> item.message
-                    else -> null
-                }?.takeIf { it.id == id }
-            }
-        },
-        timeline.me, timeline.room?.myRole, canReact = timeline.room?.canWrite == true, timeline.people, viewModel.actions,
-        onReply = null, onHide = { viewModel.setHidden(it, true) }, onWording = viewModel::setWording,
-    )
-    val actions = remember(viewModel, onNavigateBack, onOpenThread, onOpenRoom, scroll) {
-        RoomActions(
-            onBack = onNavigateBack,
-            onLoadOlder = viewModel::loadOlder,
-            onReached = viewModel::reached,
-            onSend = viewModel::send,
-            onResend = viewModel::resend,
-            onRestore = viewModel::restore,
-            onLink = { link ->
-                when (val target = viewModel.route(link)) {
-                    is LinkTarget.ScrollTo -> scope.launch {
-                        val index = viewModel.state.value.timeline.items.indexOfFirst { it.key == target.messageId }
-                        if (index >= 0) scroll.showMessage(listState, index, target.messageId)
-                    }
-                    is LinkTarget.OpenRoom -> onOpenRoom(target.channelId, target.type, target.focus)
-                    is LinkTarget.OpenThread -> onOpenThread(target.channelId, target.type, target.rootId)
-                    LinkTarget.Here -> Unit
-                    LinkTarget.Unsupported -> Toast.makeText(context, R.string.community_room_link_unsupported, Toast.LENGTH_SHORT).show()
+    CommunityMediaHost(viewModel.media, privateRoom = timeline.room.keepsMediaInMemory()) {
+        val sheets = rememberMessageSheets()
+        MessageSheetsHost(
+            sheets,
+            { id ->
+                timeline.items.firstNotNullOfOrNull { item ->
+                    when (item) {
+                        is TimelineItem.Message -> item.message
+                        is TimelineItem.Head -> item.message
+                        else -> null
+                    }?.takeIf { it.id == id }
                 }
             },
-            onMenu = sheets::openMenu,
-            onToggleReaction = { message, emoji -> viewModel.actions.toggleReaction(message, emoji) },
-            onShowReactors = sheets::openReactors,
-            onShowPerson = { viewModel.setHidden(it, false) },
-            onOpenRoom = { onOpenRoom(viewModel.channelId, viewModel.type, null) },
+            timeline.me, timeline.room?.myRole, canReact = timeline.room?.canWrite == true, timeline.people, viewModel.actions,
+            onReply = null, onHide = { viewModel.setHidden(it, true) }, onWording = viewModel::setWording,
         )
+        val actions = remember(viewModel, onNavigateBack, onOpenThread, onOpenRoom, scroll) {
+            RoomActions(
+                onBack = onNavigateBack,
+                onLoadOlder = viewModel::loadOlder,
+                onReached = viewModel::reached,
+                onSend = viewModel::send,
+                onResend = viewModel::resend,
+                onRestore = viewModel::restore,
+                onLink = { link ->
+                    when (val target = viewModel.route(link)) {
+                        is LinkTarget.ScrollTo -> scope.launch {
+                            val index = viewModel.state.value.timeline.items.indexOfFirst { it.key == target.messageId }
+                            if (index >= 0) scroll.showMessage(listState, index, target.messageId)
+                        }
+                        is LinkTarget.OpenRoom -> onOpenRoom(target.channelId, target.type, target.focus)
+                        is LinkTarget.OpenThread -> onOpenThread(target.channelId, target.type, target.rootId)
+                        LinkTarget.Here -> Unit
+                        LinkTarget.Unsupported -> Toast.makeText(context, R.string.community_room_link_unsupported, Toast.LENGTH_SHORT).show()
+                    }
+                },
+                onMenu = sheets::openMenu,
+                onToggleReaction = { message, emoji -> viewModel.actions.toggleReaction(message, emoji) },
+                onShowReactors = sheets::openReactors,
+                onShowPerson = { viewModel.setHidden(it, false) },
+                onOpenRoom = { onOpenRoom(viewModel.channelId, viewModel.type, null) },
+            )
+        }
+        CommunityThreadContent(state, actions, listState, snackbar, scroll)
     }
-    CommunityThreadContent(state, actions, listState, snackbar, scroll)
 }
 
 /**

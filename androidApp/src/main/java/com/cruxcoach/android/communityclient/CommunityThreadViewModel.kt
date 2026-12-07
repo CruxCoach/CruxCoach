@@ -58,6 +58,9 @@ class CommunityThreadViewModel @Inject constructor(
     private val isTopic: Boolean = savedState.get<String>("type") == ChannelType.FORUM.wire
     val type: String = if (isTopic) ChannelType.FORUM.wire else ChannelType.STREAM.wire
     private val client: CommunityClient? = holder.client()
+
+    /** The community's media (images, videos, voice notes, files) on this phone. */
+    val media: CommunityMediaStore? = holder.media()
     private val local = MutableStateFlow(ThreadVisit())
     private val wording = MutableStateFlow(PeopleWording())
     val actions = CommunityMessageActions(client, channelId, viewModelScope)

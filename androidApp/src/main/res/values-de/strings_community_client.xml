@@ -272,4 +272,25 @@
     <string name="community_account_leave_admin">Deine Admin-Rolle endet.</string>
     <string name="community_account_leave_confirm">Verlassen</string>
     <string name="community_account_leave_failed">Nicht verlassen: %1$s</string>
+
+    <!-- Media (slice 9) -->
+    <string name="community_media_load_images">Bilder laden</string>
+    <string name="community_media_failed">Nicht geladen</string>
+    <string name="community_media_corrupt">Datei beschädigt</string>
+    <string name="community_media_too_large">Zu groß</string>
+    <string name="community_media_unplayable">Lässt sich hier nicht abspielen</string>
+    <string name="community_media_save">Speichern</string>
+    <string name="community_media_saved">Gespeichert</string>
+    <string name="community_media_save_failed">Nicht gespeichert</string>
+    <string name="community_media_program">Programm</string>
+    <string name="community_media_file">Datei %1$s</string>
+    <string name="community_media_open">Groß zeigen</string>
+    <string name="community_media_close">Schließen</string>
+    <string name="community_media_position">%1$d von %2$d</string>
+    <string name="community_media_video">Video</string>
+    <string name="community_media_video_duration">Video, %1$s</string>
+    <string name="community_media_play">Abspielen</string>
+    <string name="community_media_pause">Anhalten</string>
+    <string name="community_media_voice_playing">Sprachnachricht, %1$s, läuft</string>
+    <string name="community_media_voice_paused">Sprachnachricht, %1$s, angehalten</string>
 </resources>

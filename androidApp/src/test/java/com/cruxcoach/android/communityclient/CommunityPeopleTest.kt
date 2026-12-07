@@ -176,6 +176,20 @@ class CommunityPeopleTest {
         assertEquals(emptyList<MessageAction>(), messageActions(msg(3, lena, deleted = true), me, myRole = "admin", canReply = true))
     }
 
+    /** "Save" for a message with exactly one attachment, after copy; never on a deleted one. */
+    @Test
+    fun actions_saveForOneAttachment() {
+        assertEquals(
+            listOf(MessageAction.REPLY, MessageAction.COPY, MessageAction.SAVE, MessageAction.REPORT, MessageAction.HIDE),
+            messageActions(msg(2, lena), me, myRole = "member", canReply = true, canSave = true),
+        )
+        assertEquals(
+            listOf(MessageAction.COPY, MessageAction.SAVE, MessageAction.EDIT, MessageAction.DELETE),
+            messageActions(msg(1, me), me, myRole = "member", canReply = false, canSave = true),
+        )
+        assertEquals(emptyList<MessageAction>(), messageActions(msg(3, lena, deleted = true), me, myRole = "member", canReply = true, canSave = true))
+    }
+
     @Test
     fun aHiddenPersonsThreadReplies_foldPerRun_neverTheUsersOwn() {
         val rows = foldHidden(listOf(msg(1, tomA), msg(2, tomA), msg(3, lena), msg(4, tomA), msg(5, me)), setOf(tomA, me), me)

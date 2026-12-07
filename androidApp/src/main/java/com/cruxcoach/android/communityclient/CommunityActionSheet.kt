@@ -22,6 +22,7 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
+import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -43,6 +44,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -158,6 +160,11 @@ internal fun MessageActionsHost(
 ) {
     val clipboard = LocalClipboardManager.current
     var dialog by rememberSaveable(stateSaver = dialogSaver) { mutableStateOf<ActionDialog?>(null) }
+    // "Save" for a message with exactly one attachment on the community's server.
+    val media = LocalCommunityMedia.current
+    val single = remember(media, message.displayContent, message.carriedTags) {
+        media?.store?.media(message.displayContent, message.carriedTags)?.attachments?.singleOrNull()
+    }
     // A deleted row offers nothing: no copy of text someone took back, no reaction or report the relay would refuse.
     if (message.isDeleted && dialog == null) {
         LaunchedEffect(message.id) { onDismiss() }
@@ -165,13 +172,14 @@ internal fun MessageActionsHost(
     }
     when (dialog) {
         null -> MessageActionSheet(
-            actions = messageActions(message, me, myRole, canReply = onReply != null),
+            actions = messageActions(message, me, myRole, canReply = onReply != null, canSave = single != null),
             reacted = if (canReact) QUICK_REACTIONS.filterTo(HashSet()) { message.reactionId(it, me) != null } else null,
             onReact = { emoji -> actions.toggleReaction(message, emoji); onDismiss() },
             onAction = { action ->
                 when (action) {
                     MessageAction.REPLY -> { onDismiss(); onReply?.invoke() }
                     MessageAction.COPY -> { clipboard.setText(AnnotatedString(message.displayContent)); onDismiss() }
+                    MessageAction.SAVE -> { onDismiss(); single?.let { media?.save?.invoke(it) } }
                     MessageAction.EDIT -> { actions.editOpened(message.id); dialog = ActionDialog.Edit }
                     MessageAction.DELETE -> dialog = ActionDialog.Delete
                     MessageAction.REPORT -> dialog = ActionDialog.Report
@@ -275,6 +283,7 @@ private fun ActionRow(action: MessageAction, onClick: () -> Unit) {
 private fun actionLook(action: MessageAction): Pair<ImageVector, String> = when (action) {
     MessageAction.REPLY -> Icons.AutoMirrored.Outlined.Reply to stringResource(R.string.community_client_reply_action)
     MessageAction.COPY -> Icons.Outlined.ContentCopy to stringResource(R.string.community_client_action_copy)
+    MessageAction.SAVE -> Icons.Outlined.Save to stringResource(R.string.community_media_save)
     MessageAction.EDIT -> Icons.Outlined.Edit to stringResource(R.string.community_client_action_edit)
     MessageAction.DELETE -> Icons.Outlined.Delete to stringResource(R.string.community_client_action_delete)
     MessageAction.REPORT -> Icons.Outlined.Flag to stringResource(R.string.community_client_action_report)
