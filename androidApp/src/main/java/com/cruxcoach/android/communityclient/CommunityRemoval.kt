@@ -1,5 +1,6 @@
 package com.cruxcoach.android.communityclient
 
+import android.content.Context
 import android.content.SharedPreferences
 
 /**
@@ -18,5 +19,14 @@ internal object CommunityLocalData {
         prefs.all.keys.filter { it !in KEEP }.forEach { edit.remove(it) }
         // commit: the next screen reads the file at once.
         check(edit.commit()) { "community data not removed" }
+    }
+
+    /**
+     * The media "Remove from device" leaves: none. The [open] store's images in memory, downloads
+     * and read token go, and the media folders of every community under the cache directory.
+     */
+    fun wipeMedia(context: Context, open: CommunityMediaStore?) {
+        open?.wipe()
+        CommunityMediaStore.wipeAll(context)
     }
 }

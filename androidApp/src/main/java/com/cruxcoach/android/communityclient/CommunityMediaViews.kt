@@ -393,7 +393,7 @@ private fun VideoCard(attachment: MediaAttachment, env: MediaEnv) {
         val chips: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit = {
             Box(Modifier.align(Alignment.Center).size(52.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape), contentAlignment = Alignment.Center) {
                 if (saving == attachment.url) {
-                    CircularProgressIndicator(Modifier.size(28.dp), color = Color.White, strokeWidth = 2.dp)
+                    CircularProgressIndicator(Modifier.size(28.dp), color = Color.White, strokeWidth = 2.dp, trackColor = Color.White.copy(alpha = 0.3f))
                 } else {
                     Icon(Icons.Outlined.PlayArrow, null, tint = Color.White, modifier = Modifier.size(36.dp))
                 }
@@ -468,7 +468,8 @@ private fun FileChip(attachment: MediaAttachment, env: MediaEnv) {
                     }
                 }
                 if (busy) {
-                    CircularProgressIndicator(Modifier.size(20.dp).testTag("community_media_saving"), strokeWidth = 2.dp)
+                    val track = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f)
+                    CircularProgressIndicator(Modifier.size(20.dp).testTag("community_media_saving"), strokeWidth = 2.dp, trackColor = track)
                 } else {
                     Icon(Icons.Outlined.Save, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                 }
