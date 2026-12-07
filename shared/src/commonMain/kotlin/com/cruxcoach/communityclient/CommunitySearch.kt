@@ -176,20 +176,33 @@ class CommunitySearch internal constructor(
             .sortedWith(NEWEST_FIRST)
 
         /**
-         * The SQL LIKE pattern an offline search narrows the cache with: the term's longest word, its
-         * letters and digits as typed (SQLite's LIKE ignores ASCII case), anything else as `%`, so
-         * `Über` also finds `über` and `uber`. The words are then compared on the phone, case and
-         * accents aside. A word typed without its accent does not find it with one offline.
+         * The SQL LIKE pattern an offline search narrows the cache with: the term's longest word,
+         * its letters and digits as typed (SQLite's LIKE ignores ASCII case), anything else as `%`,
+         * so `Über` also finds `über` and `uber`; the words are then compared on the phone, case
+         * and accents aside. A word typed without its accent does not find it with one offline.
+         *
+         * The word has to be in the message text. The cache stores each event as
+         * [CommunityEvent.toJson]: compact [CommunityJson], the fields always in the order id,
+         * pubkey, created_at, kind, tags, content, sig (no defaults, nothing left out), and every
+         * quote inside a string escaped (`\"`). So `"content":"` and `","sig":"` stand exactly once
+         * in a row, around the text, and the hex of ids, keys and signatures, the room's id or
+         * the JSON's own keys (`kind`, `tags`) never match: a grade like `6a` or a word like `Tag`
+         * finds messages, not every row. An edit (kind 40003) has its new text in its own content,
+         * so the view of an edited message still matches.
          */
-        internal fun likePattern(term: SearchTerm): String {
+        fun likePattern(term: SearchTerm): String {
             val word = term.text.split(' ').maxByOrNull { it.length }.orEmpty()
             val body = buildString {
                 for (c in word) {
                     if (c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9') append(c) else if (!endsWith('%')) append('%')
                 }
             }
-            return "%" + body.trim('%') + "%"
+            return CONTENT_START + body.trim('%') + CONTENT_END
         }
+
+        /** Around the text in a stored event (see [likePattern]). */
+        private const val CONTENT_START = "%\"content\":\"%"
+        private const val CONTENT_END = "%\",\"sig\":\"%"
 
         /**
          * The rooms whose name or topic hold every word of [term] (case and accents aside): those

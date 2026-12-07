@@ -5,6 +5,8 @@ import android.content.Context
 import com.cruxcoach.communityclient.CacheView
 import com.cruxcoach.communityclient.CommunityEvent
 import com.cruxcoach.communityclient.CommunityKinds
+import com.cruxcoach.communityclient.CommunitySearch
+import com.cruxcoach.communityclient.SearchTerm
 import com.cruxcoach.data.CommunityDriverFactory
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -21,7 +23,8 @@ import kotlin.test.assertTrue
 /**
  * Offline search in the cache file (S15): the room views whose stored events hold the pattern,
  * ASCII case aside, in one room when asked, the views with the newest events first; never the
- * room list or the profiles; nothing of what was searched in the log.
+ * room list or the profiles; nothing of what was searched in the log. The search's own pattern
+ * looks at the message text only, not at hex ids, keys, signatures or the JSON's names.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
@@ -45,8 +48,10 @@ class CommunitySearchStoreTest {
         CommunityDriverFactory.unencryptedForTests(context).createDriver(name)
     }
 
-    private fun event(n: Int, at: Long, text: String, inRoom: String = room, kind: Int = CommunityKinds.STREAM_MESSAGE) =
-        CommunityEvent(n.toString(16).padStart(64, '0'), "c2".repeat(32), at, kind, listOf(listOf("h", inRoom)), text, "5a".repeat(64))
+    private fun event(n: Int, at: Long, text: String, inRoom: String = room, kind: Int = CommunityKinds.STREAM_MESSAGE, hex: String? = null) =
+        CommunityEvent(
+            n.toString(16).padStart(64, '0'), hex?.repeat(32) ?: "c2".repeat(32), at, kind, listOf(listOf("h", inRoom)), text, hex?.repeat(64) ?: "5a".repeat(64),
+        )
 
     @Test
     fun theRoomViewsHoldingThePattern_newestFirst_inOneRoomWhenAsked() = runBlocking {
@@ -68,5 +73,25 @@ class CommunitySearchStoreTest {
         assertTrue(s.viewsMatching("%bouldern%", null, 40).isEmpty())
         s.closeAndWait()
         assertTrue(ShadowLog.getLogs().none { "kilterboard" in (it.msg ?: "").lowercase() })
+    }
+
+    @Test
+    fun onlyTheMessageText_counts_soAGradeFindsItsMessageAmongManyNewerViews() = runBlocking {
+        val s = store()
+        // 45 newer thread views whose ids, keys and signatures hold "6a" and whose texts do not.
+        repeat(45) { i ->
+            val root = event(0x6a00 + i, now - i, "Projekt $i", hex = "6a")
+            s.replace(CacheView.thread(room, root.id), listOf(root))
+        }
+        val grade = event(1, now - 1_000, "6A+ am Tag geschafft", inRoom = other)
+        s.replace(CacheView.stream(other), listOf(grade))
+        suspend fun views(word: String) = s.viewsMatching(CommunitySearch.likePattern(SearchTerm.of(word)!!), null, CommunitySearch.MAX_CACHED_VIEWS)
+
+        assertEquals(CommunitySearch.MAX_CACHED_VIEWS, s.viewsMatching("%6a%", null, CommunitySearch.MAX_CACHED_VIEWS).size)
+        assertEquals(listOf(CacheView.stream(other)), views("6a"))
+        assertEquals(listOf(CacheView.stream(other)), views("Tag"))
+        assertTrue(views("Kind").isEmpty())
+        assertEquals(CommunitySearch.MAX_CACHED_VIEWS, views("Projekt").size)
+        s.closeAndWait()
     }
 }
