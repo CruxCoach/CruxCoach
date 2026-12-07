@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -57,9 +58,11 @@ data class CommunityHomeState(
     val canConnect: Boolean = false,
     val account: AccountEdit = AccountEdit(),
     val name: NameEdit = NameEdit(),
+    /** A connect from this screen was refused; its joined state is gone, the line stays here. */
+    val refusedProbe: Boolean = false,
 ) {
     /** The relay refused this key as no member: the start screen shows again. */
-    val notMember: Boolean get() = session is SessionState.NotMember
+    val notMember: Boolean get() = session is SessionState.NotMember || refusedProbe
 }
 
 /** "Already a member?" and the export, while their dialogs are open. */
@@ -93,6 +96,7 @@ private data class PassState(
     val problem: JoinProblem? = null,
     val waitSeconds: Int = 0,
     val hasInvite: Boolean = false,
+    val refusedProbe: Boolean = false,
 )
 
 /**
@@ -129,6 +133,7 @@ class CommunityHomeViewModel internal constructor(private val port: CommunityHom
     private var claimMayHaveLanded = false
     private var job: Job? = null
     private var waitJob: Job? = null
+    private var probeJob: Job? = null
 
     val state: StateFlow<CommunityHomeState> = port.setup.flatMapLatest { setup ->
         val member = if (setup.enabled && setup.joined != null) port.member() else null
@@ -144,7 +149,7 @@ class CommunityHomeViewModel internal constructor(private val port: CommunityHom
         combine(member?.session ?: flowOf(SessionState.Idle), pass, nameEdit, account, port.saidAlreadyMember) { session, p, name, edit, first ->
             base.copy(
                 session = session, busy = p.busy, rules = p.rules, problem = p.problem, waitSeconds = p.waitSeconds,
-                hasInvite = p.hasInvite, memberFirst = first, name = name, account = edit,
+                hasInvite = p.hasInvite, memberFirst = first, name = name, account = edit, refusedProbe = p.refusedProbe,
             )
         }
     }.stateIn(
@@ -159,6 +164,34 @@ class CommunityHomeViewModel internal constructor(private val port: CommunityHom
         viewModelScope.launch {
             port.outsideInvite.collect { waiting -> if (waiting != null) port.takeOutsideInvite()?.let(::useInvite) }
         }
+        // An own key joined without ever being let in (a connect left before the relay answered).
+        port.setup.value.let { if (it.joined != null && it.mode == CommunityAccountMode.OWN && !it.ownIsMember) watchProbe() }
+    }
+
+    /**
+     * A connect with a key this device never saw as a member ("Already a member?", a Buzz key, an
+     * earlier key) is a probe. If the relay refuses it, its joined state goes (keys, read state and
+     * the identity choice stay), so nothing signs in on its own later; the "not a member" line
+     * stays on this screen. A confirmed member that lost its membership keeps the joined state:
+     * that loss shows wherever Community opens.
+     */
+    private fun watchProbe() {
+        val setup = port.setup.value
+        if (setup.joined == null || (setup.mode == CommunityAccountMode.OWN && setup.ownIsMember)) return
+        probeJob?.cancel()
+        probeJob = viewModelScope.launch {
+            val member = port.member() ?: return@launch
+            val answer = member.session.first { it == SessionState.Ready || it is SessionState.NotMember }
+            if (answer is SessionState.NotMember) {
+                pass.update { it.copy(refusedProbe = true) }
+                port.forgetCommunity()
+            }
+        }
+    }
+
+    /** A new try with another key or an invite: the refused probe's line goes. */
+    private fun clearRefusedProbe() {
+        pass.update { it.copy(refusedProbe = false) }
     }
 
     /** An invite link opened from outside: kept for "Join", which then skips fetching one. */
@@ -171,6 +204,7 @@ class CommunityHomeViewModel internal constructor(private val port: CommunityHom
     /** "Join": the invite, then the rules sheet. A key that is joined but switched off just connects. */
     fun join() {
         if (job?.isActive == true || pass.value.waitSeconds > 0) return
+        clearRefusedProbe()
         pass.update { it.copy(busy = true, problem = null) }
         job = viewModelScope.launch {
             if (!port.setup.value.enabled) port.setEnabled(true)
@@ -361,9 +395,10 @@ class CommunityHomeViewModel internal constructor(private val port: CommunityHom
      */
     fun connectAsMember() {
         claimMayHaveLanded = false
+        clearRefusedProbe()
         if (!port.setup.value.enabled) port.setEnabled(true)
         // Fails only if the stored community key cannot be read; then the screen stays as it is.
-        runCatching { port.connectAsMember() }
+        if (runCatching { port.connectAsMember() }.isSuccess) watchProbe()
     }
 
     /** "Already a member?": takes the key from the Buzz app as the own community account and connects. */
@@ -377,6 +412,10 @@ class CommunityHomeViewModel internal constructor(private val port: CommunityHom
             if (port.setup.value.joined != null && state.value.notMember) port.forgetCommunity()
             val error = port.importKey(input, password)
             account.update { it.copy(importing = false, importError = error, importedCount = it.importedCount + if (error == null) 1 else 0) }
+            if (error == null) {
+                clearRefusedProbe()
+                watchProbe()
+            }
         }
     }
 
@@ -388,7 +427,10 @@ class CommunityHomeViewModel internal constructor(private val port: CommunityHom
     fun useEarlierAccount() {
         claimMayHaveLanded = false
         // Fails only if a stored key cannot be read; then the screen stays as it is.
-        runCatching { port.useEarlierAccount() }
+        if (runCatching { port.useEarlierAccount() }.isSuccess) {
+            clearRefusedProbe()
+            watchProbe()
+        }
     }
 
     /** Publishes [name] as the user's nickname on the community. */

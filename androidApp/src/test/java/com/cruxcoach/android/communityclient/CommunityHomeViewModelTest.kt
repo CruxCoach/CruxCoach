@@ -54,7 +54,7 @@ class CommunityHomeViewModelTest {
     fun nothingIsSent_beforeTheTap() = runTest(main) {
         val vm = viewModel()
         advanceUntilIdle()
-        assertEquals(emptyList(), port.calls)
+        assertEquals(emptyList<String>(), port.calls)
         assertFalse(vm.state.value.enabled)
         assertNull(vm.state.value.rules)
     }
@@ -239,7 +239,7 @@ class CommunityHomeViewModelTest {
         runCurrent()
         assertTrue(vm.state.value.hasInvite)
         assertNull(port.outsideInvite.value)
-        assertEquals(emptyList(), port.calls)
+        assertEquals(emptyList<String>(), port.calls)
 
         port.claims += ClaimResult.Joined(false, HOST.host)
         vm.join()
@@ -336,6 +336,8 @@ class CommunityHomeViewModelTest {
         port.member.session.value = SessionState.NotMember("restricted: not a relay member")
         port.invites += invite(CODE_A)
         val vm = viewModel()
+        // An own key never let in on this device: the refusal on opening drops its joined state.
+        assertNull(port.setup.value.joined)
         assertTrue(vm.state.value.notMember)
         vm.join()
         advanceUntilIdle()
@@ -422,14 +424,82 @@ class CommunityHomeViewModelTest {
     @Test
     fun alreadyAMember_connectsWithThisDevicesKey_whenItMayBeTheMember() = runTest(main) {
         port.setup.value = CommunitySetup(enabled = false, joined = null, canConnect = true)
+        port.member.session.value = SessionState.Idle
         val vm = viewModel()
         assertTrue(vm.state.value.canConnect)
         vm.connectAsMember()
         runCurrent()
         assertEquals(listOf("enabled=true", "connect"), port.calls)
-        // The relay does not know it: the start screen shows again, with the Buzz key and earlier keys as fixes.
+        // The relay does not know it: the probe leaves no joined state, so nothing signs in on its own later,
+        // and the start screen shows again, with the Buzz key and earlier keys as fixes.
         port.member.session.value = SessionState.NotMember("restricted: not a relay member")
         runCurrent()
+        assertEquals(listOf("enabled=true", "connect", "forget"), port.calls)
+        assertNull(port.setup.value.joined)
+        assertFalse(vm.state.value.joined)
+        assertTrue(vm.state.value.notMember)
+    }
+
+    @Test
+    fun aBuzzKeyOrEarlierKeyTheRelayRefuses_leavesNoJoinedState() = runTest(main) {
+        port.setup.value = CommunitySetup(enabled = true, joined = null, earlierKeys = 1)
+        port.member.session.value = SessionState.Idle
+        val vm = viewModel()
+        vm.importAccount("nsec1made-up", null)
+        advanceUntilIdle()
+        assertEquals(HOST, port.setup.value.joined)
+        port.member.session.value = SessionState.NotMember("restricted: not a relay member")
+        runCurrent()
+        assertNull(port.setup.value.joined)
+        assertTrue(vm.state.value.notMember)
+
+        // The earlier key: a new try, the line goes until the relay answers.
+        port.member.session.value = SessionState.Idle
+        vm.useEarlierAccount()
+        runCurrent()
+        assertFalse(vm.state.value.notMember)
+        port.member.session.value = SessionState.NotMember("restricted: not a relay member")
+        runCurrent()
+        assertEquals(listOf("import", "forget", "earlier", "forget"), port.calls)
+        assertNull(port.setup.value.joined)
+        assertTrue(vm.state.value.notMember)
+    }
+
+    @Test
+    fun aConfirmedMemberThatLosesMembership_keepsItsJoinedState() = runTest(main) {
+        port.setup.value = CommunitySetup(enabled = true, joined = HOST, pubkey = HomeFixtures.ME, ownIsMember = true, canConnect = true)
+        val vm = viewModel()
+        port.member.session.value = SessionState.NotMember("restricted: not a relay member")
+        runCurrent()
+        assertEquals(emptyList<String>(), port.calls)
+        assertEquals(HOST, port.setup.value.joined)
+        assertTrue(vm.state.value.joined)
+        assertTrue(vm.state.value.notMember)
+    }
+
+    @Test
+    fun aProbeThatWasLetIn_keepsItsJoinedState_whenRefusedLater() = runTest(main) {
+        port.setup.value = CommunitySetup(enabled = true, joined = null, canConnect = true)
+        port.member.session.value = SessionState.Idle
+        val vm = viewModel()
+        vm.connectAsMember()
+        runCurrent()
+        port.member.session.value = SessionState.Ready
+        runCurrent()
+        port.member.session.value = SessionState.NotMember("restricted: not a relay member")
+        runCurrent()
+        assertEquals(listOf("connect"), port.calls)
+        assertEquals(HOST, port.setup.value.joined)
+        assertTrue(vm.state.value.notMember)
+    }
+
+    @Test
+    fun theAppIdentity_joinedBefore_isNotDroppedOnOpening() = runTest(main) {
+        port.setup.value = CommunitySetup(enabled = true, joined = HOST, pubkey = HomeFixtures.ME, mode = CommunityAccountMode.APP_IDENTITY)
+        port.member.session.value = SessionState.NotMember("restricted: not a relay member")
+        val vm = viewModel()
+        assertEquals(emptyList<String>(), port.calls)
+        assertTrue(vm.state.value.joined)
         assertTrue(vm.state.value.notMember)
     }
 }

@@ -101,12 +101,16 @@ internal class FakeHomePort : CommunityHomePort {
         setup.update { it.copy(joined = null, askName = false) }
     }
 
+    /** Like the holder: the earlier key is joined at the community joined last. */
     override fun useEarlierAccount() {
         calls += "earlier"
+        setup.update { it.copy(joined = it.joined ?: defaultCommunity, pubkey = HomeFixtures.ME) }
     }
 
+    /** Like the holder: a taken key is joined at the CruxCoach community. */
     override suspend fun importKey(input: String, password: String?): AccountImportError? {
         calls += "import"
+        if (importResult == null) setup.update { it.copy(joined = defaultCommunity, pubkey = HomeFixtures.ME) }
         return importResult
     }
 
