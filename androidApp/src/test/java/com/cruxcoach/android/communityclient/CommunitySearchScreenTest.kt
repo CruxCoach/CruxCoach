@@ -1,0 +1,183 @@
+package com.cruxcoach.android.communityclient
+
+import android.app.Application
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
+import com.cruxcoach.communityclient.CommunityProfile
+import com.cruxcoach.communityclient.RoomsState
+import com.cruxcoach.communityclient.SearchScope
+import com.cruxcoach.communityclient.SearchSnippet
+import com.cruxcoach.communityclient.SessionState
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import kotlin.test.assertEquals
+
+/**
+ * The search screen in German: the three chips, the room's chip with its "x", the one line where
+ * the search runs, the offline chip, "Nothing found", the failed line with "Erneut"; a result opens
+ * its room, thread or person; the magnifier in the list's and the room's app bar. Invented names.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, qualifiers = "de")
+class CommunitySearchScreenTest {
+    @get:Rule val compose = createComposeRule()
+
+    private val room = "6d0f3a52-1c7e-4b9a-9f20-3e5a7c1b2d40"
+    private val mira = "a1".repeat(32)
+    private val events = mutableListOf<String>()
+    private var shown by mutableStateOf(SearchScreenState())
+
+    private val actions = SearchActions(
+        onInput = { events += "input:$it" },
+        onScope = { events += "scope:$it" },
+        onClearRoom = { events += "clearRoom" },
+        onRetry = { events += "retry" },
+        onOpenMessage = { events += "message:${it.id}" },
+        onOpenRoom = { events += "room:${it.id}" },
+        onOpenPerson = { events += "person:$it" },
+        onClosePerson = { events += "close" },
+        onHidePerson = { key, on -> events += "hide:$key:$on" },
+    )
+
+    private fun show(state: SearchScreenState) {
+        shown = state
+        compose.setContent { MaterialTheme { CommunitySearchContent(shown, actions) } }
+    }
+
+    private val names = RoomPeople(mapOf(mira to CommunityProfile(mira, "Mira Stein", null, null, 1)))
+
+    private fun message(id: String, text: String, bold: List<IntRange>) = MessageResult(
+        id = id, roomId = room, roomType = "stream", roomName = "boulder-treff", author = mira, own = false, createdAt = 1_800_000_000 - 120,
+        snippet = SearchSnippet(text, bold), threadRoot = null, isTopic = false,
+    )
+
+    @Test
+    fun empty_showsTheChips_andWhereTheSearchRuns() {
+        show(SearchScreenState())
+        compose.onNodeWithText("Nachrichten").assertIsDisplayed().assertIsSelected()
+        compose.onNodeWithText("Räume").assertIsNotSelected()
+        compose.onNodeWithText("Personen").performClick()
+        compose.onNodeWithText("Suche läuft auf dem Server der Community").assertIsDisplayed()
+        compose.onNodeWithTag("community_search_field").performTextInput("ta")
+        assertEquals(listOf("scope:PEOPLE", "input:ta"), events)
+        compose.onNodeWithTag("community_search_room_chip").assertDoesNotExist()
+    }
+
+    @Test
+    fun onThePhone_theLineSaysSo() {
+        show(SearchScreenState(scope = SearchScope.ROOMS, onPhone = true))
+        compose.onNodeWithText("Suche im Gerätespeicher").assertIsDisplayed()
+        compose.onNodeWithText("Suche läuft auf dem Server der Community").assertDoesNotExist()
+    }
+
+    @Test
+    fun aRoomLimit_showsTheRoom_andItsXSearchesEverywhere() {
+        show(SearchScreenState(room = SearchRoom(room, "boulder-treff")))
+        compose.onNodeWithText("#boulder-treff").assertIsDisplayed()
+        compose.onNodeWithTag("community_search_room_chip").performClick()
+        assertEquals(listOf("clearRoom"), events)
+    }
+
+    @Test
+    fun offlineResults_showTheChip_andAMessageOpens() {
+        show(
+            SearchScreenState(
+                input = "tape", phase = SearchPhase.RESULTS, offline = true, onPhone = true, names = names, now = 1_800_000_000,
+                messages = listOf(message("m1", "Ich bringe Tape mit", listOf(11..14))),
+            ),
+        )
+        compose.onNodeWithTag("community_search_offline").assertIsDisplayed()
+        compose.onNodeWithText("Offline").assertIsDisplayed()
+        compose.onNodeWithText("Mira Stein").assertIsDisplayed()
+        compose.onNodeWithText("2 Min").assertIsDisplayed()
+        compose.onNodeWithText("boulder-treff").assertIsDisplayed()
+        compose.onNodeWithTag("community_search_message").performClick()
+        assertEquals(listOf("message:m1"), events)
+    }
+
+    @Test
+    fun aFailedSearch_oneLine_withErneut() {
+        show(SearchScreenState(input = "tape", phase = SearchPhase.FAILED))
+        compose.onNodeWithText("Suche fehlgeschlagen").assertIsDisplayed()
+        compose.onNodeWithText("Erneut").performClick()
+        assertEquals(listOf("retry"), events)
+        compose.onNodeWithText("Suche läuft auf dem Server der Community").assertDoesNotExist()
+    }
+
+    @Test
+    fun nothingFound_inOneLine() {
+        show(SearchScreenState(input = "tape", phase = SearchPhase.NOTHING))
+        compose.onNodeWithTag("community_search_nothing").assertIsDisplayed()
+        compose.onNodeWithText("Nichts gefunden").assertIsDisplayed()
+    }
+
+    @Test
+    fun aRoomFound_opens_andShowsWhenNotJoined() {
+        val found = RoomResult("spray", "Spraywall", "stream", isForum = false, isPrivate = false, isMember = false, topic = "Neue Griffe", nameBold = listOf(0..4), topicBold = emptyList())
+        show(SearchScreenState(input = "spray", scope = SearchScope.ROOMS, phase = SearchPhase.RESULTS, rooms = listOf(found)))
+        compose.onNodeWithTag("community_search_not_joined", useUnmergedTree = true).assertExists()
+        compose.onNodeWithContentDescription("Nicht beigetreten", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Spraywall").performClick()
+        assertEquals(listOf("room:spray"), events)
+    }
+
+    @Test
+    fun aPersonFound_opensTheSheet_whichHidesThemOnThisDevice() {
+        val person = PersonResult(mira, "Mira Stein", listOf(0..3), "npub1abc…xyz", hidden = false, isAgent = false)
+        show(SearchScreenState(input = "mira", scope = SearchScope.PEOPLE, phase = SearchPhase.RESULTS, people = listOf(person), names = names))
+        compose.onNodeWithTag("community_search_person").performClick()
+        assertEquals(listOf("person:$mira"), events)
+        shown = shown.copy(person = person)
+        compose.waitForIdle()
+        compose.onNodeWithTag("community_person_sheet").assertExists()
+        compose.onNodeWithTag("community_person_copy").assert(hasText("npub kopieren"))
+        // The sheet slides in: its button's action, not a tap at a place that is still moving.
+        compose.onNodeWithTag("community_person_hide").assert(hasText("Person ausblenden")).performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals("hide:$mira:true", events.last())
+    }
+
+    @Test
+    fun theOpenedMessage_goesToItsThreadOrItsRoomAtIt() {
+        val opened = mutableListOf<String>()
+        val plain = message("m1", "x", emptyList())
+        openResult(plain, { id, type, focus -> opened += "room:$id:$type:$focus" }, { id, type, root -> opened += "thread:$id:$type:$root" })
+        openResult(plain.copy(threadRoot = "r1"), { id, type, focus -> opened += "room:$id:$type:$focus" }, { id, type, root -> opened += "thread:$id:$type:$root" })
+        assertEquals(listOf("room:$room:stream:m1", "thread:$room:stream:r1"), opened)
+    }
+
+    @Test
+    fun theListsMagnifier_opensTheSearch() {
+        var searches = 0
+        val state = buildListState(RoomsState(loading = false, firstListAfterSeconds = 1.0), emptyMap(), RoomPrefs(), SessionState.Ready, RoomListChoices())
+        compose.setContent { MaterialTheme { CommunityListScreen(state, CommunityListActions(onSearch = { searches++ }), onNavigateBack = {}) } }
+        compose.onNodeWithTag("community_search_button").assertIsDisplayed().performClick()
+        assertEquals(1, searches)
+    }
+
+    @Test
+    fun theRoomsMagnifier_opensTheSearchInTheRoom() {
+        var searches = 0
+        val state = RoomScreenState(channelId = room, header = RoomHeader(name = "boulder-treff"), loading = false)
+        compose.setContent { MaterialTheme { CommunityRoomContent(state, RoomActions(onSearch = { searches++ })) } }
+        compose.onNodeWithTag("community_search_button").assertIsDisplayed().performClick()
+        assertEquals(1, searches)
+    }
+}

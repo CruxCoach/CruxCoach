@@ -1,0 +1,154 @@
+package com.cruxcoach.android.communityclient
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.cruxcoach.communityclient.CommunityProfile
+import com.cruxcoach.communityclient.RoomListItem
+import com.cruxcoach.communityclient.SearchQuery
+import com.cruxcoach.communityclient.SearchResults
+import com.cruxcoach.communityclient.SearchScope
+import com.cruxcoach.communityclient.SearchSource
+import com.cruxcoach.communityclient.SessionState
+import com.cruxcoach.communityclient.searchResults
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.shareIn
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import javax.inject.Inject
+
+/** What the search screen needs from the running client; tests fake it. No Quartz type here. */
+internal interface SearchPort {
+    val me: String
+
+    /** Null without a running client: the screen then shows nothing to search with. */
+    val source: SearchSource?
+    val online: Flow<Boolean>
+    val rooms: Flow<List<RoomListItem>>
+    val profiles: Flow<Map<String, CommunityProfile>>
+    val hidden: Flow<Set<String>>
+    fun requestProfiles(pubkeys: Collection<String>)
+    fun setHidden(pubkey: String, on: Boolean)
+}
+
+private class HolderSearchPort(private val holder: CommunityClientHolder) : SearchPort {
+    private val client = holder.client()
+    override val me: String = client?.me.orEmpty()
+    override val source: SearchSource? = client?.search
+    override val online: Flow<Boolean> = client?.session?.state?.map { it == SessionState.Ready } ?: flowOf(false)
+    override val rooms: Flow<List<RoomListItem>> = client?.rooms?.map { it.rooms } ?: flowOf(emptyList())
+    override val profiles: Flow<Map<String, CommunityProfile>> = client?.profiles ?: flowOf(emptyMap())
+    override val hidden: Flow<Set<String>> = holder.roomPrefs.map { it.hidden }
+    override fun requestProfiles(pubkeys: Collection<String>) {
+        client?.requestProfiles(pubkeys)
+    }
+    override fun setHidden(pubkey: String, on: Boolean) = holder.setHidden(pubkey, on)
+}
+
+/** The scope chosen last, for this run of the app only. */
+internal object LastSearchScope {
+    @Volatile
+    var scope: SearchScope = SearchScope.MESSAGES
+}
+
+/** What the user set on the search screen. */
+private data class SearchChoices(
+    val scope: SearchScope,
+    val room: String?,
+    val attempt: Int = 0,
+    val person: String? = null,
+)
+
+/**
+ * The community search: messages (on the server, offline in the cache), rooms and people, with
+ * the room from the route as a removable limit. The text field's text lives here ([input]), as
+ * Compose state, so typing never waits for a flow; the search itself waits for a pause and runs
+ * one at a time ([searchResults]).
+ */
+@HiltViewModel
+class CommunitySearchViewModel internal constructor(
+    private val port: SearchPort,
+    savedState: SavedStateHandle,
+) : ViewModel() {
+    @Inject
+    constructor(holder: CommunityClientHolder, savedState: SavedStateHandle) : this(HolderSearchPort(holder), savedState)
+
+    private val startRoom: String? = savedState.get<String>("room")?.takeIf { it.isNotBlank() }
+
+    /** What the field shows. */
+    var input by mutableStateOf("")
+        private set
+
+    private val typed = MutableStateFlow("")
+    private val choices = MutableStateFlow(
+        // From a room, its messages; from the list, what the user searched last.
+        SearchChoices(if (startRoom != null) SearchScope.MESSAGES else LastSearchScope.scope, startRoom),
+    )
+    private val more = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private val wording = MutableStateFlow(PeopleWording())
+
+    private val results: Flow<SearchResults> = port.source?.let { source ->
+        val queries = combine(typed, choices, port.online.distinctUntilChanged()) { text, c, online ->
+            SearchQuery(text, c.scope, c.room.takeIf { c.scope == SearchScope.MESSAGES }, online, c.attempt)
+        }
+        // Kept while the screen is in the back stack: back from a result, the results are still there.
+        searchResults(queries, more, source)
+            .onEach { r -> port.requestProfiles(r.messages.map { it.author }.distinct()) }
+            .shareIn(viewModelScope, SharingStarted.Lazily, replay = 1)
+    } ?: emptyFlow()
+
+    val state: StateFlow<SearchScreenState> = combine(
+        combine(results, choices, port.online, ::Triple),
+        port.rooms,
+        port.profiles,
+        port.hidden,
+        wording,
+    ) { (found, chosen, online), rooms, profiles, hidden, words ->
+        buildSearchState(found, chosen.scope, chosen.room, chosen.person, online, rooms, profiles, hidden, port.me, words, System.currentTimeMillis() / 1000)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SearchScreenState(scope = choices.value.scope, room = startRoom?.let { SearchRoom(it, "") }))
+
+    fun onInput(text: String) {
+        input = text
+        typed.value = text
+    }
+
+    fun setScope(scope: SearchScope) {
+        LastSearchScope.scope = scope
+        choices.update { it.copy(scope = scope) }
+    }
+
+    /** The room chip's "x": the same text everywhere. */
+    fun clearRoom() = choices.update { it.copy(room = null) }
+
+    fun retry() = choices.update { it.copy(attempt = it.attempt + 1) }
+
+    /** The end of the message results is on screen: the next page, if there is one. */
+    fun loadMore() {
+        more.tryEmit(Unit)
+    }
+
+    fun openPerson(pubkey: String) = choices.update { it.copy(person = pubkey) }
+
+    fun closePerson() = choices.update { it.copy(person = null) }
+
+    /** On this device only, as in the room ("Hide person"). */
+    fun setHidden(pubkey: String, on: Boolean) = port.setHidden(pubkey, on)
+
+    fun setWording(words: PeopleWording) {
+        wording.value = words
+    }
+}
