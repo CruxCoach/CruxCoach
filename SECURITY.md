@@ -230,9 +230,19 @@ Implementation references: [BackupRepository](androidApp/src/main/java/com/cruxc
   can read them, and an attachment opens for any community member with its
   link. The relay keeps the messages, each DM's people (member list and
   kind 39000) and, per user, the DMs they hid (relay-signed kind 30622, sent
-  only to that user). The phone keeps DMs like private rooms (encrypted
-  offline cache, read state on the relay); the notification check asks for
-  DM messages too and stores no name. Every DM shows "Server can read".
+  only to that user). It also keeps the requests themselves as ordinary,
+  signed events that it does not restrict on reading (Buzz source at
+  d676c7b, not yet confirmed against a running relay): a hide (41012) in
+  the DM, so the DM's other people can see who hid it and when, and an open
+  (41010) outside any channel with one `p` tag per person, so any member may
+  be able to list who opened a DM with whom. The app sends 41010 when the
+  user opens a DM and when a hidden DM comes back after someone wrote in it
+  (as the Buzz phone app does), so each adds such a record. DMs have no
+  Leave, as in the Buzz apps. The phone keeps DMs like private rooms
+  (encrypted offline cache, read state on the relay); the notification check
+  asks for DM messages and for the relay's notices of DMs others opened
+  with the user (kind 44100), and stores no name. Every DM screen and DM
+  thread shows "Server can read".
 - **Release build check.** The community integration workflow
   (`.github/workflows/community-integration.yml`) has an advisory job, `r8`,
   that builds the minified release APK (signed with the debug key, because
