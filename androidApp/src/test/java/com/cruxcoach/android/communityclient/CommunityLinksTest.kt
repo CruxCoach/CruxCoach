@@ -68,4 +68,18 @@ class CommunityLinksTest {
         assertFalse(source, source.contains("!["))
         assertTrue(source, source.contains("[x](https://tracker.example/p.png)"))
     }
+
+    /** In a thread: its own replies scroll; this room, or a message of it outside the thread, opens the room. */
+    @Test
+    fun threadLinks() {
+        fun inThread(url: String) = routeInThread(BuzzLinks.parse(url), here, root, setOf(loadedId, root)) { types[it] }
+        assertEquals(LinkTarget.ScrollTo(loadedId), inThread("buzz://message?channel=$here&id=$loadedId&thread=$root"))
+        assertEquals("a reply of this thread not loaded: stay", LinkTarget.Here, inThread("buzz://message?channel=$here&id=$unloadedId&thread=$root"))
+        assertEquals("the head", LinkTarget.ScrollTo(root), inThread("buzz://message?channel=$here&id=$root"))
+        assertEquals(LinkTarget.OpenRoom(here, "stream", unloadedId), inThread("buzz://message?channel=$here&id=$unloadedId"))
+        assertEquals(LinkTarget.OpenRoom(here, "stream"), inThread("buzz://channel/$here"))
+        assertEquals(LinkTarget.OpenThread(here, "stream", loadedId), inThread("buzz://message?channel=$here&id=$unloadedId&thread=$loadedId"))
+        assertEquals(LinkTarget.OpenRoom(forum, "forum"), inThread("buzz://channel/$forum"))
+        assertEquals(LinkTarget.Unsupported, inThread("buzz://settings"))
+    }
 }

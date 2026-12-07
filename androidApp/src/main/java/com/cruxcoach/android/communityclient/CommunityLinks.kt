@@ -48,6 +48,28 @@ fun routeBuzzLink(link: BuzzLink, here: String?, loaded: Set<String>, typeOf: (S
 }
 
 /**
+ * Routes [link], tapped in the thread (or forum topic) [rootId] of room [channelId], whose rows
+ * [loaded] are on screen: a message of this thread scrolls there (else nothing happens); this
+ * room, or a message of it outside the thread, opens the room (at that message); everything else
+ * goes as in the room ([routeBuzzLink]).
+ */
+fun routeInThread(link: BuzzLink, channelId: String, rootId: String, loaded: Set<String>, typeOf: (String) -> ChannelType?): LinkTarget {
+    val messageId = when (link) {
+        is BuzzLink.Message -> link.messageId
+        is BuzzLink.Channel -> link.messageId
+        else -> null
+    }
+    return when (val target = routeBuzzLink(link, channelId, loaded, typeOf)) {
+        is LinkTarget.OpenThread ->
+            if (target.channelId != channelId || target.rootId != rootId) target
+            else if (messageId != null && messageId in loaded) LinkTarget.ScrollTo(messageId)
+            else LinkTarget.Here
+        LinkTarget.Here -> LinkTarget.OpenRoom(channelId, (typeOf(channelId) ?: ChannelType.STREAM).wire, messageId)
+        else -> target
+    }
+}
+
+/**
  * The text a buzz:// link shows in place of its address: `#room`, or `#room · ab12cd` for a
  * message (the phone app's link pill), when the room's name is known.
  */

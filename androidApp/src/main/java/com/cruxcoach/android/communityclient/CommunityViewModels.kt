@@ -1,10 +1,7 @@
 package com.cruxcoach.android.communityclient
 
-import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.cruxcoach.communityclient.ChannelMember
-import com.cruxcoach.communityclient.ChannelType
 import com.cruxcoach.communityclient.ClaimRefusal
 import com.cruxcoach.communityclient.ClaimResult
 import com.cruxcoach.communityclient.CommunityClient
@@ -13,24 +10,17 @@ import com.cruxcoach.communityclient.CommunityInvite
 import com.cruxcoach.communityclient.CommunityProfile
 import com.cruxcoach.communityclient.JoinPolicy
 import com.cruxcoach.communityclient.MAX_DISPLAY_NAME_LENGTH
-import com.cruxcoach.communityclient.MentionCandidate
-import com.cruxcoach.communityclient.Mentions
 import com.cruxcoach.communityclient.ProfileBase
 import com.cruxcoach.communityclient.PublishResult
-import com.cruxcoach.communityclient.RoomListItem
 import com.cruxcoach.communityclient.SessionState
-import com.cruxcoach.communityclient.ThreadRef
-import com.cruxcoach.communityclient.ThreadView
 import com.cruxcoach.communityclient.relayReasonPrefix
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
@@ -308,118 +298,6 @@ class CommunityHomeViewModel @Inject constructor(
     fun clearNameError() {
         nameEdit.update { it.copy(error = null) }
     }
-}
-
-/** A thread: head, replies, and the reply composer. */
-data class CommunityThreadState(
-    val thread: ThreadView = ThreadView(),
-    val isForum: Boolean = false,
-    val room: RoomListItem? = null,
-    /** Names (with a short key where two share one), roles and agents of the thread's people. */
-    val people: RoomPeople = RoomPeople(),
-    /** People the user hid on this device: their replies fold into one line per run. */
-    val hidden: Set<String> = emptySet(),
-    val me: String = "",
-    val sending: Boolean = false,
-    val sendError: PublishError? = null,
-    /** Replies sent from this screen; the composer clears its text when this goes up. */
-    val sentCount: Int = 0,
-    /** The outcome of the last reaction, edit, deletion or report, until it was shown. */
-    val feedback: ActionFeedback? = null,
-    /** Room members, for `@` mentions. */
-    val members: List<String> = emptyList(),
-    /** The relay's member list with roles, for the chips. */
-    val roles: List<ChannelMember> = emptyList(),
-)
-
-@HiltViewModel
-class CommunityThreadViewModel @Inject constructor(
-    private val holder: CommunityClientHolder,
-    savedState: SavedStateHandle,
-) : ViewModel() {
-    private val channelId: String = checkNotNull(savedState["channelId"])
-    private val rootId: String = checkNotNull(savedState["rootId"])
-    private val isForum: Boolean = savedState.get<String>("type") == ChannelType.FORUM.wire
-    private val client: CommunityClient? = holder.client()
-    private val local = MutableStateFlow(CommunityThreadState(isForum = isForum, me = client?.me.orEmpty()))
-    val actions = CommunityMessageActions(client, channelId, viewModelScope)
-    private val olderRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-    private val wording = MutableStateFlow(PeopleWording())
-
-    /** Loads earlier replies of a long thread. */
-    fun loadOlder() {
-        olderRequests.tryEmit(Unit)
-    }
-
-    init {
-        // Read the state only after the members arrived: the load can take seconds, and a copy of
-        // the state from before it would undo a send that finished meanwhile.
-        client?.let { c ->
-            c.loadAgentOwners(viewModelScope)
-            viewModelScope.launch {
-                val members = loadMembers(c, channelId)
-                local.update { it.copy(members = members.map { m -> m.pubkey }, roles = members) }
-            }
-        }
-    }
-
-    /** "Hide person" from the action sheet, or "Show" on a hidden line: in every room on this device. */
-    fun setHidden(pubkey: String, on: Boolean) {
-        if (pubkey != client?.me) holder.setHidden(pubkey, on)
-    }
-
-    /** How agents' names read in the app's language; the screen passes it from the resources. */
-    fun setWording(words: PeopleWording) {
-        wording.value = words
-    }
-
-    val state: StateFlow<CommunityThreadState> = run {
-        val c = client ?: return@run local.asStateFlow()
-        val room = c.rooms.map { s -> s.rooms.firstOrNull { it.channel.id == channelId } }.distinctUntilChanged()
-        val view = combine(c.profiles, holder.roomPrefs.map { it.hidden }.distinctUntilChanged(), wording) { p, h, w -> Triple(p, h, w) }
-        combine(
-            c.thread(channelId, rootId, older = olderRequests).onEach { t ->
-                c.requestProfiles(listOfNotNull(t.root?.author) + t.replies.map { it.author })
-                // The replies (in a forum: comments) on screen are read, as the Buzz apps mark a thread they show.
-                if (!t.loading) t.replies.maxOfOrNull { it.createdAt }?.let { c.markThreadRead(rootId, it) }
-            },
-            room,
-            view,
-            local,
-            actions.feedback,
-        ) { thread, item, (profiles, hidden, words), l, feedback ->
-            val shown = shownPeople(listOfNotNull(thread.root) + thread.replies)
-            l.copy(thread = thread, room = item, people = roomPeople(profiles, l.roles, shown, c.me, words), hidden = hidden, feedback = feedback)
-        }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), local.value)
-    }
-
-    fun reply(text: String, chosen: List<MentionCandidate>) {
-        val c = client ?: return
-        if (local.value.sending) return
-        val mentions = Mentions.recipients(text, chosen, local.value.members.toSet())
-        local.update { it.copy(sending = true, sendError = null) }
-        viewModelScope.launch {
-            val error = publishError {
-                if (isForum) c.commentOnForumPost(channelId, rootId, text, mentions)
-                else c.sendMessage(channelId, text, ThreadRef(rootId, rootId), mentions)
-            }
-            local.update { it.copy(sending = false, sendError = error, sentCount = it.sentCount + if (error == null) 1 else 0) }
-        }
-    }
-}
-
-/** The room's members with their roles, their profiles requested for mentions and names; empty on failure. */
-private suspend fun loadMembers(client: CommunityClient, channelId: String): List<ChannelMember> {
-    val members = try {
-        client.roomMembers(channelId)
-    } catch (e: kotlinx.coroutines.CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        emptyList()
-    }
-    client.requestProfiles(members.map { it.pubkey })
-    return members
 }
 
 /** Null when the relay accepted the event, else why not (relay refusal, connection, or signer). */

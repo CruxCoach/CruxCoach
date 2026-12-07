@@ -6,13 +6,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -47,19 +44,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cruxcoach.android.R
 import com.cruxcoach.android.ui.common.InfoButton
-import com.cruxcoach.android.ui.theme.OrangeAccent
-import com.cruxcoach.communityclient.ForumView
 import com.cruxcoach.communityclient.MAX_DISPLAY_NAME_LENGTH
 import com.cruxcoach.communityclient.SessionState
 import com.halilibo.richtext.ui.material3.RichText
@@ -362,44 +355,6 @@ private fun AccountPane(state: CommunityHomeState, viewModel: CommunityHomeViewM
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.community_client_enabled_switch), modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
             Switch(checked = true, onCheckedChange = { if (!it) viewModel.setEnabled(false) })
-        }
-    }
-}
-
-// ── Forum: the topic list (slice 7 replaces it) ─────────────────────────────
-
-@Composable
-internal fun ForumList(forum: ForumView, people: RoomPeople, me: String, hidden: Set<String>, onOpen: (String) -> Unit, onShow: (String) -> Unit) {
-    if (forum.posts.isEmpty()) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            if (forum.loading) CircularProgressIndicator()
-            else Text(forum.error ?: stringResource(R.string.community_client_no_posts), modifier = Modifier.padding(32.dp))
-        }
-        return
-    }
-    val time = rememberTimeFormat(withDate = true)
-    LazyColumn(Modifier.fillMaxSize().testTag("community_forum"), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(forum.posts, key = { it.id }) { post ->
-            // A hidden person's topic: no title, no name; it still opens, for the comments of others.
-            if (post.author != me && post.author in hidden) {
-                HiddenTopicCard(forum.commentCounts[post.id] ?: 0, onOpen = { onOpen(post.id) }, onShow = { onShow(post.author) })
-                return@items
-            }
-            Card(
-                Modifier.fillMaxWidth().clickable { onOpen(post.id) },
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            ) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(post.displayContent.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty().trimStart('#', ' ').take(140), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(
-                        "${authorName(post.author, people, me)} · ${time.ofSeconds(post.createdAt)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    val count = forum.commentCounts[post.id] ?: 0
-                    Text(pluralStringResource(R.plurals.community_client_comments, count, count), style = MaterialTheme.typography.labelMedium, color = OrangeAccent)
-                }
-            }
         }
     }
 }

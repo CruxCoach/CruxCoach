@@ -185,7 +185,8 @@ internal fun Timeline(state: RoomScreenState, actions: RoomActions, listState: L
         ) {
             items(items, key = { it.key }, contentType = { it.javaClass }) { item ->
                 Column(Modifier.fillMaxWidth()) {
-                    item.day?.let { DayRow(it, state.today) }
+                    // A thread's head draws its day below its room chip.
+                    if (item !is TimelineItem.Head) item.day?.let { DayRow(it, state.today) }
                     if (item is TimelineItem.Message && item.newLine) NewLineRow()
                     TimelineRow(item, state, actions, member, writer)
                 }
@@ -214,15 +215,17 @@ private fun TimelineRow(item: TimelineItem, state: RoomScreenState, actions: Roo
                 people = state.people,
                 me = state.me,
                 thread = item.thread,
-                // A reply also sent to the room belongs to its thread: open that thread.
-                onOpenThread = { actions.onOpenThread(message.thread?.rootId ?: message.id) },
+                // A reply also sent to the room belongs to its thread: open that thread. On the thread screen it is there.
+                onOpenThread = if (item.inThread) null else ({ actions.onOpenThread(message.thread?.rootId ?: message.id) }),
                 showHeader = item.showHeader,
                 mentionsMe = item.mentionsMe,
+                alsoInRoom = item.inThread && message.isBroadcast,
                 onMenu = if (member) ({ actions.onMenu(message) }) else null,
                 onToggleReaction = if (writer) ({ emoji: String -> actions.onToggleReaction(message, emoji) }) else null,
                 onShowReactors = { emoji -> actions.onShowReactors(message, emoji) },
             )
         }
+        is TimelineItem.Head -> ThreadHeadRow(item, state, actions, member, writer)
         is TimelineItem.Hidden -> HiddenRow(
             onShow = { actions.onShowPerson(item.author) },
             thread = item.thread,

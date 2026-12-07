@@ -1,0 +1,213 @@
+package com.cruxcoach.android.communityclient
+
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.cruxcoach.communityclient.BuzzLink
+import com.cruxcoach.communityclient.ChannelMember
+import com.cruxcoach.communityclient.ChannelType
+import com.cruxcoach.communityclient.CommunityClient
+import com.cruxcoach.communityclient.CommunityKinds
+import com.cruxcoach.communityclient.MentionCandidate
+import com.cruxcoach.communityclient.Mentions
+import com.cruxcoach.communityclient.OutgoingMessage
+import com.cruxcoach.communityclient.ThreadRef
+import com.cruxcoach.communityclient.ThreadView
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.ZoneId
+import javax.inject.Inject
+
+/** What the thread screen keeps besides the client's flows. */
+private data class ThreadVisit(
+    /** The relay's member list with roles; null until it came (or failed: then empty). */
+    val members: List<ChannelMember>? = null,
+    /** The thread's read mark when it opened, taken once with the first page: the "New" line does not jump. */
+    val readMark: Long? = null,
+    /** The newest row time the user reached on this visit (and marked read). */
+    val reachedUpTo: Long = 0,
+    val sentCount: Int = 0,
+    val restored: RestoredDraft? = null,
+)
+
+/**
+ * A thread or forum topic: the head, the replies (comments) with the room's rows, earlier ones
+ * page by page, and the user's replies on their way in the client's outbox (mirrored into the
+ * saved state). The thread's mark moves only as far as the user got ([reached]).
+ */
+@HiltViewModel
+class CommunityThreadViewModel @Inject constructor(
+    private val holder: CommunityClientHolder,
+    savedState: SavedStateHandle,
+) : ViewModel() {
+    val channelId: String = checkNotNull(savedState["channelId"])
+    val rootId: String = checkNotNull(savedState["rootId"])
+    private val isTopic: Boolean = savedState.get<String>("type") == ChannelType.FORUM.wire
+    val type: String = if (isTopic) ChannelType.FORUM.wire else ChannelType.STREAM.wire
+    private val client: CommunityClient? = holder.client()
+    private val local = MutableStateFlow(ThreadVisit())
+    private val wording = MutableStateFlow(PeopleWording())
+    val actions = CommunityMessageActions(client, channelId, viewModelScope)
+    private val olderRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private val zone: ZoneId = ZoneId.systemDefault()
+    private val replyKind = if (isTopic) CommunityKinds.FORUM_COMMENT else CommunityKinds.STREAM_MESSAGE
+    private val replyTo = ThreadRef(rootId, rootId)
+    private val mirror: OutboxMirror? = client?.let { c ->
+        OutboxMirror(
+            c, savedState, UNSENT_REPLIES_KEY,
+            belongs = { it.channelId == channelId && it.inThread(rootId) },
+            rebuild = { OutgoingMessage(it.localId, channelId, it.text, it.mentions.map { m -> m.pubkey }, it.createdAt, replyTo = replyTo, kind = replyKind) },
+        )
+    }
+
+    init {
+        client?.let { c ->
+            mirror?.start(viewModelScope)
+            c.loadAgentOwners(viewModelScope)
+            viewModelScope.launch {
+                val members = try {
+                    c.roomMembers(channelId)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    emptyList()
+                }
+                c.requestProfiles(members.map { it.pubkey })
+                local.update { it.copy(members = members) }
+            }
+        }
+    }
+
+    val state: StateFlow<ThreadScreenState> = run {
+        val c = client ?: return@run MutableStateFlow(ThreadScreenState(RoomScreenState(channelId = channelId, loading = false), rootId, isTopic)).asStateFlow()
+        val rooms = c.rooms.map { it.rooms }.distinctUntilChanged()
+        // Started once and kept until the view model ends, with the earlier pages loaded.
+        val thread = c.thread(channelId, rootId, older = olderRequests).onEach { onContent(c, it) }
+            .stateIn(viewModelScope, SharingStarted.Lazily, null).filterNotNull()
+        val view = combine(c.profiles, holder.roomPrefs.map { it.hidden }.distinctUntilChanged(), wording) { p, h, w -> Triple(p, h, w) }
+        combine(thread, rooms, view, local, c.outbox.items) { t, list, (profiles, hidden, words), l, outbox ->
+            val room = list.firstOrNull { it.channel.id == channelId }
+            val now = System.currentTimeMillis() / 1000
+            val members = l.members.orEmpty()
+            val messages = listOfNotNull(t.root) + t.replies
+            val timeline = RoomScreenState(
+                channelId = channelId,
+                room = room,
+                isForum = isTopic,
+                header = RoomHeader(name = room?.channel?.name.orEmpty()),
+                items = buildThreadTimeline(
+                    root = t.root,
+                    replies = t.replies,
+                    outgoing = outbox.filter { it.channelId == channelId && it.inThread(rootId) },
+                    me = c.me,
+                    readMark = l.readMark,
+                    hidden = hidden,
+                    dayOf = ::dayOf,
+                ),
+                loading = t.loading,
+                loadingOlder = t.loadingOlder,
+                hasMore = t.hasOlder,
+                error = t.error,
+                people = roomPeople(profiles, members, shownPeople(messages), c.me, words),
+                hidden = hidden,
+                me = c.me,
+                today = dayOf(now),
+                readUpTo = maxOf(l.readMark ?: 0L, l.reachedUpTo),
+                restored = l.restored,
+                roomNames = list.associate { it.channel.id to it.channel.name },
+                members = members.map { it.pubkey },
+                sentCount = l.sentCount,
+            )
+            ThreadScreenState(timeline, rootId, isTopic)
+        }.combine(actions.feedback) { s, feedback -> s.copy(timeline = s.timeline.copy(feedback = feedback)) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ThreadScreenState(RoomScreenState(channelId = channelId, me = c.me), rootId, isTopic))
+    }
+
+    private fun dayOf(unixSeconds: Long): Long = Instant.ofEpochSecond(unixSeconds).atZone(zone).toLocalDate().toEpochDay()
+
+    private fun onContent(c: CommunityClient, thread: ThreadView) {
+        c.requestProfiles((listOfNotNull(thread.root?.author) + thread.replies.map { it.author }).distinct())
+        if (!thread.loading && local.value.readMark == null) {
+            // Before the screen marks anything read: what was unread when the thread opened.
+            val mark = openThreadMark(c.readState.readAt.value, channelId, rootId, System.currentTimeMillis() / 1000)
+            local.update { if (it.readMark == null) it.copy(readMark = mark) else it }
+        }
+        // Own replies the thread now shows are done.
+        c.outbox.delivered(channelId, thread.replies.mapTo(HashSet()) { it.id })
+        mirror?.shown(thread.replies)
+    }
+
+    /** Loads earlier replies when the user scrolls up to the oldest one loaded. */
+    fun loadOlder() {
+        olderRequests.tryEmit(Unit)
+    }
+
+    /** The user got down to a row of time [at] (the list settled there): the thread is read up to there. */
+    fun reached(at: Long) {
+        val c = client ?: return
+        val l = local.value
+        val open = l.readMark ?: return
+        if (state.value.timeline.loading || at <= maxOf(open, l.reachedUpTo)) return
+        local.update { it.copy(reachedUpTo = maxOf(it.reachedUpTo, at)) }
+        c.markThreadRead(rootId, at)
+    }
+
+    /** A reply (in a forum: a comment). It shows at once at the end, and keeps its text until the relay has it. */
+    fun send(text: String, chosen: List<MentionCandidate>) {
+        val c = client ?: return
+        val mentions = Mentions.recipients(text, chosen, state.value.timeline.members.toSet())
+        val localId = c.outbox.send(channelId, text, mentions, replyTo = replyTo, kind = replyKind)
+        mirror?.sent(localId, chosen, mentions)
+        local.update { it.copy(sentCount = it.sentCount + 1) }
+    }
+
+    fun resend(localId: String) {
+        client?.outbox?.resend(localId)
+    }
+
+    /** A failed reply goes back into the composer (text and mentions) and leaves the thread. */
+    fun restore(localId: String) {
+        val draft = mirror?.takeBack(localId) ?: return
+        local.update { it.copy(restored = draft) }
+    }
+
+    /** "Hide person" from the action sheet, or "Show" on a hidden line: in every room on this device. */
+    fun setHidden(pubkey: String, on: Boolean) {
+        if (pubkey != client?.me) holder.setHidden(pubkey, on)
+    }
+
+    /** How agents' names read in the app's language; the screen passes it from the resources. */
+    fun setWording(words: PeopleWording) {
+        wording.value = words
+    }
+
+    /** Where a tapped buzz:// link goes ([routeInThread]). */
+    fun route(link: BuzzLink): LinkTarget {
+        val items = state.value.timeline.items
+        val loaded = items.mapNotNullTo(HashSet()) { item ->
+            when (item) {
+                is TimelineItem.Message -> item.message.id
+                is TimelineItem.Head -> item.message.id
+                else -> null
+            }
+        }
+        val rooms = client?.rooms?.value?.rooms.orEmpty()
+        return routeInThread(link, channelId, rootId, loaded) { id -> rooms.firstOrNull { it.channel.id == id }?.channel?.type }
+    }
+}
+
+/** Saved-state key of the thread's unsent replies. */
+private const val UNSENT_REPLIES_KEY = "unsentReplies"

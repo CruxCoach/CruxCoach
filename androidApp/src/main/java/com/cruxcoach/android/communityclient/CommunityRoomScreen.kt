@@ -20,12 +20,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -58,6 +60,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cruxcoach.android.R
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
+import com.cruxcoach.android.ui.theme.OrangeAccent
 import com.cruxcoach.communityclient.BuzzLink
 import com.cruxcoach.communityclient.ChannelType
 import com.cruxcoach.communityclient.CommunityMessage
@@ -87,6 +90,12 @@ data class RoomActions(
     val onShowReactors: (CommunityMessage, String) -> Unit = { _, _ -> },
     /** "Show" on a hidden person's line: shows the person again everywhere. */
     val onShowPerson: (String) -> Unit = {},
+    /** The room chip on a thread's head: back to its room. */
+    val onOpenRoom: () -> Unit = {},
+    /** A forum: the order of its topics. */
+    val onSort: (ForumSort) -> Unit = {},
+    /** A forum: these topic cards were on screen for a moment. */
+    val onSeenTopics: (Set<String>) -> Unit = {},
 )
 
 /** The room screen with its view model: navigation, the message menu and where links go. */
@@ -115,7 +124,10 @@ fun CommunityRoomScreen(
     val actions = remember(viewModel, onNavigateBack, onOpenThread, onOpenRoom, type, scroll) {
         RoomActions(
             onBack = onNavigateBack,
-            onOpenThread = { root -> onOpenThread(viewModel.channelId, type, root) },
+            onOpenThread = { root ->
+                viewModel.openedTopic(root)
+                onOpenThread(viewModel.channelId, type, root)
+            },
             onLoadOlder = viewModel::loadOlder,
             onReached = viewModel::reached,
             onSend = viewModel::send,
@@ -142,6 +154,8 @@ fun CommunityRoomScreen(
             onToggleReaction = { message, emoji -> viewModel.actions.toggleReaction(message, emoji) },
             onShowReactors = sheets::openReactors,
             onShowPerson = { viewModel.setHidden(it, false) },
+            onSort = viewModel::setSort,
+            onSeenTopics = viewModel::seenTopics,
         )
     }
     CommunityRoomContent(state, actions, listState, snackbar, scroll)
@@ -149,7 +163,8 @@ fun CommunityRoomScreen(
 
 /**
  * A room: the header with the room's chips (a tap opens the canvas or description), the
- * timeline or the forum's topics, and the composer, join bar or read-only bar.
+ * timeline and the composer, or the forum's topics with "+" for a new topic (in a sheet whose
+ * text [topicDraft] keeps); the join bar or read-only bar where the user cannot write.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -159,11 +174,29 @@ fun CommunityRoomContent(
     listState: LazyListState = rememberLazyListState(),
     snackbar: SnackbarHostState = remember { SnackbarHostState() },
     scroll: TimelineScroll = rememberTimelineScroll(),
+    forumState: LazyListState = rememberLazyListState(),
+    topicDraft: TopicDraft = rememberTopicDraft(),
 ) {
     val handler = remember(state.roomNames, actions.onLink) { BuzzLinkHandler(state.roomNames, actions.onLink) }
+    val canPost = state.isForum && state.room?.canWrite == true
+    // An empty forum offers "New topic" in its middle: no second button then.
+    val emptyForum = state.topics.isEmpty() && state.pendingTopics.isEmpty() && !state.loading
+    if (state.isForum) TopicDraftEffects(topicDraft, state.restored, state.sentCount)
     CompositionLocalProvider(LocalBuzzLinks provides handler) {
         Scaffold(
             snackbarHost = { SnackbarHost(snackbar) },
+            floatingActionButton = {
+                if (canPost && !emptyForum) {
+                    FloatingActionButton(
+                        onClick = { topicDraft.open = true },
+                        containerColor = OrangeAccent,
+                        contentColor = CruxCoachDesign.colors.onBrandAccent,
+                        modifier = Modifier.testTag("community_new_topic"),
+                    ) {
+                        Icon(Icons.Outlined.Add, stringResource(R.string.community_forum_new_topic))
+                    }
+                }
+            },
             topBar = {
                 Column {
                     TopAppBar(
@@ -190,11 +223,12 @@ fun CommunityRoomContent(
             bottomBar = { BottomBar(state, actions) },
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) {
-                if (state.isForum) ForumList(state.forum, state.people, state.me, state.hidden, onOpen = actions.onOpenThread, onShow = actions.onShowPerson)
+                if (state.isForum) ForumList(state, actions, forumState, onNewTopic = if (canPost) ({ topicDraft.open = true }) else null)
                 else Timeline(state, actions, listState, scroll)
             }
         }
         if (state.infoOpen) RoomInfoCard(state.header, actions.onCloseInfo)
+        if (canPost) TopicSheet(topicDraft, mentionCandidates(state.members, state.people, state.me), actions.onSend)
     }
 }
 
@@ -205,9 +239,11 @@ private fun BottomBar(state: RoomScreenState, actions: RoomActions) {
         !room.isMember && room.channel.isReadOnlyOnJoin -> ReadOnlyBar(onJoin = actions.onJoin, joining = state.joining, error = state.sendError)
         !room.isMember -> JoinBar(onJoin = actions.onJoin, joining = state.joining, error = state.sendError)
         !room.canWrite -> ReadOnlyBar(onJoin = null)
+        // A forum's new topics go through "+" and the sheet.
+        state.isForum -> Unit
         else -> Composer(
-            hint = stringResource(if (state.isForum) R.string.community_client_new_post_hint else R.string.community_client_message_hint, room.channel.name),
-            sending = state.sending,
+            hint = stringResource(R.string.community_client_message_hint, room.channel.name),
+            sending = false,
             error = state.sendError,
             sentCount = state.sentCount,
             onSend = actions.onSend,

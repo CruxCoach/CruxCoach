@@ -1,0 +1,86 @@
+package com.cruxcoach.android.communityclient
+
+import androidx.lifecycle.SavedStateHandle
+import com.cruxcoach.communityclient.CommunityClient
+import com.cruxcoach.communityclient.CommunityMessage
+import com.cruxcoach.communityclient.MentionCandidate
+import com.cruxcoach.communityclient.OutgoingMessage
+import com.cruxcoach.communityclient.OutgoingState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+
+/**
+ * One screen's own messages on their way: room messages, thread replies or forum topics, picked
+ * by [belongs]. Mirrors the unsent ones into the saved state under [key] (text and mentions,
+ * never the signed event) and puts back those the client lost when Android ended the app, as
+ * failed messages ([rebuild] gives them their room, thread and kind), signed anew when sent again.
+ */
+internal class OutboxMirror(
+    private val client: CommunityClient,
+    private val savedState: SavedStateHandle,
+    private val key: String,
+    private val belongs: (OutgoingMessage) -> Boolean,
+    private val rebuild: (UnsentDraft) -> OutgoingMessage,
+) {
+    /** Mentions as the user picked them, by local id: the text names them by these labels. */
+    private val picked = HashMap<String, List<MentionCandidate>>()
+
+    /** Messages put back from the saved state: the relay may have them after all (see [shown]). */
+    private val restoredFromSaved = HashMap<String, UnsentDraft>()
+
+    fun start(scope: CoroutineScope) {
+        val saved = UnsentDrafts.decode(savedState.get<ArrayList<String>>(key))
+        val known = client.outbox.items.value.mapTo(HashSet()) { it.localId }
+        val back = saved.filter { it.localId !in known }
+        back.forEach {
+            restoredFromSaved[it.localId] = it
+            picked[it.localId] = it.mentions
+        }
+        client.outbox.restore(back.map(rebuild))
+        scope.launch {
+            client.outbox.items.collect { all ->
+                val unsent = all.filter { belongs(it) && it.state != OutgoingState.SENT }
+                val drafts = unsent.map { UnsentDraft(it.localId, it.text, it.createdAt, mentionsOf(it)) }
+                savedState[key] = UnsentDrafts.encode(UnsentDrafts.bounded(drafts))
+            }
+        }
+    }
+
+    /** A message just sent from the screen, with the mentions as picked. */
+    fun sent(localId: String, chosen: List<MentionCandidate>, mentions: List<String>) {
+        picked[localId] = chosen.filter { it.pubkey in mentions }.distinctBy { it.pubkey }
+    }
+
+    /**
+     * The relay shows [messages]: a message put back from the saved state has no event id, so it
+     * went out before the app ended if one of them is mine with its text from then on.
+     */
+    fun shown(messages: List<CommunityMessage>) {
+        if (restoredFromSaved.isEmpty()) return
+        val mine = messages.filter { it.author == client.me }
+        restoredFromSaved.values.filter { draft -> mine.any { it.content == draft.text && it.createdAt >= draft.createdAt - CLOCK_SLACK_SECONDS } }
+            .forEach { draft ->
+                restoredFromSaved.remove(draft.localId)
+                client.outbox.discard(draft.localId)
+            }
+    }
+
+    /** A failed message taken back (text and mentions) and out of the outbox; null if it is not failed. */
+    fun takeBack(localId: String): RestoredDraft? {
+        val item = client.outbox.items.value.firstOrNull { it.localId == localId && it.state == OutgoingState.FAILED } ?: return null
+        val draft = RestoredDraft(localId, item.text, mentionsOf(item))
+        restoredFromSaved.remove(localId)
+        client.outbox.discard(localId)
+        return draft
+    }
+
+    /** The mentions of an own message with the labels its text uses: as picked, else as the composer would offer them now. */
+    private fun mentionsOf(item: OutgoingMessage): List<MentionCandidate> {
+        val chosen = picked[item.localId].orEmpty()
+        val offered by lazy { mentionCandidates(item.mentions, RoomPeople(profiles = client.profiles.value), client.me) }
+        return item.mentions.mapNotNull { pubkey -> chosen.firstOrNull { it.pubkey == pubkey } ?: offered.firstOrNull { it.pubkey == pubkey } }
+    }
+}
+
+/** How far the relay's time of an own message may be before the phone's time when it was written. */
+private const val CLOCK_SLACK_SECONDS = 60L

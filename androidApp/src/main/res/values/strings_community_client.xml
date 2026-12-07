@@ -48,7 +48,6 @@
     <string name="community_client_join_failed">Could not join: %1$s</string>
 
     <string name="community_client_message_hint">Message #%1$s</string>
-    <string name="community_client_new_post_hint">New topic in #%1$s</string>
     <string name="community_client_no_messages">No messages yet. Say hello!</string>
     <string name="community_client_no_posts">No topics yet.</string>
     <string name="community_client_join_to_write">Join this room to write</string>
@@ -135,7 +134,6 @@
     <string name="community_client_report_illegal">Illegal content</string>
     <string name="community_client_report_malware">Malware or a scam link</string>
     <string name="community_client_report_other">Something else</string>
-    <string name="community_client_older_replies">Show earlier replies</string>
     <string name="community_client_identity_own">Community account %1$s</string>
     <string name="community_client_identity_new">Your own community account is made when you join.</string>
     <string name="community_account_section">Account</string>
@@ -249,4 +247,16 @@
     <string name="community_hidden_run">Hidden</string>
     <string name="community_hidden_show">Show</string>
     <string name="community_hidden_people">Hidden people</string>
+    <!-- Threads and forums (slice 7) -->
+    <string name="community_thread_also_in_room">also in room</string>
+    <string name="community_thread_open_room">Open %1$s</string>
+    <string name="community_forum_new_topic">New topic</string>
+    <string name="community_forum_topic_title_hint">Title</string>
+    <string name="community_forum_topic_body_hint">Details (optional)</string>
+    <string name="community_forum_sort_active">Active</string>
+    <string name="community_forum_sort_new">New</string>
+    <string name="community_forum_sort">Order of topics</string>
+    <string name="community_forum_last_comment">Last comment %1$s</string>
+    <string name="community_forum_unread">New activity</string>
+    <string name="community_forum_load_failed">Not loaded</string>
 </resources>
