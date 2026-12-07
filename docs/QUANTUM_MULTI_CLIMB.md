@@ -130,8 +130,10 @@ known wall and the lamp is the ordinary one.
 - **What ends the wait.** The climb lit, on this phone or on somebody
   else's; the lamp was pressed again ("stop waiting", which also stops a send
   that is on its way); the connection ended; a session took the wall over;
-  the PaintBox editor was opened; 30 minutes have passed, so that a climb
-  nobody thinks of any more does not light up on somebody else. While a
+  the PaintBox editor was opened (at once; a send that is on its way is
+  stopped); 30 minutes have passed, also when the phone slept through them,
+  so that a climb nobody thinks of any more does not light up on somebody
+  else. While a
   climb waits, the connection is held (`BoardConnectionOwner.WAITING_CLIMB`),
   so the idle timer does not end it; a session that needs the controller
   gets it all the same (`hasOwnersASessionMustNotInterrupt`).
@@ -150,7 +152,9 @@ known wall and the lamp is the ordinary one.
 - **A command of the climber goes first.** Taking the lit route along with a
   swipe, restarting the time, switching off and clearing the wall end a
   waiting climb's send; it is tried again shortly after. While a page or the
-  private playlist sends, the waiting climb holds back. The lamp of another
+  private playlist sends, the waiting climb holds back; a plan of the
+  playlist that is not on the wall yet gets 10 s for it, then it counts as
+  left behind and is taken away. The lamp of another
   climb and a change of colour do nothing for the second or two such a send
   takes.
 - **Remaining times.** The controller's value counts only once it was seen

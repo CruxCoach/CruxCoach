@@ -1,5 +1,6 @@
 package com.cruxcoach.android.ui.board
 
+import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.ColorInt
 import androidx.annotation.StringRes
@@ -54,7 +55,7 @@ internal interface QuantumWaitingWall {
     val localControl: StateFlow<Boolean>
 
     /** The climber has turned the wall to something else (the PaintBox editor is open). */
-    val paused: Boolean
+    val paused: StateFlow<Boolean>
 
     /** Whether [light] could start now. */
     fun canLight(): Boolean
@@ -94,6 +95,8 @@ internal interface QuantumWaitingWall {
 class QuantumWaitingClimbs internal constructor(
     private val wall: QuantumWaitingWall,
     private val scope: CoroutineScope,
+    /** Milliseconds on a clock that also runs while the phone sleeps; `delay` does not. */
+    private val now: () -> Long = { SystemClock.elapsedRealtime() },
 ) {
     @Inject
     constructor(
@@ -177,8 +180,12 @@ class QuantumWaitingClimbs internal constructor(
     private var sendJob: Job? = null
     private var holdsConnection = false
 
-    /** Looks in a row at which a plan of somebody else stood in the rack; see [lightIfFree]. */
-    private var plannedLooks = 0
+    /** The plans that stand in the rack and are not on the wall, and since when on [now]; see [lightIfFree]. */
+    private var plannedSeen = emptyList<String>()
+    private var plannedSince = 0L
+
+    /** When the wait ends at the latest, on [now]. */
+    private var waitUntil = 0L
 
     /** Open climb pages; each says whether a send of its own is on its way. */
     private val pages = mutableListOf<() -> Boolean>()
@@ -189,6 +196,8 @@ class QuantumWaitingClimbs internal constructor(
         scope.launch { wall.connection.collect { if (it == ConnectionState.DISCONNECTED) stop() } }
         // A session's queue decides what lights from now on, and no lamp shows this wait any more.
         scope.launch { wall.localControl.collect { if (!it) stop() } }
+        // The PaintBox editor is open: a climb lighting later would take the picture down.
+        scope.launch { wall.paused.collect { if (it) stop() } }
     }
 
     /** Whether a send of the waiting climb is on its way. */
@@ -205,10 +214,12 @@ class QuantumWaitingClimbs internal constructor(
         if (_waiting.value?.climbUuid != request.climbUuid) cancelSend()
         cancelTimers()
         failures = 0
-        plannedLooks = 0
+        plannedSeen = emptyList()
         triedOn = null
         _waiting.value = request
         holdConnection()
+        // The timer stands still while the phone sleeps in a pocket; [lightIfFree] asks the other clock too.
+        waitUntil = now() + MAX_WAIT_MS
         expiryJob = scope.launch {
             delay(MAX_WAIT_MS)
             expiryJob = null
@@ -263,7 +274,7 @@ class QuantumWaitingClimbs internal constructor(
     private fun clear() {
         triedOn = null
         failures = 0
-        plannedLooks = 0
+        plannedSeen = emptyList()
         cancelTimers()
         _waiting.value = null
         holdConnection()
@@ -310,10 +321,20 @@ class QuantumWaitingClimbs internal constructor(
     /** Called with every route list: the waiting climb lights as soon as nothing is in its way. */
     private fun lightIfFree() {
         val waiting = _waiting.value ?: return
+        // The phone slept, and the timer with it: the climb has waited too long all the same.
+        if (now() >= waitUntil) return giveUp(error = null)
+        if (wall.paused.value) return stop()
         val layers = wall.layers.value
+        // Every look notes which plans stand in the rack, so that their age below is their real one.
+        val planned = layers.layers.filter {
+            it.status == BoardLayerStatus.PREVIEW || it.status == BoardLayerStatus.SENDING
+        }
+        val plannedNow = planned.map { "${it.slot}:${it.climbUuid}" }
+        if (plannedNow != plannedSeen) {
+            plannedSeen = plannedNow
+            plannedSince = now()
+        }
         if (layers.quantumSyncStatus != QuantumControllerSyncStatus.LIVE) return
-        // The PaintBox editor is open: a climb lighting later would take the picture down.
-        if (wall.paused) return clear()
         // A command of this phone is on its way (the route that was in the way
         // is just being turned off; the connection reports SENDING meanwhile):
         // the wall change that frees the climb comes in under it and no other
@@ -330,19 +351,16 @@ class QuantumWaitingClimbs internal constructor(
         val slot = plan.slot ?: return lookAgainSoon()
         // A plan stands in the rack that is not on the wall. It may be a send that
         // is being prepared by somebody who is no climb page (the private
-        // playlist): that one goes first. When it still stands there after a few
-        // looks it is what an earlier send left behind, and it is taken away below:
-        // no rack is on screen, and it would reserve a colour and holds unseen.
-        val planned = layers.layers.filter {
-            it.status == BoardLayerStatus.PREVIEW || it.status == BoardLayerStatus.SENDING
-        }
-        if (planned.isEmpty()) {
-            plannedLooks = 0
-        } else if (planned.any { it.status == BoardLayerStatus.SENDING } || ++plannedLooks <= PLANNED_LOOKS) {
+        // playlist): that one goes first. When the same plan still stands there
+        // after [PLANNED_GRACE_MS] it is what an earlier send left behind, and it
+        // is taken away below: no rack is on screen, and it would reserve a colour
+        // and holds unseen.
+        if (planned.any { it.status == BoardLayerStatus.SENDING } ||
+            (planned.isNotEmpty() && now() - plannedSince < PLANNED_GRACE_MS)
+        ) {
             return lookAgainSoon()
         }
         if (!wall.canLight()) return lookAgainSoon()
-        plannedLooks = 0
         layers.layers
             .filter { it.status == BoardLayerStatus.PREVIEW || it.status == BoardLayerStatus.FAILED }
             .forEach { wall.revertToWall(it.slot) }
@@ -425,8 +443,8 @@ class QuantumWaitingClimbs internal constructor(
         /** How long a climb waits at most. */
         const val MAX_WAIT_MS = 30 * 60_000L
 
-        /** How many looks a plan in the rack counts as a send in preparation, not as a left-over. */
-        const val PLANNED_LOOKS = 5
+        /** How long a plan in the rack counts as a send in preparation, not as a left-over. */
+        const val PLANNED_GRACE_MS = 10_000L
     }
 }
 
@@ -474,8 +492,8 @@ private class ConnectedQuantumWall(
             localQuantumLayerManagementAllowed(sessionQueueManager.state.value),
         )
 
-    override val paused: Boolean
-        get() = bleConnection.automaticProjectionPaused
+    override val paused: StateFlow<Boolean>
+        get() = bleConnection.automaticProjectionPausedFlow
 
     override fun canLight(): Boolean {
         readConnection()

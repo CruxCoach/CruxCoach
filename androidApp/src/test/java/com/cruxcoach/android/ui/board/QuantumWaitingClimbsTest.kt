@@ -41,7 +41,7 @@ internal class FakeQuantumWall(
     override val layers = MutableStateFlow(initial)
     override val connection = MutableStateFlow(ConnectionState.CONNECTED)
     override val localControl = MutableStateFlow(true)
-    override var paused = false
+    override val paused = MutableStateFlow(false)
     override var lastError: Int? = null
 
     val sent = mutableListOf<Sent>()
@@ -159,6 +159,10 @@ class QuantumWaitingClimbsTest {
         }
     }
 
+    /** The wait on [wall], on the test's clock; it runs on by [slept] while the phone was asleep and no timer did. */
+    private fun TestScope.waitingOn(wall: FakeQuantumWall, slept: () -> Long = { 0L }) =
+        QuantumWaitingClimbs(wall, backgroundScope) { testScheduler.currentTime + slept() }
+
     private fun TestScope.pass(ms: Long) {
         advanceTimeBy(ms)
         runCurrent()
@@ -173,7 +177,7 @@ class QuantumWaitingClimbsTest {
     @Test
     fun `a waiting climb lights once its holds are free, with no page open`() = runTest {
         val wall = FakeQuantumWall(blocked()).apply { lights() }
-        val waiting = QuantumWaitingClimbs(wall, backgroundScope)
+        val waiting = waitingOn(wall)
         val litOn = mutableListOf<Int>()
         backgroundScope.launch { waiting.lit.collect { litOn += it } }
         runCurrent()
@@ -199,7 +203,7 @@ class QuantumWaitingClimbsTest {
     @Test
     fun `a send that got lost is tried again by the clock, and after three the page is told`() = runTest {
         val wall = FakeQuantumWall(blocked())
-        val waiting = QuantumWaitingClimbs(wall, backgroundScope)
+        val waiting = waitingOn(wall)
         val gone = givenUp(waiting)
         runCurrent()
         waiting.wait(climb)
@@ -231,7 +235,7 @@ class QuantumWaitingClimbsTest {
     fun `a climb the wall refused is tried again on a different wall, and by the clock on the same`() = runTest {
         val wall = FakeQuantumWall(blocked())
         wall.lastError = R.string.board_layer_error_shared_hold
-        val waiting = QuantumWaitingClimbs(wall, backgroundScope)
+        val waiting = waitingOn(wall)
         runCurrent()
         waiting.wait(climb)
 
@@ -257,7 +261,7 @@ class QuantumWaitingClimbsTest {
     @Test
     fun `a climb the lamp has just been refused is not sent again with the next route list`() = runTest {
         val wall = FakeQuantumWall(free())
-        val waiting = QuantumWaitingClimbs(wall, backgroundScope)
+        val waiting = waitingOn(wall)
         runCurrent()
 
         assertTrue(waiting.wait(climb, refused = true))
@@ -273,7 +277,7 @@ class QuantumWaitingClimbsTest {
     @Test
     fun `a climb that cannot light ends its wait after half an hour`() = runTest {
         val wall = FakeQuantumWall(blocked())
-        val waiting = QuantumWaitingClimbs(wall, backgroundScope)
+        val waiting = waitingOn(wall)
         val gone = givenUp(waiting)
         runCurrent()
         waiting.wait(climb)
@@ -291,7 +295,7 @@ class QuantumWaitingClimbsTest {
     @Test
     fun `the wait ends with the connection and lights nothing after a reconnect`() = runTest {
         val wall = FakeQuantumWall(blocked()).apply { lights() }
-        val waiting = QuantumWaitingClimbs(wall, backgroundScope)
+        val waiting = waitingOn(wall)
         runCurrent()
         waiting.wait(climb)
 
@@ -310,7 +314,7 @@ class QuantumWaitingClimbsTest {
     fun `nothing waits without a connection`() = runTest {
         val wall = FakeQuantumWall(blocked())
         wall.connection.value = ConnectionState.DISCONNECTED
-        val waiting = QuantumWaitingClimbs(wall, backgroundScope)
+        val waiting = waitingOn(wall)
         runCurrent()
 
         assertFalse(waiting.wait(climb))
@@ -321,7 +325,7 @@ class QuantumWaitingClimbsTest {
     @Test
     fun `a send of an open page goes first`() = runTest {
         val wall = FakeQuantumWall(blocked()).apply { lights() }
-        val waiting = QuantumWaitingClimbs(wall, backgroundScope)
+        val waiting = waitingOn(wall)
         var pageSends = true
         val page = { pageSends }
         waiting.attachPage(page)
@@ -341,7 +345,7 @@ class QuantumWaitingClimbsTest {
     @Test
     fun `a page that is gone does not hold the waiting climb back`() = runTest {
         val wall = FakeQuantumWall(blocked()).apply { lights() }
-        val waiting = QuantumWaitingClimbs(wall, backgroundScope)
+        val waiting = waitingOn(wall)
         val page = { true }
         waiting.attachPage(page)
         runCurrent()
@@ -354,36 +358,63 @@ class QuantumWaitingClimbsTest {
     }
 
     @Test
-    fun `a plan somebody else is preparing goes first`() = runTest {
+    fun `a plan somebody else is preparing goes first, however often the wall is looked at`() = runTest {
         val wall = FakeQuantumWall(blocked()).apply { lights() }
-        val waiting = QuantumWaitingClimbs(wall, backgroundScope)
+        val waiting = waitingOn(wall)
         runCurrent()
         waiting.wait(climb)
 
-        wall.layers.value = wallOf(planned(2, "playlist", 30, 31), others = listOf(theirs(20, 21)))
-        pass(2 * QuantumWaitingClimbs.RETRY_MS)
+        // The route list comes in again and again meanwhile; each is a look at the wall.
+        repeat(12) { tick ->
+            wall.layers.value = wallOf(
+                planned(2, "playlist", 30, 31),
+                others = listOf(theirs(20, 21).copy(remainingSeconds = 590 - tick)),
+            )
+            pass(500)
+        }
         assertTrue(wall.sent.isEmpty())
+        assertTrue(wall.reverted.isEmpty())
 
         // It went to the wall: nothing of it is touched, and the climb lights next to it.
         wall.layers.value = wallOf(lit(2, "playlist", 30, 31), others = listOf(theirs(20, 21)))
         runCurrent()
         assertEquals(1, wall.sent.size)
         assertTrue(wall.reverted.isEmpty())
+        assertNull(waiting.waiting.value)
     }
 
     @Test
-    fun `a plan that was left behind is taken away after a few looks`() = runTest {
+    fun `a plan that was left behind is taken away after a while`() = runTest {
         val wall = FakeQuantumWall(blocked())
-        val waiting = QuantumWaitingClimbs(wall, backgroundScope)
+        val waiting = waitingOn(wall)
         runCurrent()
         waiting.wait(climb)
 
         wall.layers.value = wallOf(planned(2, "left over", 30, 31), others = listOf(theirs(20, 21)))
-        pass((QuantumWaitingClimbs.PLANNED_LOOKS - 1) * QuantumWaitingClimbs.RETRY_MS)
+        pass(QuantumWaitingClimbs.PLANNED_GRACE_MS - QuantumWaitingClimbs.RETRY_MS)
         assertTrue(wall.sent.isEmpty())
         assertTrue(wall.reverted.isEmpty())
 
-        pass(QuantumWaitingClimbs.RETRY_MS)
+        pass(2 * QuantumWaitingClimbs.RETRY_MS)
+        assertEquals(listOf(2), wall.reverted)
+        assertEquals(1, wall.sent.size)
+    }
+
+    @Test
+    fun `a new plan in the place of an old one gets its own time`() = runTest {
+        val wall = FakeQuantumWall(blocked())
+        val waiting = waitingOn(wall)
+        runCurrent()
+        waiting.wait(climb)
+
+        wall.layers.value = wallOf(planned(2, "first", 30, 31), others = listOf(theirs(20, 21)))
+        pass(QuantumWaitingClimbs.PLANNED_GRACE_MS - QuantumWaitingClimbs.RETRY_MS)
+        wall.layers.value = wallOf(planned(2, "second", 32, 33), others = listOf(theirs(20, 21)))
+        pass(QuantumWaitingClimbs.PLANNED_GRACE_MS - QuantumWaitingClimbs.RETRY_MS)
+        assertTrue(wall.sent.isEmpty())
+        assertTrue(wall.reverted.isEmpty())
+
+        pass(2 * QuantumWaitingClimbs.RETRY_MS)
         assertEquals(listOf(2), wall.reverted)
         assertEquals(1, wall.sent.size)
     }
@@ -393,7 +424,7 @@ class QuantumWaitingClimbsTest {
         val wall = FakeQuantumWall(blocked())
         val send = Job()
         wall.onLight = { _, _, _ -> send }
-        val waiting = QuantumWaitingClimbs(wall, backgroundScope)
+        val waiting = waitingOn(wall)
         runCurrent()
         waiting.wait(climb)
         wall.layers.value = free()
@@ -417,7 +448,7 @@ class QuantumWaitingClimbsTest {
         val wall = FakeQuantumWall(blocked())
         val send = Job()
         wall.onLight = { _, _, _ -> send }
-        val waiting = QuantumWaitingClimbs(wall, backgroundScope)
+        val waiting = waitingOn(wall)
         val gone = givenUp(waiting)
         runCurrent()
         waiting.wait(climb)
@@ -439,7 +470,7 @@ class QuantumWaitingClimbsTest {
     @Test
     fun `a session that takes the wall over ends the wait at once`() = runTest {
         val wall = FakeQuantumWall(blocked()).apply { lights() }
-        val waiting = QuantumWaitingClimbs(wall, backgroundScope)
+        val waiting = waitingOn(wall)
         runCurrent()
         waiting.wait(climb)
 
@@ -456,25 +487,68 @@ class QuantumWaitingClimbsTest {
     }
 
     @Test
-    fun `opening the PaintBox editor ends the wait`() = runTest {
+    fun `opening the PaintBox editor ends the wait at once`() = runTest {
         val wall = FakeQuantumWall(blocked()).apply { lights() }
-        val waiting = QuantumWaitingClimbs(wall, backgroundScope)
+        val waiting = waitingOn(wall)
         runCurrent()
         waiting.wait(climb)
 
-        wall.paused = true
+        wall.paused.value = true
+        runCurrent()
+
+        assertNull(waiting.waiting.value)
+        assertEquals(listOf(true, false), wall.held)
+
+        wall.paused.value = false
+        wall.layers.value = free()
+        pass(60_000)
+        assertTrue(wall.sent.isEmpty())
+    }
+
+    @Test
+    fun `opening the PaintBox editor stops a send that is on its way`() = runTest {
+        val wall = FakeQuantumWall(blocked())
+        val send = Job()
+        wall.onLight = { _, _, _ -> send }
+        val waiting = waitingOn(wall)
+        runCurrent()
+        waiting.wait(climb)
+        wall.layers.value = free()
+        runCurrent()
+        assertTrue(waiting.sending)
+
+        wall.paused.value = true
+        runCurrent()
+
+        assertTrue(send.isCancelled)
+        assertNull(waiting.waiting.value)
+        assertEquals(listOf(true, false), wall.held)
+    }
+
+    @Test
+    fun `a phone that slept through the half hour lights nothing when it wakes`() = runTest {
+        val wall = FakeQuantumWall(blocked()).apply { lights() }
+        var slept = 0L
+        val waiting = waitingOn(wall) { slept }
+        val gone = givenUp(waiting)
+        runCurrent()
+        waiting.wait(climb)
+
+        // In a pocket no timer runs, and the route that was in the way runs out meanwhile.
+        slept = QuantumWaitingClimbs.MAX_WAIT_MS
         wall.layers.value = free()
         runCurrent()
 
         assertTrue(wall.sent.isEmpty())
         assertNull(waiting.waiting.value)
+        assertEquals(listOf(QuantumWaitingClimbs.GivenUp("mine", null)), gone)
         assertEquals(listOf(true, false), wall.held)
     }
 
     @Test
     fun `one climb waits at a time and the connection is held once`() = runTest {
         val wall = FakeQuantumWall(blocked())
-        val waiting = QuantumWaitingClimbs(wall, backgroundScope)
+        val waiting = waitingOn(wall)
         runCurrent()
 
         waiting.wait(climb)

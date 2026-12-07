@@ -807,16 +807,27 @@ class BoardBleConnection(
     private val keepAliveLock = Any()
     private val automaticProjectionPauseOwners = mutableSetOf<String>()
 
+    private val _automaticProjectionPaused = MutableStateFlow(false)
+
     /** A manual editor may be visible above a still-alive climb-detail ViewModel. */
     val automaticProjectionPaused: Boolean
         get() = synchronized(keepAliveLock) { automaticProjectionPauseOwners.isNotEmpty() }
 
+    /** [automaticProjectionPaused], for whoever has to act the moment an editor opens. */
+    val automaticProjectionPausedFlow: StateFlow<Boolean> = _automaticProjectionPaused.asStateFlow()
+
     fun pauseAutomaticProjection(owner: String) {
-        synchronized(keepAliveLock) { automaticProjectionPauseOwners.add(owner) }
+        _automaticProjectionPaused.value = synchronized(keepAliveLock) {
+            automaticProjectionPauseOwners.add(owner)
+            true
+        }
     }
 
     fun resumeAutomaticProjection(owner: String) {
-        synchronized(keepAliveLock) { automaticProjectionPauseOwners.remove(owner) }
+        _automaticProjectionPaused.value = synchronized(keepAliveLock) {
+            automaticProjectionPauseOwners.remove(owner)
+            automaticProjectionPauseOwners.isNotEmpty()
+        }
     }
     private val _keepAliveActive = MutableStateFlow(false)
     /** True while a session or the relay owns the physical board connection. */
