@@ -78,7 +78,7 @@ sqldelight {
             srcDirs.setFrom("src/commonMain/sqldelight/athlete")
         }
         // Community preview cache (#73): rooms, messages and profiles as the relay sent them.
-        // Its own encrypted file per identity; it is a cache, so a schema change deletes and
+        // Its own encrypted file per community key; it is a cache, so a schema change deletes and
         // rebuilds it instead of migrating, and it never touches the other databases.
         create("CommunityDatabase") {
             packageName.set("com.cruxcoach.db.community")

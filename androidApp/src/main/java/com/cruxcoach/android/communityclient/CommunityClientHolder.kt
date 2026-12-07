@@ -7,6 +7,7 @@ import android.util.Log
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
+import app.cash.sqldelight.db.SqlDriver
 import com.cruxcoach.android.BuildConfig
 import com.cruxcoach.android.data.SqlCipherKeyManager
 import com.cruxcoach.android.nostr.NostrSigner
@@ -28,6 +29,7 @@ import com.cruxcoach.communityclient.SessionState
 import com.cruxcoach.communityclient.StoredReadState
 import com.cruxcoach.communityclient.UnixClock
 import com.cruxcoach.communityclient.CommunitySigner
+import com.cruxcoach.data.CommunityDriverFactory
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
@@ -125,7 +127,7 @@ class CommunityClientHolder @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val nostrSigner: NostrSigner,
     private val profileManager: NostrProfileManager,
-    private val keyManager: SqlCipherKeyManager,
+    private val keyManager: dagger.Lazy<SqlCipherKeyManager>,
     @param:Named("nostr") private val okHttpClient: OkHttpClient,
 ) {
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -394,9 +396,12 @@ class CommunityClientHolder @Inject constructor(
         wipeMedia()
         // And its notifications.
         notices.clear(notifyTarget(fresh = true))
-        val pubkey = runCatching { accounts.currentPubkey() }.getOrNull()
         prefs.edit().remove(KEY_HOST).remove(KEY_SECURE).remove(KEY_JOINED_PUBKEY).remove(KEY_ASK_NAME_PUBKEY).apply()
-        closeClient(deleteCacheOf = pubkey)
+        // And the offline cache of every community key, once the open file closed.
+        synchronized(this) {
+            closeClient()
+            CommunityLocalData.wipeCaches(context, scope)
+        }
         _setup.value = readSetup()
     }
 
@@ -411,13 +416,15 @@ class CommunityClientHolder @Inject constructor(
      * the joined community and the switch go from this phone ([CommunityLocalData]); the identity
      * choice stays, so the next join does not make a second account. The account on the server
      * stays. Media of every community go first (they are only a cache: images in memory, the disk
-     * cache, downloads in progress, the read token). Throws when the key store cannot be written;
-     * then nothing else is removed.
+     * cache, downloads in progress, the read token), and so does the offline cache of every key.
+     * Throws when the key store cannot be written; then nothing else is removed.
      */
     @Synchronized
     fun removeFromDevice() {
         CommunityLocalData.wipeMedia(context, media)
         closeClient()
+        // The offline cache of every community key goes too, once the open file closed.
+        CommunityLocalData.wipeCaches(context, scope)
         // A mode that only follows from the legacy marker is saved first, so the wipe keeps it.
         runCatching { accounts.mode() }
         try {
@@ -474,8 +481,9 @@ class CommunityClientHolder @Inject constructor(
             // Media go through a client of their own, never the app's: see CommunityMediaStore.
             val store = CommunityMediaStore.create(context, endpoint, communitySigner, clock, needsUser = { usesAmber }, scope = ownScope)
             media = store
-            // The encrypted file opens on first use, on the IO dispatcher.
-            val cache = SqlCommunityCache(context, keyManager, key.second)
+            // The room list, profiles and messages seen last: this key's own encrypted file, opened
+            // on first use off the main thread. Another key never opens it.
+            val cache = SqlCommunityCache(context, pubkey, endpoint.host, clock) { name -> openCacheFile(pubkey, name) }
             clientCache = cache
             client = CommunityClient(
                 endpoint = endpoint,
@@ -580,22 +588,15 @@ class CommunityClientHolder @Inject constructor(
     }
 
     @Synchronized
-    private fun closeClient(deleteCacheOf: String? = null) {
+    private fun closeClient() {
         media?.close()
         media = null
         client?.stop()
+        // The cache file closes once its pending work is done; nothing writes to it after.
+        clientCache?.close(scope)
         // Give the session a moment to close its socket, then end whatever the client still runs.
         val closing = clientScope
-        val closingCache = clientCache
-        closing?.launch {
-            delay(CLOSE_GRACE_MS)
-            closing.cancel()
-            runCatching { closingCache?.close() }
-            if (deleteCacheOf != null) deleteCacheUnlessReopened(deleteCacheOf)
-        }
-        if (closing == null && deleteCacheOf != null) {
-            scope.launch { deleteCacheUnlessReopened(deleteCacheOf) }
-        }
+        closing?.launch { delay(CLOSE_GRACE_MS); closing.cancel() }
         client = null
         clientScope = null
         clientCache = null
@@ -603,10 +604,18 @@ class CommunityClientHolder @Inject constructor(
         _running.value = null
     }
 
-    /** Deletes a forgotten cache file, unless a new client for the same key opened it meanwhile. */
-    @Synchronized
-    private fun deleteCacheUnlessReopened(pubkey: String) {
-        if (clientKey?.second != pubkey) context.deleteDatabase(SqlCommunityCache.fileName(pubkey))
+    /**
+     * Opens [pubkey]'s cache file with its key: the database master key, its own HKDF label and the
+     * community key as salt ([SqlCipherKeyManager.getDerivedCommunityKeyForPubkey]). Runs on the
+     * cache's own queue, never on the main thread.
+     */
+    private fun openCacheFile(pubkey: String, name: String): SqlDriver {
+        val key = keyManager.get().getDerivedCommunityKeyForPubkey(pubkey)
+        try {
+            return CommunityDriverFactory(context, key).createDriver(name)
+        } finally {
+            key.fill(0)
+        }
     }
 
     private fun readSetup(): CommunitySetup {

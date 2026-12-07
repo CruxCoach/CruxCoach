@@ -9,6 +9,8 @@ class TimelineBuffer(private val channelId: String, private val topLevelOnly: Bo
     private val rows = LinkedHashMap<String, CommunityEvent>()
     private val aux = LinkedHashMap<String, CommunityEvent>()
     private val summaries = HashMap<String, ThreadSummary>()
+    /** The relay's summary events as they came, by thread head, for the offline cache. */
+    private val summaryEvents = HashMap<String, CommunityEvent>()
     /** Replies seen live, per thread head: id → message. */
     private val liveReplies = HashMap<String, LinkedHashMap<String, CommunityMessage>>()
 
@@ -19,7 +21,11 @@ class TimelineBuffer(private val channelId: String, private val topLevelOnly: Bo
             if (event.channelId != null && event.channelId != channelId && event.kind != CommunityKinds.REACTION) continue
             when {
                 event.kind in CommunityKinds.AUX -> if (aux.put(event.id, event) == null) changed = true
-                event.kind == CommunityKinds.THREAD_SUMMARY -> ThreadSummary.fromEvent(event)?.let { summaries[it.rootId] = it; changed = true }
+                event.kind == CommunityKinds.THREAD_SUMMARY -> ThreadSummary.fromEvent(event)?.let {
+                    summaries[it.rootId] = it
+                    summaryEvents[it.rootId] = event
+                    changed = true
+                }
                 CommunityMessage.fromEvent(event) != null -> changed = addRow(event) || changed
             }
         }
@@ -71,8 +77,64 @@ class TimelineBuffer(private val channelId: String, private val topLevelOnly: Bo
 
     val size: Int get() = rows.size
 
+    /** Every event held, rows, aux and summaries, as they came: what the offline cache keeps of this view. */
+    fun events(): List<CommunityEvent> = rows.values + aux.values + summaryEvents.values
+
     /** Oldest row time, for a timestamp-only fallback page. */
     fun oldestCreatedAt(): Long? = rows.values.minOfOrNull { it.createdAt }
+}
+
+/**
+ * A forum's topics and comments as loaded, with the edits and deletions of both: what [ForumView]
+ * lists. Pure and synchronous; [CommunityClient.forum] feeds it from the network, and from the
+ * offline cache ([addAll]).
+ */
+internal class ForumBuffer(private val channelId: String) {
+    val topics = TimelineBuffer(channelId, topLevelOnly = false)
+    /** Topic id → its comments as they came, by id. */
+    private val comments = HashMap<String, LinkedHashMap<String, CommunityEvent>>()
+    private val deletedComments = HashSet<String>()
+
+    /** Topics with comments, loaded or not. */
+    val commentedTopics: Set<String> get() = comments.keys
+
+    /** A comment on one of this forum's topics; true if it is new. */
+    fun addComment(event: CommunityEvent): Boolean {
+        if (event.kind != CommunityKinds.FORUM_COMMENT || event.channelId != channelId) return false
+        val topic = ThreadRef.of(event)?.rootId ?: return false
+        return comments.getOrPut(topic) { LinkedHashMap() }.put(event.id, event) == null
+    }
+
+    /** Edits, deletions and reactions of topics and comments. */
+    fun addAux(events: Collection<CommunityEvent>): Boolean {
+        events.filter { it.kind == CommunityKinds.DELETION || it.kind == CommunityKinds.GROUP_DELETE_EVENT }
+            .forEach { deletedComments += it.tagValues("e") }
+        return topics.add(events)
+    }
+
+    /** Topics, comments and their aux events in one go, as the offline cache gives them back. */
+    fun addAll(events: Collection<CommunityEvent>) {
+        topics.add(events.filter { it.kind == CommunityKinds.FORUM_POST })
+        events.forEach(::addComment)
+        addAux(events.filter { it.kind in CommunityKinds.AUX })
+    }
+
+    /** Topics newest first (deleted ones left out), with their comments as far as loaded. */
+    fun view(hasMore: Boolean, loadingOlder: Boolean, error: String?, olderError: String?, pagedThrough: Long?, loading: Boolean = false): ForumView {
+        val list = topics.messages().filter { it.kind == CommunityKinds.FORUM_POST && !it.isDeleted }
+            .sortedWith(compareByDescending<CommunityMessage> { it.createdAt }.thenBy { it.id })
+        val byTopic = comments.mapValues { (_, all) ->
+            all.values.filter { it.id !in deletedComments }.map { ForumComment(it.id, it.pubkey, it.createdAt) }.sortedBy { it.createdAt }
+        }.filterValues { it.isNotEmpty() }
+        val newest = listOfNotNull(list.firstOrNull()?.createdAt, byTopic.values.maxOfOrNull { it.last().createdAt }).maxOrNull()
+        return ForumView(
+            list, byTopic, newestAt = newest, loading = loading, hasMore = hasMore, loadingOlder = loadingOlder, error = error,
+            olderError = olderError, pagedThrough = pagedThrough,
+        )
+    }
+
+    /** Every topic, comment and aux event held, as they came: what the offline cache keeps of this forum. */
+    fun events(): List<CommunityEvent> = topics.events() + comments.values.flatMap { it.values }
 }
 
 /** What a stream room screen shows. */
