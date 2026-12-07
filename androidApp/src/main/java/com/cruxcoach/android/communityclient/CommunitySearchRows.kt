@@ -64,7 +64,6 @@ import com.cruxcoach.communityclient.ChannelType
 import com.cruxcoach.communityclient.Npub
 import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 
 /** [text] with [bold] (from the search's match ranges) in bold and the brand colour. */
 internal fun boldMatches(text: String, bold: List<IntRange>, color: androidx.compose.ui.graphics.Color): AnnotatedString = buildAnnotatedString {
@@ -86,10 +85,9 @@ internal fun rememberAgo(now: Long): (Long) -> String {
     val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
     return remember(now, locale, justNow, minutes, hours, days) {
         val zone = ZoneId.systemDefault()
-        fun pattern(skeleton: String) = DateTimeFormatter.ofPattern(android.text.format.DateFormat.getBestDateTimePattern(locale, skeleton), locale).withZone(zone)
-        // The year only where it is not this one.
-        val date = pattern("dMMM")
-        val dateWithYear = pattern("dMMMyy")
+        // Made once for the process (timeFormat), not again for each new "now"; the year only where it is not this one.
+        val date = timeFormat(locale, "dMMM")
+        val dateWithYear = timeFormat(locale, "dMMMyy")
         val year = Instant.ofEpochSecond(now).atZone(zone).year
         val format: (Long) -> String = { at ->
             val ago = (now - at).coerceAtLeast(0)
@@ -107,22 +105,24 @@ internal fun rememberAgo(now: Long): (Long) -> String {
     }
 }
 
-/** A message found: initials, sender and how long ago, the text around the match, its room (unless the search is in it). */
+/**
+ * A message found: initials, sender and how long ago ([ago]), the text around the match, its room
+ * (unless the search is in it, [inRoom]).
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun MessageResultRow(result: MessageResult, state: SearchScreenState, actions: SearchActions) {
-    val ago = rememberAgo(state.now)
+internal fun MessageResultRow(result: MessageResult, names: RoomPeople, inRoom: Boolean, ago: (Long) -> String, actions: SearchActions) {
     Row(
         Modifier.fillMaxWidth().clickable { actions.onOpenMessage(result) }.heightIn(min = 56.dp)
             .padding(horizontal = 16.dp, vertical = 8.dp).testTag("community_search_message"),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Avatar(result.author, state.names)
+        Avatar(result.author, names)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 NameText(
-                    authorName(result.author, state.names, if (result.own) result.author else ""),
-                    state.names.suffix(result.author),
+                    authorName(result.author, names, if (result.own) result.author else ""),
+                    names.suffix(result.author),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                     fontWeight = FontWeight.SemiBold,
@@ -136,7 +136,6 @@ internal fun MessageResultRow(result: MessageResult, state: SearchScreenState, a
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
             )
-            val inRoom = state.room?.id == result.roomId
             if (!inRoom || result.threadRoot != null) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (!inRoom) FoundIn(result)
