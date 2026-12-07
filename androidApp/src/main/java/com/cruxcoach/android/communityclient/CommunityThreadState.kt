@@ -69,6 +69,18 @@ fun openThreadMark(marks: Map<String, Long>, channelId: String, rootId: String, 
 ).max()
 
 /**
+ * A forum topic opened from its card: the mark its card's dot used ([handed], see
+ * [topicCommentMark]) in place of the room mark, which the topic list may have moved past the
+ * comments on this visit; with the thread's own marks and the 30-day floor as in [openThreadMark].
+ */
+fun openTopicMark(marks: Map<String, Long>, rootId: String, handed: Long, now: Long): Long = listOfNotNull(
+    ReadStateBlob.floor(now),
+    handed,
+    marks[ReadStateBlob.threadKey(rootId)],
+    marks[ReadStateBlob.legacyThreadActivityKey(rootId)],
+).max()
+
+/**
  * Where the thread's mark goes once row [lastShown] was on screen: the newest row reached (head,
  * reply or hidden run; own replies on their way carry no time), if that is past [readUpTo] (the
  * mark at open, or how far the user got). Never past what was reached.

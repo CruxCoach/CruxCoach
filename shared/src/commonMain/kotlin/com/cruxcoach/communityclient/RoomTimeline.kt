@@ -84,6 +84,8 @@ data class StreamTimeline(
     val hasMore: Boolean = false,
     val loadingOlder: Boolean = false,
     val error: String? = null,
+    /** Why the last older page failed: the screen stops loading older pages by itself until the user asks again. */
+    val olderError: String? = null,
     /** Older-page loads that ended (loaded or failed), so a screen waiting for one sees it end even when states are conflated. */
     val olderLoads: Int = 0,
 )
@@ -97,6 +99,8 @@ data class ThreadView(
     val hasOlder: Boolean = false,
     val loadingOlder: Boolean = false,
     val error: String? = null,
+    /** Why the last page of earlier replies failed: no more automatic loads until the user asks again. */
+    val olderError: String? = null,
 )
 
 /** One comment on a forum topic, as the topic list needs it: who wrote it and when. */
@@ -118,4 +122,12 @@ data class ForumView(
     val hasMore: Boolean = false,
     val loadingOlder: Boolean = false,
     val error: String? = null,
+    /** Why the last older page failed: no more automatic loads until the user asks again. */
+    val olderError: String? = null,
+    /**
+     * While [hasMore]: the time of the oldest topic the pages reached. Older topics in [posts]
+     * came by id for their fresh comments; an order by topic time leaves them out until paging
+     * gets there, so pages arrive below what is shown.
+     */
+    val pagedThrough: Long? = null,
 )

@@ -3,6 +3,7 @@ package com.cruxcoach.android.communityclient
 import android.app.Application
 import android.view.WindowManager
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -245,6 +246,13 @@ class CommunityThreadUiReviewTest(
         Thread(thread(head, replies + broadcast, readMark = broadcast.createdAt))
     }
 
+    /** Earlier replies did not load: one line with "Retry" at the top; nothing loads by itself until then. */
+    @Test
+    fun threadOlderFailed() = shoot("older-failed", waitFor = t("Nicht geladen", "Not loaded")) {
+        val state = thread(head, replies.take(3), readMark = replies[2].createdAt)
+        Thread(state.copy(timeline = state.timeline.copy(hasMore = true, olderError = "closed: error: database error")))
+    }
+
     // ── Forum ────────────────────────────────────────────────────────────────
 
     private val forumMark get() = at(1, 20, 0)
@@ -292,6 +300,13 @@ class CommunityThreadUiReviewTest(
             kind = 45001,
         )
         CommunityRoomContent(forum(ForumSort.ACTIVE, pending = listOf(failed)), RoomActions())
+    }
+
+    /** At the end of the topics an older page did not load: one line with "Retry", above "+"; nothing loads by itself until then. */
+    @Test
+    fun forumOlderFailed() = shoot("forum-older-failed", waitFor = t("Nicht geladen", "Not loaded")) {
+        val state = forum(ForumSort.NEW).copy(hasMore = true, olderError = "closed: error: database error")
+        CommunityRoomContent(state, RoomActions(), forumState = rememberLazyListState(initialFirstVisibleItemIndex = state.topics.size))
     }
 
     /** By age: Jonas' topic of today first, then the user's, Lena's, Tobi's and Mira's. */

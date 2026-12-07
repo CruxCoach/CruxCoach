@@ -46,6 +46,7 @@ class CommunityForumStateTest {
         marks: Map<String, Long> = emptyMap(),
         openMark: Long? = t0 + 400,
         seenUpTo: Map<String, Long> = emptyMap(),
+        view: ForumView = this.view,
     ) = forumCards(view, sort, me, hidden, marks, openMark, seenUpTo)
 
     private fun List<TopicCard>.ids() = map { it.id.trimStart('0') }
@@ -98,22 +99,80 @@ class CommunityForumStateTest {
     @Test
     fun theRoomMark_followsTheSeenCards_butNotPastAnUnseenNewerOne() {
         val list = cards()
-        // Only Tobi's card seen: the mark stays below the unseen cards newer than the open mark.
-        assertEquals(t0 + 499, forumReadMark(list, setOf(hex(4)), openMark = t0 + 400))
-        assertEquals(t0 + 899, forumReadMark(list, setOf(hex(4), hex(2)), openMark = t0 + 400))
-        assertEquals(t0 + 949, forumReadMark(list, setOf(hex(4), hex(2), hex(1)), openMark = t0 + 400))
-        assertEquals(t0 + 990, forumReadMark(list, list.map { it.id }.toSet(), openMark = t0 + 400))
-        assertNull("nothing seen", forumReadMark(list, emptySet(), openMark = t0 + 400))
-        assertNull("not past the open mark", forumReadMark(list, setOf(hex(2)), openMark = t0 + 980))
+        fun seen(vararg ids: Int) = ids.associate { n -> hex(n) to list.single { it.id == hex(n) }.activityAt }
+        // Only Tobi's card seen: the mark stays below the unseen cards with activity by others after the open mark.
+        assertEquals(t0 + 499, forumReadMark(list, seen(4), openMark = t0 + 400))
+        assertEquals(t0 + 899, forumReadMark(list, seen(4, 2), openMark = t0 + 400))
+        // The user's own topic and comment hold nothing back.
+        assertEquals(t0 + 990, forumReadMark(list, seen(4, 2, 1), openMark = t0 + 400))
+        assertEquals(t0 + 990, forumReadMark(list, seen(1, 2, 3, 4), openMark = t0 + 400))
+        assertNull("nothing seen", forumReadMark(list, emptyMap(), openMark = t0 + 400))
+        assertNull("not past the open mark", forumReadMark(list, seen(2), openMark = t0 + 980))
+    }
+
+    private fun at(hours: Int, minutes: Int) = t0 + hours * 3_600L + minutes * 60L
+
+    @Test
+    fun theRoomMark_holdsAtWhatASeenCardShowed_andBelowTheOldestNewActivityOfAnUnseenOne() {
+        val open = at(9, 0)
+        // B and C were on screen with Mira's 09:20 and Jonas' 09:30.
+        val before = ForumView(
+            posts = listOf(topic(1, jonas, at(8, 0)), topic(2, tobi, at(8, 30))),
+            comments = mapOf(hex(1) to listOf(comment(11, mira, at(9, 20))), hex(2) to listOf(comment(21, jonas, at(9, 30)))),
+            loading = false,
+        )
+        val seen = forumCards(before, ForumSort.ACTIVE, me, emptySet(), emptyMap(), open).associate { it.id to it.activityAt }
+        assertEquals(at(9, 30), forumReadMark(forumCards(before, ForumSort.ACTIVE, me, emptySet(), emptyMap(), open), seen, open))
+        // Jonas comments on B at 10:05, which B moves up for: the mark stays at what B showed.
+        val bumped = before.copy(comments = before.comments + (hex(1) to listOf(comment(11, mira, at(9, 20)), comment(12, jonas, at(10, 5)))))
+        assertEquals(at(9, 20), forumReadMark(forumCards(bumped, ForumSort.ACTIVE, me, emptySet(), emptyMap(), open), seen, open))
+
+        // S (Mira's 09:40) on screen, U cut off below with comments at 09:10 and 09:50: not past 09:10.
+        val cutOff = ForumView(
+            posts = listOf(topic(3, jonas, at(8, 30)), topic(4, mira, at(7, 0))),
+            comments = mapOf(hex(3) to listOf(comment(31, mira, at(9, 40))), hex(4) to listOf(comment(41, jonas, at(9, 10)), comment(42, tobi, at(9, 50)))),
+            loading = false,
+        )
+        val list = forumCards(cutOff, ForumSort.NEW, me, emptySet(), emptyMap(), open)
+        assertEquals(at(9, 10), list.single { it.id == hex(4) }.firstNewAt)
+        assertEquals(at(9, 10) - 1, forumReadMark(list, mapOf(hex(3) to at(9, 40)), open))
     }
 
     @Test
-    fun olderTopics_loadNearTheEnd_onceAtATime_untilThereAreNoMore() {
-        assertFalse(needsOlderTopics(lastVisible = 5, rows = 20, hasMore = true, loadingOlder = false))
-        assertTrue(needsOlderTopics(lastVisible = 17, rows = 20, hasMore = true, loadingOlder = false))
-        assertFalse(needsOlderTopics(lastVisible = 19, rows = 20, hasMore = true, loadingOlder = true))
-        assertFalse(needsOlderTopics(lastVisible = 19, rows = 20, hasMore = false, loadingOlder = false))
-        assertFalse(needsOlderTopics(lastVisible = -1, rows = 0, hasMore = true, loadingOlder = false))
+    fun newOrder_leavesOutTopicsPastThePages_soTheNextPageComesBelow() {
+        // The pages reached t0+600 (topics 7 and 8 share that second); topic 9 came by id for Jonas' fresh comment.
+        val first = ForumView(
+            posts = listOf(topic(5, jonas, t0 + 800), topic(6, mira, t0 + 700), topic(7, jonas, t0 + 600), topic(8, mira, t0 + 600), topic(9, tobi, t0 + 100)),
+            comments = mapOf(hex(5) to listOf(comment(51, mira, t0 + 990)), hex(9) to listOf(comment(91, jonas, t0 + 950))),
+            loading = false,
+            hasMore = true,
+            pagedThrough = t0 + 600,
+        )
+        fun new(view: ForumView) = forumCards(view, ForumSort.NEW, me, emptySet(), emptyMap(), t0 + 400)
+        val shown = new(first)
+        assertEquals(listOf("5", "6", "7", "8"), shown.ids())
+        // "Active" shows it where its comment puts it.
+        assertEquals(listOf("5", "9", "6", "7", "8"), cards(view = first).ids())
+        // The unseen topic 9 holds the room mark, though "New" does not show it yet.
+        val seen = shown.associate { it.id to it.activityAt }
+        assertEquals(t0 + 949, forumReadMark(forumCards(first, ForumSort.ACTIVE, me, emptySet(), emptyMap(), t0 + 400), seen, t0 + 400))
+
+        // Page 2 comes below what was shown.
+        val second = first.copy(posts = first.posts + listOf(topic(10, jonas, t0 + 500), topic(11, mira, t0 + 300)), pagedThrough = t0 + 300)
+        assertEquals(listOf("5", "6", "7", "8", "a", "b"), new(second).ids())
+        // At the end every topic shows, topic 9 in its place.
+        val end = second.copy(posts = second.posts + topic(12, jonas, t0 + 50), hasMore = false, pagedThrough = null)
+        assertEquals(listOf("5", "6", "7", "8", "a", "b", "9", "c"), new(end).ids())
+    }
+
+    @Test
+    fun olderTopics_loadNearTheEnd_onceAtATime_untilThereAreNoMore_andNotAgainAfterAFailure() {
+        assertFalse(needsOlderTopics(lastVisible = 5, rows = 20, hasMore = true, loadingOlder = false, olderError = null))
+        assertTrue(needsOlderTopics(lastVisible = 17, rows = 20, hasMore = true, loadingOlder = false, olderError = null))
+        assertFalse(needsOlderTopics(lastVisible = 19, rows = 20, hasMore = true, loadingOlder = true, olderError = null))
+        assertFalse(needsOlderTopics(lastVisible = 19, rows = 20, hasMore = false, loadingOlder = false, olderError = null))
+        assertFalse(needsOlderTopics(lastVisible = -1, rows = 0, hasMore = true, loadingOlder = false, olderError = null))
+        assertFalse("only Retry asks again", needsOlderTopics(lastVisible = 19, rows = 20, hasMore = true, loadingOlder = false, olderError = "closed: error"))
     }
 
     @Test
