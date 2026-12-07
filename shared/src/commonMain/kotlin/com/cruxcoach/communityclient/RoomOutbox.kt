@@ -21,7 +21,8 @@ enum class OutgoingState {
 }
 
 /**
- * An own room message on its way. The signed [event] is kept while it may still go as it is
+ * An own message on its way: a room message, a thread reply, a forum topic or a comment on one.
+ * The signed [event] is kept while it may still go as it is
  * (see [RoomOutbox.resend]). [error] is the relay's or the connection's reason (NIP-01 prefix);
  * a failure with no [event] means signing failed (e.g. refused in Amber) or the message is to be
  * signed anew, and sending again signs it. [priorIds]: every event id this message went out as
@@ -38,17 +39,31 @@ data class OutgoingMessage(
     val state: OutgoingState = OutgoingState.SENDING,
     val error: String? = null,
     val priorIds: List<String> = emptyList(),
+    /** What a thread reply or a forum comment answers; null for a room message or a topic. */
+    val replyTo: ThreadRef? = null,
+    /** kind:9 (a room message or thread reply), 45001 (a forum topic) or 45003 (a comment on a topic). */
+    val kind: Int = CommunityKinds.STREAM_MESSAGE,
 ) {
     val signFailed: Boolean get() = state == OutgoingState.FAILED && event == null && error == null
 
     /** The timeline shows this message under one of [eventIds]: the current event or one the relay may have stored. */
     fun shownIn(eventIds: Set<String>): Boolean = event?.id in eventIds || priorIds.any { it in eventIds }
+
+    /** A row of its room's own timeline: a top-level message, not a reply, topic or comment. */
+    val inRoomTimeline: Boolean get() = kind == CommunityKinds.STREAM_MESSAGE && replyTo == null
+
+    /** A reply or comment in the thread or topic whose head is [rootId]. */
+    fun inThread(rootId: String): Boolean = replyTo?.rootId == rootId
+
+    /** A new forum topic. */
+    val isTopic: Boolean get() = kind == CommunityKinds.FORUM_POST
 }
 
 /**
- * Own room messages from the moment the user sends them until the room's timeline shows them.
- * It lives as long as the client (the app process), not as long as a room screen, so a text
- * that did not go out is still there when the user comes back to the room.
+ * Own messages from the moment the user sends them until the screen they belong to shows them
+ * from the relay: room messages in the room's timeline, thread replies and forum comments in
+ * their thread, topics in the forum's list. It lives as long as the client (the app process),
+ * not as long as a screen, so a text that did not go out is still there when the user comes back.
  */
 class RoomOutbox(
     private val scope: CoroutineScope,
@@ -61,10 +76,23 @@ class RoomOutbox(
     /** Every message on its way, oldest first. */
     val items: StateFlow<List<OutgoingMessage>> = _items.asStateFlow()
 
-    /** Adds [text] to [channelId]'s outbox at once and sends it; returns its local id. */
-    fun send(channelId: String, text: String, mentions: List<String>): String {
+    /**
+     * Adds [text] to [channelId]'s outbox at once and sends it; returns its local id. [replyTo]:
+     * the thread a reply goes to, or the topic a comment ([kind] 45003) answers; [kind] 45001 is
+     * a new topic.
+     */
+    fun send(
+        channelId: String,
+        text: String,
+        mentions: List<String>,
+        replyTo: ThreadRef? = null,
+        kind: Int = CommunityKinds.STREAM_MESSAGE,
+    ): String {
+        require(kind in SENDABLE_KINDS) { "not a message kind: $kind" }
+        require((kind == CommunityKinds.FORUM_COMMENT) <= (replyTo != null)) { "a comment needs its topic" }
+        require(kind != CommunityKinds.FORUM_POST || replyTo == null) { "a topic answers nothing" }
         val localId = "local-" + Random.nextLong().toULong().toString(16)
-        val item = OutgoingMessage(localId, channelId, text, mentions.distinct(), clock.nowSeconds())
+        val item = OutgoingMessage(localId, channelId, text, mentions.distinct(), clock.nowSeconds(), replyTo = replyTo, kind = kind)
         _items.update { (it + item).capped() }
         scope.launch { deliver(localId) }
         return localId
@@ -121,7 +149,7 @@ class RoomOutbox(
     private suspend fun deliver(localId: String) {
         val item = _items.value.firstOrNull { it.localId == localId } ?: return
         val signed = item.event ?: try {
-            sign(CommunityEventTemplates.streamMessage(item.channelId, item.text, clock.nowSeconds(), mentions = item.mentions))
+            sign(template(item, clock.nowSeconds()))
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -146,6 +174,13 @@ class RoomOutbox(
         }
     }
 
+    /** The event [item] goes out as, in the tag shapes of the Buzz apps. */
+    private fun template(item: OutgoingMessage, at: Long): UnsignedEvent = when (item.kind) {
+        CommunityKinds.FORUM_POST -> CommunityEventTemplates.forumPost(item.channelId, item.text, at, item.mentions)
+        CommunityKinds.FORUM_COMMENT -> CommunityEventTemplates.forumComment(item.channelId, item.replyTo!!.parentId, item.text, at, item.mentions)
+        else -> CommunityEventTemplates.streamMessage(item.channelId, item.text, at, item.replyTo, item.mentions)
+    }
+
     private fun change(localId: String, transform: (OutgoingMessage) -> OutgoingMessage) {
         _items.update { all -> all.map { if (it.localId == localId) transform(it) else it } }
     }
@@ -160,6 +195,8 @@ class RoomOutbox(
 
     companion object {
         private const val MAX_ITEMS = 200
+
+        private val SENDABLE_KINDS = setOf(CommunityKinds.STREAM_MESSAGE, CommunityKinds.FORUM_POST, CommunityKinds.FORUM_COMMENT)
 
         /** How long a signed event may wait for a second try as it is; the relay allows 900 s of drift. */
         const val SAME_EVENT_SECONDS = 600L

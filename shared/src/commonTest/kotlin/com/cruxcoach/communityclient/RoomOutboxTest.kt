@@ -236,4 +236,45 @@ class RoomOutboxTest {
         box.delivered("other-room", setOf(eventId))
         assertEquals(1, box.items.value.size)
     }
+
+    /** A thread reply, a new topic and a comment wait in the same outbox, each in the tag shape of the Buzz apps. */
+    @Test
+    fun repliesTopicsAndComments_goOutInTheirShapes_andStayApart() = runTest {
+        val relay = Relay()
+        repeat(3) { relay.next().complete(true to "") }
+        val box = outbox(FakeSigner(), relay)
+        val root = CommunityTestEvents.id(10)
+        box.send(CHANNEL, "re", emptyList(), replyTo = ThreadRef(root, root))
+        box.send(CHANNEL, "Title\n\nBody", emptyList(), kind = CommunityKinds.FORUM_POST)
+        box.send(CHANNEL, "comment", emptyList(), replyTo = ThreadRef(root, root), kind = CommunityKinds.FORUM_COMMENT)
+        runCurrent()
+        val (reply, topic, comment) = relay.sent
+        assertEquals(CommunityKinds.STREAM_MESSAGE, reply.kind)
+        assertEquals(listOf(listOf("h", CHANNEL), listOf("e", root, "", "reply")), reply.tags)
+        assertEquals(CommunityKinds.FORUM_POST, topic.kind)
+        assertEquals(listOf(listOf("h", CHANNEL)), topic.tags)
+        assertEquals(CommunityKinds.FORUM_COMMENT, comment.kind)
+        assertEquals(listOf(listOf("h", CHANNEL), listOf("e", root, "", "reply")), comment.tags)
+        val items = box.items.value
+        assertEquals(listOf(false, false, false), items.map { it.inRoomTimeline })
+        assertEquals(listOf(true, false, true), items.map { it.inThread(root) })
+        assertEquals(listOf(false, true, false), items.map { it.isTopic })
+    }
+
+    /** A reply that failed signs anew as a reply again, with its thread tags. */
+    @Test
+    fun failedReply_resendsAsAReply() = runTest {
+        val relay = Relay()
+        relay.next().complete(false to "rate-limited: slow down")
+        relay.next().complete(true to "")
+        val box = outbox(FakeSigner(), relay)
+        val root = CommunityTestEvents.id(10)
+        val id = box.send(CHANNEL, "re", emptyList(), replyTo = ThreadRef(root, root))
+        runCurrent()
+        assertEquals(OutgoingState.FAILED, box.items.value.single().state)
+        box.resend(id)
+        runCurrent()
+        assertEquals(listOf(listOf("h", CHANNEL), listOf("e", root, "", "reply")), relay.sent[1].tags)
+        assertEquals(OutgoingState.SENT, box.items.value.single().state)
+    }
 }
