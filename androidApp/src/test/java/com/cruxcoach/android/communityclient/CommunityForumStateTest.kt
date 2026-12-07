@@ -226,4 +226,31 @@ class CommunityForumStateTest {
         assertEquals("Chalk" to "", splitTopicText("Chalk"))
         assertEquals("Winterregeln", topicTitle("\n## Winterregeln\nText"))
     }
+
+    /** A card's title is plain text: the Markdown of the topic's first line shows as what it marks up, not as marks. */
+    @Test
+    fun aTopicsTitle_isPlainText_withoutMarkdownMarks() {
+        val plain = mapOf(
+            "**CruxCoach 0.2.5**\n\nDas Update ist da." to "CruxCoach 0.2.5",
+            "__Wichtig__: Hallenregeln" to "Wichtig: Hallenregeln",
+            "*neu* und _frisch_" to "neu und frisch",
+            "~~alt~~ neu" to "alt neu",
+            "***fett und kursiv*** und **_beides_**" to "fett und kursiv und beides",
+            "`v0.2.5` ist da" to "v0.2.5 ist da",
+            "Version ``a*b*c`` bleibt" to "Version a*b*c bleibt",
+            "[Release 0.2.5](https://example.org/r) ist da" to "Release 0.2.5 ist da",
+            "![Wand](https://example.org/w.png) neu geschraubt" to "Wand neu geschraubt",
+            "> Zitat" to "Zitat",
+            "- Punkt" to "Punkt",
+            "* Punkt" to "Punkt",
+            "> - **Fett** und *kursiv*" to "Fett und kursiv",
+            "---\n# Titel" to "Titel",
+            "#\nTitel" to "Titel",
+        )
+        plain.forEach { (text, title) -> assertEquals(text, title, topicTitle(text)) }
+        // A mark without its pair, an escaped mark, a word with underscores and a number stay as written.
+        val asWritten = listOf("5* Boulder", "5* und 6* Boulder", "5*-Hotel und 6*", "Ein * Stern", "snake_case_name", "1. Bouldercup", "#hashtag bleibt")
+        asWritten.forEach { assertEquals(it, topicTitle(it)) }
+        assertEquals("*kein* Fett", topicTitle("\\*kein\\* Fett"))
+    }
 }

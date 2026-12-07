@@ -33,9 +33,74 @@ data class TopicCard(
     val activityAt: Long get() = maxOf(post.createdAt, lastCommentAt ?: 0L)
 }
 
-/** A topic's title: its first line with text, without Markdown heading marks. */
+/**
+ * A topic's title: its first line with text, as plain text. Its Markdown marks go: heading, quote
+ * and bullet marks at its start, emphasis pairs (`**`, `__`, `*`, `_`, `~~`), code backticks, and
+ * links and pictures, whose text stays. A mark without its pair stays, as in "5* Boulder"; so does
+ * a number at the start ("1. Bouldercup"), which the topic itself shows too.
+ */
 fun topicTitle(content: String): String =
-    content.lineSequence().map { it.trim().trimStart('#').trim() }.firstOrNull { it.isNotEmpty() }.orEmpty().take(TITLE_CHARS)
+    content.lineSequence().map(::plainTitleLine).firstOrNull { it.isNotEmpty() }.orEmpty().take(TITLE_CHARS)
+
+/** One line as plain text ([topicTitle]); a line of marks only (a heading mark, a rule) is empty. */
+private fun plainTitleLine(line: String): String {
+    var text = line.trim()
+    if (THEMATIC_BREAK.matches(text)) return ""
+    while (true) {
+        val rest = LEADING_MARK.replaceFirst(text, "").trimStart()
+        if (rest == text) break
+        text = rest
+    }
+    // Code keeps its text as written; Markdown outside it loses its marks.
+    val plain = StringBuilder()
+    var at = 0
+    for (code in CODE_SPAN.findAll(text)) {
+        plain.append(plainInline(text.substring(at, code.range.first))).append(code.groupValues[2].trim())
+        at = code.range.last + 1
+    }
+    plain.append(plainInline(text.substring(at)))
+    return plain.toString().replace(SPACES, " ").trim()
+}
+
+/** Inline Markdown without its marks: escaped characters stay as they are, links keep their text, emphasis pairs go (nested ones too). */
+private fun plainInline(text: String): String {
+    // An escaped mark is no mark: it stands in for itself (a private-use character) until the end.
+    var plain = ESCAPED.replace(text) { (ESCAPE_BASE + it.groupValues[1][0].code).toChar().toString() }
+    plain = IMAGE.replace(plain, "$1")
+    plain = LINK.replace(plain, "$1")
+    plain = AUTOLINK.replace(plain, "$1")
+    var rounds = EMPHASIS_ROUNDS
+    do {
+        val before = plain
+        for (pair in EMPHASIS) plain = pair.replace(plain, "$1")
+    } while (plain != before && --rounds > 0)
+    return buildString { plain.forEach { append(if (it.code in ESCAPE_BASE until ESCAPE_BASE + 128) (it.code - ESCAPE_BASE).toChar() else it) } }
+}
+
+private val THEMATIC_BREAK = Regex("""([-*_])(\s*\1){2,}""")
+
+/** A heading (`#` to `######` with a space or nothing after), a quote (`>`) or a bullet (`-`, `*`, `+` with a space). */
+private val LEADING_MARK = Regex("""^(#{1,6}(?=\s|$)|>|[-*+](?=\s))""")
+private val CODE_SPAN = Regex("""(`+)(.+?)\1""")
+private val ESCAPED = Regex("""\\([!-/:-@\[-`{-~])""")
+private val IMAGE = Regex("""!\[([^\]]*)]\([^)]*\)""")
+private val LINK = Regex("""\[([^\]]+)]\([^)]*\)""")
+private val AUTOLINK = Regex("""<((?:https?|mailto):[^>\s]+)>""")
+private val SPACES = Regex("""\s+""")
+
+/**
+ * Emphasis pairs as CommonMark reads them: the marks touch the text inside, `_` never inside a
+ * word, and a single `*` next to a word on one side and a sign on the other is no mark ("5*-Hotel").
+ */
+private val EMPHASIS = listOf(
+    Regex("""~~(?=\S)(.+?)(?<=\S)~~"""),
+    Regex("""\*\*(?=\S)(.+?)(?<=\S)\*\*"""),
+    Regex("""(?<![\p{L}\p{N}_])__(?=\S)(.+?)(?<=\S)__(?![\p{L}\p{N}_])"""),
+    Regex("""(?:(?<=^|[\s\p{P}\p{S}])\*(?=[^\s*])|\*(?=[^\s\p{P}\p{S}]))(.+?)(?:(?<=[^\s\p{P}\p{S}])\*|(?<=[^\s*])\*(?=$|[\s\p{P}\p{S}]))"""),
+    Regex("""(?<![\p{L}\p{N}_])_(?=[^\s_])(.+?)(?<=[^\s_])_(?![\p{L}\p{N}_])"""),
+)
+private const val EMPHASIS_ROUNDS = 4
+private const val ESCAPE_BASE = 0xE000
 
 /**
  * What the user read of topic [id]: the forum's mark when the list opened ([openMark]), what the
