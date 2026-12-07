@@ -82,6 +82,8 @@ data class SearchScreenState(
     val person: PersonResult? = null,
     /** Unix seconds, for the results' times. */
     val now: Long = 0,
+    /** Which query the results answer, counted by the view model: a new number starts them at the top. */
+    val query: Int = 0,
 )
 
 /**
@@ -101,6 +103,7 @@ internal fun buildSearchState(
     me: String,
     words: PeopleWording,
     now: Long,
+    query: Int = 0,
 ): SearchScreenState {
     val byId = rooms.associateBy { it.channel.id }
     val term = found.term
@@ -126,7 +129,8 @@ internal fun buildSearchState(
         term == null -> SearchPhase.IDLE
         !current || (found.loading && empty) -> SearchPhase.LOADING
         found.failed -> SearchPhase.FAILED
-        empty -> SearchPhase.NOTHING
+        // Nothing to show yet, but older messages may be: the list with only its "more" row pages on.
+        empty && !found.hasMore -> SearchPhase.NOTHING
         else -> SearchPhase.RESULTS
     }
     return SearchScreenState(
@@ -145,6 +149,7 @@ internal fun buildSearchState(
         names = names,
         person = personKey?.let(::person),
         now = now,
+        query = query,
     )
 }
 
