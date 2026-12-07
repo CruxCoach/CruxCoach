@@ -22,6 +22,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 fun CommunityHomeScreen(
     onNavigateBack: () -> Unit,
     onOpenRoom: (channelId: String, type: String) -> Unit,
+    onOpenSearch: () -> Unit = {},
     viewModel: CommunityHomeViewModel = hiltViewModel(),
     listViewModel: CommunityListViewModel = hiltViewModel(),
 ) {
@@ -42,7 +43,7 @@ fun CommunityHomeScreen(
             val list by listViewModel.state.collectAsStateWithLifecycle()
             CommunityListScreen(
                 state = list,
-                actions = rememberListActions(listViewModel, onOpenRoom, onOpenAccount = { accountOpen = true }),
+                actions = rememberListActions(listViewModel, onOpenRoom, onOpenAccount = { accountOpen = true }, onSearch = onOpenSearch),
                 onNavigateBack = onNavigateBack,
             )
         }

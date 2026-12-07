@@ -317,6 +317,23 @@
     <string name="community_media_voice_playing">Sprachnachricht, %1$s, läuft</string>
     <string name="community_media_voice_paused">Sprachnachricht, %1$s, angehalten</string>
 
+    <!-- S15: search -->
+    <string name="community_search">Suchen</string>
+    <string name="community_search_clear">Leeren</string>
+    <string name="community_search_messages">Nachrichten</string>
+    <string name="community_search_rooms">Räume</string>
+    <string name="community_search_people">Personen</string>
+    <string name="community_search_everywhere">Überall suchen</string>
+    <string name="community_search_on_server">Suche läuft auf dem Server der Community</string>
+    <string name="community_search_on_phone">Suche im Gerätespeicher</string>
+    <string name="community_search_failed">Suche fehlgeschlagen</string>
+    <string name="community_search_retry">Erneut</string>
+    <string name="community_search_nothing">Nichts gefunden</string>
+    <string name="community_search_now">jetzt</string>
+    <string name="community_search_not_joined">Nicht beigetreten</string>
+    <string name="community_search_in_thread">Antwort</string>
+    <string name="community_search_hidden">Ausgeblendet</string>
+
     <!-- S10: sending pictures and files -->
     <string name="community_attach_add">Bild oder Datei anhängen</string>
     <string name="community_attach_photo">Foto</string>

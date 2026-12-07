@@ -213,7 +213,10 @@ object Routes {
     /** `focus`: a message to show first, opened from a buzz:// link. */
     const val COMMUNITY_ROOM = "community_room/{channelId}/{type}?focus={focus}"
     const val COMMUNITY_THREAD = "community_thread/{channelId}/{type}/{rootId}"
+    /** The community search; `room`: limited to that room (removable on the screen). */
+    const val COMMUNITY_SEARCH = "community_search?room={room}"
     fun community() = COMMUNITY
+    fun communitySearch(room: String? = null) = "community_search" + (room?.let { "?room=$it" } ?: "")
 
     /** A deep link that opens Community (an invite link from outside, see `communityInviteRoute`). */
     fun isCommunity(route: String) = route == COMMUNITY
@@ -1123,6 +1126,17 @@ fun CruxCoachNavHost(
                 com.cruxcoach.android.communityclient.CommunityHomeScreen(
                     onNavigateBack = { navController.goBack() },
                     onOpenRoom = { id, type -> navController.navigate(Routes.communityRoom(id, type)) },
+                    onOpenSearch = { navController.navigate(Routes.communitySearch()) },
+                )
+            }
+            composable(
+                Routes.COMMUNITY_SEARCH,
+                arguments = listOf(navArgument("room") { type = NavType.StringType; nullable = true; defaultValue = null }),
+            ) {
+                com.cruxcoach.android.communityclient.CommunitySearchScreen(
+                    onNavigateBack = { navController.goBack() },
+                    onOpenRoom = { id, type, focus -> navController.navigate(Routes.communityRoom(id, type, focus)) },
+                    onOpenThread = { id, type, root -> navController.navigate(Routes.communityThread(id, type, root)) },
                 )
             }
             composable(
@@ -1133,6 +1147,7 @@ fun CruxCoachNavHost(
                     onNavigateBack = { navController.goBack() },
                     onOpenThread = { id, type, root -> navController.navigate(Routes.communityThread(id, type, root)) },
                     onOpenRoom = { id, type, focus -> navController.navigate(Routes.communityRoom(id, type, focus)) },
+                    onOpenSearch = { id -> navController.navigate(Routes.communitySearch(id)) },
                 )
             }
             composable(Routes.COMMUNITY_THREAD) {

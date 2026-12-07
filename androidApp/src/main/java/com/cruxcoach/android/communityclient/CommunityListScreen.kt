@@ -98,6 +98,8 @@ data class CommunityListActions(
     val picker: PickerActions = PickerActions(),
     /** The screen went to the DM the picker opened. */
     val onDmOpened: () -> Unit = {},
+    /** The magnifier: the community search. */
+    val onSearch: () -> Unit = {},
 )
 
 /** The list's callbacks into [viewModel], made once per screen. */
@@ -106,11 +108,12 @@ internal fun rememberListActions(
     viewModel: CommunityListViewModel,
     onOpenRoom: (String, String) -> Unit,
     onOpenAccount: () -> Unit,
+    onSearch: () -> Unit = {},
 ): CommunityListActions {
     // DM names in the user's language ("+2 more").
     val wording = rememberPeopleWording()
     LaunchedEffect(viewModel, wording) { viewModel.setWording(wording) }
-    return remember(viewModel, onOpenRoom, onOpenAccount) {
+    return remember(viewModel, onOpenRoom, onOpenAccount, onSearch) {
         CommunityListActions(
             onOpenRoom = onOpenRoom,
             onJoin = viewModel::join,
@@ -133,14 +136,15 @@ internal fun rememberListActions(
             onNewDm = viewModel::startDm,
             picker = PickerActions(viewModel::pickerQuery, viewModel::togglePick, viewModel::openPicked, viewModel::closePicker),
             onDmOpened = viewModel::dmOpened,
+            onSearch = onSearch,
         )
     }
 }
 
 /**
  * The community's room list: favourites, rooms, forums and the open rooms to join, with the
- * unread filter on top and the account at the end. The legend of its marks sits at the info
- * button in the app bar (the only action there, so the title fits at 320 dp and twice the font
+ * unread filter on top and the account at the end. The app bar has the search and the info
+ * button with the legend of its marks (the title shortens first at 320 dp and twice the font
  * size); pulling the list down loads the rooms again (for switch and keyboard users, the list's
  * "Reload" action does).
  */
@@ -157,6 +161,7 @@ fun CommunityListScreen(state: CommunityListState, actions: CommunityListActions
                     }
                 },
                 actions = {
+                    SearchButton(actions.onSearch)
                     InfoButton(stringResource(R.string.community_client_title), stringResource(R.string.community_list_info))
                 },
             )

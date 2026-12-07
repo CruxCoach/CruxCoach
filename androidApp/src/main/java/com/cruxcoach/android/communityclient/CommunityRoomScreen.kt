@@ -101,6 +101,8 @@ data class RoomActions(
     val onRetryConnection: () -> Unit = {},
     /** A DM's menu, sheets and stranger line. */
     val dm: DmActions = DmActions(),
+    /** The magnifier: search in this room. */
+    val onSearch: () -> Unit = {},
 )
 
 /** The room screen with its view model: navigation, the message menu and where links go. */
@@ -109,6 +111,7 @@ fun CommunityRoomScreen(
     onNavigateBack: () -> Unit,
     onOpenThread: (channelId: String, type: String, rootId: String) -> Unit,
     onOpenRoom: (channelId: String, type: String, focus: String?) -> Unit = { _, _, _ -> },
+    onOpenSearch: (channelId: String) -> Unit = {},
     viewModel: CommunityRoomViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -135,7 +138,7 @@ fun CommunityRoomScreen(
             // Not in a 1:1 DM: that is the DM with this person.
             onMessage = viewModel.dm::message.takeIf { state.dm?.look?.group != false },
         )
-        val actions = remember(viewModel, onNavigateBack, onOpenThread, onOpenRoom, type, scroll) {
+        val actions = remember(viewModel, onNavigateBack, onOpenThread, onOpenRoom, onOpenSearch, type, scroll) {
             RoomActions(
                 onBack = onNavigateBack,
                 onOpenThread = { root ->
@@ -172,6 +175,7 @@ fun CommunityRoomScreen(
                 onSeenTopics = viewModel::seenTopics,
                 onRetryConnection = viewModel::retryConnection,
                 dm = dmActions(viewModel.dm),
+                onSearch = { onOpenSearch(viewModel.channelId) },
             )
         }
         // "+" for pictures and files: in the composer, in a forum in the new-topic sheet.
@@ -241,6 +245,7 @@ fun CommunityRoomContent(
                             IconButton(onClick = actions.onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.action_back)) }
                         },
                         actions = {
+                            SearchButton(actions.onSearch)
                             if (dm != null) {
                                 DmMenuButton(dm, actions.dm)
                             } else {
