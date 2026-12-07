@@ -10,6 +10,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlin.random.Random
 
 /** Where an own message stands before the room shows it from the relay. */
@@ -77,10 +81,13 @@ data class OutgoingMessage(
  * signs the event with one `imeta` tag and one Markdown link per attachment. A file the server
  * took is not uploaded again when the message is sent again.
  *
- * Messages go one at a time in the order they were sent (or sent again): each uploads, is signed
- * and handed to the relay before the next one starts, so a text sent after a photo waits behind
- * its upload and gets a later time, and only one upload runs at a time (Buzz allows two per key).
- * The relay's answer is awaited outside that turn.
+ * Each conversation (a room's timeline, a forum's new topics, one thread, one topic's comments)
+ * keeps the order its messages were sent (or sent again) in: a message uploads, is signed and
+ * handed to the relay before the next one of the same conversation starts, so a text sent after
+ * a photo waits behind its upload. Other conversations do not wait for it. Across all of them
+ * only one upload runs at a time (Buzz allows two per key), and every event is signed at least a
+ * second after the one before, so the timeline keeps the order. The relay's answer is awaited
+ * outside the turn.
  */
 class RoomOutbox(
     private val scope: CoroutineScope,
@@ -94,8 +101,14 @@ class RoomOutbox(
     /** Every message on its way, oldest first. */
     val items: StateFlow<List<OutgoingMessage>> = _items.asStateFlow()
 
-    /** Deliveries waiting for their turn, first in line first. */
-    private val turns = MutableStateFlow<List<Any>>(emptyList())
+    /** Deliveries waiting for their turn, per conversation ([conversationOf]), first in line first. */
+    private val turns = MutableStateFlow<Map<String, List<Any>>>(emptyMap())
+
+    /** One upload at a time across all conversations. */
+    private val uploadGate = Semaphore(1)
+
+    /** Signing, one event at a time: conversations sign side by side now. Guards [lastSignedAt]. */
+    private val signLock = Mutex()
 
     /** The time of the last event signed here: the next one is signed at least a second later, so the timeline keeps the send order. */
     private var lastSignedAt = 0L
@@ -120,8 +133,9 @@ class RoomOutbox(
         require(attachments.size <= OutgoingMedia.MAX_ATTACHMENTS) { "too many attachments" }
         val item = OutgoingMessage(localId, channelId, text, mentions.distinct(), clock.nowSeconds(), replyTo = replyTo, kind = kind, attachments = attachments)
         _items.update { (it + item).capped() }
-        val turn = queueTurn()
-        scope.launch { deliver(localId, turn) }
+        val conversation = conversationOf(item)
+        val turn = queueTurn(conversation)
+        scope.launch { deliver(localId, conversation, turn) }
         return localId
     }
 
@@ -136,19 +150,18 @@ class RoomOutbox(
      */
     fun resend(localId: String) {
         val now = clock.nowSeconds()
-        var again = false
+        var again: String? = null
         _items.update { all ->
             all.map { item ->
                 if (item.localId != localId || item.state != OutgoingState.FAILED) return@map item
-                again = true
+                again = conversationOf(item)
                 val same = item.event?.takeIf { (outcomeUnknown(item.error) || it.id in item.priorIds) && now - it.createdAt <= SAME_EVENT_SECONDS }
                 item.copy(state = OutgoingState.SENDING, error = null, event = same)
             }
         }
-        if (again) {
-            val turn = queueTurn()
-            scope.launch { deliver(localId, turn) }
-        }
+        val conversation = again ?: return
+        val turn = queueTurn(conversation)
+        scope.launch { deliver(localId, conversation, turn) }
     }
 
     /**
@@ -181,15 +194,23 @@ class RoomOutbox(
         if (files.isNotEmpty()) uploader?.sent(files)
     }
 
-    /** A place at the end of the line, taken when the message is sent so the order is the user's. */
-    private fun queueTurn(): Any = Any().also { turn -> turns.update { it + turn } }
+    /** The conversation a message keeps its order in: its thread or topic, else its room (a forum: its new topics). */
+    private fun conversationOf(item: OutgoingMessage): String = item.channelId + "/" + item.replyTo?.rootId.orEmpty()
 
-    private suspend fun deliver(localId: String, turn: Any) {
+    /** A place at the end of [conversation]'s line, taken when the message is sent so the order is the user's. */
+    private fun queueTurn(conversation: String): Any = Any().also { turn ->
+        turns.update { all -> all + (conversation to (all[conversation].orEmpty() + turn)) }
+    }
+
+    private suspend fun deliver(localId: String, conversation: String, turn: Any) {
         val started = try {
-            turns.first { it.firstOrNull() === turn }
+            turns.first { it[conversation]?.firstOrNull() === turn }
             start(localId)
         } finally {
-            turns.update { all -> all.filterNot { it === turn } }
+            turns.update { all ->
+                val rest = all[conversation].orEmpty().filterNot { it === turn }
+                if (rest.isEmpty()) all - conversation else all + (conversation to rest)
+            }
         }
         val (item, signed, answer) = started ?: return
         val result = answer.await()
@@ -212,14 +233,15 @@ class RoomOutbox(
         if (!uploadAll(localId)) return null
         val item = _items.value.firstOrNull { it.localId == localId } ?: return null
         val signed = item.event ?: try {
-            sign(template(item, maxOf(clock.nowSeconds(), lastSignedAt + 1)))
+            signLock.withLock {
+                sign(template(item, maxOf(clock.nowSeconds(), lastSignedAt + 1))).also { lastSignedAt = maxOf(lastSignedAt, it.createdAt) }
+            }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
             change(localId) { it.copy(state = OutgoingState.FAILED, error = null) }
             return null
         }
-        lastSignedAt = maxOf(lastSignedAt, signed.createdAt)
         change(localId) { it.copy(event = signed, createdAt = signed.createdAt) }
         // Started at once, so it is in the session's queue before the next message is.
         val answer = scope.async(start = CoroutineStart.UNDISPATCHED) {
@@ -258,9 +280,11 @@ class RoomOutbox(
                     change(localId) { it.copy(uploadProgress = percent / 100f) }
                 }
             }
-            report(0f)
             val blob = try {
-                up.upload(attachment, report)
+                uploadGate.withPermit {
+                    report(0f)
+                    up.upload(attachment, report)
+                }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: UploadSignException) {
