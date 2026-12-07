@@ -35,7 +35,8 @@ import org.robolectric.annotation.GraphicsMode
 
 /**
  * Design review of the search (S15): the empty screen with its one line, messages with the match
- * in bold, rooms, people, a search in one room, results from the offline cache, the failed line.
+ * in bold, rooms, people, a search in one room, results from the offline cache, the failed line,
+ * and a search whose pages so far had nothing to show, paging on.
  * Dark and light, English and German, at 320 and 411 dp and font scale 1.0 and 2.0 into
  * `CRUXCOACH_UI_REVIEW_DIR`. Skipped unless that variable is set. Invented names, no people.
  */
@@ -139,10 +140,11 @@ class CommunitySearchUiReviewTest(
         online: Boolean = true,
         offline: Boolean = false,
         failed: Boolean = false,
+        hasMore: Boolean = false,
     ): SearchScreenState {
         val term = SearchTerm.of(input)
         val found = SearchResults(
-            term = term, scope = scope, room = room, failed = failed, offline = offline, messages = messages,
+            term = term, scope = scope, room = room, failed = failed, offline = offline, messages = messages, hasMore = hasMore,
             rooms = if (scope == SearchScope.ROOMS && term != null) CommunitySearch.matchRooms(ROOMS, term) else emptyList(), people = people,
         )
         val words = PeopleWording(you = if (locale == "de") "Du" else "You")
@@ -185,6 +187,9 @@ class CommunitySearchUiReviewTest(
     fun offline() = shoot("offline", "community_search_offline") {
         CommunitySearchContent(state("kilter", messages = kilterMessages.take(2), online = false, offline = true), SearchActions())
     }
+
+    @Test
+    fun paging() = shoot("paging", "community_search_more") { CommunitySearchContent(state("release", hasMore = true), SearchActions()) }
 
     @Test
     fun failed() = shoot("failed", "community_search_failed") { CommunitySearchContent(state("kilter", failed = true), SearchActions()) }

@@ -25,10 +25,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.runningFold
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -76,6 +78,12 @@ private data class SearchChoices(
     val person: String? = null,
 )
 
+/** What a search found, and the number of the query it answers. */
+private class Answer(val found: SearchResults, val query: Int)
+
+/** The same query: the same words, scope and room (a page more or "Retry" is not a new one). */
+private fun SearchResults.sameQuery(other: SearchResults) = term?.text == other.term?.text && scope == other.scope && room == other.room
+
 /**
  * The community search: messages (on the server, offline in the cache), rooms and people, with
  * the room from the route as a removable limit. The text field's text lives here ([input]), as
@@ -105,7 +113,7 @@ class CommunitySearchViewModel internal constructor(
     private val more = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private val wording = MutableStateFlow(PeopleWording())
 
-    private val results: Flow<SearchResults> = port.source?.let { source ->
+    private val results: Flow<Answer> = port.source?.let { source ->
         val queries = combine(typed, choices, port.online.distinctUntilChanged()) { text, c, online ->
             SearchQuery(text, c.scope, c.room.takeIf { c.scope == SearchScope.MESSAGES }, online, c.attempt)
         }
@@ -114,6 +122,9 @@ class CommunitySearchViewModel internal constructor(
             // Offline it builds and folds the cached timelines, online it reads and checks each page.
             .flowOn(work)
             .onEach { r -> port.requestProfiles(r.messages.map { it.author }.distinct()) }
+            // A new text, scope or room counts on, so the screen shows its results from the top.
+            .runningFold(null as Answer?) { last, r -> Answer(r, if (last != null && last.found.sameQuery(r)) last.query else (last?.query ?: 0) + 1) }
+            .filterNotNull()
             .shareIn(viewModelScope, SharingStarted.Lazily, replay = 1)
     } ?: emptyFlow()
 
@@ -123,8 +134,9 @@ class CommunitySearchViewModel internal constructor(
         port.profiles,
         port.hidden,
         wording,
-    ) { (found, chosen, online), rooms, profiles, hidden, words ->
-        buildSearchState(found, chosen.scope, chosen.room, chosen.person, online, rooms, profiles, hidden, port.me, words, System.currentTimeMillis() / 1000)
+    ) { (answer, chosen, online), rooms, profiles, hidden, words ->
+        val now = System.currentTimeMillis() / 1000
+        buildSearchState(answer.found, chosen.scope, chosen.room, chosen.person, online, rooms, profiles, hidden, port.me, words, now, answer.query)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SearchScreenState(scope = choices.value.scope, room = startRoom?.let { SearchRoom(it, "") }))
 
     fun onInput(text: String) {

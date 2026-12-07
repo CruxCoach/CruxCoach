@@ -53,6 +53,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -147,6 +149,7 @@ internal fun openResult(
  */
 @Composable
 fun CommunitySearchContent(state: SearchScreenState, actions: SearchActions, listState: LazyListState = rememberLazyListState()) {
+    NewResultsAtTheTop(state, listState)
     Scaffold(
         topBar = {
             Column {
@@ -178,6 +181,27 @@ fun CommunitySearchContent(state: SearchScreenState, actions: SearchActions, lis
         }
     }
     state.person?.let { PersonSheet(it, state.names, actions) }
+}
+
+/**
+ * A new query's results start at the top: the list would keep the last query's place, open the new
+ * results in the middle or at their end and page on unasked. Once they are in, not while the last
+ * results still show. The query seen last is kept across a result opened on top and rotation, so
+ * coming back does not jump. Runs in composition, so the next measure applies it.
+ */
+@Composable
+private fun NewResultsAtTheTop(state: SearchScreenState, listState: LazyListState) {
+    val seen = rememberSaveable(saver = SeenQuery.Saver) { SeenQuery(state.query) }
+    if (state.phase == SearchPhase.RESULTS && !state.refreshing && state.query != seen.query) {
+        listState.requestScrollToItem(0)
+        seen.query = state.query
+    }
+}
+
+private class SeenQuery(var query: Int) {
+    companion object {
+        val Saver = Saver<SeenQuery, Int>(save = { it.query }, restore = { SeenQuery(it) })
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -291,7 +315,10 @@ private fun Results(state: SearchScreenState, actions: SearchActions, listState:
     }
 }
 
-/** The end of the messages: the next page loads while it shows; failed, one line with "Retry". */
+/**
+ * The end of the messages: the next page loads while it shows (also as the only row, when the pages
+ * so far had nothing to show); failed, one line with "Retry".
+ */
 @Composable
 private fun MoreRow(state: SearchScreenState, actions: SearchActions) {
     if (state.moreFailed) {

@@ -63,9 +63,16 @@ class CommunitySearchViewModelTest {
         var cached: List<CommunityMessage> = emptyList()
         var fail = false
 
+        /** Pages before [found] whose messages the client leaves out (a hidden person's, say). */
+        var leftOutPages = 0
+
         override suspend fun messages(term: SearchTerm, room: String?, until: Long?): MessagePage {
             calls += "messages:${term.text}:$room"
             if (fail) throw CommunityException("query: HTTP 503")
+            if (leftOutPages > 0) {
+                leftOutPages--
+                return MessagePage(emptyList(), 1_900_000_000L - calls.size, hasMore = true, ids = setOf("left-out-${calls.size}"))
+            }
             return MessagePage(found, found.minOfOrNull { it.createdAt }, false)
         }
 
@@ -227,6 +234,44 @@ class CommunitySearchViewModelTest {
         assertTrue(port.fake.calls.isEmpty())
         type(vm, "tape")
         assertEquals(SearchPhase.NOTHING, vm.state.value.phase)
+    }
+
+    @Test
+    fun pagesWithNothingToShow_areNotNothingFound_theNextStepFindsTheOlderMessage() = runTest(main) {
+        port.fake.leftOutPages = 5
+        port.fake.found = listOf(message(1, mira, "Tape vom letzten Jahr"))
+        val vm = model()
+        type(vm, "tape")
+        assertEquals(4, port.fake.calls.size, "one step: four pages at most")
+        assertEquals(SearchPhase.RESULTS, vm.state.value.phase, "older messages may come: the list pages on")
+        assertTrue(vm.state.value.messages.isEmpty())
+        assertTrue(vm.state.value.hasMore)
+        vm.loadMore()
+        runCurrent()
+        assertEquals(listOf(message(1, mira, "").id), vm.state.value.messages.map { it.id })
+        assertFalse(vm.state.value.hasMore)
+        assertEquals(6, port.fake.calls.size)
+    }
+
+    @Test
+    fun aNewText_scopeOrRoom_isANewQuery_aRetryIsNot() = runTest(main) {
+        port.fake.found = listOf(message(1, mira, "Tape"))
+        val vm = model(SavedStateHandle(mapOf("room" to room)))
+        type(vm, "tape")
+        val first = vm.state.value.query
+        vm.retry()
+        runCurrent()
+        assertEquals(first, vm.state.value.query)
+        type(vm, "tapes")
+        val second = vm.state.value.query
+        assertTrue(second > first)
+        vm.clearRoom()
+        runCurrent()
+        val third = vm.state.value.query
+        assertTrue(third > second)
+        vm.setScope(SearchScope.ROOMS)
+        runCurrent()
+        assertTrue(vm.state.value.query > third)
     }
 
     @Test
