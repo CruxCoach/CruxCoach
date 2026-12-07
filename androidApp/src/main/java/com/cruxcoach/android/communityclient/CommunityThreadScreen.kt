@@ -179,7 +179,7 @@ fun CommunityThreadContent(
             bottom = if (bar) ({ ThreadBottomBar(state, actions, attach, draft) }) else null,
             modifier = Modifier.testTag("community_thread"),
         ) {
-            Timeline(timeline, actions, listState, scroll)
+            Timeline(timeline, actions, listState, scroll, mark = CommunityView.Surface.THREAD)
         }
         timeline.dm?.let { DmOverlays(it, actions.dm) }
     }

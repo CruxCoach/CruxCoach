@@ -35,20 +35,35 @@ fun CommunityHomeScreen(
     val showList = member && !state.askName
     var accountOpen by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(showList) { if (!showList) accountOpen = false }
-    BackHandler(enabled = accountOpen) { accountOpen = false }
+    // The account replaces the list in place; the timing marks see that as a move of its own.
+    val closeAccount = {
+        CommunityPerf.nav.inPlace(CommunityView.ACCOUNT, CommunityView.LIST)
+        accountOpen = false
+    }
+    BackHandler(enabled = accountOpen, onBack = closeAccount)
     when {
         showList && accountOpen -> {
             val accountViewModel: CommunityAccountViewModel = hiltViewModel()
             val account by accountViewModel.state.collectAsStateWithLifecycle()
-            CommunityAccountScreen(account, rememberAccountActions(accountViewModel, onBack = { accountOpen = false }))
+            CommunityShownMark(CommunityView.Surface.ACCOUNT, ready = account.npub.isNotEmpty())
+            CommunityAccountScreen(account, rememberAccountActions(accountViewModel, onBack = closeAccount))
         }
         showList -> {
             // The first frame already shows the rooms of a client that runs, with DM names in the user's words.
             val words = rememberPeopleWording()
             val list by remember(listViewModel) { listViewModel.stateWith(words) }.collectAsStateWithLifecycle()
+            CommunityShownMark(CommunityView.Surface.LIST, ready = list.listLoaded || !list.isEmpty)
             CommunityListScreen(
                 state = list,
-                actions = rememberListActions(listViewModel, onOpenRoom, onOpenAccount = { accountOpen = true }, onSearch = onOpenSearch),
+                actions = rememberListActions(
+                    listViewModel,
+                    onOpenRoom,
+                    onOpenAccount = {
+                        CommunityPerf.nav.inPlace(CommunityView.LIST, CommunityView.ACCOUNT)
+                        accountOpen = true
+                    },
+                    onSearch = onOpenSearch,
+                ),
                 onNavigateBack = onNavigateBack,
                 listState = listState,
             )

@@ -393,6 +393,8 @@ fun CruxCoachNavHost(
     // Wake lock and bottom bar read navBackStackEntry in their own composables,
     // so navigation changes only recompose THEM — not the entire NavHost.
     WakeLockEffect(navController, startViewModel)
+    // Timing marks of the community's navigations, for measuring on a phone (silent unless switched on there).
+    com.cruxcoach.android.communityclient.CommunityNavMarksEffect(navController)
 
     CompositionLocalProvider(
         LocalBleShareManager provides startViewModel.bleShareManager,
