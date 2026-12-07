@@ -206,6 +206,7 @@ class CommunityClientHolder @Inject constructor(
         .flowOn(Dispatchers.Default)
 
     private var client: CommunityClient? = null
+    private var media: CommunityMediaStore? = null
     private var clientScope: CoroutineScope? = null
     private var clientKey: Pair<CommunityEndpoint, String>? = null
 
@@ -374,6 +375,8 @@ class CommunityClientHolder @Inject constructor(
     fun forgetCommunity() {
         // Favourites and muted rooms of this key and community go with it.
         RoomPrefsStore.scopeOf(readSetup())?.let(roomPrefsStore::clear)
+        // So do its images and files: memory, disk cache, downloads, read token.
+        wipeMedia()
         prefs.edit().remove(KEY_HOST).remove(KEY_SECURE).remove(KEY_JOINED_PUBKEY).remove(KEY_ASK_NAME_PUBKEY).apply()
         closeClient()
         _setup.value = readSetup()
@@ -405,6 +408,26 @@ class CommunityClientHolder @Inject constructor(
         }
     }
 
+    /**
+     * The joined community's media on this phone (read token, own media client and image loader,
+     * cache), made with its client and gone with it.
+     */
+    @Synchronized
+    fun media(): CommunityMediaStore? {
+        client()
+        return media
+    }
+
+    /**
+     * Wipes the joined community's images and files from this phone: memory, disk cache,
+     * downloads and the read token. (Slice 8's "forget" calls it; until then [forgetCommunity] does.)
+     */
+    @Synchronized
+    fun wipeMedia() {
+        media?.wipe()
+        prefs.getString(KEY_HOST, null)?.let { CommunityMediaStore.wipeDisk(context, CommunityEndpoint(it, prefs.getBoolean(KEY_SECURE, true))) }
+    }
+
     /** The running client for the joined community, created and started on first use. */
     @Synchronized
     fun client(): CommunityClient? {
@@ -423,11 +446,14 @@ class CommunityClientHolder @Inject constructor(
             // Its own scope, so closing the client ends everything it started.
             val ownScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
             clientScope = ownScope
+            val communitySigner = QuartzCommunitySigner(signer = boundSigner, publicKey = { pubkey })
+            // Media go through a client of their own, never the app's: see CommunityMediaStore.
+            media = CommunityMediaStore.create(context, endpoint, communitySigner, clock, needsUser = { usesAmber }, scope = ownScope)
             client = CommunityClient(
                 endpoint = endpoint,
                 socketFactory = sockets,
                 http = http,
-                signer = QuartzCommunitySigner(signer = boundSigner, publicKey = { pubkey }),
+                signer = communitySigner,
                 verifier = QuartzEventVerifier,
                 clock = clock,
                 scope = ownScope,
@@ -475,6 +501,8 @@ class CommunityClientHolder @Inject constructor(
 
     @Synchronized
     private fun closeClient() {
+        media?.close()
+        media = null
         client?.stop()
         // Give the session a moment to close its socket, then end whatever the client still runs.
         val closing = clientScope

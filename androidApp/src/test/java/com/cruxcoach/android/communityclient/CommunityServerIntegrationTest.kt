@@ -10,6 +10,9 @@ import com.cruxcoach.communityclient.CommunityInvite
 import com.cruxcoach.communityclient.CommunityJoin
 import com.cruxcoach.communityclient.LeaveOutcome
 import com.cruxcoach.communityclient.CommunityKinds
+import com.cruxcoach.communityclient.MediaKind
+import com.cruxcoach.communityclient.MediaReadTokens
+import com.cruxcoach.communityclient.MessageMedia
 import com.cruxcoach.communityclient.MentionCandidate
 import com.cruxcoach.communityclient.ReadStateBlob
 import com.cruxcoach.communityclient.Mentions
@@ -34,16 +37,25 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.junit.Assume.assumeTrue
 import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
 import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import java.util.zip.CRC32
+import java.util.zip.Deflater
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -60,7 +72,10 @@ import kotlin.test.assertTrue
  *
  * The owner creates a stream room and a forum, and mints a one-use invite. A
  * fresh key reads and accepts the rules, claims the invite, lists the rooms,
- * joins, posts, replies, sees the owner's messages arrive live, and leaves the community again.
+ * joins, posts, replies, and sees the owner's messages arrive live. The owner
+ * uploads a picture and posts it; the joiner's media client loads it with a
+ * read token, and a request without one is refused. Then the joiner leaves the
+ * community again.
  *
  * It runs the app's OkHttp transport and the shared protocol core. Signing uses
  * [JvmTestSigner]: the app's Quartz signer cannot load in the Java 17 test runtime.
@@ -123,6 +138,9 @@ class CommunityServerIntegrationTest {
             val ownerMessage = owner.sendMessage(streamId, "hello from the owner").also { assertAccepted(it) }.event
             val withOwner = withTimeout(30_000) { joiner.streamTimeline(streamId).first { s -> s.messages.any { it.id == ownerMessage.id } } }
             assertEquals("hello from the owner", withOwner.messages.first { it.id == ownerMessage.id }.content)
+
+            // Media: the owner's picture reaches the joiner as an attachment; its media client loads the same bytes.
+            checkMedia(endpoint, owner, ownerSigner, joiner, joinerSigner, streamId)
 
             // The joiner posts and replies in the owner's thread; the thread shows the reply.
             assertAccepted(joiner.sendMessage(streamId, "hello from CruxCoach"))
@@ -307,6 +325,89 @@ class CommunityServerIntegrationTest {
         val result = OkHttpCommunityHttp(http).post(url, body, mapOf("Content-Type" to "application/json", "Authorization" to header))
         assertEquals(200, result.status, result.body)
         return Json.parseToJsonElement(result.body).jsonObject["url"]!!.jsonPrimitive.content
+    }
+
+    /**
+     * The owner uploads a PNG (`PUT /upload`, a kind:24242 `t=upload` token, `X-SHA-256`) and posts
+     * it with its `imeta`; the joiner's timeline shows it as one image, the slice's media client
+     * loads it with a read token and gets the same bytes, and a request without a token is refused.
+     */
+    private suspend fun checkMedia(
+        endpoint: CommunityEndpoint,
+        owner: CommunityClient,
+        ownerSigner: JvmTestSigner,
+        joiner: CommunityClient,
+        joinerSigner: JvmTestSigner,
+        streamId: String,
+    ) {
+        val png = tinyPng()
+        val hash = sha256Hex(png)
+        val now = clock.nowSeconds()
+        val uploadToken = ownerSigner.sign(
+            UnsignedEvent(
+                now, 24242,
+                listOf(listOf("t", "upload"), listOf("x", hash), listOf("expiration", (now + 60).toString()), listOf("server", endpoint.host)),
+                "Upload a test picture",
+            ),
+        )
+        val upload = Request.Builder().url(endpoint.httpUrl("/upload"))
+            .put(png.toRequestBody("image/png".toMediaType()))
+            .header("Authorization", "Nostr " + Base64.getEncoder().encodeToString(uploadToken.toJson().toByteArray()))
+            .header("X-SHA-256", hash)
+            .build()
+        val descriptor = withContext(Dispatchers.IO) {
+            http.newCall(upload).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) println("community-it: upload refused ${response.code}: $body")
+                assertTrue(response.isSuccessful, "upload: ${response.code} $body")
+                Json.parseToJsonElement(body).jsonObject
+            }
+        }
+        val url = descriptor["url"]!!.jsonPrimitive.content
+        assertEquals(hash, descriptor["sha256"]!!.jsonPrimitive.content, "the relay keeps the bytes as uploaded")
+        val imeta = listOf("imeta", "url $url", "m image/png", "x $hash", "dim 8x8", "size ${png.size}")
+        val posted = owner.session.publish(UnsignedEvent(clock.nowSeconds(), CommunityKinds.STREAM_MESSAGE, listOf(listOf("h", streamId), imeta), "![image]($url)"))
+        assertAccepted(posted)
+        val message = withTimeout(30_000) { joiner.streamTimeline(streamId).first { s -> s.messages.any { it.id == posted.event.id } } }
+            .messages.first { it.id == posted.event.id }
+        val media = MessageMedia.of(message.displayContent, message.carriedTags, endpoint, allowInsecure = true)
+        val image = media.attachments.single()
+        assertEquals(MediaKind.IMAGE, image.kind)
+        assertEquals("", media.text, "the Markdown image leaves the text")
+
+        val tokens = MediaReadTokens(endpoint.host, joinerSigner, clock) { false }
+        val loaded = CommunityMediaHttp(endpoint, tokens, allowInsecure = true).bytes(image.ref, "image/png", CommunityMediaStore.IMAGE_MAX_BYTES)
+        assertContentEquals(png, loaded)
+        val bare = withContext(Dispatchers.IO) { http.newCall(Request.Builder().url(url).build()).execute().use { it.code } }
+        println("community-it: media loaded with a read token, ${loaded.size} bytes; without one: $bare")
+        assertTrue(bare == 401 || bare == 403, "a request without a read token is refused: $bare")
+    }
+
+    /** An 8 × 8 RGB PNG with only IHDR, IDAT and IEND: the relay refuses pictures with metadata chunks. */
+    private fun tinyPng(): ByteArray {
+        val size = 8
+        val raw = ByteArrayOutputStream()
+        val seed = (System.nanoTime() and 0x3F).toInt()
+        for (y in 0 until size) {
+            raw.write(0)
+            for (x in 0 until size) {
+                raw.write(30 * x)
+                raw.write(200 - 20 * y)
+                raw.write(seed + 60)
+            }
+        }
+        val deflater = Deflater().apply { setInput(raw.toByteArray()); finish() }
+        val idat = ByteArrayOutputStream()
+        val buffer = ByteArray(1024)
+        while (!deflater.finished()) idat.write(buffer, 0, deflater.deflate(buffer))
+        deflater.end()
+        fun chunk(type: String, data: ByteArray): ByteArray {
+            val crc = CRC32().apply { update(type.toByteArray()); update(data) }.value
+            return ByteBuffer.allocate(12 + data.size).putInt(data.size).put(type.toByteArray()).put(data).putInt(crc.toInt()).array()
+        }
+        val header = ByteBuffer.allocate(13).putInt(size).putInt(size).put(8).put(2).put(0).put(0).put(0).array()
+        val signature = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+        return signature + chunk("IHDR", header) + chunk("IDAT", idat.toByteArray()) + chunk("IEND", ByteArray(0))
     }
 
     private fun assertAccepted(result: com.cruxcoach.communityclient.PublishResult) {
