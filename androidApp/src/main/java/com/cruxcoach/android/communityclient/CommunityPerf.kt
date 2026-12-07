@@ -10,6 +10,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.navigation.NavController
 import com.cruxcoach.android.ui.navigation.Routes
 import com.cruxcoach.communityclient.ChannelType
+import com.cruxcoach.communityclient.RoomNotice
 
 /**
  * Timing marks of the community for measuring on a phone, silent unless switched on there:
@@ -31,7 +32,21 @@ internal object CommunityPerf {
         // The next frame's callback: by then the main thread finished the frame drawn now (or the one a change asks for).
         afterFrame = { block -> Choreographer.getInstance().postFrameCallback { block() } },
     )
+
+    /** One line per notification shown: how old its newest message is, and what found it. */
+    fun noticesPosted(notices: List<RoomNotice>, nowSeconds: Long, source: NotifySource) {
+        if (notices.isEmpty() || !switchedOn()) return
+        notices.forEach { Log.i(TAG, noticeLine(it, nowSeconds, source)) }
+    }
 }
+
+/** What found a notification: the notification worker's background check, or the open app's session as the message came ([CommunityLiveNotices]). */
+internal enum class NotifySource(val label: String) { POLL("poll"), LIVE("live") }
+
+/** The log line of [notice]: age of its newest message in seconds, the source, why it notifies and how many it counts. */
+internal fun noticeLine(notice: RoomNotice, nowSeconds: Long, source: NotifySource): String =
+    "event=community_notify_age age_s=${nowSeconds - notice.latest.createdAt} source=${source.label} " +
+        "reason=${notice.latest.reason.name.lowercase()} count=${notice.count}"
 
 /** A screen as the marks name it: its kind, never which room. [surface]: the composable that reports it. */
 internal enum class CommunityView(val label: String, val surface: Surface?) {

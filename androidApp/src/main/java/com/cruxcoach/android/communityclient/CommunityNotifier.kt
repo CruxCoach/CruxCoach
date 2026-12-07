@@ -85,7 +85,8 @@ internal fun CommunityNotifyPort.maySignIn(): Boolean {
  * "all" ([CommunityNotifyPoller], [CommunityNotifyCheck]).
  * It runs only for a joined community with the feature on, a key on this phone (never Amber), the
  * switch on and notifications allowed; otherwise it connects to nothing and signs nothing. It
- * never throws and never logs a message, a name or a room: only how it ended.
+ * never throws and never logs a message, a name or a room: only how it ended and, switched on for
+ * measuring ([CommunityPerf]), how old each notification's newest message is.
  */
 class CommunityNotifier internal constructor(
     private val joined: () -> Boolean,
@@ -157,7 +158,11 @@ class CommunityNotifier internal constructor(
         } else if (plan.cancel.isNotEmpty()) {
             sink.cancel(plan.cancel)
         }
-        if (plan.post.isNotEmpty()) sink.post(target, plan.post)
+        if (plan.post.isNotEmpty()) {
+            sink.post(target, plan.post)
+            // For measuring delivery on a phone: each one's age and source, silent unless switched on there.
+            CommunityPerf.noticesPosted(plan.post, clock.nowSeconds(), NotifySource.POLL)
+        }
         Log.i(TAG, "event=community_notify_plan posted=${plan.post.size} cancelled=${plan.cancel.size}")
         return when (plan.outcome) {
             NotifyOutcome.FIRST_RUN -> NotifyRun.FIRST_RUN
