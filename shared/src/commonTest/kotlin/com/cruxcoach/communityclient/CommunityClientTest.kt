@@ -113,6 +113,59 @@ class CommunityClientTest {
 
     private fun CommunityClient.item(id: String) = rooms.value.rooms.single { it.channel.id == id }
 
+    /** After the line dropped: the session's next try connects and signs in. */
+    private fun TestScope.signInAgain() {
+        testScheduler.advanceTimeBy(1_000)
+        runCurrent()
+        factory.last.listener.onOpen()
+        factory.last.listener.onMessage("""["AUTH","c${factory.sockets.size}"]""")
+        runCurrent()
+        factory.last.listener.onMessage("""["OK","${signer.signed.last { it.kind == 22242 }.id}",true,""]""")
+        runCurrent()
+    }
+
+    /** How often a message with [text] went out to the relay, over every connection. */
+    private fun published(text: String) = factory.sockets.sumOf { socket -> socket.frames("EVENT").count { "\"content\":\"$text\"" in it } }
+
+    private fun answer(text: String, ok: Boolean, reason: String = "") =
+        factory.last.listener.onMessage("""["OK","${signer.signed.last { it.content == text }.id}",$ok,"$reason"]""")
+
+    /**
+     * A message written while the line was down goes out by itself once the session is back:
+     * exactly once, also over a further reconnect. One the relay refused keeps "Nochmal".
+     */
+    @Test
+    fun aMessageWrittenOffline_goesOutOnce_whenTheSessionIsBack() = runTest {
+        val (client, scope) = startedClient()
+        client.outbox.send(JOINED, "refused", emptyList())
+        runCurrent()
+        answer("refused", ok = false, reason = "blocked: not allowed")
+        runCurrent()
+        factory.last.listener.onClosed(null)
+        runCurrent()
+        val offline = client.outbox.send(JOINED, "written offline", emptyList())
+        runCurrent()
+        val failed = client.outbox.items.value.single { it.localId == offline }
+        assertEquals(OutgoingState.FAILED, failed.state)
+        assertTrue(failed.error.orEmpty().startsWith(PUBLISH_NOT_SENT))
+        assertEquals(0, published("written offline"))
+
+        signInAgain()
+        assertEquals(1, published("written offline"))
+        answer("written offline", ok = true)
+        runCurrent()
+        assertEquals(OutgoingState.SENT, client.outbox.items.value.single { it.localId == offline }.state)
+
+        factory.last.listener.onClosed(null)
+        runCurrent()
+        signInAgain()
+        assertEquals(1, published("written offline"), "never twice")
+        assertEquals(1, published("refused"))
+        assertEquals(OutgoingState.FAILED, client.outbox.items.value.single { it.text == "refused" }.state)
+        client.stop()
+        scope.cancel()
+    }
+
     /** The member list tells where the user is the only owner: there the relay refuses a leave. */
     @Test
     fun loadRooms_marksTheRoomsWhereTheUserIsTheOnlyOwner() = runTest {
