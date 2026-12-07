@@ -2,6 +2,9 @@ package com.cruxcoach.android.communityclient
 
 import android.app.Application
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -29,6 +32,7 @@ import com.cruxcoach.communityclient.ChannelMember
 import com.cruxcoach.communityclient.CommunityMessage
 import com.cruxcoach.communityclient.RoomListItem
 import com.cruxcoach.communityclient.SessionState
+import com.cruxcoach.communityclient.ThreadRef
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -147,6 +151,32 @@ class CommunityDmScreensTest {
         compose.onNodeWithText("Server kann mitlesen").assertIsDisplayed().performClick()
         assertEquals(true, honesty)
         compose.onNode(hasText("Nachricht an Mira Stein", substring = true), useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun aThreadInADm_saysTheServerCanRead_too_andOpensTheSheet() {
+        var honesty: Boolean? = null
+        val head = CommunityMessage("%064x".format(1), MIRA_DM, MIRA, 1_800_000_000L, 9, "Hallo!", null, false, emptyList())
+        val reply = CommunityMessage("%064x".format(2), MIRA_DM, ME, 1_800_000_060L, 9, "Hi!", ThreadRef(head.id, head.id), false, emptyList())
+        val members = DmFixtures.miraDm.channel.participants.map { ChannelMember(it, "member") }
+        fun timeline(info: DmInfo) = RoomScreenState(
+            channelId = MIRA_DM, room = DmFixtures.miraDm, header = RoomHeader(name = info.look.title),
+            items = buildThreadTimeline(head, listOf(reply), emptyList(), ME, null, emptySet()) { 20_000L },
+            loading = false, people = roomPeople(PROFILES, members, shownPeople(listOf(head, reply)), ME), me = ME, today = 20_000L,
+            readUpTo = reply.createdAt, dm = info,
+        )
+        var open by mutableStateOf(false)
+        compose.setContent {
+            MaterialTheme {
+                CommunityThreadContent(
+                    ThreadScreenState(timeline(DmInfo(looks.getValue(MIRA_DM), honestyOpen = open)), head.id, isTopic = false),
+                    RoomActions(dm = DmActions(onHonesty = { honesty = it; open = it })),
+                )
+            }
+        }
+        compose.onNodeWithText("Server kann mitlesen").assertIsDisplayed().performClick()
+        assertEquals(true, honesty)
+        compose.onNodeWithTag("community_dm_honesty").assertIsDisplayed()
     }
 
     @Test

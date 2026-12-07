@@ -33,6 +33,7 @@ import com.cruxcoach.communityclient.ChannelMember
 import com.cruxcoach.communityclient.CommunityMessage
 import com.cruxcoach.communityclient.RoomListItem
 import com.cruxcoach.communityclient.SessionState
+import com.cruxcoach.communityclient.ThreadRef
 import org.junit.Assume
 import org.junit.Rule
 import org.junit.Test
@@ -50,8 +51,8 @@ import java.time.ZoneId
 /**
  * Design review of direct messages: the list with "Direct" (a 1:1 DM, a group DM, a new
  * stranger's DM with unread), the people picker with two picks, a 1:1 DM with "Server can read",
- * that chip's sheet, a group DM with its menu, the stranger line, and "+" in the composer with
- * the attachment line. Every screen dark and light, English and German, at 320 and 411 dp and
+ * that chip's sheet, a group DM with its menu, the stranger line, "+" in the composer with the
+ * attachment line, and a reply thread in a DM with the chip. Every screen dark and light, English and German, at 320 and 411 dp and
  * font scale 1.0 and 2.0 into `CRUXCOACH_UI_REVIEW_DIR`. Skipped unless that variable is set.
  * Invented names only, initials instead of pictures.
  */
@@ -215,6 +216,15 @@ class CommunityDmUiReviewTest(
     /** Paul wrote first and the user never answered: his name on top with "Hide" and "Hide person". */
     @Test
     fun stranger() = shoot("stranger", waitFor = "Moonboard") { Room(dmState(DmFixtures.paulDm, paulTalk)) }
+
+    /** A reply thread in Mira's DM: "Server can read" under the bar, as on the DM itself. */
+    @Test
+    fun thread() = shoot("thread", waitFor = "Projekte") {
+        val head = miraTalk.first()
+        val replies = miraTalk.drop(1).map { it.copy(thread = ThreadRef(head.id, head.id)) }
+        val items = buildThreadTimeline(head, replies, emptyList(), ME, replies.last().createdAt, emptySet(), ::dayOf)
+        CommunityThreadContent(ThreadScreenState(dmState(DmFixtures.miraDm, miraTalk).copy(items = items), head.id, isTopic = false), RoomActions())
+    }
 
     /** "+" in a DM's composer: the line about attachments above the three options. */
     @Test
