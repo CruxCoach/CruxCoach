@@ -110,6 +110,9 @@ class CommunityDmStateTest {
         assertFalse(hasUnreadForDot(ROOMS.rooms, mapOf(TEAM_DM to UNREAD.getValue(TEAM_DM)), setOf(TEAM_DM)))
         assertTrue(hasUnreadForDot(ROOMS.rooms, mapOf("training" to RoomUnread(3, mentioned = true)), setOf("training")))
 
+        // No Leave for a DM, also not when asked for one (Buzz offers none: the same people would open the old DM).
+        assertNull(buildListState(ROOMS, UNREAD, RoomPrefs(), SessionState.Ready, RoomListChoices(confirmLeave = TEAM_DM), dmLooks = looks).confirmLeave)
+
         val failure = RoomActionFailure(RoomAction.HIDE, MIRA_DM, PublishError.REFUSED)
         val state = buildListState(ROOMS, UNREAD, RoomPrefs(), SessionState.Ready, RoomListChoices(failure = failure), dmLooks = looks)
         assertTrue(state.failureIsDm)
@@ -117,15 +120,13 @@ class CommunityDmStateTest {
     }
 
     @Test
-    fun aDmsScreen_offersHideToAll_addAndLeaveToGroups_andNamesTheStranger() {
-        val one = buildDmInfo(DmFixtures.miraDm, looks.getValue(MIRA_DM), DmChoices(confirmLeave = true), emptyList())!!
+    fun aDmsScreen_offersHideToAll_addToGroups_andNamesTheStranger() {
+        val one = buildDmInfo(DmFixtures.miraDm, looks.getValue(MIRA_DM), DmChoices(), emptyList())!!
         assertFalse(one.canAdd)
-        assertFalse(one.confirmLeave, "a 1:1 DM cannot be left")
         assertNull(one.stranger)
 
-        val group = buildDmInfo(DmFixtures.teamDm, looks.getValue(TEAM_DM), DmChoices(confirmLeave = true), emptyList())!!
+        val group = buildDmInfo(DmFixtures.teamDm, looks.getValue(TEAM_DM), DmChoices(), emptyList())!!
         assertTrue(group.canAdd)
-        assertTrue(group.confirmLeave)
 
         val stranger = buildDmInfo(DmFixtures.paulDm, looks.getValue(PAUL_DM), DmChoices(), emptyList())!!
         assertEquals(PAUL, stranger.stranger)

@@ -31,7 +31,7 @@ internal suspend fun openDmOrError(block: suspend () -> DmOpened): Pair<String?,
 
 /**
  * What a room screen does with DMs: "Message" on a person's sheet in any room, and on a DM's own
- * screen its menu (hide, leave a group, add people), the honesty sheet and the stranger line.
+ * screen its menu (hide, add people to a group), the honesty sheet and the stranger line.
  * [hidePerson] is the room screen's "Hide person".
  */
 internal class DmControls(
@@ -48,7 +48,7 @@ internal class DmControls(
     private val _opened = MutableStateFlow<String?>(null)
     private val _failure = MutableStateFlow<PublishError?>(null)
 
-    /** Why the last hide, leave or "Message" did not go through, until it was shown (a room's screen has it too). */
+    /** Why the last hide or "Message" did not go through, until it was shown (a room's screen has it too). */
     val failure: StateFlow<PublishError?> = _failure.asStateFlow()
 
     /** A DM opened from here ("Message", "Add person"), until the screen went there. */
@@ -76,10 +76,6 @@ internal class DmControls(
 
     fun setHonesty(open: Boolean) = choices.update { it.copy(honestyOpen = open, menuOpen = false) }
 
-    fun askLeave() = choices.update { it.copy(confirmLeave = true, menuOpen = false) }
-
-    fun cancelLeave() = choices.update { it.copy(confirmLeave = false) }
-
     fun clearError() {
         _failure.value = null
     }
@@ -87,23 +83,18 @@ internal class DmControls(
     /** Out of the list for the user (kind:41012) until someone writes; the screen goes back. */
     fun hide() = act { c -> c.hideDm(channelId) }
 
-    /** Leaves a group DM (kind:9022); the screen goes back. */
-    fun leave() = act(leaving = true) { c -> c.leaveRoom(channelId) }
-
     /** "Hide person" on the stranger line: the person who opened it, in every room on this device. */
     fun hidePerson(pubkey: String) {
         if (pubkey != client?.me) holder.setHidden(pubkey, true)
     }
 
-    private fun act(leaving: Boolean = false, block: suspend (CommunityClient) -> PublishResult) {
+    private fun act(block: suspend (CommunityClient) -> PublishResult) {
         val c = client ?: return
         if (choices.value.busy) return
         _failure.value = null
-        choices.update { it.copy(busy = true, menuOpen = false, confirmLeave = false) }
+        choices.update { it.copy(busy = true, menuOpen = false) }
         scope.launch {
             val error = publishError { block(c) }
-            // Left: mute belonged to that membership.
-            if (error == null && leaving) holder.forgetRoom(channelId)
             _failure.value = error
             choices.update { it.copy(busy = false, gone = error == null) }
         }
@@ -133,7 +124,11 @@ internal class DmControls(
         val chosen = choices.value.picker?.takeIf { !it.busy && it.picked.isNotEmpty() } ?: return
         choices.update { it.copy(picker = chosen.copy(busy = true, error = null)) }
         scope.launch {
-            val (id, error) = openDmOrError { c.addToDm(channelId, chosen.picked) }
+            val (found, failed) = openDmOrError { c.addToDm(channelId, chosen.picked) }
+            // The same DM back: the relay finds a DM by everyone it started with, and someone picked
+            // was in it before (left or removed); it adds nobody. Nothing to go to.
+            val id = found?.takeIf { it != channelId }
+            val error = failed ?: if (id == null) PublishError.REFUSED else null
             choices.update { it.copy(picker = if (id != null) null else it.picker?.copy(busy = false, error = error)) }
             if (id != null) _opened.value = id
         }

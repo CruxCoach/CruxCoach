@@ -158,7 +158,8 @@ internal fun buildListState(
         failureIsDm = failure?.let { f -> rows.first { it.id == f.roomId }.dm != null } ?: false,
         // Only for a row on screen: with the unread filter a row can go while its menu is open.
         menuFor = choices.menuFor?.takeIf { id -> listOf(favorites, roomRows, forums, dms).any { section -> section.any { it.id == id } } },
-        confirmLeave = choices.confirmLeave?.let { id -> mine.firstOrNull { it.id == id && !it.onlyOwner } },
+        // Not a DM: the list offers no Leave there (see DmMenuButton).
+        confirmLeave = choices.confirmLeave?.let { id -> mine.firstOrNull { it.id == id && !it.onlyOwner && it.dm == null } },
     )
 }
 

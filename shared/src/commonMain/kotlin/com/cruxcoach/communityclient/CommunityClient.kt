@@ -604,9 +604,19 @@ class CommunityClient(
             return DmOpened(result, DirectMessages.find(_rooms.value.rooms, people), null)
         }
         dmHides.update { it.show(id, clock.nowSeconds()) }
+        if (response.created != true && !isMemberDm(id)) {
+            // Found, not made, and not in the list: the relay finds a DM by everyone it started with,
+            // also one the user left or was removed from, and does not add them back. No use to go there.
+            withTimeoutOrNull(READY_TIMEOUT_MS) { refreshRooms() }
+            if (!isMemberDm(id)) return DmOpened(result, null, response.created)
+            return DmOpened(result, id, response.created)
+        }
         scope.launch { refreshRooms() }
         return DmOpened(result, id, response.created)
     }
+
+    private fun isMemberDm(id: String): Boolean =
+        _rooms.value.rooms.any { it.channel.id == id && it.isMember && it.channel.type == ChannelType.DM }
 
     /**
      * Hides the DM [channelId] for the user (kind:41012) until someone writes in it again; the

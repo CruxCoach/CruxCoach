@@ -214,7 +214,7 @@ private fun JoinChip(compact: Boolean, onClick: () -> Unit) {
 @Composable
 private fun RoomMenu(row: RoomRow, expanded: Boolean, actions: CommunityListActions) {
     if (row.dm != null) {
-        DmRowMenu(row, row.dm, expanded, actions)
+        DmRowMenu(row, expanded, actions)
         return
     }
     DropdownMenu(expanded = expanded, onDismissRequest = actions.onCloseMenu, modifier = Modifier.testTag("community_room_menu")) {
@@ -255,7 +255,7 @@ private fun RoomMenu(row: RoomRow, expanded: Boolean, actions: CommunityListActi
 internal fun LeaveDialog(row: RoomRow, actions: CommunityListActions) {
     AlertDialog(
         onDismissRequest = actions.onCancelLeave,
-        title = { Text(stringResource(if (row.dm != null) R.string.community_dm_leave_title else R.string.community_list_leave_title, row.name)) },
+        title = { Text(stringResource(R.string.community_list_leave_title, row.name)) },
         text = if (row.isPrivate) ({ Text(stringResource(R.string.community_list_leave_private)) }) else null,
         confirmButton = {
             TextButton(onClick = { actions.onLeave(row.id) }, modifier = Modifier.testTag("community_leave_confirm")) {

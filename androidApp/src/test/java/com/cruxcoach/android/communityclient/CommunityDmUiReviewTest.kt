@@ -208,7 +208,7 @@ class CommunityDmUiReviewTest(
     @Test
     fun honesty() = shoot("honesty", waitFor = "Kilterboard") { Room(dmState(DmFixtures.miraDm, miraTalk, DmChoices(honestyOpen = true))) }
 
-    /** A group DM of five with its menu open: Hide, Add person, Leave. */
+    /** A group DM of five with its menu open: Hide, Add person. */
     @Test
     fun group() = shoot("group", waitFor = "Samstag") { Room(dmState(DmFixtures.teamDm, teamTalk, DmChoices(menuOpen = true))) }
 
