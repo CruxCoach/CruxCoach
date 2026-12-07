@@ -99,12 +99,23 @@ data class ThreadView(
     val error: String? = null,
 )
 
-/** A forum room: topics newest first, with their comment counts. */
+/** One comment on a forum topic, as the topic list needs it: who wrote it and when. */
+data class ForumComment(val id: String, val author: String, val createdAt: Long)
+
+/**
+ * A forum room: topics newest first (deleted ones left out, edits applied), with their comments
+ * as far as loaded: the newest comments of the forum, and every comment of an older page's topics.
+ */
 data class ForumView(
     val posts: List<CommunityMessage> = emptyList(),
-    val commentCounts: Map<String, Int> = emptyMap(),
+    /** Topic id → its comments, oldest first. */
+    val comments: Map<String, List<ForumComment>> = emptyMap(),
+    val commentCounts: Map<String, Int> = comments.mapValues { it.value.size },
     /** Time of the newest topic or comment, for the read state. */
     val newestAt: Long? = null,
     val loading: Boolean = true,
+    /** Older topics exist; ask for them with the forum's older-page requests. */
+    val hasMore: Boolean = false,
+    val loadingOlder: Boolean = false,
     val error: String? = null,
 )

@@ -55,6 +55,14 @@ class CommunityProtocolTest {
         assertTrue(""""until":1751499000""" in older && """"before_id":"${id(11)}"""" in older && """"limit":200""" in older, older)
         val first = CommunityFilters.thread(CHANNEL, id(10)).toJson()
         assertFalse("until" in first || "before_id" in first)
+        // Older forum topics page the same way; the first page is the phone app's 50.
+        val topics = CommunityFilters.forumPosts(CHANNEL, before = WindowCursor(1_751_499_000, id(12))).toJson()
+        assertTrue(""""until":1751499000""" in topics && """"before_id":"${id(12)}"""" in topics && """"limit":50""" in topics, topics)
+        assertEquals("""{"kinds":[45001],"#h":["$CHANNEL"],"limit":50}""", CommunityFilters.forumPosts(CHANNEL).toJson())
+        assertEquals(
+            """{"kinds":[45003],"#h":["$CHANNEL"],"#e":["${id(12)}"],"limit":500}""",
+            CommunityFilters.forumComments(CHANNEL, listOf(id(12))).toJson(),
+        )
     }
 
     @Test

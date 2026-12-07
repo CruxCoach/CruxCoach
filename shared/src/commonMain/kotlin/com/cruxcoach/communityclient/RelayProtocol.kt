@@ -163,11 +163,40 @@ object CommunityFilters {
         limit = 1,
     )
 
-    /** Forum topics in one forum room, history and live. */
-    fun forumPosts(channelId: String, limit: Int = 50): RelayFilter = RelayFilter(
+    /**
+     * Forum topics in one forum room, newest first: history and live, or with [before] the page
+     * older than that cursor (the relay's composite REQ cursor, as for thread pages).
+     */
+    fun forumPosts(channelId: String, limit: Int = FORUM_PAGE, before: WindowCursor? = null): RelayFilter = RelayFilter(
         kinds = listOf(CommunityKinds.FORUM_POST),
         tags = mapOf('h' to listOf(channelId)),
+        until = before?.createdAt,
         limit = limit,
+        extensions = before?.let { mapOf("before_id" to JsonPrimitive(it.id)) }.orEmpty(),
+    )
+
+    /** Topics per page, as many as the Buzz phone app loads at all. */
+    const val FORUM_PAGE = 50
+
+    /** Comments in one forum room, newest first; with [topics], only those answering these topics. */
+    fun forumComments(channelId: String, topics: List<String>? = null, limit: Int = FORUM_COMMENTS): RelayFilter = RelayFilter(
+        kinds = listOf(CommunityKinds.FORUM_COMMENT),
+        tags = buildMap {
+            put('h', listOf(channelId))
+            topics?.let { put('e', it) }
+        },
+        limit = limit,
+    )
+
+    /** Comments a forum loads at first, for the counts and the newest activity of its topics. */
+    const val FORUM_COMMENTS = 500
+
+    /** Topics by id (one with fresh comments that is older than the loaded pages). */
+    fun forumTopicsById(channelId: String, ids: List<String>): RelayFilter = RelayFilter(
+        ids = ids,
+        kinds = listOf(CommunityKinds.FORUM_POST),
+        tags = mapOf('h' to listOf(channelId)),
+        limit = ids.size,
     )
 
     /**

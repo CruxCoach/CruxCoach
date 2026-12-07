@@ -628,9 +628,16 @@ class CommunityClient(
      * reply subscription and gives up after a few seconds, so a lost head never holds
      * the replies back for long. Edits,
      * deletions and reactions of a reply tag only that reply, so they come from a
-     * lookup by the replies' ids and from the room's live aux stream.
+     * lookup by the replies' ids and from the room's live aux stream. The newest [pageSize]
+     * events come first; earlier replies a page of [olderPageSize] at a time on [older].
      */
-    fun thread(channelId: String, rootId: String, older: Flow<Unit> = emptyFlow()): Flow<ThreadView> = channelFlow {
+    fun thread(
+        channelId: String,
+        rootId: String,
+        older: Flow<Unit> = emptyFlow(),
+        pageSize: Int = CommunityFilters.THREAD_PAGE,
+        olderPageSize: Int = CommunityFilters.THREAD_OLDER_PAGE,
+    ): Flow<ThreadView> = channelFlow {
         awaitReady()
         val buffer = TimelineBuffer(channelId, topLevelOnly = false)
         val lock = Mutex()
@@ -679,7 +686,7 @@ class CommunityClient(
                 val before = lock.withLock { if (!hasOlder || loadingOlder) null else cursor } ?: return@collect
                 update { loadingOlder = true; true }
                 val page = try {
-                    session.query(listOf(CommunityFilters.thread(channelId, rootId, CommunityFilters.THREAD_OLDER_PAGE, before = before)))
+                    session.query(listOf(CommunityFilters.thread(channelId, rootId, olderPageSize, before = before)))
                 } catch (e: CommunityException) {
                     update { loadingOlder = false; error = e.message; true }
                     return@collect
@@ -688,7 +695,7 @@ class CommunityClient(
                 update {
                     buffer.add(page)
                     page.forEach(::moveCursor)
-                    hasOlder = page.size >= CommunityFilters.THREAD_OLDER_PAGE
+                    hasOlder = page.size >= olderPageSize
                     loadingOlder = false
                     true
                 }
@@ -708,7 +715,7 @@ class CommunityClient(
                 if (item is SubscriptionItem.Event) update { buffer.add(listOf(item.event)) }
             }
         }
-        session.subscribe(listOf(CommunityFilters.thread(channelId, rootId))).collect { item ->
+        session.subscribe(listOf(CommunityFilters.thread(channelId, rootId, pageSize))).collect { item ->
             when (item) {
                 is SubscriptionItem.Event -> update {
                     if (!firstPageDone) {
@@ -722,7 +729,7 @@ class CommunityClient(
                     // the newest page again, which says nothing about how far paging already got.
                     update {
                         repliesLoaded = true
-                        if (!firstPageDone) hasOlder = firstPageEvents >= CommunityFilters.THREAD_PAGE
+                        if (!firstPageDone) hasOlder = firstPageEvents >= pageSize
                         firstPageDone = true
                         true
                     }
@@ -734,37 +741,163 @@ class CommunityClient(
         }
     }.conflate()
 
-    /** A forum room: topics, newest first, and how many comments each has. */
-    fun forum(channelId: String): Flow<ForumView> = callbackFlow {
+    /**
+     * A forum room: its newest topics, newest first, with their comments, live. Older topics come
+     * a page at a time on [older] ([pageSize] each, from the relay's composite cursor; the Buzz
+     * phone app stops at its first 50), each page with its topics' comments. A topic with fresh
+     * comments that is older than the loaded pages is looked up by id, so the newest activity is
+     * always in the list. Edits and deletions of topics come by the topics' ids and from the
+     * room's live aux stream; deleted topics are left out.
+     */
+    fun forum(channelId: String, pageSize: Int = CommunityFilters.FORUM_PAGE, older: Flow<Unit> = emptyFlow()): Flow<ForumView> = channelFlow {
         awaitReady()
-        val posts = LinkedHashMap<String, CommunityEvent>()
-        val comments = HashMap<String, MutableSet<String>>()
-        var newestCommentAt: Long? = null
-        var loaded = false
-        fun emit(error: String? = null) {
-            val list = posts.values.mapNotNull { CommunityMessage.fromEvent(it) }.sortedByDescending { it.createdAt }
-            val newest = listOfNotNull(list.firstOrNull()?.createdAt, newestCommentAt).maxOrNull()
-            trySend(ForumView(list, comments.mapValues { it.value.size }, newestAt = newest, loading = !loaded, error = error))
+        val lock = Mutex()
+        val topics = TimelineBuffer(channelId, topLevelOnly = false)
+        val comments = HashMap<String, LinkedHashMap<String, ForumComment>>()
+        val deletedComments = HashSet<String>()
+        val lookedUp = HashSet<String>()
+        var topicsLoaded = false
+        var commentsLoaded = false
+        var firstPageEvents = 0
+        var firstPageDone = false
+        var hasMore = false
+        var loadingOlder = false
+        var error: String? = null
+        // The oldest topic of the pages in the relay's order (newest first, then the highest id in that second).
+        var cursor: WindowCursor? = null
+        val firstPage = CompletableDeferred<Unit>()
+        fun moveCursor(event: CommunityEvent) {
+            val c = cursor
+            if (c == null || event.createdAt < c.createdAt || (event.createdAt == c.createdAt && event.id > c.id)) {
+                cursor = WindowCursor(event.createdAt, event.id)
+            }
         }
-        val postsJob = launch {
-            session.subscribe(listOf(CommunityFilters.forumPosts(channelId))).collect { item ->
+        fun addComment(event: CommunityEvent): Boolean {
+            if (event.kind != CommunityKinds.FORUM_COMMENT || event.channelId != channelId) return false
+            val topic = ThreadRef.of(event)?.rootId ?: return false
+            return comments.getOrPut(topic) { LinkedHashMap() }.put(event.id, ForumComment(event.id, event.pubkey, event.createdAt)) == null
+        }
+        fun addAux(events: Collection<CommunityEvent>): Boolean {
+            events.filter { it.kind == CommunityKinds.DELETION || it.kind == CommunityKinds.GROUP_DELETE_EVENT }
+                .forEach { deletedComments += it.tagValues("e") }
+            return topics.add(events)
+        }
+        fun view(): ForumView {
+            val list = topics.messages().filter { it.kind == CommunityKinds.FORUM_POST && !it.isDeleted }
+                .sortedWith(compareByDescending<CommunityMessage> { it.createdAt }.thenBy { it.id })
+            val byTopic = comments.mapValues { (_, all) -> all.values.filter { it.id !in deletedComments }.sortedBy { it.createdAt } }
+                .filterValues { it.isNotEmpty() }
+            val newest = listOfNotNull(list.firstOrNull()?.createdAt, byTopic.values.maxOfOrNull { it.last().createdAt }).maxOrNull()
+            return ForumView(list, byTopic, newestAt = newest, loading = false, hasMore = hasMore, loadingOlder = loadingOlder, error = error)
+        }
+        suspend fun update(change: () -> Boolean) = lock.withLock {
+            // The first show waits for topics and comments, so the order by activity does not jump.
+            if (change() && topicsLoaded && commentsLoaded) send(view())
+        }
+        suspend fun auxOf(ids: Collection<String>) {
+            if (ids.isEmpty()) return
+            val aux = try {
+                ids.chunked(AUX_LOOKUP_CHUNK).flatMap { session.query(listOf(CommunityFilters.auxFor(channelId, it))) }
+            } catch (e: CommunityException) {
+                emptyList()
+            }
+            update { addAux(aux) }
+        }
+        // Topics with comments that no page brought: one lookup per topic.
+        suspend fun lookUpCommentedTopics() {
+            val missing = lock.withLock {
+                val known = topics.messages().mapTo(HashSet()) { it.id }
+                (comments.keys - known - lookedUp).toList().also { lookedUp += it }
+            }
+            if (missing.isEmpty()) return
+            val found = try {
+                missing.chunked(TOPIC_LOOKUP_CHUNK).flatMap { session.query(listOf(CommunityFilters.forumTopicsById(channelId, it))) }
+            } catch (e: CommunityException) {
+                emptyList()
+            }
+            val ids = found.filter { it.kind == CommunityKinds.FORUM_POST }.map { it.id }
+            update { topics.add(found.filter { it.kind == CommunityKinds.FORUM_POST }) }
+            auxOf(ids)
+        }
+        launch(start = CoroutineStart.UNDISPATCHED) {
+            older.collect {
+                firstPage.await()
+                val before = lock.withLock { if (!hasMore || loadingOlder) null else cursor } ?: return@collect
+                update { loadingOlder = true; true }
+                val page = try {
+                    session.query(listOf(CommunityFilters.forumPosts(channelId, pageSize, before = before)))
+                } catch (e: CommunityException) {
+                    update { loadingOlder = false; error = e.message; true }
+                    return@collect
+                }
+                val posts = page.filter { it.kind == CommunityKinds.FORUM_POST }
+                val pageComments = if (posts.isEmpty()) emptyList() else try {
+                    session.query(listOf(CommunityFilters.forumComments(channelId, posts.map { it.id })))
+                } catch (e: CommunityException) {
+                    emptyList()
+                }
+                // The composite cursor always moves, so a full page may have more behind it.
+                update {
+                    topics.add(posts)
+                    pageComments.forEach(::addComment)
+                    page.forEach(::moveCursor)
+                    hasMore = page.size >= pageSize
+                    loadingOlder = false
+                    error = null
+                    true
+                }
+                auxOf(posts.map { it.id })
+            }
+        }
+        launch {
+            session.subscribe(listOf(CommunityFilters.roomAuxLive(channelId, clock.nowSeconds() - 2))).collect { item ->
+                if (item is SubscriptionItem.Event) update { addAux(listOf(item.event)) }
+            }
+        }
+        launch {
+            session.subscribe(listOf(CommunityFilters.forumComments(channelId))).collect { item ->
                 when (item) {
-                    is SubscriptionItem.Event -> if (posts.put(item.event.id, item.event) == null && loaded) emit()
-                    SubscriptionItem.Eose -> { loaded = true; emit() }
-                    is SubscriptionItem.Closed -> { loaded = true; emit(item.reason) }
+                    is SubscriptionItem.Event -> {
+                        update { addComment(item.event) }
+                        if (lock.withLock { commentsLoaded }) lookUpCommentedTopics()
+                    }
+                    SubscriptionItem.Eose -> {
+                        update { commentsLoaded = true; true }
+                        firstPage.await()
+                        lookUpCommentedTopics()
+                    }
+                    is SubscriptionItem.Closed -> update { commentsLoaded = true; true }
                 }
             }
         }
-        val commentsJob = launch {
-            val filter = RelayFilter(kinds = listOf(CommunityKinds.FORUM_COMMENT), tags = mapOf('h' to listOf(channelId)), limit = 500)
-            session.subscribe(listOf(filter)).filter { it is SubscriptionItem.Event }.collect { item ->
-                val event = (item as SubscriptionItem.Event).event
-                val parent = ThreadRef.of(event)?.rootId ?: return@collect
-                newestCommentAt = maxOf(newestCommentAt ?: 0, event.createdAt)
-                if (comments.getOrPut(parent) { HashSet() }.add(event.id) && loaded) emit()
+        session.subscribe(listOf(CommunityFilters.forumPosts(channelId, pageSize))).collect { item ->
+            when (item) {
+                is SubscriptionItem.Event -> update {
+                    if (!firstPageDone) {
+                        firstPageEvents++
+                        moveCursor(item.event)
+                    }
+                    topics.add(listOf(item.event))
+                }
+                SubscriptionItem.Eose -> {
+                    // Only the first page decides about older topics: after a reconnect the relay sends
+                    // the newest page again, which says nothing about how far paging already got.
+                    update {
+                        topicsLoaded = true
+                        if (!firstPageDone) hasMore = firstPageEvents >= pageSize
+                        firstPageDone = true
+                        true
+                    }
+                    firstPage.complete(Unit)
+                    val ids = lock.withLock { topics.messages().map { it.id } }
+                    launch { auxOf(ids) }
+                }
+                is SubscriptionItem.Closed -> {
+                    update { topicsLoaded = true; error = item.reason; true }
+                    firstPage.complete(Unit)
+                }
             }
         }
-        awaitClose { postsJob.cancel(); commentsJob.cancel() }
     }.conflate()
 }
 
@@ -803,6 +936,9 @@ private const val READY_TIMEOUT_MS = 15_000L
 
 /** Reply ids per aux lookup, to keep one filter small. */
 private const val AUX_LOOKUP_CHUNK = 200
+
+/** Topics per lookup by id. */
+private const val TOPIC_LOOKUP_CHUNK = 100
 
 /** Waits between tries to learn the relay's key. */
 private val RELAY_KEY_RETRY_SECONDS = listOf(1L, 2, 5, 10, 30, 60)
