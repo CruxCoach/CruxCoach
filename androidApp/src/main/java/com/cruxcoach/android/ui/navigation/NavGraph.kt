@@ -1120,11 +1120,10 @@ fun CruxCoachNavHost(
                 composable(
                     Routes.COMMUNITY,
                     arguments = listOf(navArgument("invite") { type = NavType.StringType; nullable = true; defaultValue = null }),
-                ) { entry ->
+                ) {
                     com.cruxcoach.android.communityclient.CommunityHomeScreen(
                         onNavigateBack = { navController.goBack() },
                         onOpenRoom = { id, type -> navController.navigate(Routes.communityRoom(id, type)) },
-                        initialInvite = entry.arguments?.getString("invite"),
                     )
                 }
                 composable(

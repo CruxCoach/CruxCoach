@@ -397,8 +397,9 @@ class MainActivity : AppCompatActivity() {
 
     /**
      * A community invite link (`https://community.cruxcoach.org/invite/<code>`) opens the
-     * Community preview on its join step. Feature and development builds only; the
-     * link is shown to the user, who decides whether to join.
+     * Community preview, where "Join" uses it. Feature and development builds only; nothing
+     * is sent before the user taps "Join". The code goes to the screen in memory, never into
+     * the navigation route, which Android keeps in saved state.
      */
     private fun extractCommunityInvite(intent: Intent?): String? {
         if (!com.cruxcoach.android.communityclient.CommunityClientHolder.isAvailable) return null
@@ -406,7 +407,8 @@ class MainActivity : AppCompatActivity() {
         val link = intent.data?.toString() ?: return null
         val invite = com.cruxcoach.communityclient.CommunityInvite.parse(link) ?: return null
         if (invite.endpoint != com.cruxcoach.android.communityclient.CommunityClientHolder.DEFAULT_COMMUNITY) return null
-        return com.cruxcoach.android.ui.navigation.Routes.community(link)
+        com.cruxcoach.android.communityclient.CommunityInviteInbox.put(invite)
+        return com.cruxcoach.android.ui.navigation.Routes.community()
     }
 
     /**

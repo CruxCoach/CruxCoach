@@ -295,6 +295,33 @@ class CommunityAccountsTest {
         assertTrue(accounts.mayAskPublicRelays())
     }
 
+    /**
+     * "Remove from device" tells honestly whether the key comes back: only the key the app key
+     * derives does. Afterwards no key is left, not even an earlier one.
+     */
+    @Test
+    fun removal_forgetsEveryKey_andOnlyTheDerivedKeyComesBack() {
+        val app = FakeApp(secret = "01".repeat(32).hexToBytes())
+        val vault = FakeVault()
+        val accounts = accounts(app, vault)
+        assertTrue(accounts.ownComesBack(), "no key made yet")
+        val derived = accounts.ensureOwn()
+        assertTrue(accounts.ownComesBack())
+
+        accounts.importOwn("03".repeat(32).hexToBytes())
+        assertFalse(accounts.ownComesBack(), "an imported key does not come back")
+        assertEquals(1, accounts.earlierCount())
+        app.usesAmber = true
+        assertFalse(accounts.ownComesBack())
+
+        accounts.forgetAll()
+        assertNull(vault.stored)
+        assertEquals(0, accounts.earlierCount())
+        assertNull(accounts.own())
+        app.usesAmber = false
+        assertEquals(derived.pubkey, accounts.ensureOwn().pubkey, "a later join derives the same key again")
+    }
+
     private fun accounts(
         app: FakeApp,
         vault: FakeVault,
@@ -327,6 +354,11 @@ class CommunityAccountsTest {
             saves++
             stored = own
             this.earlier = earlier
+        }
+        override fun clear() {
+            check(!failWrites) { "the community keys were not removed" }
+            stored = null
+            earlier = emptyList()
         }
     }
 
