@@ -557,11 +557,13 @@ class CommunityClient(
     private suspend fun lookUpDmWrites(list: List<RoomListItem>) {
         val unknown = list.filter { it.isMember && it.channel.type == ChannelType.DM && it.channel.creator != me && it.channel.id !in dmWrote.value }
             .map { it.channel.id }
-        for (chunk in unknown.chunked(DM_LOOKUP_CHUNK)) {
+        // One request per chunk the relay takes, each on its own: one that fails leaves the others known.
+        for (chunk in unknown.chunked(MAX_FILTERS_PER_REQ)) {
             val events = try {
-                session.query(chunk.map { CommunityFilters.ownMessage(it, me) })
+                session.query(chunk.map { CommunityFilters.ownMessage(it, me) }, DM_LOOKUP_TIMEOUT_MS)
             } catch (e: CommunityException) {
-                return
+                // Not known this time; the next list asks again.
+                continue
             }
             val wrote = events.filter { it.pubkey == me }.mapNotNullTo(HashSet()) { it.channelId }
             dmWrote.update { known -> known + chunk.associateWith { it in wrote } }
@@ -1221,8 +1223,8 @@ private const val MAX_LIVE_DELETED = 2_000
 /** How long a user action waits for the connection before it gives up. */
 private const val READY_TIMEOUT_MS = 15_000L
 
-/** DMs per lookup of the user's own messages, one filter each. */
-private const val DM_LOOKUP_CHUNK = 20
+/** One chunk of the lookup whether the user wrote in DMs others opened: short, it only marks "New". */
+private const val DM_LOOKUP_TIMEOUT_MS = 8_000L
 
 /** Reply ids per aux lookup, to keep one filter small. */
 private const val AUX_LOOKUP_CHUNK = 200

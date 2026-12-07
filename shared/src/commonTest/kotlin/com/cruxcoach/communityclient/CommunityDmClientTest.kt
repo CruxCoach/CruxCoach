@@ -59,7 +59,7 @@ class CommunityDmClientTest {
         CommunityKinds.GROUP_METADATA,
         listOf(listOf("d", id), listOf("name", if (people.size == 2) "DM" else "Group DM (${people.size})"), listOf("private"), listOf("hidden")) +
             people.map { listOf("p", it) } + listOf(listOf("t", "dm"), listOf("P", opener)),
-        pubkey = RELAY, id = CommunityTestEvents.id(id.last().code + 500),
+        pubkey = RELAY, id = CommunityTestEvents.id(500 + dms.keys.indexOf(id)),
     )
 
     private fun stored(filter: JsonObject): List<CommunityEvent> {
@@ -88,13 +88,20 @@ class CommunityDmClientTest {
         }
     }
 
-    /** Answers every REQ not answered yet, filter by filter, a few rounds deep. */
+    /**
+     * Answers every REQ not answered yet, filter by filter, a few rounds deep. One with more filters
+     * than the relay takes gets what the Buzz relay sends: a NOTICE, no EOSE.
+     */
     private fun TestScope.answerRelay() {
         repeat(4) {
             for (frame in factory.last.frames("REQ")) {
                 val parts = CommunityJson.parseToJsonElement(frame).jsonArray
                 val id = parts[1].jsonPrimitive.content
                 if (!answered.add(id)) continue
+                if (parts.size - 2 > MAX_FILTERS_PER_REQ) {
+                    factory.last.listener.onMessage("""["NOTICE","invalid message: REQ contains ${parts.size - 2} filters, maximum is 10"]""")
+                    continue
+                }
                 parts.drop(2).flatMap { stored(it.jsonObject) }.distinctBy { it.id }
                     .forEach { factory.last.listener.onMessage("""["EVENT","$id",${it.toJson()}]""") }
                 factory.last.listener.onMessage("""["EOSE","$id"]""")
@@ -142,6 +149,22 @@ class CommunityDmClientTest {
         factory.last.listener.onMessage("""["EVENT","$live",${message(1, PAIR, now, by = me).toJson()}]""")
         runCurrent()
         assertFalse(client.dm(PAIR).dmStranger)
+        client.stop()
+        scope.cancel()
+    }
+
+    @Test
+    fun elevenDmsOthersOpened_areAllLookedUp_inRequestsTheRelayTakes() = runTest {
+        (1..11).forEach { n ->
+            val opener = "%02x".format(0x40 + n).repeat(32)
+            dms["33333333-0000-4000-8000-0000000000%02d".format(n)] = listOf(me, opener) to opener
+        }
+        val (client, scope) = startedClient()
+        answerRelay()
+        val sizes = factory.last.frames("REQ").map { CommunityJson.parseToJsonElement(it).jsonArray.size - 2 }
+        assertTrue(sizes.all { it <= MAX_FILTERS_PER_REQ }, "no REQ the relay refuses: $sizes")
+        val strangers = client.rooms.value.rooms.filter { it.dmStranger }.map { it.channel.id }.toSet()
+        assertEquals(dms.filterValues { it.second != me }.keys, strangers, "all twelve someone else opened, the user never wrote in")
         client.stop()
         scope.cancel()
     }
