@@ -1,6 +1,7 @@
 package com.cruxcoach.android.communityclient
 
 import android.app.Application
+import android.content.Context
 import android.util.Log
 import androidx.work.ListenableWorker
 import com.cruxcoach.android.notification.withCommunityLeg
@@ -34,9 +35,11 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLog
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -204,6 +207,33 @@ class CommunityNotifierTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun aPhoneThatNeverJoined_buildsNoHolder_andCreatesNoKeyStore() = runTest {
+        val app = RuntimeEnvironment.getApplication()
+        var built = 0
+        val notifier = CommunityNotifier(CommunityPresence(app)::joined, {
+            built++
+            CommunityNotifier.NotifierParts(FakePort(NotifyTestRelay()), ListSink(), clock)
+        })
+        repeat(2) { assertEquals(NotifyRun.OFF, notifier.runGated()) }
+        assertEquals(0, built, "no holder: it would open the community key store and read the app key")
+        assertFalse(EncryptedCommunityKeyVault.exists(app))
+        assertTrue(app.getSharedPreferences(CommunityClientHolder.PREFS, Context.MODE_PRIVATE).all.isEmpty(), "nothing written")
+    }
+
+    @Test
+    fun aJoinedPhone_buildsWhatTheCheckNeedsOnce_andChecks() = runTest {
+        val relay = NotifyTestRelay(listOf(mention(1, t0 + 10), profile))
+        val sink = ListSink()
+        var built = 0
+        val notifier = CommunityNotifier({ true }, { built++; CommunityNotifier.NotifierParts(FakePort(relay), sink, clock) })
+        assertEquals(NotifyRun.CHECKED, notifier.runGated())
+        now += 900
+        assertEquals(NotifyRun.CHECKED, notifier.runGated())
+        assertEquals(1, built)
+        assertEquals(1, sink.posted.size)
     }
 
     @Test

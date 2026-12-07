@@ -2,6 +2,7 @@ package com.cruxcoach.android.communityclient
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.SystemClock
 import android.util.Log
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
@@ -351,9 +352,53 @@ internal class CommunityAccounts(
     }
 }
 
-/** The own community key in its own encrypted preferences file, apart from the app key's file. */
-internal class EncryptedCommunityKeyVault(private val context: Context) : CommunityKeyVault {
-    private val prefs: SharedPreferences by lazy { open() }
+/**
+ * The own community key in its own encrypted preferences file, apart from the app key's file.
+ * A file that did not open is not tried again for [COOLDOWN_MS]: reads in that time fail at once
+ * with the same error instead of going through the tries and their waits again ([open]). After
+ * it, the next read tries again, so a Keystore that comes up late (at boot, after an update)
+ * heals on its own; a step the user starts tries at once ([retryNow]).
+ */
+internal class EncryptedCommunityKeyVault(
+    private val context: Context,
+    private val create: () -> SharedPreferences = { createEncrypted(context) },
+    private val pause: (Long) -> Unit = { Thread.sleep(it) },
+    private val now: () -> Long = { SystemClock.elapsedRealtime() },
+) : CommunityKeyVault {
+    private var opened: SharedPreferences? = null
+    private var failedAt: Long? = null
+    private var lastError: Exception? = null
+
+    private val prefs: SharedPreferences
+        get() = synchronized(this) {
+            opened?.let { return it }
+            val at = failedAt
+            if (at != null && now() - at < COOLDOWN_MS) throw IllegalStateException("community key store unreadable", lastError)
+            try {
+                open().also {
+                    opened = it
+                    failedAt = null
+                    lastError = null
+                }
+            } catch (e: InterruptedException) {
+                // The thread was stopped (a cancelled worker): no verdict on the key store.
+                throw e
+            } catch (e: Exception) {
+                failedAt = now()
+                lastError = e
+                throw e
+            }
+        }
+
+    /** The last open failed, and the file is not open yet. */
+    @Synchronized
+    fun failing(): Boolean = opened == null && failedAt != null
+
+    /** A step the user started: the next read opens the file again, also within the cooldown. */
+    @Synchronized
+    fun retryNow() {
+        failedAt = null
+    }
 
     override fun load(): StoredCommunityKey? {
         val secret = prefs.getString(KEY_SECRET, null) ?: return null
@@ -400,29 +445,39 @@ internal class EncryptedCommunityKeyVault(private val context: Context) : Commun
         repeat(OPEN_TRIES) { attempt ->
             try {
                 return create()
+            } catch (e: InterruptedException) {
+                throw e
             } catch (e: Exception) {
                 lastError = e
                 Log.w(TAG, "event=vault_open_failed attempt=${attempt + 1}")
-                if (attempt < OPEN_TRIES - 1) Thread.sleep(RETRY_MS)
+                if (attempt < OPEN_TRIES - 1) pause(RETRY_MS)
             }
         }
-        val file = File(context.dataDir, "shared_prefs/$FILE.xml")
-        if (file.exists() && file.length() > 0) throw IllegalStateException("community key store unreadable", lastError)
+        val stored = fileOf(context)
+        if (stored.exists() && stored.length() > 0) throw IllegalStateException("community key store unreadable", lastError)
         context.deleteSharedPreferences(FILE)
         return create()
     }
 
-    private fun create(): SharedPreferences = EncryptedSharedPreferences.create(
-        context,
-        FILE,
-        MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
-        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
-    )
-
     companion object {
         /** Excluded from cloud backup and device transfer (backup_rules.xml, data_extraction_rules.xml). */
         const val FILE = "community_account_secure"
+
+        /** How long a file that did not open is not tried again, unless the user starts a step. */
+        const val COOLDOWN_MS = 30_000L
+
+        /** Whether the file exists, without opening it: no Keystore, nothing created. */
+        fun exists(context: Context): Boolean = fileOf(context).exists()
+
+        private fun fileOf(context: Context) = File(context.dataDir, "shared_prefs/$FILE.xml")
+
+        private fun createEncrypted(context: Context): SharedPreferences = EncryptedSharedPreferences.create(
+            context,
+            FILE,
+            MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
+            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
+        )
         private const val TAG = "CommunityAccount"
         private const val KEY_SECRET = "secret"
         private const val KEY_SOURCE = "source"
@@ -462,7 +517,8 @@ internal class PrefsAccountModeStore(
     companion object {
         /** Kept by "Remove from device": the next join uses the identity the user chose. */
         const val KEY_MODE = "account_mode"
-        private const val KEY_OWN_MEMBER = "own_member_pubkey"
+        /** The own key the server confirmed as a member; read without the key store too ([neverUsedSetup]). */
+        internal const val KEY_OWN_MEMBER = "own_member_pubkey"
     }
 }
 

@@ -4,13 +4,18 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.cruxcoach.communityclient.SessionState
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -126,8 +131,21 @@ class CommunityListViewModel @Inject constructor(
 /** How long the pull-down spinner waits for the rooms at most. */
 private const val REFRESH_TIMEOUT_MS = 30_000L
 
-/** The dot at Settings → Community, for the settings screen. */
+/**
+ * The dot at Settings → Community, for the settings screens that show the row. A phone that never
+ * joined builds no [CommunityClientHolder], which opens the community key store and reads the app
+ * key: the feature's plain preferences say so first ([CommunityPresence]).
+ */
 @HiltViewModel
-class CommunityDotViewModel @Inject constructor(holder: CommunityClientHolder) : ViewModel() {
-    val dot: StateFlow<Boolean> = holder.unreadDot.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+class CommunityDotViewModel internal constructor(joined: () -> Boolean, unread: () -> Flow<Boolean>) : ViewModel() {
+    @Inject
+    constructor(presence: CommunityPresence, holder: dagger.Lazy<CommunityClientHolder>) :
+        this(presence::joined, { holder.get().unreadDot })
+
+    val dot: StateFlow<Boolean> = communityDot(joined, unread).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 }
+
+/** False without a joined community, and [unread] is never made then; otherwise [unread], made and read off the main thread. */
+internal fun communityDot(joined: () -> Boolean, unread: () -> Flow<Boolean>): Flow<Boolean> = flow {
+    if (joined()) emitAll(unread()) else emit(false)
+}.flowOn(Dispatchers.Default)

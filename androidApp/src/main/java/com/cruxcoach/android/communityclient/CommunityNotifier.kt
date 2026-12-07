@@ -65,13 +65,27 @@ internal enum class NotifyRun { OFF, AMBER, SWITCH_OFF, NOT_ALLOWED, ON_SCREEN, 
  * never throws and never logs a message, a name or a room: only how it ended.
  */
 class CommunityNotifier internal constructor(
-    private val port: CommunityNotifyPort,
-    private val sink: CommunityNoticeSink,
-    private val clock: UnixClock,
+    private val joined: () -> Boolean,
+    makeParts: () -> NotifierParts,
     private val legTimeoutMs: Long = LEG_TIMEOUT_MS,
 ) {
+    /** What a run reads and where it posts; made, with the holder, only for a joined community. */
+    internal class NotifierParts(val port: CommunityNotifyPort, val sink: CommunityNoticeSink, val clock: UnixClock)
+
+    private val parts by lazy(makeParts)
+
+    internal constructor(port: CommunityNotifyPort, sink: CommunityNoticeSink, clock: UnixClock, legTimeoutMs: Long = LEG_TIMEOUT_MS) :
+        this({ true }, { NotifierParts(port, sink, clock) }, legTimeoutMs)
+
+    /**
+     * A phone that never joined builds no holder, which would open (and create) the community key
+     * store and read the app key every 15 minutes ([CommunityPresence]).
+     */
     @Inject
-    constructor(holder: CommunityClientHolder) : this(holder.notifyPort, holder.notices.sink, holder.unixClock)
+    constructor(presence: CommunityPresence, holder: dagger.Lazy<CommunityClientHolder>) : this(
+        presence::joined,
+        { holder.get().let { NotifierParts(it.notifyPort, it.notices.sink, it.unixClock) } },
+    )
 
     /** One run; whatever happens, the worker's own result stays as it is. */
     suspend fun run() {
@@ -89,7 +103,11 @@ class CommunityNotifier internal constructor(
     }
 
     internal suspend fun runGated(): NotifyRun {
+        if (!joined()) return NotifyRun.OFF
+        val port = parts.port
+        val sink = parts.sink
         val target = port.target() ?: return NotifyRun.OFF
+        val clock = parts.clock
         val poller = CommunityNotifyPoller(port.store(target), clock)
         val blocked = when {
             port.usesAmber -> NotifyRun.AMBER

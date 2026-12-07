@@ -95,7 +95,7 @@ internal class FakeHomePort : CommunityHomePort {
         setup.update { it.copy(joined = endpoint, askName = askName, pubkey = HomeFixtures.ME) }
     }
 
-    override fun connectAsMember() {
+    override suspend fun connectAsMember() {
         calls += "connect"
         setup.update { it.copy(joined = defaultCommunity, pubkey = HomeFixtures.ME) }
     }

@@ -397,8 +397,18 @@ class CommunityHomeViewModel internal constructor(private val port: CommunityHom
         claimMayHaveLanded = false
         clearRefusedProbe()
         if (!port.setup.value.enabled) port.setEnabled(true)
-        // Fails only if the stored community key cannot be read; then the screen stays as it is.
-        if (runCatching { port.connectAsMember() }.isSuccess) watchProbe()
+        viewModelScope.launch {
+            // Fails only if the stored community key cannot be read; then the screen stays as it is.
+            val connected = try {
+                port.connectAsMember()
+                true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                false
+            }
+            if (connected) watchProbe()
+        }
     }
 
     /** "Already a member?": takes the key from the Buzz app as the own community account and connects. */
