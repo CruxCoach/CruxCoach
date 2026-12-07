@@ -2,6 +2,7 @@ package com.cruxcoach.communityclient
 
 import com.cruxcoach.communityclient.CommunityTestEvents.ALICE
 import com.cruxcoach.communityclient.CommunityTestEvents.BOB
+import com.cruxcoach.communityclient.CommunityTestEvents.RELAY
 import com.cruxcoach.communityclient.CommunityTestEvents.SIG
 import com.cruxcoach.communityclient.CommunityTestEvents.id
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -9,6 +10,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -83,6 +85,36 @@ class CommunityDmNotifyTest {
         val mentionRooms = relay.requests.first().single { f -> f["#p"] != null && f["#h"] != null }
             .getValue("#h").let { it as kotlinx.serialization.json.JsonArray }.map { it.jsonPrimitive.content }
         assertTrue(quiet !in mentionRooms, "a muted DM is not asked for mentions: $mentionRooms")
+    }
+
+    @Test
+    fun aDmSomeoneOpened_whileTheAppWasClosed_notifiesOnce_andIsAskedAboutFromThenOn() = runTest {
+        val fresh = "room-dm-new"
+        // The relay's notice to each person of a DM someone opened (kind:44100, t = dm), one for a room, one not the relay's.
+        fun added(n: Int, room: String, type: String, by: String = RELAY) = CommunityEvent(
+            id(n), by, t0 + 5, CommunityKinds.MEMBER_ADDED, listOf(listOf("p", BOB), listOf("h", room), listOf("t", type)), "{}", SIG,
+        )
+        val hello = ev(52, t0 + 10, channel = fresh, by = carol)
+        val forged = "room-dm-forged"
+        val relay = FakeNotifyRelay(listOf(added(50, fresh, "dm"), added(51, "room-private", "stream"), added(53, forged, "dm", by = carol), hello, ev(54, t0 + 12, channel = forged, by = carol)))
+        val store = MemoryNotifyStateStore(NotifyState(cursor = t0, rooms = rooms, relayKey = RELAY))
+        val poller = CommunityNotifyPoller(store, clock)
+
+        val plan = poller.poll(check(relay), emptySet(), emptySet(), emptyMap())
+
+        val notice = plan.post.single()
+        assertEquals(NotifyRoom(fresh, "", "dm"), notice.room)
+        assertEquals(NotifyReason.DIRECT, notice.latest.reason)
+        assertEquals(hello.id, notice.latest.id)
+        val asked = store.load().rooms.orEmpty().map { it.id }
+        assertTrue(fresh in asked, "asked about from now on: $asked")
+        assertFalse("room-private" in asked, "only DMs")
+        assertFalse(forged in asked, "only notices the relay signed")
+        assertTrue(relay.requests.all { it.size <= MAX_FILTERS_PER_REQ })
+
+        // Once.
+        now += 900
+        assertTrue(poller.poll(check(relay), emptySet(), emptySet(), emptyMap()).post.isEmpty())
     }
 
     @Test

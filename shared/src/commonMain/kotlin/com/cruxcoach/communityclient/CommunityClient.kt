@@ -156,6 +156,9 @@ class CommunityClient(
     /** The relay's own key once NIP-11 named it. Nothing relay-signed is trusted before. */
     private val relayKey = MutableStateFlow<String?>(null)
 
+    /** The relay's own key (NIP-11 `self`) once known: the notification check trusts its notices by it. */
+    val relayPubkey: StateFlow<String?> = relayKey.asStateFlow()
+
     private var watcher: Job? = null
     private var startedAt: Long = 0
     private val roomsLock = Mutex()

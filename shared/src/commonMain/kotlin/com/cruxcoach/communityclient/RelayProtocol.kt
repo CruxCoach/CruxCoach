@@ -103,6 +103,17 @@ object CommunityFilters {
     fun channelDirectory(limit: Int = 500): RelayFilter =
         RelayFilter(kinds = listOf(CommunityKinds.GROUP_METADATA), limit = limit)
 
+    /**
+     * The relay's notices that [me] was added to a DM (kind:44100 with `t` = dm, only the relay signs
+     * them) since [since]: the DMs others opened with the user, also while the app was closed.
+     */
+    fun dmsAddedTo(me: String, since: Long, limit: Int): RelayFilter = RelayFilter(
+        kinds = listOf(CommunityKinds.MEMBER_ADDED),
+        tags = mapOf('p' to listOf(me), 't' to listOf(ChannelType.DM.wire)),
+        since = since,
+        limit = limit,
+    )
+
     /** Membership changes that concern me, live. */
     fun myMembershipNotices(me: String, since: Long): RelayFilter = RelayFilter(
         kinds = listOf(CommunityKinds.MEMBER_ADDED, CommunityKinds.MEMBER_REMOVED),

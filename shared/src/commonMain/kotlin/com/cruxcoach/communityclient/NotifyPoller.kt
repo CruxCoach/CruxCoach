@@ -47,6 +47,8 @@ data class NotifyState(
     val rooms: List<NotifyRoom>? = null,
     /** When a check last connected (unix seconds), answered or not. */
     val asked: Long? = null,
+    /** The relay's own key as the app learned it (NIP-11 `self`): only notices it signed count. */
+    val relayKey: String? = null,
 ) {
     fun encode(): String = CommunityJson.encodeToString(serializer(), this)
 
@@ -144,6 +146,7 @@ class CommunityNotifyPoller(private val store: NotifyStateStore, private val clo
             muted = muted,
             hidden = hidden,
             notified = state.notified.keys,
+            relayKey = state.relayKey,
         )
         store.update { it.copy(asked = clock.nowSeconds()) }
         val found = when (val result = check.run(ask)) {
@@ -164,7 +167,10 @@ class CommunityNotifyPoller(private val store: NotifyStateStore, private val clo
 
     private fun commit(state: NotifyState, found: NotifyFindings): Pair<NotifyState, NotifyPlan> {
         val floor = ReadStateBlob.floor(found.at)
-        val rooms = state.rooms.orEmpty().associateBy { it.id }
+        // DMs others opened while the app was closed: asked about from now on, until the app loads its list.
+        val known = state.rooms.orEmpty()
+        val withNew = known + found.newRooms.filter { new -> known.none { it.id == new.id } }
+        val rooms = withNew.associateBy { it.id }
         val fresh = found.items.filter { it.channelId in rooms }.groupBy { it.channelId }
         val posted = state.posted.toMutableMap()
         val notices = ArrayList<RoomNotice>()
@@ -186,6 +192,7 @@ class CommunityNotifyPoller(private val store: NotifyStateStore, private val clo
             .filterValues { it > floor }
             .newest(MAX_THREADS)
         val next = state.copy(
+            rooms = if (withNew.size == known.size) state.rooms else withNew,
             cursor = maxOf(state.cursor ?: 0, found.at),
             seeded = true,
             threads = threads,
@@ -216,14 +223,17 @@ class CommunityNotifyPoller(private val store: NotifyStateStore, private val clo
 
     /**
      * The rooms the user is in, as the app loaded them: their names title the notifications. Rooms
-     * the user left lose theirs; returned, for the caller to take away.
+     * the user left lose theirs; returned, for the caller to take away. [relayKey]: the relay's own
+     * key once the app knows it (null keeps the one known).
      */
-    fun rememberRooms(rooms: List<NotifyRoom>): Set<String> {
+    fun rememberRooms(rooms: List<NotifyRoom>, relayKey: String? = null): Set<String> {
         var gone = emptySet<String>()
         store.update { state ->
             val ids = rooms.map { it.id }.toSet()
             gone = state.posted.keys - ids
-            if (state.rooms == rooms && gone.isEmpty()) state else state.copy(rooms = rooms, posted = state.posted - gone)
+            val key = relayKey ?: state.relayKey
+            if (state.rooms == rooms && gone.isEmpty() && key == state.relayKey) state
+            else state.copy(rooms = rooms, posted = state.posted - gone, relayKey = key)
         }
         return gone
     }
