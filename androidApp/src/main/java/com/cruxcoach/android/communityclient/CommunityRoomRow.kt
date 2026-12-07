@@ -78,9 +78,10 @@ internal fun RoomRowItem(row: RoomRow, busy: Boolean, menuOpen: Boolean, actions
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            RoomSymbol(row, tint = if (lively) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
+            val tint = if (lively) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+            row.dm?.let { DmSymbol(it, tint) } ?: RoomSymbol(row, tint = tint)
             Text(
-                row.name,
+                row.name.ifEmpty { stringResource(R.string.community_dm_untitled) },
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = if (lively) FontWeight.SemiBold else FontWeight.Normal,
                 color = if (row.isMember && !row.muted) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -135,6 +136,7 @@ private fun RoomSymbol(row: RoomRow, tint: androidx.compose.ui.graphics.Color) {
 @Composable
 private fun RoomMarks(row: RoomRow) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (row.dm?.stranger == true) NewChip()
         if (row.muted) {
             Icon(
                 Icons.Outlined.NotificationsOff,
@@ -211,6 +213,10 @@ private fun JoinChip(compact: Boolean, onClick: () -> Unit) {
  */
 @Composable
 private fun RoomMenu(row: RoomRow, expanded: Boolean, actions: CommunityListActions) {
+    if (row.dm != null) {
+        DmRowMenu(row, row.dm, expanded, actions)
+        return
+    }
     DropdownMenu(expanded = expanded, onDismissRequest = actions.onCloseMenu, modifier = Modifier.testTag("community_room_menu")) {
         DropdownMenuItem(
             text = { Text(stringResource(R.string.community_list_favorite)) },
@@ -249,7 +255,7 @@ private fun RoomMenu(row: RoomRow, expanded: Boolean, actions: CommunityListActi
 internal fun LeaveDialog(row: RoomRow, actions: CommunityListActions) {
     AlertDialog(
         onDismissRequest = actions.onCancelLeave,
-        title = { Text(stringResource(R.string.community_list_leave_title, row.name)) },
+        title = { Text(stringResource(if (row.dm != null) R.string.community_dm_leave_title else R.string.community_list_leave_title, row.name)) },
         text = if (row.isPrivate) ({ Text(stringResource(R.string.community_list_leave_private)) }) else null,
         confirmButton = {
             TextButton(onClick = { actions.onLeave(row.id) }, modifier = Modifier.testTag("community_leave_confirm")) {

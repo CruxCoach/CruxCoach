@@ -337,4 +337,28 @@
     <string name="community_camera_unavailable">Keine Kamera</string>
     <string name="community_upload_percent">%1$d\u00A0%%</string>
     <string name="community_upload_progress">Wird hochgeladen, %1$d\u00A0%%</string>
+
+    <!-- Direktnachrichten (DMs): nicht Ende-zu-Ende-verschlüsselt, Chip und Blatt sagen es. -->
+    <string name="community_dm_section">Direkt</string>
+    <string name="community_dm_new">Neue Nachricht</string>
+    <string name="community_dm_new_chip">Neu</string>
+    <string name="community_dm_server_reads">Server kann mitlesen</string>
+    <string name="community_dm_honesty_e2e">Nicht Ende-zu-Ende verschlüsselt.</string>
+    <string name="community_dm_honesty_operator">Der Server-Betreiber kann mitlesen.</string>
+    <string name="community_dm_honesty_links">Anhänge: jedes Mitglied mit Link kann sie öffnen.</string>
+    <string name="community_dm_attach_note">Anhang: jedes Mitglied mit Link kann ihn öffnen</string>
+    <string name="community_dm_hide">Ausblenden</string>
+    <string name="community_dm_hide_failed">Nicht ausgeblendet</string>
+    <string name="community_dm_add">Person hinzufügen</string>
+    <string name="community_dm_add_done">Hinzufügen</string>
+    <string name="community_dm_message">Nachricht</string>
+    <string name="community_dm_hint">Nachricht an %1$s</string>
+    <string name="community_dm_untitled">Direktnachricht</string>
+    <string name="community_dm_leave_title">%1$s verlassen?</string>
+    <string name="community_dm_search">Namen suchen</string>
+    <string name="community_dm_open">Öffnen</string>
+    <string name="community_dm_nobody">Niemand gefunden</string>
+    <string name="community_dm_unpick">%1$s entfernen</string>
+    <string name="community_dm_failed">%1$s: %2$s</string>
+    <string name="community_dm_more">+%1$d weitere</string>
 </resources>

@@ -269,7 +269,8 @@ internal fun rememberPeopleWording(): PeopleWording {
     val ofOwner = stringResource(R.string.community_agent_name_of_owner)
     val marked = stringResource(R.string.community_agent_name_marked)
     val you = stringResource(R.string.community_client_you)
-    return remember(ofOwner, marked, you) {
-        PeopleWording(AgentWording({ owner, name -> String.format(ofOwner, owner, name) }, { name -> String.format(marked, name) }), you)
+    val more = stringResource(R.string.community_dm_more)
+    return remember(ofOwner, marked, you, more) {
+        PeopleWording(AgentWording({ owner, name -> String.format(ofOwner, owner, name) }, { name -> String.format(marked, name) }), you) { n -> String.format(more, n) }
     }
 }

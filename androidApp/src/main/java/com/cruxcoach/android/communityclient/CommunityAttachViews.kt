@@ -31,6 +31,7 @@ import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.NoPhotography
 import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.WarningAmber
@@ -121,17 +122,31 @@ internal fun AttachButton(ui: AttachUi, enabled: Boolean = true) {
 /** The small sheet behind "+": „Foto“, „Kamera“, „Datei“. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun AttachSheet(onPhoto: () -> Unit, onCamera: () -> Unit, onFile: () -> Unit, onDismiss: () -> Unit) {
+internal fun AttachSheet(onPhoto: () -> Unit, onCamera: () -> Unit, onFile: () -> Unit, onDismiss: () -> Unit, note: String? = null) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         modifier = Modifier.testTag("community_attach_sheet"),
     ) {
         Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+            note?.let { AttachNote(it) }
             SheetEntry(Icons.Outlined.PhotoLibrary, stringResource(R.string.community_attach_photo), "community_attach_photo", onPhoto)
             SheetEntry(Icons.Outlined.PhotoCamera, stringResource(R.string.community_attach_camera), "community_attach_camera", onCamera)
             SheetEntry(Icons.Outlined.AttachFile, stringResource(R.string.community_attach_file), "community_attach_file", onFile)
         }
+    }
+}
+
+/** One line above the options, with an open lock: what an attachment here means (a DM's). */
+@Composable
+private fun AttachNote(text: String) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp).testTag("community_attach_note"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(Icons.Outlined.LockOpen, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

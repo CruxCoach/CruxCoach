@@ -93,6 +93,9 @@ class CommunityRoomViewModel @Inject constructor(
     private val local = MutableStateFlow(RoomLocal())
     private val wording = MutableStateFlow(PeopleWording())
     val actions = CommunityMessageActions(client, channelId, viewModelScope)
+
+    /** "Message" on a person's sheet, and a DM's menu, sheets and stranger line. */
+    internal val dm = DmControls(holder, client, channelId, viewModelScope, routeDm = savedState.get<String>("type") == ChannelType.DM.wire, wording = wording)
     private val olderRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     /** "Retry" on the connection line: the first page again, if it has not come. */
     private val firstPageRetries = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
@@ -200,7 +203,8 @@ class CommunityRoomViewModel @Inject constructor(
                 restored = l.restored,
                 connection = problem ?: firstPageProblem(stream.loading, stream.error),
             )
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), RoomScreenState(channelId = channelId, isForum = isForum, me = c.me))
+        }.let { base -> combine(base, dm.info) { s, info -> s.copy(dm = info) } }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), RoomScreenState(channelId = channelId, isForum = isForum, me = c.me))
     }
 
     private fun dayOf(unixSeconds: Long): Long = Instant.ofEpochSecond(unixSeconds).atZone(zone).toLocalDate().toEpochDay()

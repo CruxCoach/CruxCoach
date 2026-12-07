@@ -98,6 +98,8 @@ data class RoomActions(
     val onSeenTopics: (Map<String, Long>) -> Unit = {},
     /** Offline: "Retry" on the connection chip. */
     val onRetryConnection: () -> Unit = {},
+    /** A DM's menu, sheets and stranger line. */
+    val dm: DmActions = DmActions(),
 )
 
 /** The room screen with its view model: navigation, the message menu and where links go. */
@@ -109,13 +111,18 @@ fun CommunityRoomScreen(
     viewModel: CommunityRoomViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val type = if (state.isForum) ChannelType.FORUM.wire else ChannelType.STREAM.wire
+    val type = when {
+        state.isForum -> ChannelType.FORUM.wire
+        state.dm != null -> ChannelType.DM.wire
+        else -> ChannelType.STREAM.wire
+    }
     val listState = rememberLazyListState()
     val scroll = rememberTimelineScroll()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     ActionFeedbackEffect(state.feedback, snackbar, viewModel.actions::clearFeedback)
+    DmEffects(viewModel.dm, state.dm?.gone == true, snackbar, onNavigateBack) { id -> onOpenRoom(id, ChannelType.DM.wire, null) }
     // Images, videos, voice notes and files of this community; a private room's stay in memory.
     CommunityMediaHost(viewModel.media, privateRoom = state.room.keepsMediaInMemory()) {
         val sheets = rememberMessageSheets()
@@ -124,6 +131,8 @@ fun CommunityRoomScreen(
             state.me, state.room?.myRole, canReact = state.room?.canWrite == true, state.people, viewModel.actions,
             onReply = { m: CommunityMessage -> onOpenThread(viewModel.channelId, type, m.thread?.rootId ?: m.id) }.takeIf { !state.isForum },
             onHide = { viewModel.setHidden(it, true) }, onWording = viewModel::setWording,
+            // Not in a 1:1 DM: that is the DM with this person.
+            onMessage = viewModel.dm::message.takeIf { state.dm?.look?.group != false },
         )
         val actions = remember(viewModel, onNavigateBack, onOpenThread, onOpenRoom, type, scroll) {
             RoomActions(
@@ -161,10 +170,12 @@ fun CommunityRoomScreen(
                 onSort = viewModel::setSort,
                 onSeenTopics = viewModel::seenTopics,
                 onRetryConnection = viewModel::retryConnection,
+                dm = dmActions(viewModel.dm),
             )
         }
         // "+" for pictures and files: in the composer, in a forum in the new-topic sheet.
-        AttachHost(viewModel.attach) { attach ->
+        // In a DM, "+" says first who can open what is attached.
+        AttachHost(viewModel.attach, note = if (state.dm != null) stringResource(R.string.community_dm_attach_note) else null) { attach ->
             CommunityRoomContent(state, actions, listState, snackbar, scroll, attach = attach)
         }
     }
@@ -210,27 +221,38 @@ fun CommunityRoomContent(
             },
             topBar = {
                 Column {
+                    val dm = state.dm
                     TopAppBar(
                         title = {
                             Text(
-                                if (state.header.name.isEmpty()) "" else "#" + state.header.name,
+                                when {
+                                    dm != null -> dmTitle(dm.look)
+                                    state.header.name.isEmpty() -> ""
+                                    else -> "#" + state.header.name
+                                },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.clickable(onClick = actions.onOpenInfo).testTag("community_room_title"),
+                                modifier = Modifier.clickable(onClick = if (dm != null) ({ actions.dm.onHonesty(true) }) else actions.onOpenInfo)
+                                    .testTag("community_room_title"),
                             )
                         },
                         navigationIcon = {
                             IconButton(onClick = actions.onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.action_back)) }
                         },
                         actions = {
-                            IconButton(onClick = actions.onOpenInfo, modifier = Modifier.testTag("community_room_info_button")) {
-                                Icon(Icons.Outlined.Info, stringResource(R.string.community_room_info), modifier = Modifier.size(20.dp))
+                            if (dm != null) {
+                                DmMenuButton(dm, actions.dm)
+                            } else {
+                                IconButton(onClick = actions.onOpenInfo, modifier = Modifier.testTag("community_room_info_button")) {
+                                    Icon(Icons.Outlined.Info, stringResource(R.string.community_room_info), modifier = Modifier.size(20.dp))
+                                }
                             }
                         },
                     )
-                    RoomChips(state.header, actions.onOpenInfo)
+                    if (dm != null) DmChips(dm, state.header.members) { actions.dm.onHonesty(true) } else RoomChips(state.header, actions.onOpenInfo)
                     // Not connected (the rows may come from the offline cache): the list's chip, nothing more.
                     state.connection?.let { ConnectionLine(it, actions.onRetryConnection) }
+                    dm?.stranger?.let { StrangerLine(it, state.people, state.me, dm.busy, actions.dm) }
                 }
             },
             bottomBar = { BottomBar(state, actions, attach) },
@@ -241,6 +263,7 @@ fun CommunityRoomContent(
             }
         }
         if (state.infoOpen) RoomInfoCard(state.header, actions.onCloseInfo)
+        state.dm?.let { DmOverlays(it, actions.dm) }
         if (canPost) TopicSheet(topicDraft, mentionCandidates(state.members, state.people, state.me), actions.onSend, attach)
     }
 }
@@ -255,7 +278,8 @@ private fun BottomBar(state: RoomScreenState, actions: RoomActions, attach: Atta
         // A forum's new topics go through "+" and the sheet.
         state.isForum -> Unit
         else -> Composer(
-            hint = stringResource(R.string.community_client_message_hint, room.channel.name),
+            hint = state.dm?.let { stringResource(R.string.community_dm_hint, dmTitle(it.look)) }
+                ?: stringResource(R.string.community_client_message_hint, room.channel.name),
             sending = false,
             error = state.sendError,
             sentCount = state.sentCount,
@@ -291,7 +315,7 @@ private fun RoomChips(header: RoomHeader, onOpen: () -> Unit) {
 }
 
 @Composable
-private fun HeaderChip(icon: ImageVector, text: String, description: String, onClick: () -> Unit, tag: String, caution: Boolean = false) {
+internal fun HeaderChip(icon: ImageVector, text: String, description: String, onClick: () -> Unit, tag: String, caution: Boolean = false) {
     val colors = CruxCoachDesign.colors
     Surface(
         onClick = onClick,

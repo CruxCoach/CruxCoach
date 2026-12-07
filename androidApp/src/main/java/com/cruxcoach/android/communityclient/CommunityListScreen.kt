@@ -50,6 +50,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import com.cruxcoach.android.R
 import com.cruxcoach.android.ui.common.InfoButton
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
+import com.cruxcoach.communityclient.ChannelType
 
 /** Everything the room list can ask for. Each does nothing by default (design previews, tests). */
 data class CommunityListActions(
@@ -89,6 +91,13 @@ data class CommunityListActions(
     val onRetryFailed: () -> Unit = {},
     val onDismissFailure: () -> Unit = {},
     val onOpenAccount: () -> Unit = {},
+    /** A DM out of the list (kind:41012). */
+    val onHideDm: (String) -> Unit = {},
+    /** "+" at "Direct": the people picker. */
+    val onNewDm: () -> Unit = {},
+    val picker: PickerActions = PickerActions(),
+    /** The screen went to the DM the picker opened. */
+    val onDmOpened: () -> Unit = {},
 )
 
 /** The list's callbacks into [viewModel], made once per screen. */
@@ -97,8 +106,11 @@ internal fun rememberListActions(
     viewModel: CommunityListViewModel,
     onOpenRoom: (String, String) -> Unit,
     onOpenAccount: () -> Unit,
-): CommunityListActions =
-    remember(viewModel, onOpenRoom, onOpenAccount) {
+): CommunityListActions {
+    // DM names in the user's language ("+2 more").
+    val wording = rememberPeopleWording()
+    LaunchedEffect(viewModel, wording) { viewModel.setWording(wording) }
+    return remember(viewModel, onOpenRoom, onOpenAccount) {
         CommunityListActions(
             onOpenRoom = onOpenRoom,
             onJoin = viewModel::join,
@@ -117,8 +129,13 @@ internal fun rememberListActions(
             onRetryFailed = viewModel::retryFailed,
             onDismissFailure = viewModel::dismissFailure,
             onOpenAccount = onOpenAccount,
+            onHideDm = viewModel::hideDm,
+            onNewDm = viewModel::startDm,
+            picker = PickerActions(viewModel::pickerQuery, viewModel::togglePick, viewModel::openPicked, viewModel::closePicker),
+            onDmOpened = viewModel::dmOpened,
         )
     }
+}
 
 /**
  * The community's room list: favourites, rooms, forums and the open rooms to join, with the
@@ -166,13 +183,21 @@ fun CommunityListPane(state: CommunityListState, actions: CommunityListActions, 
         RoomList(state, actions, Modifier.weight(1f).fillMaxWidth())
     }
     state.confirmLeave?.let { LeaveDialog(it, actions) }
+    state.picker?.let { PeoplePickerSheet(it, actions.picker) }
+    // The DM the picker opened, once.
+    state.openDm?.let { id ->
+        LaunchedEffect(id) {
+            actions.onDmOpened()
+            actions.onOpenRoom(id, ChannelType.DM.wire)
+        }
+    }
 }
 
 /** Not connected, a join or leave that failed, rooms not loaded: one line each, with its button. */
 @Composable
 private fun StatusLines(state: CommunityListState, actions: CommunityListActions) {
     state.connection?.let { ConnectionLine(it, actions.onRetryConnection) }
-    state.failure?.let { FailureLine(it, state.failureRoom, actions.onRetryFailed, actions.onDismissFailure) }
+    state.failure?.let { FailureLine(it, state.failureRoom, actions.onRetryFailed, actions.onDismissFailure, dm = state.failureIsDm) }
     if (state.loadFailed) {
         MessageLine(
             text = stringResource(R.string.community_list_rooms_failed),
@@ -211,6 +236,7 @@ private fun RoomList(state: CommunityListState, actions: CommunityListActions, m
         section("favorites", R.string.community_list_favorites, state.favorites, state, actions)
         section("rooms", R.string.community_client_section_rooms, state.rooms, state, actions)
         section("forums", R.string.community_client_section_forums, state.forums, state, actions)
+        dmSection(state, actions)
         if (state.more.isNotEmpty()) {
             item(key = "more") { MoreHeader(state.more.size, state.moreOpen, actions.onToggleMore) }
             if (state.moreOpen) {
@@ -320,152 +346,5 @@ private fun FilterLine(filter: RoomFilter, anyUnread: Boolean, actions: Communit
             Spacer(Modifier.width(6.dp))
             Text(stringResource(R.string.community_list_mark_all_read), maxLines = 1)
         }
-    }
-}
-
-/** Only while not connected: "Offline" with "Retry", or "Connecting…" (the list and the room screen). */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-internal fun ConnectionLine(problem: ConnectionProblem, onRetry: () -> Unit) {
-    val offline = problem == ConnectionProblem.OFFLINE
-    FlowRow(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).testTag("community_connection"),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Surface(
-            shape = RoundedCornerShape(8.dp),
-            color = if (offline) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceVariant,
-            contentColor = if (offline) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.align(Alignment.CenterVertically),
-        ) {
-            Row(
-                Modifier.heightIn(min = 32.dp).padding(horizontal = 12.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (offline) Icon(Icons.Outlined.CloudOff, null, Modifier.size(18.dp))
-                else CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                Text(
-                    stringResource(if (offline) R.string.community_client_offline else R.string.community_client_connecting),
-                    style = MaterialTheme.typography.labelLarge,
-                )
-            }
-        }
-        if (offline) {
-            LineButton(
-                stringResource(R.string.community_list_retry),
-                Icons.Outlined.Refresh,
-                onRetry,
-                Modifier.align(Alignment.CenterVertically).testTag("community_connection_retry"),
-            )
-        }
-    }
-}
-
-/**
- * A join or leave of the room named [room] that did not go through: the action's symbol (as in
- * the menu and on the Join chip), "#room: reason", and "Retry" where trying again can help.
- */
-@Composable
-private fun FailureLine(failure: RoomActionFailure, room: String, onRetry: () -> Unit, onDismiss: () -> Unit) {
-    val reason = stringResource(
-        when (failure.error) {
-            PublishError.NETWORK -> R.string.community_list_reason_network
-            PublishError.RATE_LIMITED -> R.string.community_list_reason_rate_limited
-            PublishError.SIGN_REFUSED -> R.string.community_list_reason_sign_refused
-            PublishError.NOT_ALLOWED -> R.string.community_list_reason_not_allowed
-            PublishError.ONLY_OWNER -> R.string.community_list_reason_only_owner
-            PublishError.REFUSED, PublishError.PROFILE_UNAVAILABLE -> R.string.community_list_reason_refused
-        },
-    )
-    val leave = failure.action == RoomAction.LEAVE
-    val retryHelps = failure.error == PublishError.NETWORK || failure.error == PublishError.RATE_LIMITED || failure.error == PublishError.SIGN_REFUSED
-    val text = stringResource(R.string.community_list_room_failed, room, reason)
-    // Where it does not fit, the room's name gets short before the reason does.
-    val split = text.endsWith(reason) && text.length > reason.length
-    MessageLine(
-        text = if (split) text.removeSuffix(reason).trimEnd() else text,
-        trailing = reason.takeIf { split },
-        icon = if (leave) Icons.AutoMirrored.Outlined.Logout else Icons.Filled.Add,
-        iconDescription = stringResource(if (leave) R.string.community_list_leave_failed else R.string.community_list_join_failed),
-        button = stringResource(if (retryHelps) R.string.community_list_retry else R.string.action_ok),
-        buttonIcon = if (retryHelps) Icons.Outlined.Refresh else Icons.Outlined.Close,
-        onClick = if (retryHelps) onRetry else onDismiss,
-        tag = "community_room_failure",
-    )
-}
-
-/**
- * One message in one line (cut short with "…" where it does not fit), with the button that deals
- * with it next to it. [trailing], the message's end, keeps up to two thirds of the line, so it
- * stays readable where [text] has to be cut. TalkBack reads it when it appears or changes.
- */
-@Composable
-private fun MessageLine(
-    text: String,
-    trailing: String? = null,
-    icon: ImageVector,
-    iconDescription: String?,
-    button: String,
-    buttonIcon: ImageVector,
-    onClick: () -> Unit,
-    tag: String,
-) {
-    Row(
-        Modifier.fillMaxWidth()
-            .padding(start = 16.dp, end = 8.dp)
-            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
-            .testTag(tag),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Icon(icon, iconDescription, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
-        if (trailing == null) {
-            LineText(text, Modifier.weight(1f))
-        } else {
-            BoxWithConstraints(Modifier.weight(1f)) {
-                val most = maxWidth * 2 / 3
-                // Measured first (it has no weight), so the start gets what is left.
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    LineText(text, Modifier.weight(1f, fill = false))
-                    LineText(trailing, Modifier.padding(start = 4.dp).widthIn(max = most))
-                }
-            }
-        }
-        LineButton(button, buttonIcon, onClick)
-    }
-}
-
-@Composable
-private fun LineText(text: String, modifier: Modifier) {
-    Text(
-        text,
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.error,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = modifier,
-    )
-}
-
-/** The button of a status line: its word, or at large font sizes its symbol alone, so the line keeps room for its text. */
-@Composable
-private fun LineButton(label: String, icon: ImageVector, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    if (LocalDensity.current.fontScale > COMPACT_FONT_SCALE) {
-        IconButton(onClick = onClick, modifier = modifier) { Icon(icon, contentDescription = label) }
-    } else {
-        TextButton(onClick = onClick, modifier = modifier) { Text(label, maxLines = 1) }
-    }
-}
-
-@Composable
-private fun EmptyLine(text: String, icon: ImageVector?) {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 32.dp).testTag("community_rooms_empty"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-    ) {
-        icon?.let { Icon(it, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
-        Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

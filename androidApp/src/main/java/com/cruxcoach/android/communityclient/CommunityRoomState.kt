@@ -172,6 +172,8 @@ data class RoomScreenState(
     val feedback: ActionFeedback? = null,
     /** Not connected: the chip the room list has too. Rows may come from the offline cache then. */
     val connection: ConnectionProblem? = null,
+    /** A DM: its name, "Server can read", the stranger line, its menu; null in a room. */
+    val dm: DmInfo? = null,
 )
 
 /** Messages of one author within this many seconds share one name and time, as in the phone app. */

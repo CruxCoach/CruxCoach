@@ -21,6 +21,7 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.MailOutline
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.VisibilityOff
@@ -114,6 +115,8 @@ internal fun MessageSheetsHost(
     onReply: ((CommunityMessage) -> Unit)?,
     onHide: (String) -> Unit,
     onWording: (PeopleWording) -> Unit,
+    /** "Message": the DM with the author; null where it makes no sense (a 1:1 DM). */
+    onMessage: ((String) -> Unit)? = null,
 ) {
     val wording = rememberPeopleWording()
     LaunchedEffect(wording) { onWording(wording) }
@@ -123,6 +126,7 @@ internal fun MessageSheetsHost(
             onReply = onReply?.let { reply -> { reply(message) } },
             onHide = onHide,
             onDismiss = { sheets.menuFor = null },
+            onMessage = onMessage,
         )
     }
     sheets.reactorsFor?.split(' ', limit = 2)?.takeIf { it.size == 2 }?.let { (id, emoji) ->
@@ -157,6 +161,7 @@ internal fun MessageActionsHost(
     onReply: (() -> Unit)?,
     onHide: (String) -> Unit,
     onDismiss: () -> Unit,
+    onMessage: ((String) -> Unit)? = null,
 ) {
     val clipboard = LocalClipboardManager.current
     var dialog by rememberSaveable(stateSaver = dialogSaver) { mutableStateOf<ActionDialog?>(null) }
@@ -172,7 +177,7 @@ internal fun MessageActionsHost(
     }
     when (dialog) {
         null -> MessageActionSheet(
-            actions = messageActions(message, me, myRole, canReply = onReply != null, canSave = single != null),
+            actions = messageActions(message, me, myRole, canReply = onReply != null, canSave = single != null, canMessage = onMessage != null),
             reacted = if (canReact) QUICK_REACTIONS.filterTo(HashSet()) { message.reactionId(it, me) != null } else null,
             onReact = { emoji -> actions.toggleReaction(message, emoji); onDismiss() },
             onAction = { action ->
@@ -184,6 +189,7 @@ internal fun MessageActionsHost(
                     MessageAction.DELETE -> dialog = ActionDialog.Delete
                     MessageAction.REPORT -> dialog = ActionDialog.Report
                     MessageAction.HIDE -> { onHide(message.author); onDismiss() }
+                    MessageAction.MESSAGE -> { onDismiss(); onMessage?.invoke(message.author) }
                     MessageAction.REMOVE -> dialog = ActionDialog.Remove
                 }
             },
@@ -290,6 +296,7 @@ private fun actionLook(action: MessageAction): Pair<ImageVector, String> = when 
     MessageAction.DELETE -> Icons.Outlined.Delete to stringResource(R.string.community_client_action_delete)
     MessageAction.REPORT -> Icons.Outlined.Flag to stringResource(R.string.community_client_action_report)
     MessageAction.HIDE -> Icons.Outlined.VisibilityOff to stringResource(R.string.community_client_action_hide)
+    MessageAction.MESSAGE -> Icons.Outlined.MailOutline to stringResource(R.string.community_dm_message)
     MessageAction.REMOVE -> Icons.Outlined.RemoveCircleOutline to stringResource(R.string.community_client_action_remove)
 }
 

@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.outlined.MailOutline
 import androidx.compose.material.icons.outlined.Tag
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -46,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cruxcoach.android.R
+import com.cruxcoach.communityclient.ChannelType
 import kotlinx.coroutines.launch
 
 /**
@@ -67,6 +69,7 @@ fun CommunityThreadScreen(
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     ActionFeedbackEffect(timeline.feedback, snackbar, viewModel.actions::clearFeedback)
+    DmEffects(viewModel.dm, gone = false, snackbar, onNavigateBack) { id -> onOpenRoom(id, ChannelType.DM.wire, null) }
     CommunityMediaHost(viewModel.media, privateRoom = timeline.room.keepsMediaInMemory()) {
         val sheets = rememberMessageSheets()
         MessageSheetsHost(
@@ -82,6 +85,8 @@ fun CommunityThreadScreen(
             },
             timeline.me, timeline.room?.myRole, canReact = timeline.room?.canWrite == true, timeline.people, viewModel.actions,
             onReply = null, onHide = { viewModel.setHidden(it, true) }, onWording = viewModel::setWording,
+            // Not in a 1:1 DM: that is the DM with this person.
+            onMessage = viewModel.dm::message.takeIf { timeline.dm?.look?.group != false },
         )
         val actions = remember(viewModel, onNavigateBack, onOpenThread, onOpenRoom, scroll) {
             RoomActions(
@@ -110,7 +115,7 @@ fun CommunityThreadScreen(
                 onOpenRoom = { onOpenRoom(viewModel.channelId, viewModel.type, null) },
             )
         }
-        AttachHost(viewModel.attach) { attach ->
+        AttachHost(viewModel.attach, note = if (timeline.dm != null) stringResource(R.string.community_dm_attach_note) else null) { attach ->
             CommunityThreadContent(state, actions, listState, snackbar, scroll, attach)
         }
     }
@@ -185,7 +190,7 @@ private fun ThreadBottomBar(state: ThreadScreenState, actions: RoomActions, atta
 internal fun ThreadHeadRow(item: TimelineItem.Head, state: RoomScreenState, actions: RoomActions, member: Boolean, writer: Boolean) {
     val message = item.message
     Column(Modifier.fillMaxWidth().testTag("community_thread_head")) {
-        if (state.header.name.isNotEmpty()) RoomChip(state.header.name, state.isForum, actions.onOpenRoom)
+        if (state.header.name.isNotEmpty() || state.dm != null) RoomChip(state.dm?.let { dmTitle(it.look) } ?: state.header.name, state.isForum, actions.onOpenRoom, dm = state.dm != null)
         item.day?.let { DayRow(it, state.today) }
         if (item.hidden) {
             HiddenRow(onShow = { actions.onShowPerson(message.author) })
@@ -207,7 +212,7 @@ internal fun ThreadHeadRow(item: TimelineItem.Head, state: RoomScreenState, acti
 
 /** "#room" (a forum: its symbol and name) as a chip; a tap goes to the room. */
 @Composable
-private fun RoomChip(name: String, isForum: Boolean, onClick: () -> Unit) {
+private fun RoomChip(name: String, isForum: Boolean, onClick: () -> Unit, dm: Boolean = false) {
     val description = stringResource(R.string.community_thread_open_room, name)
     Box(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 2.dp)) {
         Surface(
@@ -218,7 +223,15 @@ private fun RoomChip(name: String, isForum: Boolean, onClick: () -> Unit) {
             modifier = Modifier.heightIn(min = 32.dp).semantics { contentDescription = description }.testTag("community_thread_room"),
         ) {
             Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Icon(if (isForum) Icons.Outlined.Forum else Icons.Outlined.Tag, null, modifier = Modifier.size(16.dp))
+                Icon(
+                    when {
+                        dm -> Icons.Outlined.MailOutline
+                        isForum -> Icons.Outlined.Forum
+                        else -> Icons.Outlined.Tag
+                    },
+                    null,
+                    modifier = Modifier.size(16.dp),
+                )
                 Text(name, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
