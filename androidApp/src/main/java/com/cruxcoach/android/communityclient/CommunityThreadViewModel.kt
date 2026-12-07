@@ -13,6 +13,7 @@ import com.cruxcoach.communityclient.Mentions
 import com.cruxcoach.communityclient.OutgoingMessage
 import com.cruxcoach.communityclient.ThreadRef
 import com.cruxcoach.communityclient.ThreadView
+import com.cruxcoach.communityclient.offMainThread
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -118,8 +119,9 @@ class CommunityThreadViewModel @Inject constructor(
     val state: StateFlow<ThreadScreenState> = run {
         val c = client ?: return@run MutableStateFlow(ThreadScreenState(RoomScreenState(channelId = channelId, loading = false), rootId, isTopic)).asStateFlow()
         val rooms = c.rooms.map { it.rooms }.distinctUntilChanged()
-        // Started once and kept until the view model ends, with the earlier pages loaded.
-        val thread = c.thread(channelId, rootId, older = olderRequests).onEach { onContent(c, it) }
+        // Started once and kept until the view model ends, with the earlier pages loaded. Made in
+        // the background; only what it makes comes here.
+        val thread = c.thread(channelId, rootId, older = olderRequests).offMainThread().onEach { onContent(c, it) }
             .stateIn(viewModelScope, SharingStarted.Lazily, null).filterNotNull()
         val view = combine(c.profiles, holder.roomPrefs.map { it.hidden }.distinctUntilChanged(), wording) { p, h, w -> Triple(p, h, w) }
         // Only whether the honesty sheet is open: a thread shows no DM menu, stranger line or picker.
