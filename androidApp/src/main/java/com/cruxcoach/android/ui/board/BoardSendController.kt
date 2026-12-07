@@ -106,6 +106,30 @@ internal class BoardSendController(
     /** A climb that is not on the page going to the wall; a page change does not cancel it. */
     private var offPageJob: Job? = null
 
+    /** The send whose error [offPageLightError] keeps; null while the last one was of the page's climb. */
+    private var offPageFence: Long? = null
+
+    /**
+     * Why the last climb [lightQuantumClimb] sent from off the page did not
+     * light: such a send has no send line to say it on. Null when it lit, and
+     * after a send of the page's own climb.
+     */
+    @Volatile
+    var offPageLightError: Int? = null
+        private set
+
+    /** Whether [lightQuantumClimb] could start now: no send of the page or of a waiting climb is on its way. */
+    fun canLightQuantumClimb(): Boolean =
+        localQuantumLayerManagementAllowed(sessionQueueManager.state.value) &&
+            state.value.ble.connectionState == ConnectionState.CONNECTED &&
+            sendJob?.isActive != true && offPageJob?.isActive != true
+
+    /** A command of the climber goes first: it ends a waiting climb's send like the page's own. */
+    private fun cancelSendsForCommand() {
+        sendJob?.cancel()
+        offPageJob?.cancel()
+    }
+
     /** Cancel any in-flight send (used when switching climbs). */
     fun cancelSend() {
         sendJob?.cancel()
@@ -211,6 +235,11 @@ internal class BoardSendController(
         fence: SendFence,
         transform: (ClimbDetailState) -> ClimbDetailState,
     ) {
+        if (fence.id == offPageFence) {
+            // No page shows this send: the error it would have written is kept for whoever started it.
+            val probe = state.value
+            offPageLightError = transform(probe.copy(ble = probe.ble.copy(error = offPageLightError))).ble.error
+        }
         state.update { current ->
             when {
                 current.variant() == fence.variant -> transform(current)
@@ -537,7 +566,7 @@ internal class BoardSendController(
         val slot: Int = resolvedSlot
         val slotBefore = boardLayerManager.state.value.layers.firstOrNull { it.slot == slot }
         val expectedCurrent = slotBefore?.planKey()
-        sendJob?.cancel()
+        cancelSendsForCommand()
         val variant = beginSendFence(snapshot)
         sendJob = scope.launch {
             val identity = sendIdentity(snapshot) ?: return@launch
@@ -725,6 +754,8 @@ internal class BoardSendController(
             sendSequence,
             if (onPage) snapshot.variant() else SendVariant("off-page:${request.climbUuid}", request.angle, request.holds),
         )
+        offPageLightError = null
+        offPageFence = variant.id.takeUnless { onPage }
         val job = scope.launch {
             if (onPage) {
                 val identity = sendIdentity(snapshot) ?: return@launch
@@ -783,7 +814,7 @@ internal class BoardSendController(
             boardLayerManager.state.value.layers.firstOrNull { it.slot == slot }?.planKey()
                 ?: return
         }
-        sendJob?.cancel()
+        cancelSendsForCommand()
         val variant = beginSendFence()
         sendJob = scope.launch { sendQuantumLayers(requestedPlans, variant) }
     }
@@ -1320,7 +1351,7 @@ internal class BoardSendController(
             return
         }
         if (bleConnection.connectedBoardBrand.value != BoardBrand.QUANTUM) return
-        sendJob?.cancel()
+        cancelSendsForCommand()
         val variant = beginSendFence()
         state.update { it.copy(ble = it.ble.copy(isSending = true, success = false, error = null)) }
         sendJob = scope.launch {
@@ -1427,7 +1458,7 @@ internal class BoardSendController(
     private fun launchWallJob(action: suspend (BoardLayerBoardIdentity) -> Boolean) {
         if (!localQuantumLayerManagementAllowed(sessionQueueManager.state.value)) return
         if (bleConnection.connectedBoardBrand.value != BoardBrand.QUANTUM) return
-        sendJob?.cancel()
+        cancelSendsForCommand()
         val variant = beginSendFence()
         state.update { it.copy(ble = it.ble.copy(isSending = true, success = false, error = null)) }
         sendJob = scope.launch {

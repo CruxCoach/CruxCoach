@@ -26,6 +26,9 @@ data class QuantumWaitingClimb(
     /** The colour the lamp showed when it was pressed. It is kept while nobody
      * else takes it: what was promised is what lights. */
     @ColorInt val color: Int? = null,
+    /** The route that was lit on [slot] when the lamp was pressed, see
+     * [QuantumWallColourPolicy.replaceKey]: only that one is replaced. */
+    val replaces: String? = null,
 )
 
 /** A lit route that holds a hold the climb needs. */
@@ -91,6 +94,9 @@ internal data class QuantumWallDot(
     val lampTarget: Boolean,
     /** It holds a hold the climb on the page needs. */
     val blocking: Boolean,
+    /** This phone has the route's climb and holds: it can be sent again, for
+     * the full play time or in another colour. */
+    val resendable: Boolean = true,
 ) {
     val unknown: Boolean get() = name == null
 }
@@ -263,16 +269,26 @@ internal object QuantumWallColourPolicy {
     }
 
     /**
+     * What names the lit route of this phone on [slot] for a climb that waits
+     * for its place: the climb, or the route id when the climb is not known.
+     * Sending the same climb again (more time, another colour) keeps it.
+     */
+    fun replaceKey(state: BoardLayerState, slot: Int?): String? =
+        ownLit(state).firstOrNull { it.slot == slot }?.let { it.confirmedClimbUuid ?: it.confirmedRouteUuid }
+
+    /**
      * How [waiting] lights once it can. It asked for the place of one lit
-     * route; when that route has gone off meanwhile it takes a place of its
-     * own, never the place of another route of this phone.
+     * route; when that route has gone off meanwhile, or another climb was lit
+     * in its place, it takes a place of its own, never the place of another
+     * route of this phone.
      */
     fun waitingPlan(
         state: BoardLayerState,
         waiting: QuantumWaitingClimb,
         nowElapsedMs: Long = SystemClock.elapsedRealtime(),
     ): QuantumLampPlan.Light {
-        val targetLit = waiting.slot != null && ownLit(state).any { it.slot == waiting.slot }
+        val target = waiting.slot?.let { replaceKey(state, it) }
+        val targetLit = target != null && (waiting.replaces == null || waiting.replaces == target)
         return lightPlan(
             state = state,
             placements = waiting.holds.mapTo(mutableSetOf()) { it.placementId },
@@ -320,11 +336,47 @@ internal object QuantumWallColourPolicy {
      * when the next climb is to be added, and a swipe would otherwise take the
      * route along. Not on a climb that waits or that somebody else has lit.
      */
-    fun plusOffered(state: BoardLayerState, plan: QuantumLampPlan?): Boolean {
-        if (plan !is QuantumLampPlan.Light && plan !is QuantumLampPlan.Off) return false
+    fun plusOffered(state: BoardLayerState, plan: QuantumLampPlan?): Boolean =
+        (plan is QuantumLampPlan.Light || plan is QuantumLampPlan.Off) && roomForNewColour(state)
+
+    /**
+     * Whether a further route of this phone fits next to its lit ones: a
+     * layer, a place on the wall and a colour are left. An armed plus ends
+     * when this does.
+     */
+    fun roomForNewColour(state: BoardLayerState): Boolean {
         val own = ownLit(state)
         return own.isNotEmpty() && own.size < BoardLayerManager.MAX_LAYER_IDENTITIES &&
             state.occupiedCount < BoardLayerManager.MAX_LAYER_IDENTITIES && freeColor(state) != null
+    }
+
+    /** What becomes of a climb whose send did not light it. */
+    enum class AfterFailure {
+        /** An ordinary failed send: the page says why. */
+        REPORT,
+
+        /** The wall said "not now": the climb waits until the wall has changed. */
+        WAIT_FOR_WALL,
+
+        /** A waiting climb's send got lost: once more, shortly. */
+        TRY_AGAIN,
+
+        /** A waiting climb's send got lost too often: the wait ends. */
+        GIVE_UP,
+    }
+
+    /** How often in a row a waiting climb's send may get lost. */
+    const val MAX_WAIT_FAILURES = 3
+
+    /**
+     * [refused]: the wall or the checks said a hold, a place or the colour is
+     * taken. [failures] counts this send among the waiting climb's lost ones.
+     */
+    fun afterFailure(refused: Boolean, wasWaiting: Boolean, failures: Int): AfterFailure = when {
+        refused -> AfterFailure.WAIT_FOR_WALL
+        !wasWaiting -> AfterFailure.REPORT
+        failures >= MAX_WAIT_FAILURES -> AfterFailure.GIVE_UP
+        else -> AfterFailure.TRY_AGAIN
     }
 
     /** Every route on the wall: this phone's first, then other climbers'. */
@@ -350,6 +402,7 @@ internal object QuantumWallColourPolicy {
                 onPage = climbUuid != null && layer.confirmedClimbUuid == climbUuid,
                 lampTarget = layer.slot == target,
                 blocking = layer.slot in blockingOwn,
+                resendable = layer.confirmedClimbUuid != null && !layer.confirmedHolds.isNullOrEmpty(),
             )
         } + state.externalLayers.map { layer: ExternalBoardLayer ->
             QuantumWallDot(
@@ -362,6 +415,7 @@ internal object QuantumWallColourPolicy {
                 onPage = climbUuid != null && layer.climbUuid == climbUuid,
                 lampTarget = false,
                 blocking = layer.color in blockingColors,
+                resendable = false,
             )
         }
     }

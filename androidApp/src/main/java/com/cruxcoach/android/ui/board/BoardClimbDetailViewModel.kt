@@ -481,6 +481,10 @@ class BoardClimbDetailViewModel @Inject constructor(
     /** The wall on which the waiting climb was last tried and did not light; see [lightQuantumWaitingIfFree]. */
     private var quantumWaitTriedOn: List<String>? = null
     private var quantumWaitRetryJob: Job? = null
+    /** The waiting climb's send that is on its way; giving the wait up stops it. */
+    private var quantumWaitSendJob: Job? = null
+    /** Sends of the waiting climb in a row that got lost; see [QuantumWallColourPolicy.afterFailure]. */
+    private var quantumWaitFailures = 0
     private var quantumFollowJob: Job? = null
     /** The lamp was pressed before a board was connected; see [lightWhenConnected]. */
     private var lightWhenConnectedJob: Job? = null
@@ -581,7 +585,8 @@ class BoardClimbDetailViewModel @Inject constructor(
                         // The lamp's route went off: the lamp falls back to what is lit.
                         quantumLampSlot = current.quantumLampSlot?.takeIf { slot -> ownLit.any { it.slot == slot } },
                         // Nothing of this phone lit any more: the first climb gets a colour anyway.
-                        quantumNewColour = current.quantumNewColour && ownLit.isNotEmpty(),
+                        // No room for another route any more: the plus is gone, and so is what it armed.
+                        quantumNewColour = current.quantumNewColour && QuantumWallColourPolicy.roomForNewColour(layers),
                         quantumPlaySeconds = bleConnection.quantumPlayMinutes * 60,
                     )
                 }
@@ -772,6 +777,9 @@ class BoardClimbDetailViewModel @Inject constructor(
                             ),
                         )
                     }
+
+                    // The wait belongs to this connection: a wall that is gone lights nothing later.
+                    if (connState == ConnectionState.DISCONNECTED) stopQuantumWaiting()
 
                     val climbState = _state.value
                     if (connState == ConnectionState.CONNECTED &&
@@ -1644,9 +1652,17 @@ class BoardClimbDetailViewModel @Inject constructor(
         _state.update { it.copy(quantumLampSlot = slot, quantumNewColour = false) }
     }
 
-    /** The waiting climb is given up; nothing was on the wall for it. */
+    /** The waiting climb is given up; nothing was on the wall for it. A send of it that is on its way is stopped. */
     fun stopQuantumWaiting() {
+        quantumWaitSendJob?.cancel()
+        quantumWaitSendJob = null
+        clearQuantumWaiting()
+    }
+
+    /** Nothing waits any more: it lit, or it was given up. */
+    private fun clearQuantumWaiting() {
         quantumWaitTriedOn = null
+        quantumWaitFailures = 0
         _state.update { it.copy(quantumWaiting = null) }
     }
 
@@ -1723,6 +1739,8 @@ class BoardClimbDetailViewModel @Inject constructor(
                     newColour = !plan.move,
                     slot = plan.slot.takeIf { plan.move },
                     color = plan.color,
+                    replaces = QuantumWallColourPolicy.replaceKey(boardLayerManager.state.value, plan.slot)
+                        .takeIf { plan.move },
                 )
                 if (plan.later) waitForQuantum(request) else lightQuantum(request, plan)
             }
@@ -1733,6 +1751,7 @@ class BoardClimbDetailViewModel @Inject constructor(
     /** The climb waits: it lights by itself once its holds and a place are free. One climb waits at a time. */
     private fun waitForQuantum(request: QuantumWaitingClimb) {
         quantumWaitTriedOn = null
+        quantumWaitFailures = 0
         _state.update {
             it.copy(
                 quantumWaiting = request,
@@ -1742,9 +1761,11 @@ class BoardClimbDetailViewModel @Inject constructor(
         }
     }
 
-    /** Whether the send was started. */
-    private fun lightQuantum(request: QuantumWaitingClimb, plan: QuantumLampPlan.Light): Boolean {
-        val slot = plan.slot ?: return false
+    /** The send that was started; null when none could be. */
+    private fun lightQuantum(request: QuantumWaitingClimb, plan: QuantumLampPlan.Light): Job? {
+        val slot = plan.slot ?: return null
+        // Another send is on its way and its plan is in the rack: nothing is touched for one that cannot start.
+        if (!sendController.canLightQuantumClimb()) return null
         // No rack on screen, so nothing may be planned that is not lit: what an
         // earlier send left behind would reserve a colour and holds unseen.
         boardLayerManager.state.value.layers
@@ -1753,12 +1774,12 @@ class BoardClimbDetailViewModel @Inject constructor(
                     it.status == com.cruxcoach.android.ble.BoardLayerStatus.FAILED
             }
             .forEach { boardLayerManager.revertToWall(it.slot) }
-        val job = sendController.lightQuantumClimb(request, slot, plan.color) ?: return false
+        val job = sendController.lightQuantumClimb(request, slot, plan.color) ?: return null
         viewModelScope.launch {
             job.join()
             afterQuantumLight(request, cancelled = job.isCancelled)
         }
-        return true
+        return job
     }
 
     private fun afterQuantumLight(request: QuantumWaitingClimb, cancelled: Boolean) {
@@ -1769,6 +1790,7 @@ class BoardClimbDetailViewModel @Inject constructor(
         }
         if (lit != null) {
             quantumWaitTriedOn = null
+            quantumWaitFailures = 0
             _state.update { current ->
                 current.copy(
                     quantumLampSlot = lit.slot,
@@ -1789,17 +1811,43 @@ class BoardClimbDetailViewModel @Inject constructor(
             return
         }
         val wasWaiting = _state.value.quantumWaiting?.climbUuid == request.climbUuid
-        val refused = _state.value.ble.error in QUANTUM_WAIT_ERRORS
-        if (!refused && !wasWaiting) return
-        // The wall said no (a hold is taken, no place, no colour): the lamp never
-        // does. The climb waits, and is tried again once the wall has changed.
-        quantumWaitTriedOn = quantumWallSignature(boardLayerManager.state.value)
-        _state.update { current ->
-            current.copy(
-                quantumWaiting = request,
-                quantumNewColour = false,
-                ble = if (current.ble.error in QUANTUM_WAIT_ERRORS) current.ble.copy(error = null) else current.ble,
-            )
+        // A send from off the page has no send line: the controller keeps its error.
+        val error = sendController.offPageLightError
+            ?: _state.value.ble.error.takeIf { _state.value.climb?.uuid == request.climbUuid }
+        val outcome = QuantumWallColourPolicy.afterFailure(
+            refused = error in QUANTUM_WAIT_ERRORS,
+            wasWaiting = wasWaiting,
+            failures = quantumWaitFailures + 1,
+        )
+        when (outcome) {
+            QuantumWallColourPolicy.AfterFailure.REPORT -> Unit
+            QuantumWallColourPolicy.AfterFailure.GIVE_UP -> clearQuantumWaiting()
+            QuantumWallColourPolicy.AfterFailure.TRY_AGAIN -> {
+                // The answer got lost, or the route list changed under the send. The wall looks the
+                // same afterwards, so no route list would start the next attempt: a clock does.
+                quantumWaitFailures += 1
+                quantumWaitTriedOn = quantumWallSignature(boardLayerManager.state.value)
+                quantumWaitRetryJob?.cancel()
+                quantumWaitRetryJob = viewModelScope.launch {
+                    delay(QUANTUM_WAIT_FAILED_RETRY_MS)
+                    quantumWaitRetryJob = null
+                    quantumWaitTriedOn = null
+                    lightQuantumWaitingIfFree()
+                }
+            }
+            QuantumWallColourPolicy.AfterFailure.WAIT_FOR_WALL -> {
+                // The wall said no (a hold is taken, no place, no colour): the lamp never
+                // does. The climb waits, and is tried again once the wall has changed.
+                quantumWaitFailures = 0
+                quantumWaitTriedOn = quantumWallSignature(boardLayerManager.state.value)
+                _state.update { current ->
+                    current.copy(
+                        quantumWaiting = request,
+                        quantumNewColour = false,
+                        ble = if (current.ble.error in QUANTUM_WAIT_ERRORS) current.ble.copy(error = null) else current.ble,
+                    )
+                }
+            }
         }
     }
 
@@ -1814,6 +1862,8 @@ class BoardClimbDetailViewModel @Inject constructor(
         val waiting = current.quantumWaiting ?: return
         val layers = boardLayerManager.state.value
         if (layers.quantumSyncStatus != com.cruxcoach.android.ble.QuantumControllerSyncStatus.LIVE) return
+        // Something else has the wall for now (the PaintBox editor): nothing lights by itself.
+        if (bleConnection.automaticProjectionPaused) return
         // A command of this phone is on its way (the route that was in the way
         // is just being turned off; the connection reports SENDING meanwhile):
         // the wall change that frees the climb comes in under it and no other
@@ -1823,7 +1873,7 @@ class BoardClimbDetailViewModel @Inject constructor(
         if (connection != ConnectionState.CONNECTED) return
         // Lit meanwhile, by this phone or by someone else: there is nothing left to wait for.
         if (QuantumWallColourPolicy.isLit(layers, waiting.climbUuid)) {
-            stopQuantumWaiting()
+            clearQuantumWaiting()
             return
         }
         val plan = QuantumWallColourPolicy.waitingPlan(layers, waiting)
@@ -1831,7 +1881,10 @@ class BoardClimbDetailViewModel @Inject constructor(
         val wall = quantumWallSignature(layers)
         if (wall == quantumWaitTriedOn) return
         val effective = waiting.copy(newColour = !plan.move, slot = plan.slot.takeIf { plan.move })
-        if (lightQuantum(effective, plan)) quantumWaitTriedOn = wall else retryQuantumWaitingSoon()
+        val job = lightQuantum(effective, plan)
+        if (job == null) return retryQuantumWaitingSoon()
+        quantumWaitTriedOn = wall
+        quantumWaitSendJob = job
     }
 
     /** The wall is free for the waiting climb but the send could not start yet. */
@@ -2415,6 +2468,8 @@ class BoardClimbDetailViewModel @Inject constructor(
         private const val QUANTUM_FOLLOW_SETTLE_MS = 600L
         /** Refusals that mean "not now": the climb waits instead of showing an error. */
         private const val QUANTUM_WAIT_RETRY_MS = 1_200L
+        /** How long after a waiting climb's send got lost the next one starts. */
+        private const val QUANTUM_WAIT_FAILED_RETRY_MS = 5_000L
         private val QUANTUM_WAIT_ERRORS = setOf(
             R.string.board_layer_error_shared_hold,
             R.string.board_layer_error_shared_hold_local,

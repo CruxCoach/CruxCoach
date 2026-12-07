@@ -1304,7 +1304,10 @@ fun BoardClimbDetailScreen(
                     showLayers = false,
                     onShowLayers = { showLayers = it },
                     quantumBlocked = if (isActivePage) quantumWall?.blocked.orEmpty() else emptyMap(),
-                    quantumColourModel = quantumWall?.live == true,
+                    // By the page's own board: a list can mix boards, and the neighbour is half on screen.
+                    quantumColourModel = pageState.climb?.brand?.supportsIndependentClimbLayers == true &&
+                        state.boardLayers.quantumSyncStatus ==
+                        com.cruxcoach.android.ble.QuantumControllerSyncStatus.LIVE,
                     onFixBoardMismatch = { showMismatchPicker = true },
                     onBetaOpenFailed = {
                         shareScope.launch {

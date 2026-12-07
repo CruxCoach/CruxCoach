@@ -309,8 +309,6 @@ class BoardLayerManagerTest {
     }
 
     @Test fun `conflict policy includes known foreign holds and fails closed for unknown routes`() {
-        // Encodes the 0.2.6 rule "an unknown route blocks"; skipped while the colour model has it off.
-        org.junit.Assume.assumeTrue(com.cruxcoach.android.ble.BoardLayerConflictPolicy.UNKNOWN_OTHER_ROUTE_BLOCKS)
         val known = ExternalBoardLayer(
             routeUuid = "known-route",
             userUuid = "foreign-user",
@@ -327,6 +325,8 @@ class BoardLayerManagerTest {
         assertEquals(1, knownAssessment.sharedHoldCount)
         assertEquals(0, knownAssessment.unknownLayerCount)
 
+        // The rest encodes the 0.2.6 rule "an unknown route blocks"; skipped while the colour model has it off.
+        org.junit.Assume.assumeTrue(com.cruxcoach.android.ble.BoardLayerConflictPolicy.UNKNOWN_OTHER_ROUTE_BLOCKS)
         val unknownAssessment = BoardLayerConflictPolicy.assess(
             candidate, emptyList(), listOf(unknown), replacingSlot = null,
         )
@@ -336,8 +336,6 @@ class BoardLayerManagerTest {
     }
 
     @Test fun `empty resolved geometry remains unknown and blocks conflict proof`() {
-        // Encodes the 0.2.6 rule "an unknown route blocks"; skipped while the colour model has it off.
-        org.junit.Assume.assumeTrue(com.cruxcoach.android.ble.BoardLayerConflictPolicy.UNKNOWN_OTHER_ROUTE_BLOCKS)
         val manager = BoardLayerManager(context)
         val foreign = QuantumActivePlayer(
             routeId = "known-uuid-but-bad-frames",
@@ -360,6 +358,8 @@ class BoardLayerManagerTest {
 
         val retained = manager.state.value.externalLayers.single()
         assertNull(retained.holds)
+        // The rest encodes the 0.2.6 rule "an unknown route blocks"; skipped while the colour model has it off.
+        org.junit.Assume.assumeTrue(com.cruxcoach.android.ble.BoardLayerConflictPolicy.UNKNOWN_OTHER_ROUTE_BLOCKS)
         assertEquals(
             1,
             BoardLayerConflictPolicy.assess(
@@ -449,8 +449,6 @@ class BoardLayerManagerTest {
     }
 
     @Test fun `owned direct route detail cannot hydrate a foreign duplicate UUID`() {
-        // Encodes the 0.2.6 rule "an unknown route blocks"; skipped while the colour model has it off.
-        org.junit.Assume.assumeTrue(com.cruxcoach.android.ble.BoardLayerConflictPolicy.UNKNOWN_OTHER_ROUTE_BLOCKS)
         val manager = BoardLayerManager(context)
         val owned = playerFor(layer(manager, 0))
         val foreign = owned.copy(
@@ -475,6 +473,8 @@ class BoardLayerManagerTest {
         assertEquals(listOf(BoardHold(42, 1)), local.confirmedHolds)
         assertTrue(local.controllerDetailsKnown)
         assertNull(external.holds)
+        // The rest encodes the 0.2.6 rule "an unknown route blocks"; skipped while the colour model has it off.
+        org.junit.Assume.assumeTrue(com.cruxcoach.android.ble.BoardLayerConflictPolicy.UNKNOWN_OTHER_ROUTE_BLOCKS)
         assertEquals(1, BoardLayerConflictPolicy.assess(
             candidate = listOf(BoardHold(99, 1)),
             activeLayers = manager.state.value.layers,

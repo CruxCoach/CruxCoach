@@ -238,6 +238,55 @@ class QuantumWallColourPolicyTest {
         assertFalse(QuantumWallColourPolicy.isLit(state, "page"))
     }
 
+    @Test fun `a waiting climb leaves a climb alone that was lit in its place meanwhile`() {
+        // Pressed against climb-0. The climber then lit another climb there: that one is not what it asked for.
+        val waiting = QuantumWaitingClimb(
+            "page", "Page", 40, holds(50, 51), newColour = false, slot = 0, replaces = "climb-0",
+        )
+        val later = own(0, 10).copy(confirmedClimbUuid = "later", confirmedRouteUuid = "route-later")
+        val beside = QuantumWallColourPolicy.waitingPlan(wall(later), waiting, nowElapsedMs = 0)
+        assertFalse(beside.move)
+        assertEquals(1, beside.slot)
+        assertEquals(cyan, beside.color)
+
+        // Still the route it was pressed against, sent again or not: it takes its place.
+        val same = QuantumWallColourPolicy.waitingPlan(
+            wall(own(0, 10).copy(confirmedRouteUuid = "route-0-again")), waiting, nowElapsedMs = 0,
+        )
+        assertTrue(same.move)
+        assertEquals(0, same.slot)
+        assertEquals(green, same.color)
+        assertEquals("climb-0", QuantumWallColourPolicy.replaceKey(wall(own(0, 10)), 0))
+        assertNull(QuantumWallColourPolicy.replaceKey(wall(own(0, 10)), 1))
+    }
+
+    @Test fun `no room for another route ends an armed plus`() {
+        assertTrue(QuantumWallColourPolicy.roomForNewColour(wall(own(0, 10))))
+        // Nothing of this phone lit: the first climb gets its colour without a plus.
+        assertFalse(QuantumWallColourPolicy.roomForNewColour(wall()))
+        val full = wall(own(0, 10), others = listOf(other(cyan, 2), other(magenta, 3), other(yellow, 4)))
+        assertFalse(QuantumWallColourPolicy.roomForNewColour(full))
+    }
+
+    @Test fun `a send that did not light - refused waits for the wall, lost is tried again, then given up`() {
+        val policy = QuantumWallColourPolicy
+        val max = QuantumWallColourPolicy.MAX_WAIT_FAILURES
+        assertEquals(QuantumWallColourPolicy.AfterFailure.WAIT_FOR_WALL, policy.afterFailure(refused = true, wasWaiting = false, failures = 1))
+        assertEquals(QuantumWallColourPolicy.AfterFailure.WAIT_FOR_WALL, policy.afterFailure(refused = true, wasWaiting = true, failures = max))
+        assertEquals(QuantumWallColourPolicy.AfterFailure.REPORT, policy.afterFailure(refused = false, wasWaiting = false, failures = 1))
+        assertEquals(QuantumWallColourPolicy.AfterFailure.TRY_AGAIN, policy.afterFailure(refused = false, wasWaiting = true, failures = 1))
+        assertEquals(QuantumWallColourPolicy.AfterFailure.TRY_AGAIN, policy.afterFailure(refused = false, wasWaiting = true, failures = max - 1))
+        assertEquals(QuantumWallColourPolicy.AfterFailure.GIVE_UP, policy.afterFailure(refused = false, wasWaiting = true, failures = max))
+    }
+
+    @Test fun `only a route whose climb and holds this phone has can be sent again`() {
+        val bare = own(1, 20).copy(confirmedClimbUuid = null, confirmedHolds = null)
+        val dots = QuantumWallColourPolicy.dots(
+            wall(own(0, 10), bare, others = listOf(other(magenta, 30))), "page", lampSlot = null, nowElapsedMs = 0,
+        )
+        assertEquals(listOf(true, false, false), dots.map { it.resendable })
+    }
+
     @Test fun `dots - own routes first, the lamp's route is marked only among several`() {
         val one = wall(own(0, 10), others = listOf(other(yellow, 50)))
         val single = QuantumWallColourPolicy.dots(one, "climb-0", lampSlot = null, nowElapsedMs = 0)

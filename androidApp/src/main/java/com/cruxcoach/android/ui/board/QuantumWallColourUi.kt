@@ -696,7 +696,9 @@ internal fun QuantumWallOverview(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                (listOf(dot.color) + freeColors.filterNot { it == dot.color }).forEach { colour ->
+                                // Another colour means sending the route again: only with its holds.
+                                val choices = if (dot.resendable) freeColors.filterNot { it == dot.color } else emptyList()
+                                (listOf(dot.color) + choices).forEach { colour ->
                                     val current = colour == dot.color
                                     val colourName = stringResource(boardLayerColorName(colour))
                                     Box(
@@ -729,12 +731,14 @@ internal fun QuantumWallOverview(
                                     }
                                 }
                             }
-                            IconButton(
-                                onClick = { onExtend(slot) },
-                                enabled = enabled,
-                                modifier = Modifier.testTag("quantum_wall_row_extend"),
-                            ) {
-                                Icon(Icons.Default.Refresh, stringResource(R.string.cd_quantum_wall_extend))
+                            if (dot.resendable) {
+                                IconButton(
+                                    onClick = { onExtend(slot) },
+                                    enabled = enabled,
+                                    modifier = Modifier.testTag("quantum_wall_row_extend"),
+                                ) {
+                                    Icon(Icons.Default.Refresh, stringResource(R.string.cd_quantum_wall_extend))
+                                }
                             }
                             IconButton(
                                 onClick = { onOff(slot) },
