@@ -46,7 +46,8 @@ class CommunityMediaUploadTest {
     private val other = MockWebServer()
     private lateinit var endpoint: CommunityEndpoint
     private lateinit var files: OutgoingFiles
-    private val now = 1_765_000_000L
+    private var now = 1_765_000_000L
+    private val waited = mutableListOf<Long>()
     private val signer = JvmTestSigner.fromHex("7f3c1e9a5b2d4c6e8f0a1b3c5d7e9f1a2b4c6d8e0f1a3b5c7d9e1f2a4b6c8d0e")
     private val signed = mutableListOf<UnsignedEvent>()
     private var refuse = false
@@ -84,7 +85,8 @@ class CommunityMediaUploadTest {
         return OutgoingAttachment(file.name, kind, mime, bytes.size.toLong(), hash, filename = "plan.pdf".takeIf { kind == MediaKind.FILE })
     }
 
-    private fun client(at: CommunityEndpoint = endpoint) = CommunityMediaUpload(at, counting, UnixClock { now }, files, allowInsecure = true)
+    private fun client(at: CommunityEndpoint = endpoint, pause: suspend (Long) -> Unit = { waited += it }) =
+        CommunityMediaUpload(at, counting, UnixClock { now }, files, allowInsecure = true, pause = pause)
 
     private fun descriptor(url: String = "${endpoint.httpOrigin}/media/$hash.pdf", sha: String = hash, size: Long = bytes.size.toLong(), type: String = "application/pdf") =
         """{"url":"$url","sha256":"$sha","size":$size,"type":"$type","uploaded":$now}"""
@@ -185,12 +187,15 @@ class CommunityMediaUploadTest {
             429 to "rate-limited:", 503 to "offline: not sent", 500 to "error:",
         )
         for ((code, prefix) in cases) {
-            server.enqueue(MockResponse().setResponseCode(code).setHeader("Retry-After", "0").setBody("""{"error":"no"}"""))
+            // "Slow down" is tried three times in all (see below), every other answer once.
+            repeat(if (code == 429) 3 else 1) {
+                server.enqueue(MockResponse().setResponseCode(code).setHeader("Retry-After", "0").setBody("""{"error":"no"}"""))
+            }
             val e = assertFailsWith<MediaUploadException> { client().upload(prepared()) {} }
             assertTrue(e.reason.startsWith(prefix), "$code -> ${e.reason}")
             assertFalse(e.reason.contains("Nostr") || e.reason.contains("eyJ"), e.reason)
         }
-        assertEquals(cases.size, server.requestCount, "no request repeated, also not after 503 with Retry-After")
+        assertEquals(cases.size + 2, server.requestCount, "no request repeated but after 429, also not after 503 with Retry-After")
 
         // The server gone: not sent, so sending again is safe.
         val gone = MockWebServer().apply { start() }
@@ -198,6 +203,36 @@ class CommunityMediaUploadTest {
         gone.shutdown()
         val down = assertFailsWith<MediaUploadException> { client(closed).upload(prepared()) {} }
         assertEquals("offline: not sent: upload", down.reason)
+    }
+
+    /**
+     * "Slow down" (Buzz: more than two uploads at a time per key, or the per-minute cap) is
+     * tried again after a pause, with the same token while it has time left: Amber asks once.
+     */
+    @Test
+    fun slowDown_isTriedAgainAfterAPause_withTheSameTokenWhileItIsGood() = runBlocking<Unit> {
+        server.enqueue(MockResponse().setResponseCode(429))
+        server.enqueue(ok(descriptor()))
+        val blob = client().upload(prepared()) {}
+        assertEquals("${endpoint.httpOrigin}/media/$hash.pdf", blob.url)
+        assertEquals(listOf(CommunityMediaUpload.RATE_LIMIT_PAUSES_MS[0]), waited)
+        assertEquals(1, signed.size, "one token for both tries")
+        val (first, second) = List(2) { server.takeRequest(1, TimeUnit.SECONDS)!! }
+        assertEquals(first.getHeader("Authorization"), second.getHeader("Authorization"))
+        assertContentEquals(bytes, second.body.readByteArray(), "the whole file again")
+
+        // A token near its end is not sent again: the next try signs a new one.
+        waited.clear()
+        signed.clear()
+        server.enqueue(MockResponse().setResponseCode(429))
+        server.enqueue(MockResponse().setResponseCode(429))
+        server.enqueue(ok(descriptor()))
+        client(pause = { waited += it; now += 30 }).upload(prepared()) {}
+        assertEquals(CommunityMediaUpload.RATE_LIMIT_PAUSES_MS, waited)
+        assertEquals(2, signed.size, "35 s after the first token's time it is still good, 65 s after it is not")
+        val tokens = List(3) { server.takeRequest(1, TimeUnit.SECONDS)!!.getHeader("Authorization") }
+        assertEquals(tokens[0], tokens[1])
+        assertTrue(tokens[2] != tokens[1])
     }
 
     @Test

@@ -112,7 +112,8 @@ class RoomOutboxTest {
         box.resend(offline)
         runCurrent()
         assertEquals(4, signer.count)
-        assertEquals(listOf(now, now), relay.sent.drop(2).map { it.createdAt })
+        // In the order they were sent again, the second a second later: the timeline keeps that order.
+        assertEquals(listOf(now, now + 1), relay.sent.drop(2).map { it.createdAt })
         assertEquals(listOf(OutgoingState.SENT, OutgoingState.SENT), box.items.value.map { it.state })
 
         assertTrue(RoomOutbox.outcomeUnknown("timeout: no answer from the relay"))

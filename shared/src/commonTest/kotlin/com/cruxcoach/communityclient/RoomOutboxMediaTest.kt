@@ -3,7 +3,9 @@ package com.cruxcoach.communityclient
 import com.cruxcoach.communityclient.CommunityTestEvents.CHANNEL
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -190,6 +192,73 @@ class RoomOutboxMediaTest {
         assertEquals(listOf("f1.bin"), uploader.calls)
         assertEquals(OutgoingState.SENT, box.items.value.single().state)
         assertTrue(relay.sent.single().content.contains("${photo.sha256}.jpg"))
+    }
+
+    /** Three photo messages in a row: one upload at a time (Buzz refuses a third at once with 429), all go, in send order. */
+    @Test
+    fun messagesGoOneAtATime_soAThirdUploadIsNeverRefused() = runTest {
+        var running = 0
+        var most = 0
+        val uploader = object : MediaUploader {
+            override suspend fun upload(attachment: OutgoingAttachment, progress: (Float) -> Unit): UploadedBlob {
+                // The server's two uploads per key: a third at the same time is "slow down".
+                if (running == 2) throw MediaUploadException("rate-limited: upload (429)")
+                running++
+                most = maxOf(most, running)
+                try {
+                    delay(5_000)
+                } finally {
+                    running--
+                }
+                return blobOf(attachment)
+            }
+        }
+        val relay = Relay()
+        val box = outbox(FakeSigner(), relay, uploader)
+        val photos = (1..3).map { n -> photo.copy(localName = "p$n.jpg", sha256 = "$n$n".repeat(32)) }
+        photos.forEachIndexed { i, p -> box.send(CHANNEL, "Foto ${i + 1}", emptyList(), attachments = listOf(p)) }
+        advanceUntilIdle()
+        assertEquals(listOf(OutgoingState.SENT, OutgoingState.SENT, OutgoingState.SENT), box.items.value.map { it.state })
+        assertEquals(1, most, "one upload at a time")
+        assertEquals(listOf("Foto 1", "Foto 2", "Foto 3"), relay.sent.map { it.content.lineSequence().first() })
+    }
+
+    /** A text sent while a photo uploads waits behind it (on its way) and goes after it, with a later time. */
+    @Test
+    fun aTextSentWhileAPhotoUploads_waits_andGetsTheLaterTime() = runTest {
+        val uploader = FakeUploader()
+        val gate = CompletableDeferred<Unit>()
+        uploader.outcomes += { a, _ -> gate.await(); blobOf(a) }
+        val relay = Relay()
+        val box = outbox(FakeSigner(), relay, uploader)
+        box.send(CHANNEL, "", emptyList(), attachments = listOf(photo))
+        box.send(CHANNEL, "mein Projekt von heute", emptyList())
+        runCurrent()
+        assertTrue(relay.sent.isEmpty(), "the text waits for the photo")
+        assertEquals(listOf(OutgoingState.SENDING, OutgoingState.SENDING), box.items.value.map { it.state })
+        // The upload ends within the same second: the text is still signed after the photo, a second later.
+        gate.complete(Unit)
+        runCurrent()
+        val (photoEvent, text) = relay.sent
+        assertTrue(photoEvent.content.startsWith("![image]"), photoEvent.content)
+        assertEquals("mein Projekt von heute", text.content)
+        assertTrue(text.createdAt > photoEvent.createdAt, "${text.createdAt} after ${photoEvent.createdAt}")
+        assertEquals(listOf(OutgoingState.SENT, OutgoingState.SENT), box.items.value.map { it.state })
+    }
+
+    /** The relay's answer was lost after the uploads, then the timeline shows the message: its prepared files go. */
+    @Test
+    fun aMessageShownAfterALostAnswer_releasesItsFiles() = runTest {
+        val uploader = FakeUploader()
+        val relay = Relay(false to "timeout: no answer from the relay")
+        val box = outbox(FakeSigner(), relay, uploader)
+        box.send(CHANNEL, "Hallenplan", emptyList(), attachments = listOf(photo, plan))
+        runCurrent()
+        assertEquals(OutgoingState.FAILED, box.items.value.single().state)
+        assertTrue(uploader.released.isEmpty(), "the answer was lost: the files stay for sending again")
+        box.delivered(CHANNEL, setOf(relay.sent.single().id))
+        assertTrue(box.items.value.isEmpty())
+        assertEquals(listOf(listOf("p1.jpg", "f1.bin")), uploader.released.map { list -> list.map { it.localName } })
     }
 
     @Test

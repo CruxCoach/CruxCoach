@@ -262,7 +262,7 @@ class CommunitySendMediaUiReviewTest(
         AttachSheet(onPhoto = {}, onCamera = {}, onFile = {}, onDismiss = {})
     }
 
-    /** Three pictures and the winter plan above the composer, each with ×. */
+    /** Three pictures in a row and the winter plan on its own line above the composer, each with ×. */
     @Test
     fun picked() = shoot("picked", thumbs(3)) {
         Room(state(talk), attach(listOf(wall, volumes, board, plan)))
@@ -318,7 +318,7 @@ class CommunitySendMediaUiReviewTest(
         Room(state(talk), attach(listOf(wall), AttachNotice.TOO_BIG_IMAGE))
     }
 
-    /** The new-topic sheet with a title, a body and a picture under it. */
+    /** The new-topic sheet with a title, a body, and a picture and the winter plan under it. */
     @Test
     fun topic() = shoot("topic", { thumbs(1)() && shows("Griffbrett")() }) {
         val draft = remember { TopicDraft(open = true, title = "Griffbrett für zu Hause", body = "Welches nehmt ihr? So sieht meins aus.") }
@@ -327,6 +327,6 @@ class CommunitySendMediaUiReviewTest(
             forum = ForumView(loading = false), people = roomPeople(PROFILES, members, emptySet(), ME), me = ME, today = dayOf(now),
             roomNames = NAMES, members = members.map { it.pubkey },
         )
-        CommunityRoomContent(forum, RoomActions(), topicDraft = draft, attach = attach(listOf(board)))
+        CommunityRoomContent(forum, RoomActions(), topicDraft = draft, attach = attach(listOf(board, plan)))
     }
 }

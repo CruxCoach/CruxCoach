@@ -2,9 +2,15 @@ package com.cruxcoach.android.communityclient
 
 import android.app.Application
 import androidx.lifecycle.SavedStateHandle
+import com.cruxcoach.communityclient.CommunityClient
+import com.cruxcoach.communityclient.CommunityEndpoint
+import com.cruxcoach.communityclient.CommunityHttp
+import com.cruxcoach.communityclient.HttpResult
 import com.cruxcoach.communityclient.MediaKind
 import com.cruxcoach.communityclient.MentionCandidate
 import com.cruxcoach.communityclient.OutgoingAttachment
+import com.cruxcoach.communityclient.OutgoingMessage
+import com.cruxcoach.communityclient.OutgoingState
 import com.cruxcoach.communityclient.UploadedBlob
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -90,7 +96,7 @@ class CommunityAttachmentDraftTest {
         assertTrue(d.state.value.items.isEmpty())
         assertTrue(files.fileOf(b.localName)!!.exists(), "the upload still needs it")
         val uploaded = b.copy(uploaded = UploadedBlob("https://community.example.org/media/${b.sha256}.pdf", "application/pdf", b.size))
-        d.putBack(listOf(uploaded))
+        assertTrue(d.putBack(listOf(uploaded)))
         assertEquals(listOf(uploaded), d.state.value.ready, "with what the server answered: not uploaded again")
         d.discardAll()
         assertFalse(files.fileOf(b.localName)!!.exists())
@@ -125,6 +131,72 @@ class CommunityAttachmentDraftTest {
         assertEquals(10, d.state.value.ready.size)
         assertEquals(AttachNotice.LIMIT, d.state.value.notice)
         assertEquals(0, d.room)
+    }
+
+    private fun TestScope.eightPicks(d: AttachmentDraft) {
+        repeat(8) { n -> d.addFile({ ByteArrayInputStream(pdf + byteArrayOf(n.toByte())) }, facts("$n.pdf")) }
+        advanceUntilIdle()
+        assertEquals(8, d.state.value.ready.size)
+    }
+
+    private fun failedFiles(count: Int) = List(count) { n ->
+        OutgoingAttachment("${"%020x".format(n + 1)}.bin", MediaKind.FILE, "application/pdf", 42, "%064x".format(n + 1), filename = "alt-$n.pdf")
+    }
+
+    /** A client that never goes online: only its outbox is used. */
+    private fun TestScope.offlineClient() = CommunityClient(
+        endpoint = CommunityEndpoint("community.example.org"),
+        socketFactory = { _, _ -> error("no network in tests") },
+        http = object : CommunityHttp {
+            override suspend fun get(url: String, headers: Map<String, String>): HttpResult = error("no network in tests")
+            override suspend fun post(url: String, body: String, headers: Map<String, String>): HttpResult = error("no network in tests")
+        },
+        signer = JvmTestSigner.fromHex("3a1f5c7e9b2d4f6a8c0e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f2a4c6e8b0d1f3a"),
+        verifier = JvmTestVerifier,
+        clock = { 1_000 },
+        scope = backgroundScope,
+    )
+
+    /** × on a failed message whose attachments do not fit next to the picks: it stays failed, nothing is lost, the line says why. */
+    @Test
+    fun aFailedMessageThatDoesNotFit_staysInTheOutbox_untilThereIsRoom() = runTest {
+        val d = draft()
+        eightPicks(d)
+        val client = offlineClient()
+        client.outbox.restore(listOf(OutgoingMessage("local-1", "raum", "drei Pläne", emptyList(), 990, attachments = failedFiles(3))))
+        val mirror = OutboxMirror(client, SavedStateHandle(), "unsent", belongs = { true }, rebuild = { error("not used") })
+
+        assertNull(mirror.takeBackInto(d, "local-1"))
+        assertEquals(OutgoingState.FAILED, client.outbox.items.value.single().state, "still there to send again")
+        assertEquals(8, d.state.value.items.size)
+        assertEquals(AttachNotice.LIMIT, d.state.value.notice)
+
+        // One pick less: now all three fit, and the message leaves the outbox for the composer.
+        d.remove(d.state.value.ready.first().localName)
+        val back = mirror.takeBackInto(d, "local-1")!!
+        assertEquals("drei Pläne", back.text)
+        assertTrue(client.outbox.items.value.isEmpty())
+        assertEquals(10, d.state.value.items.size)
+        assertEquals(failedFiles(3), d.state.value.ready.takeLast(3))
+    }
+
+    /** Never more than ten to the outbox: a composer past it (only an old saved state can be) refuses to send, and keeps all. */
+    @Test
+    fun take_pastTen_refusesWithTheLimitLine_andKeepsThePicks() = runTest {
+        val eleven = List(11) { n ->
+            val file = files.newFile("bin").apply { writeBytes(pdf) }
+            OutgoingAttachment(file.name, MediaKind.FILE, "application/pdf", pdf.size.toLong(), "%064x".format(n + 1), filename = "$n.pdf")
+        }
+        val saved = SavedStateHandle(mapOf("picked" to OutgoingAttachments.encode(eleven)))
+        val d = draft(saved)
+        assertEquals(11, d.state.value.ready.size)
+        assertNull(d.take())
+        assertEquals(AttachNotice.LIMIT, d.state.value.notice)
+        assertEquals(eleven, d.state.value.ready)
+        assertEquals(eleven, OutgoingAttachments.decode(saved.get<ArrayList<String>>("picked")))
+        d.remove(eleven.last().localName)
+        assertEquals(eleven.dropLast(1), d.take())
+        assertTrue(d.state.value.items.isEmpty())
     }
 
     @Test

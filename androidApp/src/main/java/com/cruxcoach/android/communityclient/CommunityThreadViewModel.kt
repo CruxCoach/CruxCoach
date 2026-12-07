@@ -189,7 +189,8 @@ class CommunityThreadViewModel @Inject constructor(
     /** A reply (in a forum: a comment). It shows at once at the end, and keeps its text until the relay has it. */
     fun send(text: String, chosen: List<MentionCandidate>) {
         val c = client ?: return
-        val attachments = attach?.take().orEmpty()
+        // More than a message takes (the line about the limit shows): nothing goes, the text stays.
+        val attachments = if (attach == null) emptyList() else attach.take() ?: return
         if (text.isBlank() && attachments.isEmpty()) return
         val mentions = Mentions.recipients(text, chosen, state.value.timeline.members.toSet())
         val localId = c.outbox.send(channelId, text, mentions, replyTo = replyTo, kind = replyKind, attachments = attachments)
@@ -203,8 +204,7 @@ class CommunityThreadViewModel @Inject constructor(
 
     /** A failed reply goes back into the composer (text, mentions and attachments) and leaves the thread. */
     fun restore(localId: String) {
-        val draft = mirror?.takeBack(localId) ?: return
-        attach?.putBack(draft.attachments)
+        val draft = mirror?.takeBackInto(attach, localId) ?: return
         local.update { it.copy(restored = draft) }
     }
 

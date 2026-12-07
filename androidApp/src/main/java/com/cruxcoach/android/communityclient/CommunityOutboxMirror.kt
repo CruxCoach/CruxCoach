@@ -75,9 +75,14 @@ internal class OutboxMirror(
     private fun sentContent(draft: UnsentDraft): String? =
         if (draft.attachments.all { it.uploaded != null }) OutgoingMedia.content(draft.text, draft.attachments) else null
 
-    /** A failed message taken back (text, mentions and attachments) and out of the outbox; null if it is not failed. */
-    fun takeBack(localId: String): RestoredDraft? {
+    /**
+     * A failed message taken back (text, mentions and attachments) and out of the outbox; null if
+     * it is not failed, or if [putBack] did not take its attachments (no room next to the picks):
+     * then it stays failed in the outbox, with nothing lost.
+     */
+    fun takeBack(localId: String, putBack: (List<OutgoingAttachment>) -> Boolean): RestoredDraft? {
         val item = client.outbox.items.value.firstOrNull { it.localId == localId && it.state == OutgoingState.FAILED } ?: return null
+        if (!putBack(item.attachments)) return null
         val draft = RestoredDraft(localId, item.text, mentionsOf(item), item.attachments)
         restoredFromSaved.remove(localId)
         client.outbox.discard(localId)
@@ -91,6 +96,14 @@ internal class OutboxMirror(
         return item.mentions.mapNotNull { pubkey -> chosen.firstOrNull { it.pubkey == pubkey } ?: offered.firstOrNull { it.pubkey == pubkey } }
     }
 }
+
+/**
+ * × on a failed message: it goes back into the composer, its attachments into [attach]'s picks;
+ * when they do not fit there (or nothing can be picked here) it stays failed in the outbox, and
+ * the picks show the line about the limit.
+ */
+internal fun OutboxMirror.takeBackInto(attach: AttachmentDraft?, localId: String): RestoredDraft? =
+    takeBack(localId) { attachments -> attach?.putBack(attachments) ?: attachments.isEmpty() }
 
 /** How far the relay's time of an own message may be before the phone's time when it was written. */
 private const val CLOCK_SLACK_SECONDS = 60L

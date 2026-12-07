@@ -189,7 +189,7 @@ fun CommunityRoomContent(
     val canPost = state.isForum && state.room?.canWrite == true
     // An empty forum offers "New topic" in its middle: no second button then.
     val emptyForum = state.topics.isEmpty() && state.pendingTopics.isEmpty() && !state.loading
-    if (state.isForum) TopicDraftEffects(topicDraft, state.restored, state.sentCount)
+    if (state.isForum) TopicDraftEffects(topicDraft, state.restored, state.sentCount, limitReached = attach?.state?.notice == AttachNotice.LIMIT)
     CompositionLocalProvider(LocalBuzzLinks provides handler) {
         Scaffold(
             snackbarHost = { SnackbarHost(snackbar) },
