@@ -47,6 +47,7 @@ class RoomOutboxMediaTest {
     }
 
     private var now = 2_000L
+    private val otherRoom = "5d0c7a2e-1b3f-4c6d-8e9f-0a1b2c3d4e5f"
 
     private fun TestScope.outbox(signer: FakeSigner, relay: Relay, uploader: MediaUploader?) =
         RoomOutbox(this, signer::sign, relay::publish, { now }, uploader)
@@ -244,6 +245,81 @@ class RoomOutboxMediaTest {
         assertEquals("mein Projekt von heute", text.content)
         assertTrue(text.createdAt > photoEvent.createdAt, "${text.createdAt} after ${photoEvent.createdAt}")
         assertEquals(listOf(OutgoingState.SENT, OutgoingState.SENT), box.items.value.map { it.state })
+    }
+
+    /** A text in another room does not wait for a photo message's upload: it goes at once. */
+    @Test
+    fun aTextInAnotherRoom_goesAtOnce_whileAPhotoUploads() = runTest {
+        val uploader = FakeUploader()
+        val gate = CompletableDeferred<Unit>()
+        uploader.outcomes += { a, _ -> gate.await(); blobOf(a) }
+        val relay = Relay()
+        val box = outbox(FakeSigner(), relay, uploader)
+        box.send(CHANNEL, "", emptyList(), attachments = listOf(photo))
+        box.send(otherRoom, "Wer kommt heute?", emptyList())
+        runCurrent()
+        assertEquals(listOf("Wer kommt heute?"), relay.sent.map { it.content })
+        assertEquals(listOf(OutgoingState.SENDING, OutgoingState.SENT), box.items.value.map { it.state })
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(OutgoingState.SENT, OutgoingState.SENT), box.items.value.map { it.state })
+    }
+
+    /** A thread reply waits only for earlier replies of the same thread; another thread and the room go on. */
+    @Test
+    fun aThreadReply_waitsOnlyForItsOwnThread() = runTest {
+        val uploader = FakeUploader()
+        val gate = CompletableDeferred<Unit>()
+        uploader.outcomes += { a, _ -> gate.await(); blobOf(a) }
+        val relay = Relay()
+        val box = outbox(FakeSigner(), relay, uploader)
+        val first = CommunityTestEvents.id(21)
+        val second = CommunityTestEvents.id(22)
+        box.send(CHANNEL, "", emptyList(), replyTo = ThreadRef(first, first), attachments = listOf(photo))
+        box.send(CHANNEL, "danach im selben Thread", emptyList(), replyTo = ThreadRef(first, first))
+        box.send(CHANNEL, "anderer Thread", emptyList(), replyTo = ThreadRef(second, second))
+        box.send(CHANNEL, "im Raum", emptyList())
+        runCurrent()
+        assertEquals(listOf("anderer Thread", "im Raum"), relay.sent.map { it.content })
+        gate.complete(Unit)
+        runCurrent()
+        val photoReply = relay.sent[2]
+        val after = relay.sent[3]
+        assertTrue(photoReply.content.startsWith("![image]"), photoReply.content)
+        assertEquals("danach im selben Thread", after.content)
+        assertTrue(after.createdAt > photoReply.createdAt)
+        assertEquals(List(4) { OutgoingState.SENT }, box.items.value.map { it.state })
+    }
+
+    /** Photo messages of different conversations go side by side, but their uploads one at a time. */
+    @Test
+    fun uploadsOfDifferentConversations_neverRunAtTheSameTime() = runTest {
+        var running = 0
+        var most = 0
+        val uploader = object : MediaUploader {
+            override suspend fun upload(attachment: OutgoingAttachment, progress: (Float) -> Unit): UploadedBlob {
+                // Stricter than the server: any second upload at the same time is refused.
+                if (running == 1) throw MediaUploadException("rate-limited: upload (429)")
+                running++
+                most = maxOf(most, running)
+                try {
+                    delay(5_000)
+                } finally {
+                    running--
+                }
+                return blobOf(attachment)
+            }
+        }
+        val relay = Relay()
+        val box = outbox(FakeSigner(), relay, uploader)
+        val root = CommunityTestEvents.id(23)
+        box.send(CHANNEL, "Raum A", emptyList(), attachments = listOf(photo))
+        box.send(otherRoom, "Raum B", emptyList(), attachments = listOf(photo.copy(localName = "p2.jpg", sha256 = "33".repeat(32))))
+        box.send(CHANNEL, "Thread", emptyList(), replyTo = ThreadRef(root, root), attachments = listOf(plan))
+        advanceUntilIdle()
+        assertEquals(List(3) { OutgoingState.SENT }, box.items.value.map { it.state })
+        assertEquals(1, most)
+        assertEquals(3, relay.sent.size)
     }
 
     /** The relay's answer was lost after the uploads, then the timeline shows the message: its prepared files go. */
