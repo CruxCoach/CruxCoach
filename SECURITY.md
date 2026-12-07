@@ -201,6 +201,16 @@ Implementation references: [BackupRepository](androidApp/src/main/java/com/cruxc
   master key with its own HKDF label and the community key as salt. No media,
   no outbox, no read state. Private rooms' messages are cached too, because
   the file is encrypted.
+- **Search.** Message and people search runs on the community's server, which
+  sees the words searched, who searched and when: after a pause in typing
+  (0.3 s, at least 2 characters) the term goes there, signed with the
+  community key (NIP-98): `POST /query` with a NIP-50 filter for messages,
+  `POST /profiles/search` for people. The search screen says so in one line.
+  Rooms are searched on the phone. Offline, messages are searched in the
+  offline cache and the people this phone knows, and nothing is sent; when
+  the connection returns, a term still in the search field is searched on
+  the server. The term lives only in the screen's memory: never in saved
+  state, preferences or logs.
 - **Leaving and removing.** "Leave community" sends the NIP-43 leave
   (kind 28936) and then removes the community from the device. "Remove from
   device" deletes the community keys (own and earlier), read state,
