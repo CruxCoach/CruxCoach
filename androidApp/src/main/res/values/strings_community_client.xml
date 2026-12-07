@@ -240,7 +240,8 @@
     <string name="community_start_point_ask">Ask questions</string>
     <string name="community_start_visible">Your nickname and your posts are visible to all members.</string>
     <string name="community_start_invite_chip">Invite link</string>
-    <string name="community_start_not_member">Not a member (any more).</string>
+    <string name="community_start_not_member">Not a member.</string>
+    <string name="community_start_key_imported">Key imported</string>
     <string name="community_rules_title">Rules</string>
     <string name="community_rules_point_kind">Be kind, write in English</string>
     <string name="community_rules_point_spam">No one else\'s data, no spam</string>

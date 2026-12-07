@@ -42,10 +42,11 @@ import org.robolectric.annotation.GraphicsMode
 
 /**
  * Design review of joining and leaving (slice 8): the start screen (and with "Already a member?"
- * first), its info, the rules sheet folded and open, the nickname step, every problem line, the
- * account (and with "Advanced" open) and both confirmations. Every screen dark and light, English
- * and German, at 320 and 411 dp and font scale 1.0 and 2.0 into `CRUXCOACH_UI_REVIEW_DIR`. Skipped
- * unless that variable is set. Invented names, initials only, no pictures.
+ * first, and after a key was brought in), its info, the rules sheet folded and open, the nickname
+ * step, every problem line, the account (and with "Advanced" open) and both confirmations. Every
+ * screen dark and light, English and German, at 320 and 411 dp and font scale 1.0 and 2.0 into
+ * `CRUXCOACH_UI_REVIEW_DIR`. Skipped unless that variable is set. Invented names, initials only, no
+ * pictures.
  */
 @RunWith(ParameterizedRobolectricTestRunner::class)
 @Config(application = Application::class)
@@ -230,6 +231,21 @@ class CommunityJoinUiReviewTest(
     fun startNotMember() = shoot("start-not-member", waitFor = t("Kein Mitglied", "Not a member")) {
         CommunityStartScreen(
             CommunityHomeState(enabled = true, joined = true, session = SessionState.NotMember("restricted: not a relay member"), earlierKeys = 1),
+            StartActions(),
+        )
+    }
+
+    /**
+     * A key brought in that the relay does not know, with an invite link waiting (device test 08):
+     * both chips, the line with both fixes, and the bar with "Join" and "Already a member?".
+     */
+    @Test
+    fun startAfterImport() = shoot("start-after-import", waitFor = visible) {
+        CommunityStartScreen(
+            CommunityHomeState(
+                enabled = true, hasInvite = true, refusedProbe = true, earlierKeys = 1,
+                account = AccountEdit(importedCount = 1, importedKey = ME),
+            ),
             StartActions(),
         )
     }

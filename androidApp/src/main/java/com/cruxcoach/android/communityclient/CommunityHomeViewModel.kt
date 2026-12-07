@@ -71,6 +71,11 @@ data class AccountEdit(
     val importError: AccountImportError? = null,
     /** Keys brought in from this screen; the import dialog closes when this goes up. */
     val importedCount: Int = 0,
+    /**
+     * The key brought in last (hex), confirmed on the start screen until the user joins or picks
+     * another key. Public, and only in memory.
+     */
+    val importedKey: String? = null,
     val exporting: Boolean = false,
     /** The own key as ncryptsec while the export dialog shows it (encrypted with the user's password). */
     val exported: String? = null,
@@ -205,6 +210,7 @@ class CommunityHomeViewModel internal constructor(private val port: CommunityHom
     fun join() {
         if (job?.isActive == true || pass.value.waitSeconds > 0) return
         clearRefusedProbe()
+        forgetImportedKey()
         pass.update { it.copy(busy = true, problem = null) }
         job = viewModelScope.launch {
             if (!port.setup.value.enabled) port.setEnabled(true)
@@ -396,6 +402,7 @@ class CommunityHomeViewModel internal constructor(private val port: CommunityHom
     fun connectAsMember() {
         claimMayHaveLanded = false
         clearRefusedProbe()
+        forgetImportedKey()
         if (!port.setup.value.enabled) port.setEnabled(true)
         viewModelScope.launch {
             // Fails only if the stored community key cannot be read; then the screen stays as it is.
@@ -421,7 +428,11 @@ class CommunityHomeViewModel internal constructor(private val port: CommunityHom
             // A key the relay refused as no member makes way for the one brought in.
             if (port.setup.value.joined != null && state.value.notMember) port.forgetCommunity()
             val error = port.importKey(input, password)
-            account.update { it.copy(importing = false, importError = error, importedCount = it.importedCount + if (error == null) 1 else 0) }
+            val key = if (error == null) port.setup.value.pubkey else null
+            account.update {
+                if (error != null) it.copy(importing = false, importError = error)
+                else it.copy(importing = false, importError = null, importedCount = it.importedCount + 1, importedKey = key)
+            }
             if (error == null) {
                 clearRefusedProbe()
                 watchProbe()
@@ -433,12 +444,18 @@ class CommunityHomeViewModel internal constructor(private val port: CommunityHom
         account.update { it.copy(importError = null) }
     }
 
+    /** Another key or joining: the confirmation of the key brought in goes. */
+    private fun forgetImportedKey() {
+        account.update { it.copy(importedKey = null) }
+    }
+
     /** "Not a member": tries the community key this device used before. */
     fun useEarlierAccount() {
         claimMayHaveLanded = false
         // Fails only if a stored key cannot be read; then the screen stays as it is.
         if (runCatching { port.useEarlierAccount() }.isSuccess) {
             clearRefusedProbe()
+            forgetImportedKey()
             watchProbe()
         }
     }

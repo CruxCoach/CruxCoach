@@ -9,15 +9,18 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.automirrored.outlined.Login
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Groups
@@ -34,6 +37,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -47,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.cruxcoach.android.R
 import com.cruxcoach.android.ui.common.InfoButton
@@ -66,9 +71,10 @@ internal class StartActions(
 
 /**
  * Start, not a member yet: three symbol points, the one consent that must stay visible right at
- * the button, "Join" and "Already a member?". The facts behind joining are at the info button.
- * Nothing is sent before a tap. Problems of the join pass show as one line with their fix; the
- * rules open as a sheet ([RulesSheet]).
+ * the button, "Join" and "Already a member?". Those three stay at the bottom, always on screen;
+ * the rest scrolls above them. The facts behind joining are at the info button. Nothing is sent
+ * before a tap. Problems of the join pass show as one line with their fix; the rules open as a
+ * sheet ([RulesSheet]).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -89,6 +95,7 @@ internal fun CommunityStartScreen(state: CommunityHomeState, actions: StartActio
                 actions = { InfoButton(stringResource(R.string.community_start_info_title), stringResource(R.string.community_start_info)) },
             )
         },
+        bottomBar = { JoinBottomBar(state, onJoin = actions.onJoin, onAlreadyMember = onAlreadyMember) },
     ) { padding ->
         Column(
             Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 24.dp)
@@ -107,7 +114,6 @@ internal fun CommunityStartScreen(state: CommunityHomeState, actions: StartActio
                 PointRow(Icons.AutoMirrored.Outlined.HelpOutline, stringResource(R.string.community_start_point_ask))
             }
             StartLines(state, actions, onImport = { importing = true })
-            JoinButtons(state, onJoin = actions.onJoin, onAlreadyMember = onAlreadyMember)
         }
     }
     state.rules?.let { step ->
@@ -123,10 +129,20 @@ internal fun CommunityStartScreen(state: CommunityHomeState, actions: StartActio
     }
 }
 
-/** The lines above the buttons: an invite link waiting, the relay's "not a member", a join problem. */
+/**
+ * The lines above the buttons: an invite link waiting and the key just brought in (as chips), the
+ * relay's "not a member", a join problem.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StartLines(state: CommunityHomeState, actions: StartActions, onImport: () -> Unit) {
-    if (state.hasInvite) StateChip(Icons.Outlined.Link, stringResource(R.string.community_start_invite_chip), MaterialTheme.colorScheme.primary)
+    val imported = state.account.importedKey
+    if (state.hasInvite || imported != null) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (state.hasInvite) StateChip(Icons.Outlined.Link, stringResource(R.string.community_start_invite_chip), MaterialTheme.colorScheme.primary)
+            if (imported != null) ImportedKeyChip(imported)
+        }
+    }
     if (state.notMember) {
         // The member may be the key from the Buzz app, or (after the app key changed) an earlier one.
         val earlier = state.earlierKeys > 0 && state.mode == CommunityAccountMode.OWN && !state.ownIsMember
@@ -156,35 +172,64 @@ internal fun joinFix(problem: JoinProblem, waitSeconds: Int, onRetry: () -> Unit
 }
 
 /**
- * The consent line right at the buttons, then "Join" and "Already a member?" side by side (one
- * below the other where they do not fit). After "Already a member" in the bug-report hint the
- * second comes first.
+ * The key the user just brought in ("Already a member?"), as the short npub the account screen
+ * shows: which key the "not a member" line below is about. Label and key side by side; at a large
+ * font the key goes below the label rather than being cut.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun JoinButtons(state: CommunityHomeState, onJoin: () -> Unit, onAlreadyMember: () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        FactLine(Icons.Outlined.Visibility, stringResource(R.string.community_start_visible))
-        val joinLabel = stringResource(R.string.community_client_join)
-        val memberLabel = stringResource(R.string.community_client_already_member)
-        val waiting = state.busy || state.waitSeconds > 0
-        FlowRow(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-            itemVerticalAlignment = Alignment.CenterVertically,
+private fun ImportedKeyChip(pubkey: String) {
+    Row(
+        Modifier.background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(16.dp)).padding(horizontal = 10.dp, vertical = 4.dp)
+            .semantics(mergeDescendants = true) {}.testTag("community_key_imported"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(Icons.Outlined.CheckCircle, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            val style = MaterialTheme.typography.labelLarge
+            val color = MaterialTheme.colorScheme.onSurfaceVariant
+            Text(stringResource(R.string.community_start_key_imported), style = style, color = color)
+            Text(shortNpubOf(pubkey), style = style, color = color, maxLines = 1)
+        }
+    }
+}
+
+/**
+ * The bar at the bottom, above the navigation bar: the consent line right at the buttons, then
+ * "Join" and "Already a member?" side by side (one below the other where they do not fit). After
+ * "Already a member" in the bug-report hint the second comes first.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun JoinBottomBar(state: CommunityHomeState, onJoin: () -> Unit, onAlreadyMember: () -> Unit) {
+    Surface(tonalElevation = 2.dp) {
+        Column(
+            Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp).testTag("community_start_bar"),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (state.memberFirst) {
-                Button(onClick = onAlreadyMember, modifier = Modifier.testTag("community_already_member")) { Text(memberLabel) }
-                TextButton(onClick = onJoin, enabled = !waiting, modifier = Modifier.testTag("community_join")) { Text(joinLabel) }
-            } else {
-                Button(onClick = onJoin, enabled = !waiting, modifier = Modifier.testTag("community_join")) {
-                    if (state.busy) {
-                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = LocalContentColor.current)
+            FactLine(Icons.Outlined.Visibility, stringResource(R.string.community_start_visible))
+            val joinLabel = stringResource(R.string.community_client_join)
+            val memberLabel = stringResource(R.string.community_client_already_member)
+            val waiting = state.busy || state.waitSeconds > 0
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (state.memberFirst) {
+                    Button(onClick = onAlreadyMember, modifier = Modifier.testTag("community_already_member")) { Text(memberLabel) }
+                    TextButton(onClick = onJoin, enabled = !waiting, modifier = Modifier.testTag("community_join")) { Text(joinLabel) }
+                } else {
+                    Button(onClick = onJoin, enabled = !waiting, modifier = Modifier.testTag("community_join")) {
+                        if (state.busy) {
+                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = LocalContentColor.current)
+                        }
+                        Text(joinLabel, modifier = Modifier.padding(start = if (state.busy) 8.dp else 0.dp))
                     }
-                    Text(joinLabel, modifier = Modifier.padding(start = if (state.busy) 8.dp else 0.dp))
+                    TextButton(onClick = onAlreadyMember, modifier = Modifier.testTag("community_already_member")) { Text(memberLabel) }
                 }
-                TextButton(onClick = onAlreadyMember, modifier = Modifier.testTag("community_already_member")) { Text(memberLabel) }
             }
         }
     }
