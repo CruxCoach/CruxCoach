@@ -237,4 +237,30 @@ class CommunityMediaHttpTest {
         cache.wipe()
         assertFalse(dir.exists())
     }
+
+    @Test
+    fun inMemory_aKnownLengthIsReadIntoOneArray_andMustBeExact() {
+        val body = ByteArray(700_000) { (it % 253).toByte() }
+        val (bytes, hash) = readHashed(body.inputStream(), body.size.toLong(), 1_000_000)
+        assertContentEquals(body, bytes)
+        assertEquals(sha256(body), hash)
+        // Shorter or longer than announced: refused, never padded or cut.
+        assertFailsWith<MediaLoadException.Corrupt> { readHashed(body.inputStream(), body.size + 10L, 1_000_000) }
+        assertFailsWith<MediaLoadException.Corrupt> { readHashed(body.inputStream(), body.size - 10L, 1_000_000) }
+        // Without a length: read in pieces, joined once; the cap still holds.
+        val (pieces, piecesHash) = readHashed(body.inputStream(), -1, 1_000_000)
+        assertContentEquals(body, pieces)
+        assertEquals(sha256(body), piecesHash)
+        assertFailsWith<MediaLoadException.TooLarge> { readHashed(body.inputStream(), -1, 600_000) }
+        assertContentEquals(ByteArray(0), readHashed(ByteArray(0).inputStream(), -1, 10).first)
+    }
+
+    @Test
+    fun inMemory_aBodyWithoutLength_isCheckedLikeAnyOther() = runBlocking<Unit> {
+        // Chunked: no Content-Length.
+        server.enqueue(MockResponse().setResponseCode(200).setHeader("Content-Type", "image/png").setChunkedBody(Buffer().write(png), 64))
+        assertContentEquals(png, http.bytes(ref(), "image/png", 1000))
+        server.enqueue(MockResponse().setResponseCode(200).setHeader("Content-Type", "image/png").setChunkedBody(Buffer().write(png), 64))
+        assertFailsWith<MediaLoadException.TooLarge> { http.bytes(ref(), "image/png", 100) }
+    }
 }

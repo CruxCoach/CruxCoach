@@ -52,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -61,6 +62,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.cruxcoach.android.R
 import com.cruxcoach.android.ui.theme.OrangeAccent
 import com.cruxcoach.communityclient.MediaAttachment
@@ -169,49 +173,78 @@ internal fun VideoPlayer(attachment: MediaAttachment, env: MediaEnv, onClose: ()
             } catch (e: Exception) {
                 problem = problemOf(e)
                 null
+            } catch (e: OutOfMemoryError) {
+                problem = MediaProblem.TOO_LARGE
+                null
             }
         }
         val current = body
         DisposableEffect(current) { onDispose { env.store.release(current) } }
+        val saving by env.store.saving.collectAsState()
+        // The checked video that plays is what gets saved: nothing is downloaded a second time.
+        val save = { if (current != null) env.saveHeld(attachment, current) else env.save(attachment) }
         Box(Modifier.fillMaxSize().background(Color.Black).testTag("community_media_player"), contentAlignment = Alignment.Center) {
             val shown = problem
             when {
                 shown != null -> Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.padding(16.dp).widthIn(max = 360.dp)) {
                     Box(Modifier.padding(horizontal = 12.dp)) {
-                        PlaybackProblem(shown, Icons.Outlined.VideocamOff, onSave = { env.save(attachment) }, onRetry = { attempt++ })
+                        PlaybackProblem(shown, Icons.Outlined.VideocamOff, onSave = save, onRetry = { attempt++ })
                     }
                 }
                 current == null -> CircularProgressIndicator(color = Color.White)
                 else -> VideoSurface(current, onUnplayable = { problem = MediaProblem.UNPLAYABLE })
             }
-            Box(Modifier.align(Alignment.TopCenter)) { ViewerBar(position = null, onClose = onClose, onSave = { env.save(attachment) }) }
+            Box(Modifier.align(Alignment.TopCenter)) { ViewerBar(position = null, onClose = onClose, onSave = save, saving = saving == attachment.url) }
         }
     }
 }
 
+/** The video itself: plays with audio focus, pauses when another app or a call takes it and when the app goes to the background. */
 @Composable
 private fun VideoSurface(body: MediaBody, onUnplayable: () -> Unit) {
+    val context = LocalContext.current
     val player = remember(body) { MediaPlayer() }
-    var playing by remember(body) { mutableStateOf(false) }
+    val playingState = remember(body) { mutableStateOf(false) }
+    var playing by playingState
     var aspect by remember(body) { mutableFloatStateOf(16f / 9f) }
     var position by remember(body) { mutableIntStateOf(0) }
     var duration by remember(body) { mutableIntStateOf(0) }
+    var prepared by remember(body) { mutableStateOf(false) }
+    val attributes = remember { AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build() }
+    val focus = remember(body) {
+        MediaFocus(context, attributes, speech = false) {
+            runCatching { player.pause() }
+            playingState.value = false
+        }
+    }
+    val pause = {
+        runCatching { if (player.isPlaying) player.pause() }
+        playing = false
+        focus.abandon()
+    }
     DisposableEffect(player) {
         try {
-            player.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build())
+            player.setAudioAttributes(attributes)
             when (body) {
                 is MediaBody.OnDisk -> player.setDataSource(body.file.path)
                 is MediaBody.InMemory -> player.setDataSource(BytesDataSource(body.bytes))
             }
             player.setOnPreparedListener {
                 duration = it.duration.coerceAtLeast(0)
-                it.start()
-                playing = true
+                prepared = true
+                if (focus.request()) {
+                    it.start()
+                    playing = true
+                }
             }
             player.setOnVideoSizeChangedListener { _, w, h -> if (w > 0 && h > 0) aspect = w.toFloat() / h }
-            player.setOnCompletionListener { playing = false }
+            player.setOnCompletionListener {
+                playing = false
+                focus.abandon()
+            }
             player.setOnErrorListener { _, _, _ ->
                 playing = false
+                focus.abandon()
                 onUnplayable()
                 true
             }
@@ -222,7 +255,14 @@ private fun VideoSurface(body: MediaBody, onUnplayable: () -> Unit) {
         onDispose {
             runCatching { player.stop() }
             player.release()
+            focus.abandon()
         }
+    }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle, player) {
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) pause() }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
     }
     LaunchedEffect(playing) {
         while (playing) {
@@ -231,8 +271,12 @@ private fun VideoSurface(body: MediaBody, onUnplayable: () -> Unit) {
         }
     }
     val toggle = {
-        runCatching { if (player.isPlaying) player.pause() else player.start() }
-        playing = runCatching { player.isPlaying }.getOrDefault(false)
+        if (runCatching { player.isPlaying }.getOrDefault(false)) {
+            pause()
+        } else if (prepared && focus.request()) {
+            runCatching { player.start() }
+            playing = runCatching { player.isPlaying }.getOrDefault(false)
+        }
     }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
         AndroidView(
@@ -273,4 +317,13 @@ private fun VideoSurface(body: MediaBody, onUnplayable: () -> Unit) {
             )
         }
     }
+}
+
+/** `m:ss`, or `h:mm:ss` from an hour on. */
+internal fun formatDuration(seconds: Double): String {
+    val total = seconds.toLong().coerceAtLeast(0)
+    val h = total / 3600
+    val m = total % 3600 / 60
+    val s = total % 60
+    return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
 }

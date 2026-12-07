@@ -161,6 +161,8 @@ internal class FakeMediaNetwork(private val tokens: MediaReadTokens? = null) : M
     val blobs = mutableMapOf<String, ByteArray>()
     val hanging = mutableSetOf<String>()
     val corrupt = mutableSetOf<String>()
+    /** Blobs whose download runs the phone out of memory. */
+    val exhausting = mutableSetOf<String>()
     var requests = 0
 
     fun add(bytes: ByteArray): String = MediaFixtures.sha256(bytes).also { blobs[it] = bytes }
@@ -170,6 +172,7 @@ internal class FakeMediaNetwork(private val tokens: MediaReadTokens? = null) : M
         if (ref.sha256 in hanging) awaitCancellation()
         if (tokens != null && tokens.header() == null) throw MediaLoadException.NeedsApproval()
         if (ref.sha256 in corrupt) throw MediaLoadException.Corrupt("hash")
+        if (ref.sha256 in exhausting) throw OutOfMemoryError("test")
         val bytes = blobs[ref.sha256] ?: throw MediaLoadException.Refused(404)
         if (bytes.size > maxBytes) throw MediaLoadException.TooLarge()
         return bytes

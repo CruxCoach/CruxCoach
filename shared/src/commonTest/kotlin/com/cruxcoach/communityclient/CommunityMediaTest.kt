@@ -152,6 +152,18 @@ class CommunityMediaTest {
     }
 
     @Test
+    fun spoilerBars_aroundARemovedLink_goWithIt() {
+        val tags = listOf(imeta("url ${url()}", "m image/png"))
+        // Buzz desktop's inline form: the bars wrap exactly the image link.
+        assertEquals("Beta für den Roten", MessageMedia.of("Beta für den Roten\n||![image](${url()})||", tags, endpoint).text)
+        // The block form: delimiter lines around the link's line.
+        assertEquals("Beta", MessageMedia.of("Beta\n||\n![image](${url()})\n||", tags, endpoint).text)
+        assertEquals("", MessageMedia.of("||![image](${url()})||", tags, endpoint).text)
+        // Spoilered text and bars around other things stay as written.
+        assertEquals("||Crux am Ende|| und ||![x](https://example.org/a.png)||", MessageMedia.of("||Crux am Ende|| und ||![x](https://example.org/a.png)||\n![image](${url()})", tags, endpoint).text)
+    }
+
+    @Test
     fun foreignOrMismatchedImeta_staysALink() {
         val foreign = "https://cdn.example.org/media/$hash.png"
         val content = "![image]($foreign)"

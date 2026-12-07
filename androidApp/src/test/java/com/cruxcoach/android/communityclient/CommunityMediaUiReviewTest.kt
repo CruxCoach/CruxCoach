@@ -164,6 +164,7 @@ class CommunityMediaUiReviewTest(
     private class FakeAudio(state: AudioState) : AudioControl {
         override val state = MutableStateFlow(state)
         override fun toggle(attachment: MediaAttachment, privateRoom: Boolean) = Unit
+        override fun pause() = Unit
         override fun stop() = Unit
     }
 

@@ -1,6 +1,5 @@
 package com.cruxcoach.android.communityclient
 
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -27,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Save
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -42,6 +42,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,6 +67,10 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.cruxcoach.android.R
 import com.cruxcoach.communityclient.MediaAttachment
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.min
@@ -78,8 +83,9 @@ private sealed interface MediaOverlay {
 
 /**
  * Gives a room's or thread's rows their media ([LocalCommunityMedia]) and hosts what opens from
- * them: the image viewer, the video player, the voice-note player (one note at a time, stopped
- * when the screen goes) and the system's save dialog. Without a [store] the rows show text only.
+ * them: the image viewer, the video player, the voice-note player (one note at a time, paused
+ * when the app goes to the background, stopped when the screen goes) and "Save": download and
+ * check first, then the system's save dialog. Without a [store] the rows show text only.
  */
 @Composable
 internal fun CommunityMediaHost(store: CommunityMediaStore?, privateRoom: Boolean, content: @Composable () -> Unit) {
@@ -89,27 +95,39 @@ internal fun CommunityMediaHost(store: CommunityMediaStore?, privateRoom: Boolea
     }
     val context = LocalContext.current.applicationContext
     var overlay by remember { mutableStateOf<MediaOverlay?>(null) }
-    val audio = remember(store) { CommunityAudio(store) }
-    DisposableEffect(audio) { onDispose { audio.stop() } }
-    val saver = rememberLauncherForActivityResult(SaveDocument()) { uri ->
-        val (attachment, private) = store.pendingSave ?: return@rememberLauncherForActivityResult
-        store.pendingSave = null
-        // In the community's scope: the save finishes when the user has left the room meanwhile.
-        if (uri != null) store.scope.launch { saveTo(context, store, attachment, private, uri) }
+    val audio = remember(store) { CommunityAudio(store, context) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(audio, lifecycle) {
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) audio.pause() }
+        lifecycle.addObserver(observer)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            audio.stop()
+        }
     }
+    val saver = rememberLauncherForActivityResult(SaveDocument()) { uri ->
+        val pending = store.takePendingSave()
+        when {
+            // Cancelled: the checked download goes.
+            uri == null -> store.release(pending?.body)
+            // The app was ended while the dialog was open: nothing to write, so no empty document stays.
+            pending == null -> discardDocument(context, uri)
+            // In the community's scope: the save finishes when the user has left the room meanwhile.
+            else -> store.scope.launch { writeSaved(context, store, pending, uri) }
+        }
+    }
+    val scope = rememberCoroutineScope()
     val env = remember(store, privateRoom, audio) {
+        val save: (MediaAttachment, MediaBody?) -> Unit = save@{ attachment, held ->
+            if (held == null && store.saving.value != null) return@save
+            scope.launch { prepareAndSave(context, store, attachment, privateRoom, held) { saver.launch(it) } }
+        }
         MediaEnv(
             store, privateRoom, audio,
             openImages = { items, index -> overlay = MediaOverlay.Images(items, index) },
             playVideo = { audio.stop(); overlay = MediaOverlay.Video(it) },
-            save = { attachment ->
-                store.pendingSave = attachment to privateRoom
-                // No app that takes documents (a stripped-down phone): nothing to save to.
-                runCatching { saver.launch(saveTargetOf(attachment)) }.onFailure {
-                    store.pendingSave = null
-                    Toast.makeText(context, R.string.community_media_save_failed, Toast.LENGTH_SHORT).show()
-                }
-            },
+            save = { save(it, null) },
+            saveHeld = save,
         )
     }
     CompositionLocalProvider(LocalCommunityMedia provides env) {
@@ -119,6 +137,38 @@ internal fun CommunityMediaHost(store: CommunityMediaStore?, privateRoom: Boolea
             is MediaOverlay.Video -> VideoPlayer(shown.attachment, env, onClose = { overlay = null })
             null -> Unit
         }
+    }
+}
+
+/**
+ * "Save" in the order that leaves nothing half-written: the `imeta` size against the cap, the
+ * download and its check (or the body [held] that is already here), and only then the system's
+ * save dialog through [launch], with the checked body waiting in the store for its answer.
+ */
+internal suspend fun prepareAndSave(
+    context: android.content.Context,
+    store: CommunityMediaStore,
+    attachment: MediaAttachment,
+    privateRoom: Boolean,
+    held: MediaBody?,
+    launch: (SaveTarget) -> Unit,
+) {
+    var body: MediaBody? = null
+    try {
+        body = store.prepareSave(attachment, privateRoom, held)
+        store.holdForSave(attachment, body)
+        body = null
+        launch(saveTargetOf(attachment))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        // No app that takes documents (a stripped-down phone), or the download failed.
+        store.takePendingSave()?.let { store.release(it.body) }
+        toastSave(context, problemOf(e))
+    } catch (e: OutOfMemoryError) {
+        toastSave(context, MediaProblem.TOO_LARGE)
+    } finally {
+        store.release(body)
     }
 }
 
@@ -154,19 +204,21 @@ internal fun ImageViewer(items: List<MediaAttachment>, start: Int, env: MediaEnv
                 )
             }
             if (chrome) {
+                val saving by env.store.saving.collectAsState()
                 ViewerBar(
                     position = if (items.size > 1) stringResource(R.string.community_media_position, pager.currentPage + 1, items.size) else null,
                     onClose = onClose,
                     onSave = { env.save(items[pager.currentPage]) },
+                    saving = saving != null,
                 )
             }
         }
     }
 }
 
-/** The viewer's and player's top bar: close, "2 of 5", and "Save" (its symbol only at large font sizes). */
+/** The viewer's and player's top bar: close, "2 of 5", and "Save" (its symbol only at large font sizes; a spinner while the download for it runs). */
 @Composable
-internal fun ViewerBar(position: String?, onClose: () -> Unit, onSave: (() -> Unit)?) {
+internal fun ViewerBar(position: String?, onClose: () -> Unit, onSave: (() -> Unit)?, saving: Boolean = false) {
     Row(
         Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.5f)).statusBarsPadding().padding(horizontal = 4.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -180,7 +232,11 @@ internal fun ViewerBar(position: String?, onClose: () -> Unit, onSave: (() -> Un
         )
         if (onSave != null) {
             val label = stringResource(R.string.community_media_save)
-            if (LocalDensity.current.fontScale > COMPACT_FONT_SCALE) {
+            if (saving) {
+                Box(Modifier.size(48.dp).testTag("community_media_saving"), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp)
+                }
+            } else if (LocalDensity.current.fontScale > COMPACT_FONT_SCALE) {
                 IconButton(onClick = onSave, modifier = Modifier.testTag("community_media_save")) { Icon(Icons.Outlined.Save, label, tint = Color.White) }
             } else {
                 TextButton(onClick = onSave, modifier = Modifier.testTag("community_media_save")) {
