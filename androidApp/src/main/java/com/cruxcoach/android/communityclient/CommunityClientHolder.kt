@@ -18,9 +18,7 @@ import com.cruxcoach.communityclient.CommunityClient
 import com.cruxcoach.communityclient.CommunityEndpoint
 import com.cruxcoach.communityclient.CommunityEvent
 import com.cruxcoach.communityclient.CommunityJoin
-import com.cruxcoach.communityclient.ChannelType
 import com.cruxcoach.communityclient.CommunityNotifyCheck
-import com.cruxcoach.communityclient.NotifyRoom
 import com.cruxcoach.communityclient.CommunityProfile
 import com.cruxcoach.communityclient.ProfileBase
 import com.cruxcoach.communityclient.ReadStateBlob
@@ -538,7 +536,7 @@ class CommunityClientHolder @Inject constructor(
                 val notifyTarget = NotifyTarget(endpoint, pubkey)
                 ownScope.launch(Dispatchers.IO) {
                     started.rooms.filter { it.firstListAfterSeconds != null && it.error == null }
-                        .map { list -> list.rooms.filter { it.isMember && it.channel.type != ChannelType.DM }.map { NotifyRoom(it.channel.id, it.channel.name, it.channel.type.wire) } }
+                        .map { list -> notifyRoomsOf(list.rooms) }
                         .distinctUntilChanged()
                         .collect { notices.roomsLoaded(notifyTarget, it) }
                 }

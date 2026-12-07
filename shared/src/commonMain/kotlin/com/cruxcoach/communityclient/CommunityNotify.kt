@@ -13,7 +13,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 
 /** Why a message reaches the user as a notification ([NotifyRules]). */
-enum class NotifyReason { MENTION, THREAD_REPLY, TOPIC_COMMENT }
+enum class NotifyReason { MENTION, THREAD_REPLY, TOPIC_COMMENT, DIRECT }
 
 /** A room the user is in, as the app last saw it: the notification's title and where a tap goes. */
 @Serializable
@@ -44,25 +44,31 @@ data class NotifyItem(
  * never a mass mention. A muted room notifies only for a message that names the user, as Buzz pushes
  * a mention whatever the room's mute. Buzz itself pushes replies and comments only when they name
  * the user; like its unread rules, these count them in the user's own threads and topics too.
+ * Every message in a DM ([direct] rooms) is for the user: it notifies like a mention, but not in a
+ * muted DM.
  */
 object NotifyRules {
     /** More `p` tags than this make a message a mass mention, which Buzz never pushes (`suppress.p_tags_max`). */
     const val MAX_P_TAGS = 20
 
-    fun reasonOf(event: CommunityEvent, me: String, myThreads: Set<String>): NotifyReason? {
+    fun reasonOf(event: CommunityEvent, me: String, myThreads: Set<String>, direct: Set<String> = emptySet()): NotifyReason? {
         if (event.kind !in UnreadRules.KINDS || event.pubkey == me) return null
         if (event.tags.count { it.size >= 2 && it[0] == "p" } > MAX_P_TAGS) return null
         if (event.tags.any { it.size >= 2 && it[0] == "p" && it[1] == me }) return NotifyReason.MENTION
+        if (event.channelId in direct) return NotifyReason.DIRECT
         val root = ThreadRef.of(event)?.rootId ?: return null
         if (root !in myThreads) return null
         return if (event.kind == CommunityKinds.FORUM_COMMENT) NotifyReason.TOPIC_COMMENT else NotifyReason.THREAD_REPLY
     }
 
-    fun item(event: CommunityEvent, me: String, myThreads: Set<String>): NotifyItem? {
-        val reason = reasonOf(event, me, myThreads) ?: return null
+    fun item(event: CommunityEvent, me: String, myThreads: Set<String>, direct: Set<String> = emptySet()): NotifyItem? {
+        val reason = reasonOf(event, me, myThreads, direct) ?: return null
         val room = event.channelId ?: return null
-        val unread = UnreadRules.item(event, me, myThreads) ?: return null
-        return NotifyItem(event.id, room, event.pubkey, event.createdAt, reason, ThreadRef.of(event)?.rootId, event.content, event.tags, unread)
+        val thread = ThreadRef.of(event)
+        // A DM reply in someone else's thread does not count in the list, but it is for the user: its own item.
+        val unread = UnreadRules.item(event, me, myThreads)
+            ?: if (reason == NotifyReason.DIRECT) UnreadRules.Item(event.id, event.createdAt, thread?.rootId, false, thread != null, author = event.pubkey) else return null
+        return NotifyItem(event.id, room, event.pubkey, event.createdAt, reason, thread?.rootId, event.content, event.tags, unread)
     }
 
     /** Oldest first: by `created_at`, then by id, so a tie within one second always ends the same way. */
@@ -229,10 +235,14 @@ class CommunityNotifyCheck(
         val floor = ReadStateBlob.floor(at)
         val since = maxOf(floor, ask.since)
         val rooms = ask.rooms.map { it.id }
+        val direct = ask.rooms.filter { it.type == ChannelType.DM.wire }.mapTo(HashSet()) { it.id }
         // A muted room notifies only for mentions: the second filter covers those.
         val loud = rooms.filter { it !in ask.muted }
+        val loudDirect = loud.filter { it in direct }
         val filters = buildList {
             if (loud.isNotEmpty()) add(RelayFilter(kinds = UnreadRules.KINDS, tags = mapOf('h' to loud), since = since, limit = NEW_LIMIT))
+            // DMs again on their own, like mentions: a busy room must not push them out of the limit above.
+            if (loudDirect.isNotEmpty()) add(RelayFilter(kinds = UnreadRules.KINDS, tags = mapOf('h' to loudDirect), since = since, limit = DIRECT_LIMIT))
             // Mentions again on their own: a busy hour must not push them out of the limit above.
             add(RelayFilter(kinds = UnreadRules.KINDS, tags = mapOf('h' to rooms, 'p' to listOf(me)), since = since, limit = MENTION_LIMIT))
             if (ask.seedThreads) add(RelayFilter(kinds = UnreadRules.KINDS, authors = listOf(me), tags = mapOf('h' to rooms), since = floor, limit = OWN_LIMIT))
@@ -248,7 +258,7 @@ class CommunityNotifyCheck(
         }
         val threads = ask.myThreads + newThreads.keys
         val marks = mergeReadState(ask.localMarks, remoteMarks(events.filter { it.kind == CommunityKinds.APP_DATA }, me))
-        val candidates = messages.mapNotNull { NotifyRules.item(it, me, threads) }
+        val candidates = messages.mapNotNull { NotifyRules.item(it, me, threads, direct) }
         val items = NotifyRules.select(candidates, marks, floor, ask.muted, ask.hidden, ask.notified)
         return NotifyFindings(items, marks, newThreads, names(session, items), at)
     }
@@ -296,6 +306,7 @@ class CommunityNotifyCheck(
         private const val NAMES_TIMEOUT_MS = 5_000L
         private const val NEW_LIMIT = 500
         private const val MENTION_LIMIT = 100
+        private const val DIRECT_LIMIT = 100
         private const val OWN_LIMIT = 500
     }
 }

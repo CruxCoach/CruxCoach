@@ -18,6 +18,7 @@ import androidx.navigation.NavController
 import com.cruxcoach.android.MainActivity
 import com.cruxcoach.android.R
 import com.cruxcoach.android.ui.navigation.Routes
+import com.cruxcoach.communityclient.ChannelType
 import com.cruxcoach.communityclient.CommunityEndpoint
 import com.cruxcoach.communityclient.MediaKind
 import com.cruxcoach.communityclient.NotifyExcerpt
@@ -95,7 +96,11 @@ internal class CommunityNotifications(
         val text = notice.senderName?.let(::cleanLabel)?.takeIf { it.isNotEmpty() }?.let { "$it: $body" } ?: body
         return NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(ICON)
-            .setContentTitle(cleanLabel(notice.room.name).ifEmpty { context.getString(R.string.community_notify_channel) })
+            // A DM has no name of its own here (the check keeps no person's name): "Direct message".
+            .setContentTitle(
+                if (notice.room.type == ChannelType.DM.wire) context.getString(R.string.community_dm_untitled)
+                else cleanLabel(notice.room.name).ifEmpty { context.getString(R.string.community_notify_channel) },
+            )
             .setContentText(text)
             .apply {
                 if (notice.count > 1) {
@@ -183,11 +188,11 @@ internal class CommunityNotifications(
 
 private val ROOM_ID = Regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 private val EVENT_ID = Regex("^[0-9a-f]{64}$")
-private val ROOM_TYPES = setOf("stream", "forum")
+private val ROOM_TYPES = setOf("stream", "forum", "dm")
 
 /**
  * [raw] when it is a room or thread a community notification opens, else null: exactly
- * `community_room/<uuid>/<stream|forum>` or `community_thread/<uuid>/<stream|forum>/<event id>`.
+ * `community_room/<uuid>/<stream|forum|dm>` or `community_thread/<uuid>/<stream|forum|dm>/<event id>`.
  * MainActivity is exported (the launcher needs it), so any app could send such a route; it opens a
  * screen of the app and nothing more.
  */
