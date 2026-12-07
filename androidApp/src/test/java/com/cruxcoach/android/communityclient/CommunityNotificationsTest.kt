@@ -61,29 +61,35 @@ class CommunityNotificationsTest {
     private fun Notification.route() = shadowOf(contentIntent).savedIntent.getStringExtra("navigate_to")
 
     @Test
-    fun aRoomNotification_isPrivate_grouped_andShowsTheSenderWithAPlainExcerpt() {
+    fun aRoomNotification_isSecretOnTheLockScreen_grouped_andShowsTheSenderWithAPlainExcerpt() {
         val sink = CommunityNotifications(context)
         sink.post(target, listOf(RoomNotice(room, 3, item(1, content = "**Hallo** zusammen, [Plan](https://elsewhere.example/p) steht"), "Mira Stein", null)))
 
         val shown = shadowOf(manager).allNotifications
         val notification = shown.single { !it.isSummary() }
-        assertEquals(CommunityNotifications.CHANNEL_ID, notification.channelId)
+        assertEquals("community", notification.channelId)
         assertEquals("Boulderhalle Nord", notification.title())
         assertEquals("Mira Stein: Hallo zusammen, Plan steht", notification.text())
         assertEquals("3 new messages", notification.extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString())
-        assertEquals(NotificationCompat.VISIBILITY_PRIVATE, notification.visibility)
+        assertEquals(NotificationCompat.VISIBILITY_SECRET, notification.visibility, "hidden on a locked phone, whatever its setting")
         val public = assertNotNull(notification.publicVersion)
         assertEquals("New message in the community", public.text())
         assertFalse("Boulderhalle" in public.title().orEmpty() || "Mira" in public.text().orEmpty())
         assertEquals(CommunityNotifications.GROUP, notification.group)
         val summary = shown.single { it.isSummary() }
         assertEquals(CommunityNotifications.GROUP, summary.group)
-        assertEquals(NotificationCompat.VISIBILITY_PRIVATE, summary.visibility)
+        assertEquals(NotificationCompat.VISIBILITY_PUBLIC, summary.visibility, "at most this line on a locked phone")
+        assertEquals("Community", summary.title())
+        assertEquals("New message in the community", summary.text())
+        val summaryWords = listOfNotNull(summary.title(), summary.text(), summary.extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()).joinToString(" ")
+        assertFalse("Boulderhalle" in summaryWords || "Mira" in summaryWords || "3" in summaryWords, summaryWords)
+        assertEquals(0, summary.number)
         assertEquals(Routes.COMMUNITY, summary.route())
 
-        val channel = manager.getNotificationChannel(CommunityNotifications.CHANNEL_ID)
+        val channel = manager.getNotificationChannel("community")
         assertEquals(NotificationManager.IMPORTANCE_DEFAULT, channel.importance)
         assertEquals("Community", channel.name.toString())
+        assertEquals("Mentions and replies in the community", channel.description)
     }
 
     @Test
@@ -157,16 +163,6 @@ class CommunityNotificationsTest {
         val sink = CommunityNotifications(context) { beforeTheCancel }
         sink.cancel(setOf(room.id))
         assertTrue(manager.activeNotifications.isEmpty(), "no summary is left without a room")
-    }
-
-    @Test
-    fun theChannel_isPrivateOnTheLockScreen_andReplacesThePreviewChannel() {
-        manager.createNotificationChannel(NotificationChannel(CommunityNotifications.OLD_CHANNEL_ID, "Community", NotificationManager.IMPORTANCE_DEFAULT))
-        CommunityNotifications(context).ensureChannel()
-        val channel = assertNotNull(manager.getNotificationChannel(CommunityNotifications.CHANNEL_ID))
-        assertEquals(Notification.VISIBILITY_PRIVATE, channel.lockscreenVisibility, "the lock screen shows the version without content, whatever the phone's setting")
-        assertEquals("Mentions and replies in the community", channel.description)
-        assertNull(manager.getNotificationChannel(CommunityNotifications.OLD_CHANNEL_ID), "the preview channel without that setting goes")
     }
 
     @Test

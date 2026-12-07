@@ -190,12 +190,10 @@ Implementation references: [BackupRepository](androidApp/src/main/java/com/cruxc
   user's read state, and the senders' profile names when something notifies;
   on the first check after joining, or after the switch or the permission was
   off, it also reads up to 500 of the user's own messages from the last 30
-  days to learn their threads. A notification shows the room, the sender and
-  an excerpt once the phone is unlocked. Its channel is private on the lock
-  screen: a phone locked with a PIN, pattern or password shows only "New
-  message in the community" there, whatever its setting for other apps
-  (unless the user changes this channel in the system settings). The worker
-  logs no message, name or room. Off, Amber or not allowed: no connection, no
+  days to learn their threads. A phone locked with a PIN, pattern or
+  password shows at most "New message in the community"; once unlocked, a
+  notification shows the room, the sender and an excerpt. The worker logs no
+  message, name or room. Off, Amber or not allowed: no connection, no
   signature. When the relay refuses the key, later runs connect to nothing
   until the app loads the room list again.
 - Leakage of the community key from `CommunityAccounts`,

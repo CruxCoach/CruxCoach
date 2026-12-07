@@ -3,7 +3,6 @@ package com.cruxcoach.android.communityclient
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
@@ -11,6 +10,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.service.notification.StatusBarNotification
+import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -26,10 +26,11 @@ import com.cruxcoach.communityclient.RoomNotice
 
 /**
  * The community's notifications: one channel "Community", one notification per room under a
- * summary. Each shows the room's name, the newest sender and a plain excerpt. The channel is
- * private on the lock screen, whatever the phone's setting for other apps: a phone locked with a
- * PIN, pattern or password shows only "New message in the community" there. A tap opens the room
- * (the thread, when every message counted is in one) inside the app; nothing points outside it.
+ * summary. A phone locked with a PIN, pattern or password shows at most "New message in the
+ * community": the room notifications are secret on the lock screen, whatever the phone's setting
+ * for sensitive content, and the summary says nothing else. Once unlocked, each shows the room's
+ * name, the newest sender and a plain excerpt. A tap opens the room (the thread, when every
+ * message counted is in one) inside the app; nothing points outside it.
  */
 internal class CommunityNotifications(
     private val context: Context,
@@ -40,17 +41,16 @@ internal class CommunityNotifications(
 
     /**
      * The channel exists from the first look at the switch on, so the system settings can show it.
-     * Its lock-screen visibility can only be set when it is created: the first channel of preview
-     * builds, without it, goes.
+     * The lock screen is handled on each notification: Android ignores a lock-screen visibility the
+     * app sets on its own channel.
      */
     fun ensureChannel() {
-        val system = context.getSystemService(NotificationManager::class.java) ?: return
-        if (system.getNotificationChannel(OLD_CHANNEL_ID) != null) system.deleteNotificationChannel(OLD_CHANNEL_ID)
-        val channel = NotificationChannel(CHANNEL_ID, context.getString(R.string.community_notify_channel), NotificationManager.IMPORTANCE_DEFAULT).apply {
-            description = context.getString(R.string.community_notify_channel_desc)
-            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
-        }
-        system.createNotificationChannel(channel)
+        manager.createNotificationChannel(
+            NotificationChannelCompat.Builder(CHANNEL_ID, NotificationManagerCompat.IMPORTANCE_DEFAULT)
+                .setName(context.getString(R.string.community_notify_channel))
+                .setDescription(context.getString(R.string.community_notify_channel_desc))
+                .build(),
+        )
     }
 
     fun permission(): NotifyPermission {
@@ -106,7 +106,8 @@ internal class CommunityNotifications(
             .setWhen(latest.createdAt * 1000)
             .setShowWhen(true)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            // Hidden on a locked phone whatever its setting for sensitive content; the summary stands in.
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
             .setPublicVersion(publicVersion())
             .setGroup(GROUP)
             .setContentIntent(open(routeOf(notice), notice.room.id.hashCode()))
@@ -114,13 +115,13 @@ internal class CommunityNotifications(
             .build()
     }
 
+    /** Neutral words only (no room, no name, no count), so the lock screen may show it as it is. */
     private fun summary(): Notification = NotificationCompat.Builder(context, CHANNEL_ID)
         .setSmallIcon(ICON)
         .setContentTitle(context.getString(R.string.community_notify_channel))
         .setContentText(context.getString(R.string.community_notify_public))
         .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-        .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-        .setPublicVersion(publicVersion())
+        .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
         .setGroup(GROUP)
         .setGroupSummary(true)
         .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
@@ -128,7 +129,7 @@ internal class CommunityNotifications(
         .setAutoCancel(true)
         .build()
 
-    /** What the lock screen shows: no room, no name, no words. */
+    /** No room, no name, no words: for a lock screen that redacts the room notifications instead of hiding them. */
     private fun publicVersion(): Notification = NotificationCompat.Builder(context, CHANNEL_ID)
         .setSmallIcon(ICON)
         .setContentTitle(context.getString(R.string.community_notify_channel))
@@ -157,10 +158,7 @@ internal class CommunityNotifications(
     }
 
     companion object {
-        const val CHANNEL_ID = "community_private"
-
-        /** The channel of preview builds, created without lock-screen privacy; deleted on sight. */
-        const val OLD_CHANNEL_ID = "community"
+        const val CHANNEL_ID = "community"
         const val GROUP = "community"
         internal const val EXTRA_ROUTE = "navigate_to"
         private const val TAG_ROOM = "community:"
