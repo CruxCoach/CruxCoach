@@ -162,6 +162,8 @@ class SessionQueueQuantumLayerTest {
 
     @Test
     fun `unknown foreign controller route blocks playlist write conservatively`() {
+        // Encodes the 0.2.6 rule "an unknown route blocks"; skipped while the colour model has it off.
+        org.junit.Assume.assumeTrue(com.cruxcoach.android.ble.BoardLayerConflictPolicy.UNKNOWN_OTHER_ROUTE_BLOCKS)
         val foreign = QuantumActivePlayer(
             routeId = "99999999-8888-4777-8666-555555555555",
             userId = "12345678-1234-4234-8234-123456789abc",
@@ -197,6 +199,8 @@ class SessionQueueQuantumLayerTest {
 
     @Test
     fun `a playlist climb the checks refuse leaves this phone's PaintBox picture on`() {
+        // Encodes the 0.2.6 rule "an unknown route blocks"; skipped while the colour model has it off.
+        org.junit.Assume.assumeTrue(com.cruxcoach.android.ble.BoardLayerConflictPolicy.UNKNOWN_OTHER_ROUTE_BLOCKS)
         val paint = QuantumActivePlayer(
             routeId = "77777777-6666-4555-8444-333333333333",
             userId = layers.paintIdentity(0),

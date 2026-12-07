@@ -103,6 +103,8 @@ internal class BoardSendController(
 ) {
 
     private var sendJob: Job? = null
+    /** A climb that is not on the page going to the wall; a page change does not cancel it. */
+    private var offPageJob: Job? = null
 
     /** Cancel any in-flight send (used when switching climbs). */
     fun cancelSend() {
@@ -646,8 +648,28 @@ internal class BoardSendController(
         existing: BoardClimbLayer?,
     ): BoardClimbLayer? {
         val climb = snapshot.climb ?: return null
+        return buildQuantumLayer(
+            climbUuid = climb.uuid,
+            climbName = climb.name,
+            angle = snapshot.angle,
+            holds = snapshot.holds,
+            slot = slot,
+            existing = existing,
+            requestedColor = snapshot.selectedBoardLayerColor,
+        )
+    }
+
+    private suspend fun buildQuantumLayer(
+        climbUuid: String,
+        climbName: String,
+        angle: Int,
+        holds: List<BoardHold>,
+        slot: Int,
+        existing: BoardClimbLayer?,
+        requestedColor: Int?,
+    ): BoardClimbLayer? {
         val colorsUsedElsewhere = boardLayerManager.state.value.reservedLayerColors(slot)
-        val requested = snapshot.selectedBoardLayerColor
+        val requested = requestedColor
             ?: existing?.color
             ?: boardLayerManager.defaultColor(slot)
         val color = requested.takeIf {
@@ -661,19 +683,88 @@ internal class BoardSendController(
         // A catalogue climb plays under the vendor's route id; a climb made in the
         // app under its own id, spelled the way the board reports it back.
         val routeUuid = withContext(ioDispatcher) {
-            boardRepository.getQuantumExternalRouteUuid(climb.uuid)
-        } ?: QuantumBoardPacketEncoder.canonicalUuid(climb.uuid)
+            boardRepository.getQuantumExternalRouteUuid(climbUuid)
+        } ?: QuantumBoardPacketEncoder.canonicalUuid(climbUuid)
         return BoardClimbLayer(
             slot = slot,
-            climbUuid = climb.uuid,
+            climbUuid = climbUuid,
             routeUuid = routeUuid,
-            climbName = climb.name,
-            angle = snapshot.angle,
+            climbName = climbName,
+            angle = angle,
             userUuid = boardLayerManager.identityForSlot(slot),
             color = color,
-            holds = snapshot.holds,
+            holds = holds,
             status = BoardLayerStatus.PREVIEW,
         )
+    }
+
+    /**
+     * Light [request] on [slot] in [color]: the lamp of the colour model, where
+     * the page has decided before the press what it does (see
+     * [QuantumWallColourPolicy]). The climb is the one on the page, or one that
+     * waited for its holds while the climber moved on; only the page's own
+     * climb reports on the page's send line, and a page change cancels only
+     * that one. Whether it lit is in the layer state once the returned job ends.
+     * Null when nothing was started.
+     */
+    fun lightQuantumClimb(
+        request: QuantumWaitingClimb,
+        slot: Int,
+        @androidx.annotation.ColorInt color: Int?,
+    ): Job? {
+        if (!localQuantumLayerManagementAllowed(sessionQueueManager.state.value)) return null
+        val snapshot = state.value
+        if (request.holds.isEmpty() || snapshot.ble.connectionState != ConnectionState.CONNECTED) return null
+        if (sendJob?.isActive == true || offPageJob?.isActive == true) return null
+        val onPage = snapshot.climb?.uuid == request.climbUuid && snapshot.angle == request.angle &&
+            snapshot.holds == request.holds
+        val slotBefore = boardLayerManager.state.value.layers.firstOrNull { it.slot == slot }
+        val expectedCurrent = slotBefore?.planKey()
+        sendSequence += 1
+        val variant = SendFence(
+            sendSequence,
+            if (onPage) snapshot.variant() else SendVariant("off-page:${request.climbUuid}", request.angle, request.holds),
+        )
+        val job = scope.launch {
+            if (onPage) {
+                val identity = sendIdentity(snapshot) ?: return@launch
+                resolveBoardConfigurationMismatch(identity)?.let {
+                    updateMismatch(variant, it)
+                    return@launch
+                }
+            }
+            val connectedBrand = bleConnection.connectedBoardBrand.value
+            if (connectedBrand != null && connectedBrand != BoardBrand.QUANTUM) {
+                updateForVariant(variant) { it.copy(
+                    ble = it.ble.copy(error = R.string.board_send_error_connected_board_mismatch),
+                ) }
+                return@launch
+            }
+            if (BoardBrand.fromWire(userPreferences.boardBrand.first()) != BoardBrand.QUANTUM) {
+                updateForVariant(variant) { it.copy(
+                    ble = it.ble.copy(error = R.string.board_send_error_brand_mismatch),
+                ) }
+                return@launch
+            }
+            val layer = buildQuantumLayer(
+                climbUuid = request.climbUuid,
+                climbName = request.climbName,
+                angle = request.angle,
+                holds = request.holds,
+                slot = slot,
+                existing = slotBefore,
+                requestedColor = color,
+            ) ?: return@launch
+            if (!boardLayerManager.assignPreviewIfCurrent(layer, expectedCurrent)) {
+                updateForVariant(variant) { current -> current.copy(
+                    ble = current.ble.copy(error = R.string.board_layer_error_state_unavailable),
+                ) }
+                return@launch
+            }
+            sendQuantumLayers(listOf(layer.planKey()), variant)
+        }
+        if (onPage) sendJob = job else offPageJob = job
+        return job
     }
 
     private fun launchQuantumLayerSend(slots: List<Int>) {
@@ -928,6 +1019,7 @@ internal class BoardSendController(
             boardLayerManager.confirmProjection(
                 expectedPlan,
                 bleConnection.quantumUnlistedUntil(layer.routeUuid, layer.userUuid, layer.color),
+                bleConnection.quantumLitUntil(),
             )
         } else {
             boardLayerManager.failProjection(expectedPlan)
@@ -993,7 +1085,7 @@ internal class BoardSendController(
         val model = verifiedModel.wireValue
         val boardIdentity = BoardLayerBoardIdentity(physicalBoard.value, productSizeId)
         if (!boardLayerManager.isBoundTo(boardIdentity)) return false
-        boardLayerManager.reconcile(controller.players)
+        boardLayerManager.reconcile(controller.players, repaintedUntil = bleConnection::quantumRepaintedUntil)
         val resolved = withContext(ioDispatcher) {
             val ledMap = boardRepository.getPlacementLedMap(
                 productSizeId.toInt(), BoardBrand.QUANTUM.wireValue,

@@ -609,7 +609,7 @@ class BoardSendControllerTest {
                     null,
                 )
                 layerManager.beginProjection(match<BoardLayerPlanKey> { it.slot == 1 })
-                layerManager.confirmProjection(match<BoardLayerPlanKey> { it.slot == 1 }, any())
+                layerManager.confirmProjection(match<BoardLayerPlanKey> { it.slot == 1 }, any(), any())
             }
         }
 
@@ -772,7 +772,7 @@ class BoardSendControllerTest {
                     null,
                 )
                 run.layers.beginProjection(match<BoardLayerPlanKey> { it.slot == 1 })
-                run.layers.confirmProjection(match<BoardLayerPlanKey> { it.slot == 1 }, any())
+                run.layers.confirmProjection(match<BoardLayerPlanKey> { it.slot == 1 }, any(), any())
             }
         }
 
@@ -1088,6 +1088,8 @@ class BoardSendControllerTest {
 
     @Test fun `automatic Quantum send fails closed for unknown foreign holds`() =
         runTest(UnconfinedTestDispatcher()) {
+        // Encodes the 0.2.6 rule "an unknown route blocks"; skipped while the colour model has it off.
+        org.junit.Assume.assumeTrue(com.cruxcoach.android.ble.BoardLayerConflictPolicy.UNKNOWN_OTHER_ROUTE_BLOCKS)
             val climb = moonClimb.copy(
                 uuid = "11111111-2222-3333-4444-555555555555",
                 boardBrand = BoardBrand.QUANTUM.wireValue,
