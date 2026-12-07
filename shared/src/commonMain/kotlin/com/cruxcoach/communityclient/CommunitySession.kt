@@ -3,6 +3,9 @@ package com.cruxcoach.communityclient
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
@@ -56,6 +59,12 @@ data class PublishResult(val event: CommunityEvent, val accepted: Boolean, val m
  * that dropped after the event went out, so the relay may have it after all.
  */
 const val PUBLISH_NOT_SENT = "offline: not sent"
+
+/**
+ * The most filters the Buzz relay takes in one REQ (`MAX_FILTERS_PER_REQ`, protocol.rs at d676c7b).
+ * It answers a REQ with more only with a NOTICE, never EOSE or CLOSED, so the request would hang.
+ */
+const val MAX_FILTERS_PER_REQ = 10
 
 class CommunityException(message: String) : Exception(message)
 
@@ -168,9 +177,15 @@ class CommunitySession(
     /**
      * Stored events matching [filters], up to EOSE. Throws [CommunityException] if the relay
      * closes the request or does not finish it in time (a plain exception, not a cancellation,
-     * so callers running queries side by side see it as a failure).
+     * so callers running queries side by side see it as a failure). More than
+     * [MAX_FILTERS_PER_REQ] filters go as several requests side by side.
      */
     suspend fun query(filters: List<RelayFilter>, timeoutMs: Long = 20_000): List<CommunityEvent> {
+        if (filters.size > MAX_FILTERS_PER_REQ) {
+            return coroutineScope {
+                filters.chunked(MAX_FILTERS_PER_REQ).map { part -> async { query(part, timeoutMs) } }.awaitAll().flatten()
+            }
+        }
         val events = ArrayList<CommunityEvent>()
         withTimeoutOrNull(timeoutMs) {
             subscribe(filters).first { item ->

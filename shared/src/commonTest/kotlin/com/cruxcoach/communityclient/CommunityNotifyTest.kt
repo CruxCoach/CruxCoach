@@ -22,8 +22,8 @@ import kotlin.test.assertTrue
 
 /**
  * A relay that signs the key in and answers every REQ from [events] by the filters' kinds, authors,
- * ids, tags, since and limit, then EOSE. [silent]: the connection never opens. [refuse]: the key is
- * no member.
+ * ids, tags, since and limit, then EOSE; a REQ with more filters than the relay takes only with a
+ * NOTICE, as the Buzz relay does. [silent]: the connection never opens. [refuse]: the key is no member.
  */
 internal class FakeNotifyRelay(
     var events: List<CommunityEvent> = emptyList(),
@@ -60,6 +60,10 @@ internal class FakeNotifyRelay(
                     val sub = frame[1].jsonPrimitive.content
                     val filters = frame.drop(2).map { it.jsonObject }
                     requests += filters
+                    if (filters.size > MAX_FILTERS_PER_REQ) {
+                        listener.onMessage("""["NOTICE","invalid message: REQ contains ${filters.size} filters, maximum is 10"]""")
+                        return true
+                    }
                     filters.flatMap(::matching).distinctBy { it.id }.forEach { listener.onMessage("""["EVENT","$sub",${it.toJson()}]""") }
                     listener.onMessage("""["EOSE","$sub"]""")
                 }
