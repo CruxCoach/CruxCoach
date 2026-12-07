@@ -15,6 +15,7 @@ import com.cruxcoach.communityclient.OutgoingMessage
 import com.cruxcoach.communityclient.StreamTimeline
 import com.cruxcoach.communityclient.offMainThread
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
@@ -206,6 +208,8 @@ class CommunityRoomViewModel @Inject constructor(
                 connection = problem ?: firstPageProblem(stream.loading, stream.error),
             )
         }.let { base -> combine(base, dm.info) { s, info -> s.copy(dm = info) } }
+            // Built in the background: the steps read only their inputs and the view model's fixed values.
+            .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), RoomScreenState(channelId = channelId, isForum = isForum, me = c.me))
     }
 
