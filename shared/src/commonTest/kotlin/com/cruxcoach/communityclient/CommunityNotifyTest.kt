@@ -214,7 +214,7 @@ class CommunityNotifyTest {
         val second = poller.poll(check(relay, signer), emptySet(), emptySet(), emptyMap())
         assertEquals(listOf(later.id), second.post.map { it.latest.id }, "no backlog from before the first run")
         val since = relay.requests.first().first { it["#p"] != null }.getValue("since").jsonPrimitive.long
-        assertEquals(t0 + 100 - CommunityNotifyPoller.OVERLAP_SECONDS, since)
+        assertEquals(t0 + 100, since, "the first check asks from the first run itself, without the overlap")
     }
 
     @Test
@@ -234,12 +234,56 @@ class CommunityNotifyTest {
     }
 
     @Test
-    fun aKeyTheRelayRefuses_findsNothing_andClosesTheConnection() = runTest {
+    fun aKeyTheRelayRefuses_isNotAskedForAgain_untilTheAppLoadsTheRoomsAgain() = runTest {
         val relay = FakeNotifyRelay(listOf(ev(1, t0 + 10, tags = listOf(namesMe))), refuse = true)
-        val plan = CommunityNotifyPoller(store(), clock).poll(check(relay), emptySet(), emptySet(), emptyMap())
-        assertEquals(NotifyOutcome.NO_ANSWER, plan.outcome)
+        val signer = FakeSigner()
+        val state = MemoryNotifyStateStore(NotifyState(cursor = t0, rooms = rooms, posted = mapOf(room to listOf(NotifyPosted(id(5), t0 - 10)))))
+        val poller = CommunityNotifyPoller(state, clock)
+
+        val plan = poller.poll(check(relay, signer), emptySet(), emptySet(), emptyMap())
+        assertEquals(NotifyOutcome.NOT_MEMBER, plan.outcome)
+        assertEquals(setOf(room), plan.cancel, "what showed goes")
         assertTrue(relay.sockets.single().closed)
         assertTrue(relay.requests.isEmpty())
+        assertEquals(1, signer.count, "one sign-in, refused")
+        assertNull(state.load().rooms)
+
+        // The next runs connect to nothing and sign nothing.
+        now += 900
+        assertEquals(NotifyOutcome.NO_ROOMS, poller.poll(check(relay, signer), emptySet(), emptySet(), emptyMap()).outcome)
+        assertEquals(1, relay.opened)
+        assertEquals(1, signer.count)
+
+        // A room list from the app (a new membership) starts again from then, without a backlog.
+        poller.rememberRooms(rooms)
+        assertEquals(NotifyOutcome.FIRST_RUN, poller.poll(check(relay, signer), emptySet(), emptySet(), emptyMap()).outcome)
+        assertEquals(1, relay.opened)
+    }
+
+    @Test
+    fun afterTheSwitchWasOff_aThreadStartedMeanwhile_stillNotifiesItsReplies() = runTest {
+        val relay = FakeNotifyRelay()
+        val state = store()
+        val poller = CommunityNotifyPoller(state, clock)
+        poller.poll(check(relay), emptySet(), emptySet(), emptyMap())
+        assertTrue(state.load().seeded)
+
+        // Off for the evening; meanwhile the user starts a thread.
+        now = t0 + 3_000
+        poller.skip(onScreen = false)
+        val mine = ev(1, t0 + 4_000, by = BOB)
+        // On again the next morning, as the switch does it: the next check starts from then.
+        now = t0 + 40_000
+        poller.skip(onScreen = false)
+        poller.skip(onScreen = true)
+        val reply = ev(2, t0 + 40_500, tags = listOf(replyTo(mine)))
+        relay.events = listOf(mine, reply)
+        now = t0 + 41_000
+
+        val plan = poller.poll(check(relay), emptySet(), emptySet(), emptyMap())
+
+        assertEquals(listOf(reply.id), plan.post.map { it.latest.id })
+        assertEquals(NotifyReason.THREAD_REPLY, plan.post.single().latest.reason)
     }
 
     @Test
@@ -275,12 +319,13 @@ class CommunityNotifyTest {
 
     @Test
     fun skipping_onScreenKeepsWhereItWas_otherwiseTheNextRunStartsFresh() = runTest {
-        val state = store()
+        val state = MemoryNotifyStateStore(NotifyState(cursor = t0, rooms = rooms, seeded = true))
         val poller = CommunityNotifyPoller(state, clock)
         poller.skip(onScreen = true)
         assertEquals(t0, state.load().cursor, "unread from while the app was open still notifies once it is not")
         poller.skip(onScreen = false)
         assertNull(state.load().cursor)
+        assertFalse(state.load().seeded)
         poller.skip(onScreen = true)
         assertEquals(t0 + 100, state.load().cursor, "a first run on screen starts from now")
 

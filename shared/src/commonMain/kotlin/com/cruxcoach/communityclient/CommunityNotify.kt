@@ -65,6 +65,9 @@ object NotifyRules {
         return NotifyItem(event.id, room, event.pubkey, event.createdAt, reason, ThreadRef.of(event)?.rootId, event.content, event.tags, unread)
     }
 
+    /** Oldest first: by `created_at`, then by id, so a tie within one second always ends the same way. */
+    val NEWEST_LAST: Comparator<NotifyItem> = compareBy<NotifyItem> { it.createdAt }.thenBy { it.id }
+
     /** What of [items] the user gets, oldest first, each once. */
     fun select(
         items: Collection<NotifyItem>,
@@ -78,7 +81,7 @@ object NotifyRules {
         .filter { it.id !in notified && it.author !in hidden }
         .filter { it.channelId !in muted || it.reason == NotifyReason.MENTION }
         .filter { UnreadRules.isUnread(it.unread, it.channelId, marks, floor) }
-        .sortedWith(compareBy<NotifyItem> { it.createdAt }.thenBy { it.id })
+        .sortedWith(NEWEST_LAST)
         .toList()
 }
 
@@ -146,6 +149,17 @@ data class NotifyAsk(
     val notified: Set<String> = emptySet(),
 )
 
+/** How a check ended: findings, a key the relay does not let in, or no answer in time. */
+sealed interface NotifyCheckResult {
+    data class Found(val findings: NotifyFindings) : NotifyCheckResult
+
+    /** The relay refused the key at sign-in (left or removed): asking again would only sign again. */
+    data object NotMember : NotifyCheckResult
+
+    /** No connection, no answer in time, or the relay ended the request. */
+    data object NoAnswer : NotifyCheckResult
+}
+
 /** What a check found: the messages to notify and what the next check builds on. */
 data class NotifyFindings(
     /** New for the user, unread and not notified before, oldest first. */
@@ -180,27 +194,29 @@ class CommunityNotifyCheck(
 ) {
     private val sockets = ClosingSockets(socketFactory)
 
-    /** The findings, or null when the relay did not let the key in or did not answer in time. */
-    suspend fun run(ask: NotifyAsk): NotifyFindings? {
-        if (ask.rooms.isEmpty()) return null
+    /** The findings; [NotifyCheckResult.NotMember] when the relay refused the key. */
+    suspend fun run(ask: NotifyAsk): NotifyCheckResult {
+        if (ask.rooms.isEmpty()) return NotifyCheckResult.NoAnswer
         return try {
-            withTimeoutOrNull(timeoutMs) { session(ask) }
+            withTimeoutOrNull(timeoutMs) { session(ask) } ?: NotifyCheckResult.NoAnswer
         } finally {
             // Whatever ended the check, the connection goes with it.
             sockets.closeAll()
         }
     }
 
-    private suspend fun session(ask: NotifyAsk): NotifyFindings? = coroutineScope {
+    private suspend fun session(ask: NotifyAsk): NotifyCheckResult = coroutineScope {
         val scope = CoroutineScope(coroutineContext + Job(coroutineContext.job))
         val session = CommunitySession(endpoint, sockets, signer, verifier, clock, scope, authChallengeTimeoutMs = AUTH_TIMEOUT_MS)
         try {
             session.start()
-            val state = session.state.first { it == SessionState.Ready || it is SessionState.NotMember || it is SessionState.Offline }
-            if (state != SessionState.Ready) return@coroutineScope null
-            findings(session, ask)
+            when (session.state.first { it == SessionState.Ready || it is SessionState.NotMember || it is SessionState.Offline }) {
+                SessionState.Ready -> NotifyCheckResult.Found(findings(session, ask))
+                is SessionState.NotMember -> NotifyCheckResult.NotMember
+                else -> NotifyCheckResult.NoAnswer
+            }
         } catch (e: CommunityException) {
-            null
+            NotifyCheckResult.NoAnswer
         } finally {
             session.close()
             scope.cancel()
@@ -258,7 +274,8 @@ class CommunityNotifyCheck(
 
     /** The names the newest sender of each room shows; none when the request fails. */
     private suspend fun names(session: CommunitySession, items: List<NotifyItem>): Map<String, String> {
-        val senders = items.groupBy { it.channelId }.values.map { room -> room.maxBy { it.createdAt }.author }.distinct()
+        // The newest of each room, in the same order the notice picks it, so the name belongs to its message.
+        val senders = items.groupBy { it.channelId }.values.map { room -> room.maxWith(NotifyRules.NEWEST_LAST).author }.distinct()
         if (senders.isEmpty()) return emptyMap()
         val profiles = try {
             session.query(listOf(CommunityFilters.profiles(senders)), NAMES_TIMEOUT_MS)

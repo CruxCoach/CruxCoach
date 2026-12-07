@@ -3,13 +3,14 @@ package com.cruxcoach.android.communityclient
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Notification
+import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
-import androidx.core.app.NotificationChannelCompat
+import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -25,21 +26,31 @@ import com.cruxcoach.communityclient.RoomNotice
 
 /**
  * The community's notifications: one channel "Community", one notification per room under a
- * summary. Each shows the room's name, the newest sender and a plain excerpt, but only once the
- * phone is unlocked: the lock screen shows "New message in the community". A tap opens the room
+ * summary. Each shows the room's name, the newest sender and a plain excerpt. The channel is
+ * private on the lock screen, whatever the phone's setting for other apps: a phone locked with a
+ * PIN, pattern or password shows only "New message in the community" there. A tap opens the room
  * (the thread, when every message counted is in one) inside the app; nothing points outside it.
  */
-internal class CommunityNotifications(private val context: Context) : CommunityNoticeSink {
+internal class CommunityNotifications(
+    private val context: Context,
+    /** The notifications on show, as the system lists them (a test lists them late, as the system can). */
+    private val onShow: () -> List<StatusBarNotification> = { context.getSystemService(NotificationManager::class.java).activeNotifications.toList() },
+) : CommunityNoticeSink {
     private val manager = NotificationManagerCompat.from(context)
 
-    /** The channel exists from the first look at the switch on, so the system settings can show it. */
+    /**
+     * The channel exists from the first look at the switch on, so the system settings can show it.
+     * Its lock-screen visibility can only be set when it is created: the first channel of preview
+     * builds, without it, goes.
+     */
     fun ensureChannel() {
-        manager.createNotificationChannel(
-            NotificationChannelCompat.Builder(CHANNEL_ID, NotificationManagerCompat.IMPORTANCE_DEFAULT)
-                .setName(context.getString(R.string.community_notify_channel))
-                .setDescription(context.getString(R.string.community_notify_channel_desc))
-                .build(),
-        )
+        val system = context.getSystemService(NotificationManager::class.java) ?: return
+        if (system.getNotificationChannel(OLD_CHANNEL_ID) != null) system.deleteNotificationChannel(OLD_CHANNEL_ID)
+        val channel = NotificationChannel(CHANNEL_ID, context.getString(R.string.community_notify_channel), NotificationManager.IMPORTANCE_DEFAULT).apply {
+            description = context.getString(R.string.community_notify_channel_desc)
+            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+        }
+        system.createNotificationChannel(channel)
     }
 
     fun permission(): NotifyPermission {
@@ -59,8 +70,12 @@ internal class CommunityNotifications(private val context: Context) : CommunityN
     }
 
     override fun cancel(rooms: Set<String>) {
-        rooms.forEach { manager.cancel(TAG_ROOM + it, ID_ROOM) }
-        if (shownRooms().isEmpty()) manager.cancel(TAG_SUMMARY, ID_SUMMARY)
+        // The system removes a notification after cancel() returns: what stays is decided before,
+        // so the summary does not outlive its last room.
+        val gone = rooms.map { TAG_ROOM + it }.toSet()
+        val remaining = shownRooms().filterNot { it in gone }
+        gone.forEach { manager.cancel(it, ID_ROOM) }
+        if (remaining.isEmpty()) manager.cancel(TAG_SUMMARY, ID_SUMMARY)
     }
 
     override fun cancelAll() {
@@ -70,7 +85,7 @@ internal class CommunityNotifications(private val context: Context) : CommunityN
 
     /** Tags of the room notifications on show. */
     private fun shownRooms(): List<String> =
-        runCatching { context.getSystemService(NotificationManager::class.java).activeNotifications.toList() }.getOrDefault(emptyList())
+        runCatching { onShow() }.getOrDefault(emptyList())
             .mapNotNull { it.tag?.takeIf { tag -> tag.startsWith(TAG_ROOM) } }
 
     /** [notice] as the room's notification. */
@@ -142,7 +157,10 @@ internal class CommunityNotifications(private val context: Context) : CommunityN
     }
 
     companion object {
-        const val CHANNEL_ID = "community"
+        const val CHANNEL_ID = "community_private"
+
+        /** The channel of preview builds, created without lock-screen privacy; deleted on sight. */
+        const val OLD_CHANNEL_ID = "community"
         const val GROUP = "community"
         internal const val EXTRA_ROUTE = "navigate_to"
         private const val TAG_ROOM = "community:"

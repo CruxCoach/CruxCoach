@@ -42,12 +42,14 @@ internal suspend fun checkNotify(
     val start = clock.nowSeconds()
     val rooms = listOf(NotifyRoom(streamId, "notify"))
     fun poller(store: MemoryNotifyStateStore) = CommunityNotifyPoller(store, clock)
-    // The check asks from `cursor - overlap`: a cursor one overlap ahead asks from `start`.
-    fun fresh() = MemoryNotifyStateStore(NotifyState(cursor = start + CommunityNotifyPoller.OVERLAP_SECONDS, rooms = rooms))
+    // As after a first run: the check asks from the cursor itself, here from `start`.
+    fun fresh() = MemoryNotifyStateStore(NotifyState(cursor = start, fromCursor = true, rooms = rooms))
     fun check() = CommunityNotifyCheck(endpoint, OkHttpCommunitySocketFactory(http), joinerSigner, JvmTestVerifier, clock)
 
     val joinerRoot = accepted(joiner.sendMessage(streamId, "a question from the joiner"))
     val mention = accepted(owner.sendMessage(streamId, "@CI joiner have a look", mentions = listOf(joiner.me)))
+    // The reply strictly newer than the mention, so it is the notice's newest whatever the ids.
+    while (clock.nowSeconds() <= mention.createdAt) delay(100)
     val reply = accepted(owner.sendMessage(streamId, "an answer", ThreadRef(joinerRoot.id, joinerRoot.id)))
     accepted(owner.sendMessage(streamId, "nothing for the joiner"))
 

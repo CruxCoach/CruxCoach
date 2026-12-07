@@ -150,6 +150,26 @@ class CommunityNotificationsTest {
     }
 
     @Test
+    fun cancelling_theLastRoom_takesTheSummary_evenBeforeTheSystemHasRemovedTheRoom() {
+        CommunityNotifications(context).post(target, listOf(RoomNotice(room, 1, item(1), null, null)))
+        // The system removes a cancelled notification a moment after cancel() returns and lists it until then.
+        val beforeTheCancel = manager.activeNotifications.toList()
+        val sink = CommunityNotifications(context) { beforeTheCancel }
+        sink.cancel(setOf(room.id))
+        assertTrue(manager.activeNotifications.isEmpty(), "no summary is left without a room")
+    }
+
+    @Test
+    fun theChannel_isPrivateOnTheLockScreen_andReplacesThePreviewChannel() {
+        manager.createNotificationChannel(NotificationChannel(CommunityNotifications.OLD_CHANNEL_ID, "Community", NotificationManager.IMPORTANCE_DEFAULT))
+        CommunityNotifications(context).ensureChannel()
+        val channel = assertNotNull(manager.getNotificationChannel(CommunityNotifications.CHANNEL_ID))
+        assertEquals(Notification.VISIBILITY_PRIVATE, channel.lockscreenVisibility, "the lock screen shows the version without content, whatever the phone's setting")
+        assertEquals("Mentions and replies in the community", channel.description)
+        assertNull(manager.getNotificationChannel(CommunityNotifications.OLD_CHANNEL_ID), "the preview channel without that setting goes")
+    }
+
+    @Test
     fun withoutPermission_orWithTheChannelOff_nothingShows() {
         val sink = CommunityNotifications(context)
         assertEquals(NotifyPermission.ALLOWED, sink.permission())

@@ -184,10 +184,20 @@ Implementation references: [BackupRepository](androidApp/src/main/java/com/cruxc
   or earlier keys without a backup, whatever the mode); the backup is
   offered whenever an own key exists.
 - **Notifications.** With the switch on (default), the notification worker
-  connects every 15 minutes while the app is not on screen, signs in with the
-  community key on this phone (never Amber) and asks only for new messages in
-  the user's rooms; the lock screen shows no room, name or text, and the
-  worker logs none. Off, Amber or not allowed: no connection, no signature.
+  connects every 15 minutes while the app is not on screen and signs in with
+  the community key on this phone (never Amber). It asks for new messages in
+  the user's rooms (in muted rooms only those that mention the user), the
+  user's read state, and the senders' profile names when something notifies;
+  on the first check after joining, or after the switch or the permission was
+  off, it also reads up to 500 of the user's own messages from the last 30
+  days to learn their threads. A notification shows the room, the sender and
+  an excerpt once the phone is unlocked. Its channel is private on the lock
+  screen: a phone locked with a PIN, pattern or password shows only "New
+  message in the community" there, whatever its setting for other apps
+  (unless the user changes this channel in the system settings). The worker
+  logs no message, name or room. Off, Amber or not allowed: no connection, no
+  signature. When the relay refuses the key, later runs connect to nothing
+  until the app loads the room list again.
 - Leakage of the community key from `CommunityAccounts`,
   `EncryptedCommunityKeyVault` or the export dialogs, and of an invite code
   from the join pass, is in scope.
