@@ -240,7 +240,8 @@
     <string name="community_start_point_ask">Fragen stellen</string>
     <string name="community_start_visible">Dein Spitzname und deine Beiträge sind für alle Mitglieder sichtbar.</string>
     <string name="community_start_invite_chip">Einladungslink</string>
-    <string name="community_start_not_member">Kein Mitglied (mehr).</string>
+    <string name="community_start_not_member">Kein Mitglied.</string>
+    <string name="community_start_key_imported">Schlüssel übernommen</string>
     <string name="community_rules_title">Regeln</string>
     <string name="community_rules_point_kind">Freundlich bleiben, auf Englisch schreiben</string>
     <string name="community_rules_point_spam">Keine Daten anderer, kein Spam</string>

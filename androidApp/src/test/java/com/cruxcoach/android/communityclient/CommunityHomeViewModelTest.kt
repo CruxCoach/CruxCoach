@@ -330,6 +330,33 @@ class CommunityHomeViewModelTest {
         assertTrue(vm.state.value.joined)
     }
 
+    /** The start screen confirms the key brought in until the user joins or picks another key; a failed import changes nothing. */
+    @Test
+    fun anImportedKey_isConfirmed_untilTheUserJoinsOrPicksAnother() = runTest(main) {
+        val vm = viewModel()
+        assertNull(vm.state.value.account.importedKey)
+        vm.importAccount("nsec1made-up", null)
+        advanceUntilIdle()
+        assertEquals(HomeFixtures.ME, vm.state.value.account.importedKey)
+
+        port.importResult = AccountImportError.WRONG_PASSWORD
+        vm.importAccount("ncryptsec1made-up", "wrong")
+        advanceUntilIdle()
+        assertEquals(HomeFixtures.ME, vm.state.value.account.importedKey, "the key brought in before is still the one")
+
+        vm.join()
+        advanceUntilIdle()
+        assertNull(vm.state.value.account.importedKey)
+
+        port.importResult = null
+        vm.importAccount("nsec1made-up", null)
+        advanceUntilIdle()
+        assertEquals(HomeFixtures.ME, vm.state.value.account.importedKey)
+        vm.useEarlierAccount()
+        advanceUntilIdle()
+        assertNull(vm.state.value.account.importedKey)
+    }
+
     @Test
     fun aKeyTheRelayDoesNotKnow_joinsAgain() = runTest(main) {
         port.setup.value = CommunitySetup(enabled = true, joined = HOST, pubkey = HomeFixtures.ME, earlierKeys = 1)
