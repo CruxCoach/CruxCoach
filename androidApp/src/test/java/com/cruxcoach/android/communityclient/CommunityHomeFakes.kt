@@ -36,6 +36,15 @@ internal class FakeHomePort : CommunityHomePort {
     override val defaultCommunity: CommunityEndpoint = HomeFixtures.HOST
     override val npub: String = "npub1made-up"
     override val usesAmber: Boolean = false
+    override val notifyOn = MutableStateFlow(true)
+    var permission = NotifyPermission.ALLOWED
+
+    override fun setNotify(on: Boolean) {
+        calls += "notify=$on"
+        notifyOn.value = on
+    }
+
+    override fun notifyPermission(): NotifyPermission = permission
 
     val calls = mutableListOf<String>()
     val invites = ArrayDeque<Any>()

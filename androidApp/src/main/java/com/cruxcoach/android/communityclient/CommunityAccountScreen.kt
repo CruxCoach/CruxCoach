@@ -63,13 +63,14 @@ internal class AccountActions(
     val onLeave: () -> Unit = {},
     val onShowPerson: (String) -> Unit = {},
     val keys: AccountKeyActions = AccountKeyActions({}, {}, {}, {}),
+    val notify: NotifyActions = NotifyActions(),
 )
 
 /** The confirmation open on the account screen. */
 internal enum class AccountConfirm { REMOVE, LEAVE }
 
 /**
- * Account (screen 10): the nickname, "Remove from device" (this phone only), "Leave community"
+ * Account (screen 10): the nickname, notifications (a switch), "Remove from device" (this phone only), "Leave community"
  * (on the server, then this phone) and, folded under "Advanced", the community key: who signs,
  * its backup, the identity choice, and the people hidden on this device. Each of the two ways out
  * has one honest confirmation. The owner cannot leave (the relay refuses), so it is not offered.
@@ -104,6 +105,8 @@ internal fun CommunityAccountScreen(
                 .testTag("community_account_pane"),
         ) {
             NameHeader(state, actions)
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            CommunityNotifyRow(state.notify, actions.notify)
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             ActionRow(Icons.Outlined.PhonelinkErase, stringResource(R.string.community_account_remove), tag = "community_account_remove") {
                 confirm = AccountConfirm.REMOVE

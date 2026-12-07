@@ -44,6 +44,8 @@ data class CommunityAccountState(
     /** People hidden on this device, with the profiles loaded for their names. */
     val hidden: List<String> = emptyList(),
     val profiles: Map<String, CommunityProfile> = emptyMap(),
+    /** The row "Benachrichtigungen". */
+    val notify: NotifyRowState = NotifyRowState(),
 ) {
     /** The relay refuses the owner's leave (`relay owner cannot leave`), so it is not offered. */
     val canLeave: Boolean get() = role != ROLE_OWNER
@@ -70,6 +72,7 @@ class CommunityAccountViewModel internal constructor(private val port: Community
     private val local = MutableStateFlow(AccountLocal())
     private val nameEdit = MutableStateFlow(NameEdit())
     private val account = MutableStateFlow(AccountEdit())
+    private val permission = MutableStateFlow(port.notifyPermission())
 
     val state: StateFlow<CommunityAccountState> = port.setup.flatMapLatest { setup ->
         val member = if (setup.enabled && setup.joined != null) port.member() else null
@@ -84,10 +87,11 @@ class CommunityAccountViewModel internal constructor(private val port: Community
         member?.requestProfiles(listOf(member.me))
         val hidden = if (member == null) flowOf(emptyList()) else port.hidden.onEach { member.requestProfiles(it) }
         val profiles = member?.profiles ?: flowOf(emptyMap())
-        combine(profiles, hidden, local, nameEdit, account) { people, hiddenPeople, l, name, edit ->
+        val notify = combine(port.notifyOn, permission) { on, allowed -> NotifyRowState(on = on, amber = base.usesAmber, permission = allowed) }
+        combine(profiles, hidden, combine(local, notify, ::Pair), nameEdit, account) { people, hiddenPeople, (l, n), name, edit ->
             base.copy(
                 myName = member?.let { people[it.me]?.label }, name = name, role = l.role, leaving = l.leaving,
-                leaveProblem = l.problem, account = edit, hidden = hiddenPeople, profiles = people,
+                leaveProblem = l.problem, account = edit, hidden = hiddenPeople, profiles = people, notify = n,
             )
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CommunityAccountState())
@@ -190,4 +194,12 @@ class CommunityAccountViewModel internal constructor(private val port: Community
 
     /** Shows a hidden person's messages again. */
     fun showPerson(pubkey: String) = port.setHidden(pubkey, false)
+
+    /** The switch "Benachrichtigungen". */
+    fun setNotify(on: Boolean) = port.setNotify(on)
+
+    /** Back on screen (maybe from the system settings): what the phone allows now. */
+    fun refreshNotify() {
+        permission.value = port.notifyPermission()
+    }
 }
