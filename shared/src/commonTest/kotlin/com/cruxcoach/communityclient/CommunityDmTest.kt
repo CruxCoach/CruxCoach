@@ -160,9 +160,8 @@ class CommunityDmTest {
         assertEquals(mapOf(dm to 1_050L), written)
         hides = hides.show(dm, 1_050)
         assertNull(hides.hiddenSince(dm), "shown again")
-        // An older snapshot (the cache) changes nothing; a newer one that still lists it (another device hid it again) wins.
+        // An older snapshot (the cache) changes nothing.
         assertNull(hides.withSnapshot(DmVisibility(setOf(dm), 900)).hiddenSince(dm))
-        assertEquals(1_100, hides.withSnapshot(DmVisibility(setOf(dm), 1_100)).hiddenSince(dm))
         // Hidden on this device, before the relay's new snapshot came: from then on.
         val here = DmHides().hide(dm, 2_000)
         assertEquals(2_000, here.hiddenSince(dm))
@@ -170,6 +169,35 @@ class CommunityDmTest {
         assertEquals(mapOf(dm to 2_001L), here.written(mapOf(dm to listOf(item(6, 2_001)))))
         // Not hidden: nothing to bring back.
         assertEquals(emptyMap(), DmHides().written(mapOf(dm to listOf(item(7, 5_000)))))
+    }
+
+    @Test
+    fun eachHiddenDm_keepsItsOwnTime_thoughTheRelaySignsItsWholeListAnew() {
+        val other = "5b0c1a2e-0000-4000-8000-0000000000d2"
+        // Listed at 1 000, written in at 1 050 and shown here (the relay could not open it again).
+        var hides = DmHides().withSnapshot(DmVisibility(setOf(dm), 1_000)).show(dm, 1_050)
+        // Another DM hidden: the relay's new list names both, dated 1 100. The first stays shown.
+        hides = hides.withSnapshot(DmVisibility(setOf(dm, other), 1_100))
+        assertNull(hides.hiddenSince(dm), "still shown: it was listed before")
+        assertEquals(1_100, hides.hiddenSince(other))
+        // Listed before, so a message after 1 000 counts, not only one after the newest list.
+        val kept = DmHides().withSnapshot(DmVisibility(setOf(dm), 1_000)).withSnapshot(DmVisibility(setOf(dm, other), 1_100))
+        assertEquals(mapOf(dm to 1_050L), kept.written(mapOf(dm to listOf(item(1, 1_050)))))
+        // Opened again elsewhere (gone from the list), then hidden there again: hidden from then on.
+        hides = hides.withSnapshot(DmVisibility(setOf(other), 1_200)).withSnapshot(DmVisibility(setOf(dm, other), 1_300))
+        assertEquals(1_300, hides.hiddenSince(dm))
+    }
+
+    @Test
+    fun aDmHiddenHere_countsFromItsOwnTime_notTheRelaysLaterOne() {
+        // The relay dates a list one second on when it signed one in the same second.
+        val hides = DmHides().hide(dm, 2_000).withSnapshot(DmVisibility(setOf(dm), 2_001))
+        assertEquals(2_000, hides.hiddenSince(dm))
+        assertEquals(mapOf(dm to 2_001L), hides.written(mapOf(dm to listOf(item(1, 2_001)))))
+        // A clearly later list without it: opened again elsewhere, so it shows here too.
+        assertNull(DmHides().hide(dm, 2_000).withSnapshot(DmVisibility(emptySet(), 2_010)).hiddenSince(dm))
+        // A list from just before the hide changes nothing.
+        assertEquals(2_000, DmHides().hide(dm, 2_000).withSnapshot(DmVisibility(emptySet(), 2_000)).hiddenSince(dm))
     }
 
     private fun assertNotNullChannel(event: CommunityEvent): CommunityChannel = CommunityChannel.fromEvent(event) ?: error("no channel")
