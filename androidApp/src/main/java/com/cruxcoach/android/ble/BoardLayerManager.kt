@@ -51,6 +51,17 @@ data class BoardClimbLayer(
      * [SystemClock.elapsedRealtime], when its play time is over. Null once
      * the list names it (or for routes only the list reported). */
     val unlistedUntilElapsedMs: Long? = null,
+    /** The time value the controller's route list last gave for
+     * [confirmedRouteUuid]; null until a list named it. Whether that value
+     * counts down is not known for a real controller: see [wallCountsDown]. */
+    val confirmedRemainingSeconds: Int? = null,
+    /** True once [confirmedRemainingSeconds] was seen to fall: only then is it
+     * a countdown. A list that repeats the play time it was given never is. */
+    val wallCountsDown: Boolean = false,
+    /** This phone's own clock for [confirmedRouteUuid]: the
+     * [SystemClock.elapsedRealtime] at which the play time it sent is over.
+     * Null for a route this phone did not light in this process. */
+    val litUntilElapsedMs: Long? = null,
     /** Process-local compare-and-set token. BLE work suspends while another
      * detail/playlist surface can replace the same numbered slot; completions
      * may mutate only the exact plan that started the operation. */
@@ -68,6 +79,8 @@ data class ExternalBoardLayer(
     val userUuid: String,
     @ColorInt val color: Int,
     val remainingSeconds: Int,
+    /** True once [remainingSeconds] was seen to fall; until then it is no countdown. */
+    val countsDown: Boolean = false,
     val climbUuid: String? = null,
     val climbName: String? = null,
     /** Null means unknown, not an empty climb. */
@@ -266,6 +279,9 @@ class BoardLayerManager @Inject constructor(
                 confirmedHolds = previous?.confirmedHolds,
                 controllerDetailsKnown = previous?.controllerDetailsKnown ?: true,
                 unlistedUntilElapsedMs = previous?.unlistedUntilElapsedMs,
+                confirmedRemainingSeconds = previous?.confirmedRemainingSeconds,
+                wallCountsDown = previous?.wallCountsDown ?: false,
+                litUntilElapsedMs = previous?.litUntilElapsedMs,
             )).sortedBy { it.slot },
     )
 
@@ -283,6 +299,7 @@ class BoardLayerManager @Inject constructor(
     fun confirmProjection(
         expected: BoardLayerPlanKey,
         unlistedUntilElapsedMs: Long? = null,
+        litUntilElapsedMs: Long? = null,
     ): Boolean = updateOwned(expected) {
         it.copy(
             status = BoardLayerStatus.CONFIRMED,
@@ -293,6 +310,10 @@ class BoardLayerManager @Inject constructor(
             confirmedHolds = it.holds,
             controllerDetailsKnown = true,
             unlistedUntilElapsedMs = unlistedUntilElapsedMs,
+            // A fresh play: its time starts again.
+            confirmedRemainingSeconds = null,
+            wallCountsDown = false,
+            litUntilElapsedMs = litUntilElapsedMs,
         )
     }
 
@@ -338,6 +359,29 @@ class BoardLayerManager @Inject constructor(
             )
         }
         return true
+    }
+
+    /**
+     * Drop whatever was planned for [slot] and keep what the wall shows there:
+     * nothing, or the confirmed route. For a lamp whose climb did not light:
+     * without a rack on screen a left-over plan would only reserve a colour and
+     * holds nobody sees. A send in flight is left alone.
+     */
+    fun revertToWall(slot: Int): Boolean {
+        val layer = _state.value.layers.firstOrNull { it.slot == slot } ?: return false
+        if (layer.status == BoardLayerStatus.SENDING) return false
+        val confirmedRoute = layer.confirmedRouteUuid ?: return removeOwned(layer.planKey())
+        return updateOwned(layer.planKey()) {
+            it.copy(
+                climbUuid = it.confirmedClimbUuid ?: confirmedRoute,
+                routeUuid = confirmedRoute,
+                climbName = it.confirmedClimbName ?: confirmedRoute.take(8),
+                color = it.confirmedColor ?: it.color,
+                holds = it.confirmedHolds.orEmpty(),
+                status = BoardLayerStatus.CONFIRMED,
+                controllerDetailsKnown = it.confirmedHolds?.isNotEmpty() == true,
+            )
+        }
     }
 
     /** Whether activating this identity can fit without displacing anyone.
@@ -408,6 +452,9 @@ class BoardLayerManager @Inject constructor(
     fun reconcile(
         players: List<QuantumActivePlayer>,
         nowElapsedMs: Long = SystemClock.elapsedRealtime(),
+        /** Until when a route this phone painted again is lit (route, user): its
+         * time started anew without a new plan. See [BoardClimbLayer.litUntilElapsedMs]. */
+        repaintedUntil: (String, String) -> Long? = { _, _ -> null },
     ) {
         val byUser = players.associateBy { it.userId.lowercase() }
         val ownedIds = identities.mapTo(mutableSetOf()) { it.lowercase() }
@@ -433,11 +480,17 @@ class BoardLayerManager @Inject constructor(
                             confirmedHolds = null,
                             controllerDetailsKnown = true,
                             unlistedUntilElapsedMs = null,
+                            confirmedRemainingSeconds = null,
+                            wallCountsDown = false,
+                            litUntilElapsedMs = null,
                         )
                     }
                 }
                 val reportedColor = player.color.asOpaqueArgb()
                 val routeMatchesPlan = player.routeId.equals(layer.routeUuid, ignoreCase = true)
+                // The clocks belong to one route: another route under this identity starts without them.
+                val sameRoute = layer.confirmedRouteUuid == null ||
+                    player.routeId.equals(layer.confirmedRouteUuid, ignoreCase = true)
                 val tupleMatchesPlan = routeMatchesPlan && reportedColor == layer.color
                 layer.copy(
                     // Never replace the planned colour or climb with readback.
@@ -451,6 +504,13 @@ class BoardLayerManager @Inject constructor(
                     confirmedHolds = layer.holds.takeIf { routeMatchesPlan },
                     controllerDetailsKnown = routeMatchesPlan,
                     unlistedUntilElapsedMs = null,
+                    confirmedRemainingSeconds = player.remainingSeconds,
+                    wallCountsDown = sameRoute && (layer.wallCountsDown ||
+                        (layer.confirmedRemainingSeconds?.let { player.remainingSeconds < it } == true)),
+                    litUntilElapsedMs = layer.litUntilElapsedMs.takeIf { sameRoute }.let { own ->
+                        // A later paint of the same route moves its clock on, never back.
+                        repaintedUntil(player.routeId, player.userId)?.takeIf { sameRoute && own != null && it > own } ?: own
+                    },
                 )
             }.toMutableList()
             val representedUsers = owned.mapTo(mutableSetOf()) { it.userUuid.lowercase() }
@@ -472,6 +532,7 @@ class BoardLayerManager @Inject constructor(
                         confirmedClimbName = player.routeId.take(8),
                         confirmedHolds = null,
                         controllerDetailsKnown = false,
+                        confirmedRemainingSeconds = player.remainingSeconds,
                     )
                 }
             val previousExternal = current.externalLayers.associateBy {
@@ -488,6 +549,8 @@ class BoardLayerManager @Inject constructor(
                     userUuid = player.userId,
                     color = player.color.asOpaqueArgb(),
                     remainingSeconds = player.remainingSeconds,
+                    countsDown = previous != null &&
+                        (previous.countsDown || player.remainingSeconds < previous.remainingSeconds),
                     // A countdown refresh for the same exact controller player
                     // must not erase catalogue knowledge while the next disk
                     // lookup is in flight (or when two UI observers reconcile
@@ -628,6 +691,18 @@ fun BoardLayerState.reservedLayerColors(replacingSlot: Int? = null): Set<Int> = 
 }
 
 object BoardLayerConflictPolicy {
+    /**
+     * Whether another climber's route whose holds are not in the catalogue
+     * stops every other route from lighting. Until 0.2.6 it did, for the
+     * controller's whole play time. Off: the climb is sent, and the controller
+     * itself refuses a hold that is taken ([QuantumCommandFailure.SPOT_UNAVAILABLE]);
+     * the climb then waits. Not yet confirmed on a real board.
+     */
+    const val UNKNOWN_OTHER_ROUTE_BLOCKS = false
+
+    private fun unknownOtherRoutes(externalLayers: List<ExternalBoardLayer>): Int =
+        if (UNKNOWN_OTHER_ROUTE_BLOCKS) externalLayers.count { it.holds == null } else 0
+
     data class Assessment(
         val sharedHoldCount: Int,
         val unknownLayerCount: Int,
@@ -652,7 +727,7 @@ object BoardLayerConflictPolicy {
             .flatten().mapTo(mutableSetOf(), BoardHold::placementId)
         occupied += otherApps
         val unknown = own.count { !it.controllerDetailsKnown || it.confirmedHolds == null } +
-            externalLayers.count { it.holds == null }
+            unknownOtherRoutes(externalLayers)
         return Assessment(
             sharedHoldCount = candidate.count { it.placementId in occupied },
             unknownLayerCount = unknown,
@@ -677,7 +752,7 @@ object BoardLayerConflictPolicy {
             sharedHoldCount = candidate.count { it in occupied },
             unknownLayerCount = own.count {
                 !it.controllerDetailsKnown || it.confirmedHolds == null
-            } + externalLayers.count { it.holds == null },
+            } + unknownOtherRoutes(externalLayers),
             sharedWithOtherApp = candidate.any { it in otherApps },
         )
     }

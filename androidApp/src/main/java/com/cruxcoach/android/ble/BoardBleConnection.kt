@@ -616,6 +616,10 @@ class BoardBleConnection(
     @Volatile
     private var lastQuantumPlay: QuantumPlay? = null
 
+    /** Routes of this phone that were painted again (their play time starts
+     * anew on the wall) and until when this phone's clock has them lit. */
+    private val quantumRepaintedUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
     private val quantumMarkStore = QuantumMarkedRouteStore(context)
 
     /** This phone's route the wall shows with start/finish hold types, for the board picture. */
@@ -1784,6 +1788,7 @@ class BoardBleConnection(
         sizeConfirmation = null
         if (board.boardBrand == BoardBrand.QUANTUM) {
             quantumNotificationAccumulator.reset()
+            quantumRepaintedUntil.clear()
             val previousQuantumState = _quantumControllerState.value
             _quantumControllerState.value = QuantumControllerState(
                 revision = previousQuantumState.revision + 1,
@@ -2356,7 +2361,11 @@ class BoardBleConnection(
         _quantumControllerState.value = _quantumControllerState.value.copy(lastFailure = null)
         quantumNotificationAccumulator.reset()
         if (!writeQuantumFrames(listOf(frame), marked.board)) return false
-        return readQuantumAnswerLocked(QuantumCommand.BOARD_SWIPE) == null
+        val accepted = readQuantumAnswerLocked(QuantumCommand.BOARD_SWIPE) == null
+        if (accepted) {
+            quantumLitUntil()?.let { quantumRepaintedUntil[quantumPlayKey(marked.routeId, marked.userId)] = it }
+        }
+        return accepted
     }
 
     /**
@@ -2606,6 +2615,18 @@ class BoardBleConnection(
             play.matches(QuantumActivePlayer(routeId, userId, 0, color and 0xffffff))
         return if (listed) null else nowElapsedMs + quantumPlayMinutes * 60_000L
     }
+
+    /** When a route the controller accepts now goes out by itself: this phone's
+     * own clock for it, see [BoardClimbLayer.litUntilElapsedMs]. */
+    fun quantumLitUntil(nowElapsedMs: Long = SystemClock.elapsedRealtime()): Long? =
+        quantumPlayMinutes.takeIf { it > 0 }?.let { nowElapsedMs + it * 60_000L }
+
+    /** Until when a route this phone painted again is lit by this phone's
+     * clock; null when it was not. See [BoardLayerManager.reconcile]. */
+    fun quantumRepaintedUntil(routeId: String, userId: String): Long? =
+        quantumRepaintedUntil[quantumPlayKey(routeId, userId)]
+
+    private fun quantumPlayKey(routeId: String, userId: String) = "${routeId.lowercase()}|${userId.lowercase()}"
 
     private fun QuantumPlay.matches(player: QuantumActivePlayer): Boolean =
         player.userId.equals(userId, ignoreCase = true) &&
