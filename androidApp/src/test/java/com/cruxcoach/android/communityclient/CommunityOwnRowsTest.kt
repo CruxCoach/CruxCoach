@@ -134,6 +134,25 @@ class CommunityOwnRowsTest {
         assertEquals(listOf("NONE", "-"), marks(rows(listOf(first, answer), emptyList())))
     }
 
+    /**
+     * The user deleted their last message: the deleted row has no mark, and the message before it,
+     * sent from here and stored, has the tick. Before, the deleted row had it and the other none.
+     */
+    @Test
+    fun aDeletedMessage_hasNoMark_theTickIsOnTheOneBefore() {
+        val first = msg(hex(900), me, t0, "Bin um 19 Uhr da.")
+        val deleted = msg(hex(901), me, t0 + 60, "").copy(isDeleted = true)
+        val known = gone(hex(900)) + (hex(901) to DeliveredAs("local-2", hex(901)))
+        assertEquals(listOf("STORED", "NONE"), marks(rows(listOf(first, deleted), emptyList(), known)))
+        // It keeps its row (and its key).
+        assertEquals(listOf("local-1", "local-2"), rows(listOf(first, deleted), emptyList(), known).map(TimelineItem::key))
+        // Deleted while it went (its copy came, the relay's OK not yet): no clock either.
+        val going = OutgoingMessage("local-2", room, "Bringe Tape mit.", emptyList(), t0 + 60, event(hex(901), t0 + 60), OutgoingState.SENDING)
+        assertEquals(listOf("STORED", "NONE"), marks(rows(listOf(first, deleted), listOf(going), gone(hex(900)))))
+        // The one before came from the server, not from here: no tick at all.
+        assertEquals(listOf("NONE", "NONE"), marks(rows(listOf(first, deleted), emptyList(), known - hex(900))))
+    }
+
     /** Failed, or written offline and waiting for "Retry": no tick, on it or on an earlier message. */
     @Test
     fun noTick_offlineOrFailed() {

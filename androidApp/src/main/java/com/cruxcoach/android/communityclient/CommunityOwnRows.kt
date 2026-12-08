@@ -20,7 +20,8 @@ import com.cruxcoach.communityclient.OutgoingState
  *
  * The user's last message here gets the tick ([SendMark.STORED]) once the server stored it: the
  * relay said OK, or its copy came back. Only that one (every row from the server is stored), and
- * only one sent from this phone; never while it goes, failed or waits for a connection.
+ * only one sent from this phone; never while it goes, failed or waits for a connection. A deleted
+ * message has no mark and does not count: the tick is on the last one that is not deleted.
  */
 fun List<TimelineItem>.ownRows(outgoing: List<OutgoingMessage>, shownAs: Map<String, DeliveredAs>, me: String): List<TimelineItem> {
     if (outgoing.isEmpty() && shownAs.isEmpty()) return this
@@ -48,9 +49,10 @@ fun List<TimelineItem>.ownRows(outgoing: List<OutgoingMessage>, shownAs: Map<Str
         val holder = newest[local] ?: left?.rowId?.takeIf { it in shown }
         if ((holder != null && holder != id) || !taken.add(local)) return@forEachIndexed
         // Its copy came before the relay's OK: still the clock.
-        rows[i] = row.copy(localKey = local, mark = if (on?.state == OutgoingState.SENDING) SendMark.SENDING else SendMark.NONE)
+        val going = on?.state == OutgoingState.SENDING && !row.message.isDeleted
+        rows[i] = row.copy(localKey = local, mark = if (going) SendMark.SENDING else SendMark.NONE)
     }
-    val last = rows.indexOfLast { it is TimelineItem.Outgoing || (it is TimelineItem.Message && it.message.author == me) }
+    val last = rows.indexOfLast { it is TimelineItem.Outgoing || (it is TimelineItem.Message && it.message.author == me && !it.message.isDeleted) }
     when (val row = rows.getOrNull(last)) {
         is TimelineItem.Outgoing -> if (row.outgoing.state == OutgoingState.SENT) rows[last] = row.copy(stored = true)
         is TimelineItem.Message -> if (row.localKey != null && row.mark == SendMark.NONE) rows[last] = row.copy(mark = SendMark.STORED)
