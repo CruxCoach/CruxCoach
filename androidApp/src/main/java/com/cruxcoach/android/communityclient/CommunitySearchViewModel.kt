@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import kotlin.random.Random
 
 /** What the search screen needs from the running client; tests fake it. No Quartz type here. */
 internal interface SearchPort {
@@ -120,6 +121,13 @@ class CommunitySearchViewModel internal constructor(
     private val more = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private val wording = MutableStateFlow(PeopleWording())
 
+    /**
+     * Marks this view model's query numbers ([SearchScreenState.counter]). The screen saves the number
+     * it showed from the top; after Android ended the app, a new view model counts from 1 again, and
+     * its numbers must not pass for that one.
+     */
+    private val counter = Random.nextLong(1, Long.MAX_VALUE)
+
     private val results: Flow<Answer> = port.source?.let { source ->
         val queries = combine(typed, choices, port.online.distinctUntilChanged()) { text, c, online ->
             SearchQuery(text, c.scope, c.room.takeIf { c.scope == SearchScope.MESSAGES }, online, c.attempt)
@@ -147,11 +155,11 @@ class CommunitySearchViewModel internal constructor(
     ) { (answer, chosen, online), rooms, profiles, hidden, words ->
         val now = System.currentTimeMillis() / 1000
         buildSearchState(answer.found, chosen.scope, chosen.room, chosen.person, online, rooms, profiles, hidden, port.me, words, now, answer.query)
-            .copy(messaging = chosen.messaging, messageFailure = chosen.failure)
+            .copy(messaging = chosen.messaging, messageFailure = chosen.failure, counter = counter)
     }
         // Names, snippets and DM titles for every result, again for each batch of names that comes in.
         .flowOn(work)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SearchScreenState(scope = choices.value.scope, room = startRoom?.let { SearchRoom(it, "") }))
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SearchScreenState(scope = choices.value.scope, room = startRoom?.let { SearchRoom(it, "") }, counter = counter))
 
     private val _openedDm = MutableStateFlow<String?>(null)
 

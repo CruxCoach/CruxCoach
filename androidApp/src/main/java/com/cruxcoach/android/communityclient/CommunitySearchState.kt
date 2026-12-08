@@ -88,6 +88,11 @@ data class SearchScreenState(
     val now: Long = 0,
     /** Which query the results answer, counted by the view model: a new number starts them at the top. */
     val query: Int = 0,
+    /**
+     * The view model that counted [query], a random number of its own. After Android ended the app,
+     * a new view model counts from 1 again: the same number from another counter is another query.
+     */
+    val counter: Long = 0,
     /** "Message" on a person's sheet is opening the DM. */
     val messaging: Boolean = false,
     /** Why "Message" did not open the DM: one line on the person's sheet. */

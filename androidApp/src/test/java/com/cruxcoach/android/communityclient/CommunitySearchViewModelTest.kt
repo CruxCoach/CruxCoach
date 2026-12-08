@@ -299,6 +299,21 @@ class CommunitySearchViewModelTest {
     }
 
     @Test
+    fun eachViewModel_marksItsQueryNumbersAsItsOwn() = runTest(main) {
+        port.fake.found = listOf(message(1, mira, "Tape"))
+        val first = model()
+        val counter = first.state.value.counter
+        assertTrue(counter != 0L, "not the number of a state no view model built")
+        type(first, "tape")
+        assertEquals(counter, first.state.value.counter, "all of a view model's states")
+        // Another view model, as after Android ended the app, counts from 1 again: under its own mark.
+        val second = model()
+        type(second, "tape")
+        assertEquals(first.state.value.query, second.state.value.query)
+        assertTrue(second.state.value.counter != counter)
+    }
+
+    @Test
     fun people_openTheirSheet_andHideGoesToTheDevice() = runTest(main) {
         val vm = model()
         vm.setScope(SearchScope.PEOPLE)
