@@ -194,9 +194,10 @@ class CommunityClientHolder @Inject constructor(
         RoomPrefsStore.scopeOf(_setup.value)?.let { roomPrefsStore.setHidden(it, pubkey, on) }
     }
 
-    /** The user left [channelId]: its favourite and mute go, so a rejoin starts plain. */
+    /** The user left [channelId]: its favourite and mute go, so a rejoin starts plain; so does where it was left. */
     fun forgetRoom(channelId: String) {
         RoomPrefsStore.scopeOf(_setup.value)?.let { roomPrefsStore.forgetRoom(it, channelId) }
+        places?.forgetRoom(channelId)
     }
 
     private val topicMarks = java.util.concurrent.ConcurrentHashMap<String, Long>()
@@ -244,6 +245,17 @@ class CommunityClientHolder @Inject constructor(
     private var clientScope: CoroutineScope? = null
     private var clientCache: SqlCommunityCache? = null
     private var clientKey: Pair<CommunityEndpoint, String>? = null
+
+    /** Where the running client's timelines were left; made with the client and gone with it. */
+    @Volatile
+    private var places: TimelinePlaces? = null
+
+    /**
+     * Where the timelines of [running] were left, while it is the running client; null for one that
+     * ended, so no place of one key or community reaches another's.
+     */
+    @Synchronized
+    internal fun placesOf(running: CommunityClient?): TimelinePlaces? = places.takeIf { running != null && running === client }
 
     /**
      * The app is on screen. A minute after it left the screen the session disconnects (the
@@ -571,6 +583,7 @@ class CommunityClientHolder @Inject constructor(
                 }
             }
             clientKey = key
+            places = TimelinePlaces()
             _running.value = client
         }
         return client
@@ -650,6 +663,7 @@ class CommunityClientHolder @Inject constructor(
         clientScope = null
         clientCache = null
         clientKey = null
+        places = null
         _running.value = null
     }
 

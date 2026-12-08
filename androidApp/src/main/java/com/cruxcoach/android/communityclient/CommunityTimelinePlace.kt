@@ -1,0 +1,99 @@
+package com.cruxcoach.android.communityclient
+
+/**
+ * Where the user left a timeline: the row [key] on top of the screen, its top [offset] px above
+ * the list's top, and [newestAt], the time of the newest row the timeline had then (see
+ * [initialPlacement]). No content: keys and numbers only.
+ */
+data class TimelinePlace(val key: String, val offset: Int, val newestAt: Long)
+
+/** Whose place: a room or DM ([rootId] null), or a thread or forum topic in it. */
+data class PlaceKey(val channelId: String, val rootId: String? = null)
+
+/**
+ * Where the timelines of one community client were left, in memory only: at most [MAX_PLACES]
+ * rooms, DMs and threads, the one used longest ago goes first. They go with the client (another
+ * key or community, forgetting it) and with the app's process.
+ */
+class TimelinePlaces {
+    private val places = object : LinkedHashMap<PlaceKey, TimelinePlace>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<PlaceKey, TimelinePlace>?): Boolean = size > MAX_PLACES
+    }
+
+    @Synchronized
+    operator fun get(key: PlaceKey): TimelinePlace? = places[key]
+
+    /** Keeps [place] for [key]; null forgets it (the timeline opens by the usual rule). */
+    @Synchronized
+    operator fun set(key: PlaceKey, place: TimelinePlace?) {
+        if (place == null) places.remove(key) else places[key] = place
+    }
+
+    /** The user left the room [channelId]: its place and its threads' go. */
+    @Synchronized
+    fun forgetRoom(channelId: String) {
+        places.keys.removeAll { it.channelId == channelId }
+    }
+
+    companion object {
+        const val MAX_PLACES = 64
+    }
+}
+
+/**
+ * Where a timeline opens: row [index] with its top [offset] px above the list's top, and the
+ * [anchor] the list holds from then on ([BOTTOM] for the newest row, else that row's key).
+ */
+data class Placement(val index: Int, val offset: Int, val anchor: String)
+
+/**
+ * Where a timeline opens, in this order: the message from a link ([focus]); the "New" line, if
+ * someone wrote after the user left (its message is newer than every row the timeline had then,
+ * [TimelinePlace.newestAt]); the [place] the user left it at, if its row is loaded; else the
+ * "New" line or the newest row ([initialIndex]). Only the rows decide: a notice or a hidden
+ * person's message never carries the "New" line, so neither takes the place away.
+ */
+fun initialPlacement(items: List<TimelineItem>, focus: String?, place: TimelinePlace?): Placement {
+    if (items.isEmpty()) return Placement(0, 0, BOTTOM)
+    val start = initialIndex(items, focus)
+    val usual = Placement(start, 0, if (start == items.lastIndex) BOTTOM else items[start].key)
+    if (place == null || (focus != null && items[start].key == focus)) return usual
+    val line = items.firstOrNull { it is TimelineItem.Message && it.newLine } as TimelineItem.Message?
+    if (line != null && line.message.createdAt > place.newestAt) return usual
+    val at = items.indexOfFirst { it.key == place.key }
+    return if (at >= 0) Placement(at, place.offset, place.key) else usual
+}
+
+/**
+ * The place to keep for a timeline whose first row on screen is [firstIndex], scrolled
+ * [firstOffset] px past its top; null at the newest row ([atNewest]): the timeline opens there
+ * anyway, so nothing is kept.
+ */
+fun timelinePlace(items: List<TimelineItem>, firstIndex: Int, firstOffset: Int, atNewest: Boolean): TimelinePlace? {
+    if (atNewest) return null
+    val row = items.getOrNull(firstIndex) ?: return null
+    return TimelinePlace(row.key, firstOffset, newestReached(items, items.lastIndex) ?: 0L)
+}
+
+/**
+ * One timeline's place in [places] (null without a client) under [key], as its view model keeps
+ * it. The screen tells where the user is ([left]); an own message ([sent]) forgets the place, and
+ * until the screen reports the newest row again it keeps none: a place reported in between (the
+ * screen went before it followed the message down) does not bring the old one back.
+ */
+internal class PlaceKeeper(private val places: TimelinePlaces?, private val key: PlaceKey) {
+    private var sentSinceNewest = false
+
+    /** Where the timeline opens: the kept place, none for a link's message ([focus]). */
+    fun opening(focus: String?): TimelinePlace? = if (focus != null) null else places?.get(key)
+
+    fun sent() {
+        sentSinceNewest = true
+        places?.set(key, null)
+    }
+
+    fun left(place: TimelinePlace?) {
+        if (place == null) sentSinceNewest = false else if (sentSinceNewest) return
+        places?.set(key, place)
+    }
+}
