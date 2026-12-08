@@ -219,6 +219,8 @@
 
     <!-- People: who reacted, role and agent chips, agent names, hidden people -->
     <string name="community_reactors_title">Who reacted</string>
+    <!-- A reaction drawn at once that the server refused or did not answer: its chip went again. %1$s: why, in a word or two. -->
+    <string name="community_reaction_not_sent">Reaction not sent: %1$s</string>
     <string name="community_chip_owner">Owner</string>
     <string name="community_chip_admin">Admin</string>
     <string name="community_chip_agent">Agent</string>

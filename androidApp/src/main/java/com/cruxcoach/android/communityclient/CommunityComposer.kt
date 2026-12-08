@@ -260,6 +260,7 @@ internal fun ActionFeedbackEffect(feedback: ActionFeedback?, snackbar: SnackbarH
         null -> null
         is ActionFeedback.Failed -> stringResource(R.string.community_client_action_failed, publishErrorText(feedback.reason))
         ActionFeedback.Reported -> stringResource(R.string.community_client_report_sent)
+        is ActionFeedback.ReactionNotSent -> stringResource(R.string.community_reaction_not_sent, shortReason(feedback.reason))
     }
     // The snackbar outlives the key: clearing the feedback must not cancel it.
     val scope = rememberCoroutineScope()

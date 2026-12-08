@@ -17,6 +17,9 @@ import kotlinx.coroutines.launch
 sealed interface ActionFeedback {
     data class Failed(val reason: PublishError) : ActionFeedback
     data object Reported : ActionFeedback
+
+    /** A reaction drawn at once did not go; its chip went again ([PendingReactions]). */
+    data class ReactionNotSent(val reason: PublishError) : ActionFeedback
 }
 
 /**
@@ -56,11 +59,23 @@ class CommunityMessageActions(
     private val _edits = MutableStateFlow<Map<String, EditStatus>>(emptyMap())
     val editStatus: StateFlow<Map<String, EditStatus>> = _edits.asStateFlow()
 
-    /** Adds your reaction with [emoji], or takes it back if you already reacted so. */
+    /** Your reactions on their way: drawn at once, taken back with a note if they do not go. */
+    val reactions = PendingReactions(
+        scope,
+        react = { id, emoji -> requireNotNull(client).react(id, emoji) },
+        refused = { _feedback.value = ActionFeedback.ReactionNotSent(it) },
+    )
+
+    /** Adds your reaction with [emoji] (drawn at once, [reactions]), or takes it back if you already reacted so. */
     fun toggleReaction(message: CommunityMessage, emoji: String) {
         val c = client ?: return
         val mine = message.reactionId(emoji, c.me)
-        run { if (mine != null) c.removeReaction(mine) else c.react(message.id, emoji) }
+        if (mine != null) {
+            reactions.drop(message.id, emoji)
+            run { c.removeReaction(mine) }
+        } else {
+            reactions.add(message.id, emoji)
+        }
     }
 
     /**

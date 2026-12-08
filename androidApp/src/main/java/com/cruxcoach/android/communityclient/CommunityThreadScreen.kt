@@ -113,6 +113,7 @@ fun CommunityThreadScreen(
                 onToggleReaction = { message, emoji -> viewModel.actions.toggleReaction(message, emoji) },
                 onShowReactors = sheets::openReactors,
                 justSent = viewModel.justSent,
+                reactionsOnTheWay = viewModel.actions.reactions,
                 onShowPerson = { viewModel.setHidden(it, false) },
                 onOpenRoom = { onOpenRoom(viewModel.channelId, viewModel.type, null) },
                 dm = dmActions(viewModel.dm),
@@ -205,7 +206,7 @@ internal fun ThreadHeadRow(item: TimelineItem.Head, state: RoomScreenState, acti
             HiddenRow(onShow = { actions.onShowPerson(message.author) })
         } else {
             MessageRow(
-                message = message,
+                message = actions.reactionsOnTheWay?.on(message, state.me) ?: message,
                 people = state.people,
                 me = state.me,
                 thread = null,

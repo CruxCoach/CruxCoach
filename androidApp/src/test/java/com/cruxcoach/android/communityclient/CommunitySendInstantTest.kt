@@ -3,6 +3,7 @@ package com.cruxcoach.android.communityclient
 import android.app.Application
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -14,6 +15,8 @@ import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isOff
+import androidx.compose.ui.test.isOn
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -25,8 +28,10 @@ import com.cruxcoach.communityclient.CommunityEvent
 import com.cruxcoach.communityclient.CommunityMessage
 import com.cruxcoach.communityclient.OutgoingMessage
 import com.cruxcoach.communityclient.OutgoingState
+import com.cruxcoach.communityclient.PublishResult
 import com.cruxcoach.communityclient.RoomListItem
 import com.cruxcoach.communityclient.RoomOutbox
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -184,6 +189,41 @@ class CommunitySendInstantTest {
         nextFrame()
         assertEquals(localId to height, compose.runOnIdle { list.newest() })
         assertEquals(1, compose.onAllNodes(newRow, useUnmergedTree = true).fetchSemanticsNodes().size)
+        scope.cancel()
+    }
+
+    /**
+     * A tap on a reaction chip: in the next frame it counts the user and is theirs, before the
+     * relay answered. Refused, the chip is as before again and a short note says why. Before,
+     * the chip changed only with the relay's copy.
+     */
+    @Test
+    fun aReaction_isDrawnInTheNextFrame_andTakenBackWithANote() {
+        val answer = CompletableDeferred<PublishResult>()
+        var feedback by mutableStateOf<ActionFeedback?>(null)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val pending = PendingReactions(scope, react = { _, _ -> answer.await() }, refused = { feedback = ActionFeedback.ReactionNotSent(it) })
+        val target = messages.last().copy(reactions = mapOf("👍" to setOf(mira)))
+        val items = rows(messages.dropLast(1) + target, emptyList())
+        compose.setContent {
+            val snackbar = remember { SnackbarHostState() }
+            val actions = remember { RoomActions(onToggleReaction = { m, emoji -> pending.add(m.id, emoji) }, reactionsOnTheWay = pending) }
+            ActionFeedbackEffect(feedback, snackbar) { feedback = null }
+            CommunityRoomContent(state(items), actions, snackbar = snackbar)
+        }
+        val chip = { text: String, mine: Boolean -> hasTestTag("community_reaction_chip") and hasText(text) and if (mine) isOn() else isOff() }
+        compose.onNode(chip("👍 1", false)).assertExists()
+
+        compose.mainClock.autoAdvance = false
+        compose.onNode(hasTestTag("community_reaction_chip")).performClick()
+        nextFrame()
+        compose.onNode(chip("👍 2", true)).assertExists()
+
+        compose.mainClock.autoAdvance = true
+        val signed = CommunityEvent(hex(901), me, t0 + 1_500, 7, emptyList(), "👍", "5a".repeat(64))
+        compose.runOnIdle { answer.complete(PublishResult(signed, false, "invalid: refused")) }
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText("Reaction not sent: refused")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(chip("👍 1", false)).assertExists()
         scope.cancel()
     }
 }

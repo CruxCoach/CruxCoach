@@ -77,7 +77,8 @@ internal fun TimelineMessage(item: TimelineItem, state: RoomScreenState, actions
     val message = row?.message ?: outgoing?.asRow(state.me) ?: return
     val inThread = row?.inThread == true
     MessageRow(
-        message = message,
+        // With the user's reactions on their way: their chips are drawn in the frame after the tap.
+        message = actions.reactionsOnTheWay?.on(message, state.me) ?: message,
         people = state.people,
         me = state.me,
         thread = row?.thread,
