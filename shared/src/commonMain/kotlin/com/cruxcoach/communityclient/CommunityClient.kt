@@ -539,10 +539,13 @@ class CommunityClient(
     /**
      * NIP-11 `self`, retried until the relay names it. A relay without a stable key
      * cannot prove which room lists and notices are its own, so the client waits.
+     * The next try comes after a wait, or as soon as the session signs in again: started
+     * offline, the server is reachable once the network is back, not a minute later.
      */
     private suspend fun fetchRelayKey(): String {
         var attempt = 0
         while (true) {
+            val signedIn = session.signIns
             val key = try {
                 api.relayInfo().relayPubkey
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -552,7 +555,8 @@ class CommunityClient(
             }
             if (key != null) return key
             _rooms.value = _rooms.value.copy(loading = false, error = "the community server did not name its key; trying again")
-            delay(RELAY_KEY_RETRY_SECONDS[minOf(attempt++, RELAY_KEY_RETRY_SECONDS.lastIndex)] * 1000)
+            val waitMs = RELAY_KEY_RETRY_SECONDS[minOf(attempt++, RELAY_KEY_RETRY_SECONDS.lastIndex)] * 1000
+            withTimeoutOrNull(waitMs) { session.state.first { it == SessionState.Ready && session.signIns != signedIn } }
         }
     }
 
