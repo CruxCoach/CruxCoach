@@ -48,20 +48,32 @@ data class Placement(val index: Int, val offset: Int, val anchor: String)
 
 /**
  * Where a timeline opens, in this order: the message from a link ([focus]); the "New" line, if
- * someone wrote after the user left (its message is newer than every row the timeline had then,
- * [TimelinePlace.newestAt]); the [place] the user left it at, if its row is loaded; else the
- * "New" line or the newest row ([initialIndex]). Only the rows decide: a notice or a hidden
- * person's message never carries the "New" line, so neither takes the place away.
+ * someone wrote after the user left ([wroteSince]); the [place] the user left it at, if its row is
+ * loaded; else the "New" line or the newest row ([initialIndex]).
  */
-fun initialPlacement(items: List<TimelineItem>, focus: String?, place: TimelinePlace?): Placement {
+fun initialPlacement(items: List<TimelineItem>, focus: String?, place: TimelinePlace?, me: String): Placement {
     if (items.isEmpty()) return Placement(0, 0, BOTTOM)
     val start = initialIndex(items, focus)
     val usual = Placement(start, 0, if (start == items.lastIndex) BOTTOM else items[start].key)
     if (place == null || (focus != null && items[start].key == focus)) return usual
-    val line = items.firstOrNull { it is TimelineItem.Message && it.newLine } as TimelineItem.Message?
-    if (line != null && line.message.createdAt > place.newestAt) return usual
+    if (wroteSince(items, place, me)) return usual
     val at = items.indexOfFirst { it.key == place.key }
     return if (at >= 0) Placement(at, place.offset, place.key) else usual
+}
+
+/**
+ * Whether someone wrote after the user left at [place]: below the "New" line is a message by
+ * someone else newer than every row the timeline had then ([TimelinePlace.newestAt]), also when
+ * older unread messages come first. Only the rows decide: a notice, a hidden person's message and
+ * the user's own (from another device) never count.
+ */
+private fun wroteSince(items: List<TimelineItem>, place: TimelinePlace, me: String): Boolean {
+    val line = items.indexOfFirst { it is TimelineItem.Message && it.newLine }
+    if (line < 0) return false
+    return (line..items.lastIndex).any { i ->
+        val message = (items[i] as? TimelineItem.Message)?.message
+        message != null && message.author != me && message.createdAt > place.newestAt
+    }
 }
 
 /**

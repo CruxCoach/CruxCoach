@@ -73,56 +73,66 @@ class CommunityTimelinePlaceTest {
     @Test
     fun withoutAPlace_theTimelineOpensAsBefore() {
         val unread = build(twenty, readMark = twenty[9].createdAt)
-        assertEquals("the first unread message, held", Placement(10, 0, hex(11)), initialPlacement(unread, null, null))
+        assertEquals("the first unread message, held", Placement(10, 0, hex(11)), initialPlacement(unread, null, null, me))
         val read = build(twenty, readMark = twenty.last().createdAt)
-        assertEquals("the newest row, held at the bottom", Placement(19, 0, BOTTOM), initialPlacement(read, null, null))
-        assertEquals(Placement(0, 0, BOTTOM), initialPlacement(emptyList(), null, leftAt(3)))
+        assertEquals("the newest row, held at the bottom", Placement(19, 0, BOTTOM), initialPlacement(read, null, null, me))
+        assertEquals(Placement(0, 0, BOTTOM), initialPlacement(emptyList(), null, leftAt(3), me))
     }
 
     @Test
     fun theSavedPlace_beatsTheNewestRow_andAnOldNewLine() {
         val read = build(twenty, readMark = twenty.last().createdAt)
-        assertEquals(Placement(4, 37, hex(5)), initialPlacement(read, null, leftAt(5)))
+        assertEquals(Placement(4, 37, hex(5)), initialPlacement(read, null, leftAt(5), me))
         // Unread messages the timeline had when the user left (they scrolled up past them): still the place.
         val unreadThen = build(twenty, readMark = twenty[14].createdAt)
-        assertEquals(Placement(4, 37, hex(5)), initialPlacement(unreadThen, null, leftAt(5)))
+        assertEquals(Placement(4, 37, hex(5)), initialPlacement(unreadThen, null, leftAt(5), me))
         // A place inside the newest row holds that row, not the bottom.
-        assertEquals(Placement(19, 120, hex(20)), initialPlacement(read, null, leftAt(20, offset = 120)))
+        assertEquals(Placement(19, 120, hex(20)), initialPlacement(read, null, leftAt(20, offset = 120), me))
     }
 
     @Test
     fun aLinksMessage_beatsThePlace() {
         val read = build(twenty, readMark = twenty.last().createdAt)
-        assertEquals(Placement(11, 0, hex(12)), initialPlacement(read, focus = hex(12), place = leftAt(5)))
+        assertEquals(Placement(11, 0, hex(12)), initialPlacement(read, focus = hex(12), place = leftAt(5), me))
     }
 
     @Test
     fun someoneWroteAfterTheUserLeft_theNewLineWins() {
         val later = twenty + msg(21, mira, t0 + 21 * 60L) + msg(22, jonas, t0 + 22 * 60L)
         val items = build(later, readMark = twenty.last().createdAt)
-        assertEquals("the line above the first message written since", Placement(20, 0, hex(21)), initialPlacement(items, null, leftAt(5)))
+        assertEquals("the line above the first message written since", Placement(20, 0, hex(21)), initialPlacement(items, null, leftAt(5), me))
         // From a notification: no link, the same rule.
         val one = build(twenty + msg(21, mira, t0 + 21 * 60L), readMark = twenty.last().createdAt)
-        assertEquals("the line on the newest row: held at the bottom", Placement(20, 0, BOTTOM), initialPlacement(one, null, leftAt(5)))
+        assertEquals("the line on the newest row: held at the bottom", Placement(20, 0, BOTTOM), initialPlacement(one, null, leftAt(5), me))
+    }
+
+    /** Unread messages the user scrolled up past, and Mira wrote since: her message is below the line, so the line wins. */
+    @Test
+    fun someoneWroteSince_belowOlderUnreadMessages_theNewLineWins() {
+        val since = build(twenty + msg(21, mira, t0 + 21 * 60L), readMark = twenty[4].createdAt)
+        assertEquals("the line above the first unread message", Placement(5, 0, hex(6)), initialPlacement(since, null, leftAt(3), me))
+        // Only the user wrote since, from another device: the place stays.
+        val mine = build(twenty + msg(21, me, t0 + 21 * 60L), readMark = twenty[4].createdAt)
+        assertEquals(Placement(2, 37, hex(3)), initialPlacement(mine, null, leftAt(3), me))
     }
 
     @Test
     fun aJoin_aHiddenPersonOrTheUser_wroteAfterwards_thePlaceStays() {
         val read = twenty.last().createdAt
         val join = build(twenty + joined(21, t0 + 21 * 60L, "e4".repeat(32)), readMark = read)
-        assertEquals("a notice never carries the line", Placement(4, 37, hex(5)), initialPlacement(join, null, leftAt(5)))
+        assertEquals("a notice never carries the line", Placement(4, 37, hex(5)), initialPlacement(join, null, leftAt(5), me))
         val hidden = build(twenty + msg(21, "e4".repeat(32), t0 + 21 * 60L), readMark = read, hidden = setOf("e4".repeat(32)))
-        assertEquals("a hidden person's message never carries the line", Placement(4, 37, hex(5)), initialPlacement(hidden, null, leftAt(5)))
+        assertEquals("a hidden person's message never carries the line", Placement(4, 37, hex(5)), initialPlacement(hidden, null, leftAt(5), me))
         val mine = build(twenty + msg(21, me, t0 + 21 * 60L), readMark = read)
-        assertEquals("the user's own message from another device", Placement(4, 37, hex(5)), initialPlacement(mine, null, leftAt(5)))
+        assertEquals("the user's own message from another device", Placement(4, 37, hex(5)), initialPlacement(mine, null, leftAt(5), me))
     }
 
     @Test
     fun thePlacesRowIsNotLoaded_theUsualRule() {
         val page = build(twenty.drop(10), readMark = twenty[14].createdAt)
-        assertEquals("the first unread message", Placement(5, 0, hex(16)), initialPlacement(page, null, leftAt(3)))
+        assertEquals("the first unread message", Placement(5, 0, hex(16)), initialPlacement(page, null, leftAt(3), me))
         val read = build(twenty.drop(10), readMark = twenty.last().createdAt)
-        assertEquals("the newest row", Placement(9, 0, BOTTOM), initialPlacement(read, null, leftAt(3)))
+        assertEquals("the newest row", Placement(9, 0, BOTTOM), initialPlacement(read, null, leftAt(3), me))
     }
 
     @Test

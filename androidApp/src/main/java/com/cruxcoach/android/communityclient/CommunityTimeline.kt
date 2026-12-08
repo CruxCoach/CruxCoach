@@ -142,7 +142,7 @@ internal fun Timeline(state: RoomScreenState, actions: RoomActions, listState: L
     }
     LaunchedEffect(state.loading) {
         if (!scroll.positioned && !state.loading) {
-            val start = initialPlacement(items, state.focus, state.place)
+            val start = initialPlacement(items, state.focus, state.place, state.me)
             // The cache's rows showed it already (the place): nothing moves.
             val there = listState.firstVisibleItemIndex == start.index && listState.firstVisibleItemScrollOffset == start.offset
             scroll.anchor = start.anchor
