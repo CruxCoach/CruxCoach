@@ -2,6 +2,7 @@ package com.cruxcoach.android.communityclient
 
 import androidx.compose.runtime.Composable
 import com.cruxcoach.communityclient.CommunityMessage
+import com.cruxcoach.communityclient.DeliveredAs
 import com.cruxcoach.communityclient.OutgoingMessage
 import com.cruxcoach.communityclient.OutgoingState
 
@@ -12,22 +13,40 @@ import com.cruxcoach.communityclient.OutgoingState
  * the messages still in the outbox (their copy may show already); [shownAs]: those that left it
  * ([com.cruxcoach.communityclient.RoomOutbox.shownAs]). Other rows stay as they are.
  *
+ * One row per local id, as a list needs (a key used twice ends the app): a message signed again
+ * may come back twice, when the relay stored an earlier try as well. The newest try shown keeps
+ * the local id (after the outbox let it go: the one it kept, [DeliveredAs.rowId]); another copy
+ * is a row of its own, keyed by its event id.
+ *
  * The user's last message here gets the tick ([SendMark.STORED]) once the server stored it: the
  * relay said OK, or its copy came back. Only that one (every row from the server is stored), and
  * only one sent from this phone; never while it goes, failed or waits for a connection.
  */
-fun List<TimelineItem>.ownRows(outgoing: List<OutgoingMessage>, shownAs: Map<String, String>, me: String): List<TimelineItem> {
+fun List<TimelineItem>.ownRows(outgoing: List<OutgoingMessage>, shownAs: Map<String, DeliveredAs>, me: String): List<TimelineItem> {
     if (outgoing.isEmpty() && shownAs.isEmpty()) return this
+    // The messages' ids, and the keys rows have already (one on its way is keyed by its local id): those stay theirs.
+    val shown = HashSet<String>()
+    val taken = HashSet<String>()
+    for (row in this) {
+        if (row is TimelineItem.Message && row.localKey == null) shown += row.message.id else taken += row.key
+    }
     val waiting = HashMap<String, OutgoingMessage>()
+    // Per local id, the copy whose row takes it: the newest try shown, as the outbox keeps it when it lets it go.
+    val newest = HashMap<String, String>()
     for (item in outgoing) {
-        item.event?.id?.let { waiting[it] = item }
-        item.priorIds.forEach { waiting[it] = item }
+        val sentAs = item.sentAs
+        sentAs.forEach { waiting[it] = item }
+        sentAs.firstOrNull { it in shown }?.let { newest[item.localId] = it }
     }
     val rows = toMutableList()
     rows.forEachIndexed { i, row ->
         if (row !is TimelineItem.Message || row.message.author != me || row.localKey != null) return@forEachIndexed
-        val on = waiting[row.message.id]
-        val local = shownAs[row.message.id] ?: on?.localId ?: return@forEachIndexed
+        val id = row.message.id
+        val on = waiting[id]
+        val left = shownAs[id]
+        val local = on?.localId ?: left?.localId ?: return@forEachIndexed
+        val holder = newest[local] ?: left?.rowId?.takeIf { it in shown }
+        if ((holder != null && holder != id) || !taken.add(local)) return@forEachIndexed
         // Its copy came before the relay's OK: still the clock.
         rows[i] = row.copy(localKey = local, mark = if (on?.state == OutgoingState.SENDING) SendMark.SENDING else SendMark.NONE)
     }

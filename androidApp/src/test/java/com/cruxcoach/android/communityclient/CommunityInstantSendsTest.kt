@@ -2,6 +2,7 @@ package com.cruxcoach.android.communityclient
 
 import com.cruxcoach.communityclient.CommunityEvent
 import com.cruxcoach.communityclient.CommunityMessage
+import com.cruxcoach.communityclient.DeliveredAs
 import com.cruxcoach.communityclient.OutgoingMessage
 import com.cruxcoach.communityclient.OutgoingState
 import com.cruxcoach.communityclient.ThreadRef
@@ -34,7 +35,7 @@ class CommunityInstantSendsTest {
 
     private fun sends() = InstantSends(me, ::dayOf) { clock }
 
-    private fun roomRows(messages: List<CommunityMessage>, outgoing: List<OutgoingMessage>, shownAs: Map<String, String> = emptyMap(), hidden: Set<String> = emptySet()) =
+    private fun roomRows(messages: List<CommunityMessage>, outgoing: List<OutgoingMessage>, shownAs: Map<String, DeliveredAs> = emptyMap(), hidden: Set<String> = emptySet()) =
         buildTimeline(messages, emptyMap(), outgoing, me, null, emptySet(), emptySet(), hidden) { dayOf(it) }.ownRows(outgoing, shownAs, me)
 
     private val inRoom = { o: OutgoingMessage -> o.channelId == room && o.inRoomTimeline }
@@ -76,7 +77,7 @@ class CommunityInstantSendsTest {
         )
         for ((name, case) in cases) {
             val (messages, outgoing, at) = case
-            val shownAs = mapOf(hex(900) to "local-1")
+            val shownAs = mapOf(hex(900) to DeliveredAs("local-1", hex(900)))
             val sends = sends()
             sends.take(outgoing, inRoom)
             val new = out("new", at)
@@ -125,5 +126,26 @@ class CommunityInstantSendsTest {
         clock += 2_001
         sends.take(emptyList(), inRoom)
         assertSame(base, sends.rows(base))
+    }
+
+    /**
+     * A key is one row's: a message the state has (keyed by its local id) is not added again, and
+     * one the outbox let go and took back before it was drawn is added once. Before, it was
+     * added once for each time it came.
+     */
+    @Test
+    fun aKey_isOneRowsOnly() {
+        val sends = sends()
+        sends.take(emptyList(), inRoom)
+        val new = out("new", t0 + 60)
+        sends.take(listOf(new), inRoom)
+        sends.take(emptyList(), inRoom)
+        sends.take(listOf(new), inRoom)
+        val base = roomRows(listOf(msg(1, mira, t0)), emptyList())
+        assertEquals(base.map { it.key } + "new", sends.rows(base).map { it.key })
+        val sent = new.copy(state = OutgoingState.SENT, event = CommunityEvent(hex(900), me, t0 + 60, 9, emptyList(), "", "5a".repeat(64)))
+        val withIt = roomRows(listOf(msg(1, mira, t0), msg(900, me, t0 + 60)), listOf(sent))
+        assertEquals(base.map { it.key } + "new", withIt.map { it.key })
+        assertEquals(withIt.map { it.key }, sends.rows(withIt).map { it.key })
     }
 }

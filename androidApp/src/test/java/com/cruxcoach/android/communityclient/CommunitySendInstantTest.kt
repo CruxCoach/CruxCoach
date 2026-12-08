@@ -26,6 +26,7 @@ import com.cruxcoach.communityclient.ChannelType
 import com.cruxcoach.communityclient.CommunityChannel
 import com.cruxcoach.communityclient.CommunityEvent
 import com.cruxcoach.communityclient.CommunityMessage
+import com.cruxcoach.communityclient.DeliveredAs
 import com.cruxcoach.communityclient.OutgoingMessage
 import com.cruxcoach.communityclient.OutgoingState
 import com.cruxcoach.communityclient.PublishResult
@@ -80,7 +81,7 @@ class CommunitySendInstantTest {
         channelId = room.channel.id, room = room, items = items, loading = false, me = me, today = t0 / 86_400, readUpTo = t0 + 3_600,
     )
 
-    private fun rows(messages: List<CommunityMessage>, outgoing: List<OutgoingMessage>, shownAs: Map<String, String> = emptyMap()) =
+    private fun rows(messages: List<CommunityMessage>, outgoing: List<OutgoingMessage>, shownAs: Map<String, DeliveredAs> = emptyMap()) =
         buildTimeline(messages, emptyMap(), outgoing, me, null, emptySet(), emptySet()) { it / 86_400 }.ownRows(outgoing, shownAs, me)
 
     /**
@@ -112,7 +113,7 @@ class CommunitySendInstantTest {
             val items = when (step) {
                 0 -> rows(messages, listOf(sent))
                 1 -> rows(messages + copy, listOf(sent))
-                else -> rows(messages + copy, emptyList(), shownAs = mapOf(hex(900) to "local-1"))
+                else -> rows(messages + copy, emptyList(), shownAs = mapOf(hex(900) to DeliveredAs("local-1", hex(900))))
             }
             CommunityRoomContent(state(items), RoomActions(), listState = list)
         }
@@ -134,6 +135,42 @@ class CommunitySendInstantTest {
             assertEquals("step $next", 1, compose.onAllNodes(ownRow, useUnmergedTree = true).fetchSemanticsNodes().size)
             // The relay said OK: its one tick, told by its description.
             assertEquals("step $next", 1, compose.onAllNodes(hasTestTag("community_outgoing_stored") and hasContentDescription("On the server"), useUnmergedTree = true).fetchSemanticsNodes().size)
+        }
+    }
+
+    /**
+     * Signed again after the window, and the relay stored both tries: both copies come, side by
+     * side, while the outbox has the message and after it let it go. The list draws two rows, the
+     * newest try in the row the message had on its way. Before, both rows had one key and the
+     * list ended the app ("Key ... was already used").
+     */
+    @Test
+    fun bothTriesOfAMessage_areTwoRows_andTheAppGoesOn() {
+        val line = "Bin um 19 Uhr da."
+        val first = CommunityMessage(hex(800), room.channel.id, me, t0 + 1_500, 9, line, null, false, emptyList())
+        val second = first.copy(id = hex(900), createdAt = t0 + 1_501)
+        val signed = CommunityEvent(hex(900), me, t0 + 1_501, 9, listOf(listOf("h", room.channel.id)), line, "5a".repeat(64))
+        val again = OutgoingMessage("local-1", room.channel.id, line, emptyList(), t0 + 1_500, signed, OutgoingState.SENT, priorIds = listOf(hex(800)))
+        val kept = DeliveredAs("local-1", hex(900))
+        var step by mutableStateOf(0)
+        lateinit var list: LazyListState
+        compose.setContent {
+            list = rememberLazyListState()
+            val items = when (step) {
+                0 -> rows(messages, listOf(again))
+                1 -> rows(messages + first + second, listOf(again))
+                else -> rows(messages + first + second, emptyList(), shownAs = mapOf(hex(900) to kept, hex(800) to kept))
+            }
+            CommunityRoomContent(state(items), RoomActions(), listState = list)
+        }
+        compose.waitForIdle()
+        assertEquals("local-1", compose.runOnIdle { list.newest().first })
+        for (next in 1..2) {
+            compose.runOnIdle { step = next }
+            compose.waitForIdle()
+            assertEquals("step $next", listOf(hex(800), "local-1"), compose.runOnIdle { list.layoutInfo.visibleItemsInfo.takeLast(2).map { it.key } })
+            val copies = hasTestTag("community_message") and hasAnyDescendant(hasText(line))
+            assertEquals("step $next", 2, compose.onAllNodes(copies, useUnmergedTree = true).fetchSemanticsNodes().size)
         }
     }
 

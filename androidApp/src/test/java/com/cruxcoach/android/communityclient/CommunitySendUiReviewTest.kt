@@ -17,6 +17,7 @@ import com.cruxcoach.communityclient.CommunityChannel
 import com.cruxcoach.communityclient.CommunityEvent
 import com.cruxcoach.communityclient.CommunityMessage
 import com.cruxcoach.communityclient.CommunityProfile
+import com.cruxcoach.communityclient.DeliveredAs
 import com.cruxcoach.communityclient.OutgoingMessage
 import com.cruxcoach.communityclient.OutgoingState
 import com.cruxcoach.communityclient.RoomListItem
@@ -146,7 +147,7 @@ class CommunitySendUiReviewTest(private val locale: String, private val dark: Bo
 
     private fun state(messages: List<CommunityMessage>, outgoing: List<OutgoingMessage> = emptyList()): RoomScreenState {
         val items = buildTimeline(messages, emptyMap(), outgoing, ME, messages.last().createdAt, emptySet(), emptySet(), emptySet(), ::dayOf)
-            .ownRows(outgoing, mapOf(mine.id to "local-1"), ME)
+            .ownRows(outgoing, mapOf(mine.id to DeliveredAs("local-1", mine.id)), ME)
         return RoomScreenState(
             channelId = ROOM, room = boulder, header = roomHeader(boulder, members, null, at(12, 0), messages.maxOf { it.createdAt }), items = items, loading = false,
             people = roomPeople(PROFILES, members, shownPeople(messages), ME), me = ME, today = dayOf(at(12, 0)), members = members.map { it.pubkey },

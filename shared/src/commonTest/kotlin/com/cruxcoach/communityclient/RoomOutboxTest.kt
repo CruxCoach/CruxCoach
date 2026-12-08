@@ -439,6 +439,29 @@ class RoomOutboxTest {
         assertTrue(box.items.value.single().shownIn(setOf(second)))
         box.delivered(CHANNEL, setOf(second))
         assertTrue(box.items.value.isEmpty())
-        assertEquals(mapOf(second to id, first to id), box.shownAs)
+        assertEquals(mapOf(second to DeliveredAs(id, second), first to DeliveredAs(id, second)), box.shownAs)
+    }
+
+    /**
+     * Both tries came back (the relay stored the first one after all): the row stays with the
+     * newest try. Only the first came back: with that one. Either way one copy keeps the row.
+     */
+    @Test
+    fun delivered_keepsTheRowWithTheNewestTryShown() = runTest {
+        for (shown in listOf(listOf(0, 1), listOf(0))) {
+            val relay = Relay()
+            relay.next().complete(false to "timeout: no answer from the relay")
+            val box = outbox(FakeSigner(), relay)
+            val id = box.send(CHANNEL, "went out twice", emptyList())
+            runCurrent()
+            now += 20 * 60
+            relay.next().complete(true to "")
+            box.resend(id)
+            runCurrent()
+            val tries = relay.sent.map { it.id }
+            box.delivered(CHANNEL, shown.mapTo(HashSet()) { tries[it] })
+            val kept = DeliveredAs(id, tries[shown.max()])
+            assertEquals(mapOf(tries[1] to kept, tries[0] to kept), box.shownAs, "shown: $shown")
+        }
     }
 }

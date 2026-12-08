@@ -45,7 +45,10 @@ class InstantSends(private val me: String, private val dayOf: (Long) -> Long, pr
         // Only a message that left without its row ever drawn (none should): never one about to be drawn.
         if (waiting.isNotEmpty()) waiting.removeAll { it.item.localId !in ids && now() - it.since > GONE_MS }
         if (before == null) return
-        outbox.forEach { if (it.localId !in before && it.state == OutgoingState.SENDING && belongs(it)) waiting += Waiting(it, now()) }
+        // Once each: a row per message (a list's key is one row's).
+        outbox.forEach { item ->
+            if (item.localId !in before && item.state == OutgoingState.SENDING && belongs(item) && waiting.none { it.item.localId == item.localId }) waiting += Waiting(item, now())
+        }
     }
 
     /**

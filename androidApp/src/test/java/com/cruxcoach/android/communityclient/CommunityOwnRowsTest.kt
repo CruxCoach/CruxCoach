@@ -2,6 +2,7 @@ package com.cruxcoach.android.communityclient
 
 import com.cruxcoach.communityclient.CommunityEvent
 import com.cruxcoach.communityclient.CommunityMessage
+import com.cruxcoach.communityclient.DeliveredAs
 import com.cruxcoach.communityclient.OutgoingMessage
 import com.cruxcoach.communityclient.OutgoingState
 import org.junit.Assert.assertEquals
@@ -27,8 +28,11 @@ class CommunityOwnRowsTest {
     private fun outgoing(state: OutgoingState, eventId: String? = hex(900), priorIds: List<String> = emptyList()) =
         OutgoingMessage("local-1", room, "Bin um 19 Uhr da.", emptyList(), t0 + 60, eventId?.let { event(it, t0 + 60) }, state, priorIds = priorIds)
 
-    private fun rows(messages: List<CommunityMessage>, outgoing: List<OutgoingMessage>, shownAs: Map<String, String> = emptyMap()) =
+    private fun rows(messages: List<CommunityMessage>, outgoing: List<OutgoingMessage>, shownAs: Map<String, DeliveredAs> = emptyMap()) =
         buildTimeline(messages, emptyMap(), outgoing, me, null, emptySet(), emptySet()) { it / 86_400 }.ownRows(outgoing, shownAs, me)
+
+    /** What the outbox keeps of a message it let go ([com.cruxcoach.communityclient.RoomOutbox.shownAs]): its ids, the row with [kept]. */
+    private fun gone(kept: String, vararg also: String) = (listOf(kept) + also).associateWith { DeliveredAs("local-1", kept) }
 
     /**
      * On its way, sent, its copy shown while the outbox still has it, and after the outbox let it
@@ -42,7 +46,7 @@ class CommunityOwnRowsTest {
         val sending = rows(before, listOf(outgoing(OutgoingState.SENDING, eventId = null)))
         val sent = rows(before, listOf(outgoing(OutgoingState.SENT)))
         val shown = rows(before + copy, listOf(outgoing(OutgoingState.SENT)))
-        val left = rows(before + copy, emptyList(), shownAs = mapOf(hex(900) to "local-1"))
+        val left = rows(before + copy, emptyList(), shownAs = gone(hex(900)))
         listOf(sending, sent, shown, left).forEach { assertEquals(listOf(hex(1), "local-1"), it.map(TimelineItem::key)) }
         assertEquals(copy, (left.last() as TimelineItem.Message).message)
         // Opened again later, the copy has no local id here: the event id, as for every other row.
@@ -55,20 +59,41 @@ class CommunityOwnRowsTest {
         val copy = msg(hex(800), me, t0 + 60, "Bin um 19 Uhr da.")
         val again = outgoing(OutgoingState.SENT, eventId = hex(900), priorIds = listOf(hex(800)))
         assertEquals(listOf("local-1"), rows(listOf(copy), listOf(again)).map(TimelineItem::key))
-        assertEquals(listOf("local-1"), rows(listOf(copy), emptyList(), shownAs = mapOf(hex(900) to "local-1", hex(800) to "local-1")).map(TimelineItem::key))
+        assertEquals(listOf("local-1"), rows(listOf(copy), emptyList(), shownAs = gone(hex(800), hex(900))).map(TimelineItem::key))
+    }
+
+    /**
+     * Signed again after the window, and the relay stored both tries: two copies, one row keyed by
+     * the local id (the newest try), the other by its event id; in the outbox and after it let
+     * the message go. Before, both rows had the local id, and a list with both ended the app.
+     */
+    @Test
+    fun bothTriesStored_onlyOneRowHasTheLocalId() {
+        val first = msg(hex(800), me, t0 + 60, "Bin um 19 Uhr da.")
+        val second = msg(hex(900), me, t0 + 61, "Bin um 19 Uhr da.")
+        val again = outgoing(OutgoingState.SENT, eventId = hex(900), priorIds = listOf(hex(800)))
+        assertEquals(listOf(hex(800), "local-1"), rows(listOf(first, second), listOf(again)).map(TimelineItem::key))
+        assertEquals(listOf(hex(800), "local-1"), rows(listOf(first, second), emptyList(), gone(hex(900), hex(800))).map(TimelineItem::key))
+        // Only the earlier try had come back when the outbox let it go: that row keeps the local id when the other comes too.
+        assertEquals(listOf("local-1"), rows(listOf(first), listOf(again)).map(TimelineItem::key))
+        assertEquals(listOf("local-1", hex(900)), rows(listOf(first, second), emptyList(), gone(hex(800), hex(900))).map(TimelineItem::key))
+        // The kept copy not loaded (an older page): the other one has the row.
+        assertEquals(listOf("local-1"), rows(listOf(second), emptyList(), gone(hex(800), hex(900))).map(TimelineItem::key))
+        // The tick: at the user's last message, if that one is the row from this phone.
+        assertEquals(listOf("NONE", "STORED"), marks(rows(listOf(first, second), listOf(again))))
     }
 
     /** Only the user's own copies: another person's message keeps its id, whatever the map says. */
     @Test
     fun othersRows_keepTheirIds() {
         val theirs = msg(hex(900), mira, t0 + 60)
-        assertEquals(listOf(hex(900)), rows(listOf(theirs), emptyList(), shownAs = mapOf(hex(900) to "local-1")).map(TimelineItem::key))
+        assertEquals(listOf(hex(900)), rows(listOf(theirs), emptyList(), shownAs = gone(hex(900))).map(TimelineItem::key))
     }
 
     /** A link or search result names the message by its event id: it finds the row also when it is keyed by its local id. */
     @Test
     fun aLinkToAnOwnMessage_findsItsRow() {
-        val items = rows(listOf(msg(hex(1), mira, t0), msg(hex(900), me, t0 + 60), msg(hex(2), mira, t0 + 120)), emptyList(), mapOf(hex(900) to "local-1"))
+        val items = rows(listOf(msg(hex(1), mira, t0), msg(hex(900), me, t0 + 60), msg(hex(2), mira, t0 + 120)), emptyList(), gone(hex(900)))
         assertEquals(1, indexOfMessage(items, hex(900)))
         assertEquals(1, indexOfMessage(items, "local-1"))
         assertEquals(1, initialIndex(items, hex(900)))
@@ -90,7 +115,7 @@ class CommunityOwnRowsTest {
         assertEquals(listOf("-", "SENDING"), marks(rows(before, listOf(outgoing(OutgoingState.SENDING)))))
         assertEquals(listOf("-", "STORED"), marks(rows(before, listOf(outgoing(OutgoingState.SENT)))))
         assertEquals(listOf("-", "STORED"), marks(rows(before + copy, listOf(outgoing(OutgoingState.SENT)))))
-        assertEquals(listOf("-", "STORED"), marks(rows(before + copy, emptyList(), shownAs = mapOf(hex(900) to "local-1"))))
+        assertEquals(listOf("-", "STORED"), marks(rows(before + copy, emptyList(), shownAs = gone(hex(900)))))
         // Its copy before the relay's OK: still the clock.
         assertEquals(listOf("-", "SENDING"), marks(rows(before + copy, listOf(outgoing(OutgoingState.SENDING)))))
     }
@@ -101,7 +126,7 @@ class CommunityOwnRowsTest {
         val first = msg(hex(900), me, t0, "Bin um 19 Uhr da.")
         val answer = msg(hex(2), mira, t0 + 30, "Super!")
         val second = OutgoingMessage("local-2", room, "Bringe Tape mit.", emptyList(), t0 + 60, event(hex(901), t0 + 60), OutgoingState.SENT)
-        val known = mapOf(hex(900) to "local-1")
+        val known = gone(hex(900))
         assertEquals(listOf("STORED", "-"), marks(rows(listOf(first, answer), emptyList(), known)))
         assertEquals(listOf("NONE", "-", "STORED"), marks(rows(listOf(first, answer), listOf(second), known)))
         assertEquals(listOf("NONE", "-", "SENDING"), marks(rows(listOf(first, answer), listOf(second.copy(state = OutgoingState.SENDING)), known)))
@@ -113,7 +138,7 @@ class CommunityOwnRowsTest {
     @Test
     fun noTick_offlineOrFailed() {
         val first = msg(hex(900), me, t0, "Bin um 19 Uhr da.")
-        val known = mapOf(hex(900) to "local-1")
+        val known = gone(hex(900))
         val offline = OutgoingMessage("local-2", room, "Bringe Tape mit.", emptyList(), t0 + 60, event(hex(901), t0 + 60), OutgoingState.FAILED, error = "offline: not connected")
         val refused = offline.copy(error = "invalid: refused")
         assertEquals(listOf("NONE", "NONE"), marks(rows(listOf(first), listOf(offline), known)))
