@@ -248,7 +248,23 @@ class RoomOutbox(
         if (back.isNotEmpty()) _items.update { (it + back).capped() }
     }
 
-    /** Drops a failed message (its text went back to the composer, or it went out after all). */
+    /**
+     * Takes a failed message out, to be written again; null if it is not failed (any more): one
+     * that goes again meanwhile, also by itself on a new connection ([reconnected]), stays and
+     * goes. One step against that, so a message never both goes and comes back to be written.
+     */
+    fun takeBack(localId: String): OutgoingMessage? {
+        var taken: OutgoingMessage? = null
+        _items.update { all ->
+            taken = all.firstOrNull { it.localId == localId && it.state == OutgoingState.FAILED }
+            if (taken == null) all else all.filterNot { it.localId == localId }
+        }
+        val item = taken ?: return null
+        waiting.update { it - localId }
+        return item
+    }
+
+    /** Drops a failed message (it went out after all). */
     fun discard(localId: String) {
         _items.update { all -> all.filterNot { it.localId == localId && it.state == OutgoingState.FAILED } }
         waiting.update { it - localId }

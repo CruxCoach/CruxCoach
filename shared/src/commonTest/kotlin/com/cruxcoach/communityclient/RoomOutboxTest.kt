@@ -337,6 +337,31 @@ class RoomOutboxTest {
         runCurrent()
     }
 
+    /** × takes a failed message out in one step: then it does not go again; one going again cannot be taken. */
+    @Test
+    fun takeBack_takesOnlyAFailedMessage_whichThenDoesNotGo() = runTest {
+        val relay = Relay()
+        relay.next().complete(false to "blocked: no")
+        val box = outbox(FakeSigner(), relay)
+        val failed = box.send(CHANNEL, "a", emptyList())
+        runCurrent()
+        assertEquals("a", box.takeBack(failed)?.text)
+        assertTrue(box.items.value.isEmpty())
+        box.resend(failed)
+        runCurrent()
+        assertEquals(1, relay.sent.size, "taken back, it does not go")
+
+        relay.next().complete(false to "blocked: no")
+        val again = box.send(CHANNEL, "b", emptyList())
+        runCurrent()
+        val pending = relay.next()
+        box.resend(again)
+        assertNull(box.takeBack(again))
+        assertEquals(listOf(OutgoingState.SENDING), box.items.value.map { it.state })
+        pending.complete(true to "")
+        runCurrent()
+    }
+
     @Test
     fun deliveredInAnotherRoom_changesNothing() = runTest {
         val relay = Relay()

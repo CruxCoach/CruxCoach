@@ -80,17 +80,18 @@ internal class OutboxMirror(
         if (draft.attachments.all { it.uploaded != null }) OutgoingMedia.content(draft.text, draft.attachments) else null
 
     /**
-     * A failed message taken back (text, mentions and attachments) and out of the outbox; null if
-     * it is not failed, or if [putBack] did not take its attachments (no room next to the picks):
-     * then it stays failed in the outbox, with nothing lost.
+     * A failed message taken back (text, mentions and attachments) and out of the outbox, its
+     * attachments handed to [putBack]; null if it is not failed, or if they do not [fit] next to
+     * the picks: then it stays failed in the outbox, with nothing lost. One that goes again
+     * meanwhile (by itself, on a new connection) is not taken: it goes, and nothing comes back.
      */
-    fun takeBack(localId: String, putBack: (List<OutgoingAttachment>) -> Boolean): RestoredDraft? {
-        val item = client.outbox.items.value.firstOrNull { it.localId == localId && it.state == OutgoingState.FAILED } ?: return null
-        if (!putBack(item.attachments)) return null
-        val draft = RestoredDraft(localId, item.text, mentionsOf(item), item.attachments)
+    fun takeBack(localId: String, fit: (List<OutgoingAttachment>) -> Boolean, putBack: (List<OutgoingAttachment>) -> Unit): RestoredDraft? {
+        val failed = client.outbox.items.value.firstOrNull { it.localId == localId && it.state == OutgoingState.FAILED } ?: return null
+        if (!fit(failed.attachments)) return null
+        val item = client.outbox.takeBack(localId) ?: return null
+        putBack(item.attachments)
         restoredFromSaved.remove(localId)
-        client.outbox.discard(localId)
-        return draft
+        return RestoredDraft(localId, item.text, mentionsOf(item), item.attachments)
     }
 
     /** The mentions of an own message with the labels its text uses: as picked, else as the composer would offer them now. */
@@ -107,7 +108,7 @@ internal class OutboxMirror(
  * the picks show the line about the limit.
  */
 internal fun OutboxMirror.takeBackInto(attach: AttachmentDraft?, localId: String): RestoredDraft? =
-    takeBack(localId) { attachments -> attach?.putBack(attachments) ?: attachments.isEmpty() }
+    takeBack(localId, fit = { attachments -> attach?.fits(attachments) ?: attachments.isEmpty() }, putBack = { attachments -> attach?.putBack(attachments) })
 
 /** A screen's state, and the own messages of the relay's content it was built from. */
 internal class BuiltState<S>(val state: S, val own: List<CommunityMessage>)
