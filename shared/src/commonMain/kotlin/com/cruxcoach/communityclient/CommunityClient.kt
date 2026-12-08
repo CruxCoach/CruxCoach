@@ -157,6 +157,25 @@ class CommunityClient(
         session.signIns.takeIf { session.state.value == SessionState.Ready }
     }
 
+    /**
+     * Replies thread views loaded, per room, by id: when one of them is deleted, the room takes
+     * it off its head's reply count, also where the relay's summary counted it.
+     */
+    private val loadedReplies = MutableStateFlow<Map<String, Map<String, KnownReply>>>(emptyMap())
+
+    private fun rememberReplies(channelId: String, replies: List<CommunityMessage>) {
+        val known = loadedReplies.value[channelId].orEmpty()
+        val new = replies.mapNotNull { reply -> reply.thread?.takeIf { reply.id !in known }?.let { reply.id to KnownReply(it.rootId, it.parentId, reply.createdAt) } }
+        if (new.isEmpty()) return
+        loadedReplies.update { all ->
+            val room = LinkedHashMap(all[channelId].orEmpty())
+            new.forEach { (id, reply) -> room[id] = reply }
+            // The oldest go first past the cap.
+            room.keys.take(maxOf(0, room.size - MAX_LOADED_REPLIES)).forEach(room::remove)
+            all + (channelId to room)
+        }
+    }
+
     private val _rooms = MutableStateFlow(RoomsState())
     val rooms: StateFlow<RoomsState> = _rooms.asStateFlow()
 
@@ -850,7 +869,7 @@ class CommunityClient(
         var buffer = TimelineBuffer(channelId, topLevelOnly = true)
         var state = StreamTimeline()
         fun emit(update: StreamTimeline.() -> StreamTimeline = { this }) {
-            state = state.update().copy(messages = buffer.messages(), threads = buffer.threadSummaries())
+            state = state.update().copy(messages = buffer.messages(), threads = buffer.threadSummaries(loadedReplies.value[channelId].orEmpty()))
             trySend(state)
             saver.changed { buffer.events() }
         }
@@ -1005,6 +1024,7 @@ class CommunityClient(
             if (change() && repliesLoaded && rootLoaded) {
                 // Every row of the reply subscription tags the root, so all but the root are replies.
                 val all = buffer.messages()
+                rememberReplies(channelId, all.filter { it.id != rootId })
                 send(
                     ThreadView(
                         all.firstOrNull { it.id == rootId }, all.filter { it.id != rootId },
@@ -1278,6 +1298,9 @@ private const val UNREAD_PARALLEL_QUERIES = 3
 
 /** Live deletions remembered for recounts. */
 private const val MAX_LIVE_DELETED = 2_000
+
+/** Replies remembered per room from thread views, for the room's reply counts. */
+private const val MAX_LOADED_REPLIES = 2_000
 
 /** How long a user action waits for the connection before it gives up. */
 private const val READY_TIMEOUT_MS = 15_000L
