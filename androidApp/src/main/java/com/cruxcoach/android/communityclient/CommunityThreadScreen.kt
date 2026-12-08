@@ -115,6 +115,7 @@ fun CommunityThreadScreen(
                 onOpenRoom = { onOpenRoom(viewModel.channelId, viewModel.type, null) },
                 dm = dmActions(viewModel.dm),
                 onFollowThread = viewModel::follow,
+                onPlace = viewModel::leftAt,
             )
         }
         AttachHost(viewModel.attach, note = if (timeline.dm != null) stringResource(R.string.community_dm_attach_note) else null) { attach ->
