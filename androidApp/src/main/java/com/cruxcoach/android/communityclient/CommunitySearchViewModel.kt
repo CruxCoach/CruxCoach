@@ -128,7 +128,10 @@ class CommunitySearchViewModel internal constructor(
         searchResults(queries, more, source)
             // Offline it builds and folds the cached timelines, online it reads and checks each page.
             .flowOn(work)
-            .onEach { r -> port.requestProfiles(r.messages.map { it.author }.distinct()) }
+            // Names for what the server found. Not for the offline cache's results: the request would
+            // wait for the connection and then tell the server who matched an offline search; the
+            // search on reconnect asks for its own results' names.
+            .onEach { r -> if (!r.offline) port.requestProfiles(r.messages.map { it.author }.distinct()) }
             // A new text, scope or room counts on, so the screen shows its results from the top.
             .runningFold(null as Answer?) { last, r -> Answer(r, if (last != null && last.found.sameQuery(r)) last.query else (last?.query ?: 0) + 1) }
             .filterNotNull()
