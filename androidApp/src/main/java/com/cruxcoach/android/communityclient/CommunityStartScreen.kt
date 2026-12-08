@@ -174,7 +174,8 @@ internal fun joinFix(problem: JoinProblem, waitSeconds: Int, onRetry: () -> Unit
 /**
  * The key the user just brought in ("Already a member?"), as the short npub the account screen
  * shows: which key the "not a member" line below is about. Label and key side by side; at a large
- * font the key goes below the label rather than being cut.
+ * font the key goes below the label, and where it is still too wide it takes a second line
+ * rather than being cut: its start and its end, which people compare with the Buzz app, stay.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -190,7 +191,7 @@ private fun ImportedKeyChip(pubkey: String) {
             val style = MaterialTheme.typography.labelLarge
             val color = MaterialTheme.colorScheme.onSurfaceVariant
             Text(stringResource(R.string.community_start_key_imported), style = style, color = color)
-            Text(shortNpubOf(pubkey), style = style, color = color, maxLines = 1)
+            Text(shortNpubOf(pubkey), style = style, color = color, maxLines = 2)
         }
     }
 }

@@ -13,6 +13,7 @@ import com.cruxcoach.communityclient.JoinRedirect
 import com.cruxcoach.communityclient.SessionState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -353,6 +354,34 @@ class CommunityHomeViewModelTest {
         advanceUntilIdle()
         assertEquals(HomeFixtures.ME, vm.state.value.account.importedKey)
         vm.useEarlierAccount()
+        advanceUntilIdle()
+        assertNull(vm.state.value.account.importedKey)
+    }
+
+    /**
+     * The confirmation names only the key in use: the CruxCoach identity chosen on the account
+     * screen, or the key removed from the device (leaving the community removes it too), and it goes.
+     */
+    @Test
+    fun anImportedKey_isNoLongerConfirmed_onceItIsNotTheKeyInUse() = runTest(main) {
+        val vm = viewModel()
+        vm.importAccount("nsec1made-up", null)
+        advanceUntilIdle()
+        assertEquals(HomeFixtures.ME, vm.state.value.account.importedKey)
+        // Another connect of the same key keeps it.
+        port.setup.update { it.copy(joined = null) }
+        advanceUntilIdle()
+        assertEquals(HomeFixtures.ME, vm.state.value.account.importedKey)
+
+        port.setup.update { it.copy(mode = CommunityAccountMode.APP_IDENTITY, pubkey = "a1".repeat(32)) }
+        advanceUntilIdle()
+        assertNull(vm.state.value.account.importedKey)
+
+        port.setup.update { it.copy(mode = CommunityAccountMode.OWN, pubkey = null) }
+        vm.importAccount("nsec1made-up", null)
+        advanceUntilIdle()
+        assertEquals(HomeFixtures.ME, vm.state.value.account.importedKey)
+        port.removeFromDevice()
         advanceUntilIdle()
         assertNull(vm.state.value.account.importedKey)
     }

@@ -8,6 +8,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
@@ -20,6 +21,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.text.TextLayoutResult
 import com.cruxcoach.android.R
 import org.junit.Rule
 import org.junit.Test
@@ -27,7 +29,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -81,6 +85,23 @@ class CommunityStartScreenTest {
         assertEquals(1, joins)
         // The rest scrolls above the bar.
         compose.onNodeWithTag("community_key_imported").performScrollTo().assertIsDisplayed()
+    }
+
+    /**
+     * At the smallest width and twice the font the key takes a second line rather than losing its
+     * end (its 19 characters need more than the chip's 246 dp there), the part people compare with
+     * the Buzz app.
+     */
+    @Test
+    @Config(qualifiers = "de-w320dp-h640dp", fontScale = 2.0f)
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun theKeyBroughtIn_keepsItsEnd_atTheSmallestWidthAndLargestFont() {
+        start(afterImport)
+        val key = compose.onNodeWithText(shortNpubOf(me), useUnmergedTree = true).performScrollTo().assertIsDisplayed().fetchSemanticsNode()
+        val layouts = mutableListOf<TextLayoutResult>()
+        key.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+        val layout = layouts.single()
+        assertFalse(layout.hasVisualOverflow, "the key is cut (${layout.lineCount} lines)")
     }
 
     /** The password's Done takes the key as „Übernehmen“ does, and nothing while that button is off. */
