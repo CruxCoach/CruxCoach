@@ -28,6 +28,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -369,6 +370,39 @@ class CommunityCacheStoreTest {
 
         store(keyA).run {
             assertEquals(mapOf(DraftKey(ROOM) to draft("noch schnell")), drafts())
+            closeAndWait()
+        }
+    }
+
+    /**
+     * The client's drafts on the real file, in the holder's order: read once, rooms the user is no
+     * longer in leave memory too, and on close what waits lands before the file closes.
+     */
+    @Test
+    fun theClientsDrafts_onTheFile_followTheRoomsTheUserIsIn_andLandBeforeTheFileCloses() = runBlocking {
+        val s = store(keyA)
+        s.putDraft(DraftKey(OTHER), draft("vorher"))
+        val scope = CoroutineScope(Job())
+        val memory = CommunityDrafts(s, scope, { now }).also { kept ->
+            s.onMemberRooms = kept::keepMemberRooms
+            kept.load()
+        }
+        withContext(CommunityCacheFiles.io) { }
+        assertEquals("vorher", memory.get(DraftKey(OTHER))?.text)
+        val bea = MentionCandidate(keyB, "Bea")
+        memory.put(DraftKey(ROOM), "auf dem Weg raus @Bea", listOf(bea))
+        // The relay still lists OTHER, but no longer with the user in it.
+        s.keepRooms(setOf(ROOM, OTHER))
+        assertEquals("vorher", memory.get(DraftKey(OTHER))?.text)
+        s.keepMemberRooms(setOf(ROOM))
+        assertNull(memory.get(DraftKey(OTHER)))
+        // closeClient: the drafts first, then the file, well within the 500 ms the write waits.
+        memory.close()
+        s.close(scope)
+        withContext(CommunityCacheFiles.io) { }
+        scope.cancel()
+        store(keyA).run {
+            assertEquals(mapOf(DraftKey(ROOM) to ComposerDraft("auf dem Weg raus @Bea", listOf(bea), now)), drafts())
             closeAndWait()
         }
     }

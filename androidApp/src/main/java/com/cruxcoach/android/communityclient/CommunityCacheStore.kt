@@ -69,6 +69,13 @@ internal class SqlCommunityCache(
     @Volatile
     private var closed = false
 
+    /**
+     * Told on [io] after [keepMemberRooms] with the rooms the user is in: the other rooms' drafts
+     * left the file, and [CommunityDrafts.keepMemberRooms] drops them from memory.
+     */
+    @Volatile
+    var onMemberRooms: ((Set<String>) -> Unit)? = null
+
     /** The file's queries, opened (or made again) on first use; null when it cannot be had. */
     private fun queries(): CommunityCacheQueries? {
         check(!closed) { "community cache closed" }
@@ -166,9 +173,12 @@ internal class SqlCommunityCache(
      */
     override suspend fun keepMemberRooms(rooms: Set<String>) {
         withContext<Unit>(io) {
-            val q = queries() ?: return@withContext
-            val gone = q.draftRooms().executeAsList().filter { it !in rooms }
-            if (gone.isNotEmpty()) q.transaction { gone.forEach { q.clearRoomDrafts(it) } }
+            val q = queries()
+            if (q != null) {
+                val gone = q.draftRooms().executeAsList().filter { it !in rooms }
+                if (gone.isNotEmpty()) q.transaction { gone.forEach { q.clearRoomDrafts(it) } }
+            }
+            onMemberRooms?.invoke(rooms)
         }
     }
 

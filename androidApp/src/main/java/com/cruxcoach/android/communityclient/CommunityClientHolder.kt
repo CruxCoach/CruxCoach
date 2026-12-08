@@ -196,6 +196,8 @@ class CommunityClientHolder @Inject constructor(
 
     /** The user left [channelId]: its favourite and mute go, so a rejoin starts plain. */
     fun forgetRoom(channelId: String) {
+        // Its composer drafts go too, with those of its threads and topics.
+        drafts?.forgetRoom(channelId)
         RoomPrefsStore.scopeOf(_setup.value)?.let { roomPrefsStore.forgetRoom(it, channelId) }
     }
 
@@ -266,6 +268,8 @@ class CommunityClientHolder @Inject constructor(
         foreground = value
         pauseJob?.cancel()
         pauseJob = null
+        // Drafts still waiting for their write go to the file now: Android may end the app in the background.
+        if (!value) drafts?.flush()
         val current = client ?: return
         if (value) current.resume() else schedulePause(current)
     }
@@ -489,6 +493,17 @@ class CommunityClientHolder @Inject constructor(
         prefs.getString(KEY_HOST, null)?.let { CommunityMediaStore.wipeDisk(context, CommunityEndpoint(it, prefs.getBoolean(KEY_SECURE, true))) }
     }
 
+    /** The composer drafts of the running client ([CommunityDrafts]), in its cache file; made with it and gone with it. */
+    @Volatile
+    private var drafts: CommunityDrafts? = null
+
+    /**
+     * The composer drafts of [running], while it is the running client; null for one that ended,
+     * so no draft of one key or community reaches another's.
+     */
+    @Synchronized
+    internal fun draftsOf(running: CommunityClient?): CommunityDrafts? = drafts.takeIf { running != null && running === client }
+
     /** The running client for the joined community, created and started on first use. */
     @Synchronized
     fun client(): CommunityClient? {
@@ -515,6 +530,12 @@ class CommunityClientHolder @Inject constructor(
             // on first use off the main thread. Another key never opens it.
             val cache = SqlCommunityCache(context, pubkey, endpoint.host, clock) { name -> openCacheFile(pubkey, name) }
             clientCache = cache
+            // The composer drafts in the same file, read before the client's first work on it; the
+            // rooms the user is no longer in take their drafts along.
+            drafts = CommunityDrafts(cache, scope, clock).also { kept ->
+                cache.onMemberRooms = kept::keepMemberRooms
+                kept.load()
+            }
             client = CommunityClient(
                 endpoint = endpoint,
                 socketFactory = sockets,
@@ -641,6 +662,9 @@ class CommunityClientHolder @Inject constructor(
         media?.close()
         media = null
         client?.stop()
+        // Drafts still waiting for their write are asked for first, so they land before the file closes.
+        drafts?.close()
+        drafts = null
         // The cache file closes once its pending work is done; nothing writes to it after.
         clientCache?.close(scope)
         // Give the session a moment to close its socket, then end whatever the client still runs.
