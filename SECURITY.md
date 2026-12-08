@@ -226,8 +226,12 @@ Implementation references: [BackupRepository](androidApp/src/main/java/com/cruxc
   or earlier keys without a backup, whatever the mode); the backup is
   offered whenever an own key exists.
 - **Notifications.** With the switch on (default), the notification worker
-  connects every 15 minutes while the app is not on screen and signs in with
-  the community key on this phone (never Amber). It asks for new messages in
+  connects every 15 minutes while the app is not on screen, and once each at
+  about 1, 3 and 8 minutes after the app left the screen, and signs in with
+  the community key on this phone (never Amber). A regular check waits at
+  least 10 minutes after the last regular one and a minute after a follow-up;
+  a follow-up waits a minute after any check. Of two checks that start
+  together, only one connects. It asks for new messages in
   the user's rooms (in muted rooms only those that mention the user), the
   user's read state, and the senders' profile names when something notifies;
   what the user chose per room or thread (a room on "all messages",
@@ -241,12 +245,29 @@ Implementation references: [BackupRepository](androidApp/src/main/java/com/cruxc
   thread;
   on the first check after joining, or after the switch or the permission was
   off, it also reads up to 500 of the user's own messages from the last 30
-  days to learn their threads. A phone locked with a PIN, pattern or
+  days to learn their threads. While the app is open, with the switch on,
+  notifications allowed and the room list known, the community session signs
+  in with the same key as soon as the app comes to the foreground, also when
+  Community is not opened, and stays connected while the app is on screen and
+  for about a minute after. A message it receives then for a room that is not
+  on screen notifies by the same rules and choices, once, whether the session
+  or a check sees it first; the sender's profile name is asked for when the
+  session does not know it yet, as by the check. A session started only for
+  notifications signs in again on a later return only while these conditions
+  hold; once Community or Settings uses it, it resumes on every return, as
+  one they started. A phone locked with a PIN, pattern or
   password shows at most "New message in the community"; once unlocked, a
   notification shows the room, the sender and an excerpt. The worker logs no
-  message, name or room. Off, Amber or not allowed: no connection, no
-  signature. When the relay refuses the key, later runs connect to nothing
-  until the app loads the room list again.
+  message, name or room. Off, Amber or not allowed: no check, no follow-up and
+  no sign-in for notifications. When the relay refuses the key, to a check or
+  to the session, later checks connect to nothing and the app no longer signs
+  in for notifications. A session not connected then signs in again only when
+  the app comes back to the screen; one started only for notifications that
+  neither Community nor Settings has used since waits until one of them is
+  opened. Once it is let in, notifications use the room list it already has
+  (also the one from before the refusal) or else the first one it loads, then
+  each later one; a session that stayed connected through a refused check
+  counts again with the next list it loads.
 - **Direct messages.** Community DMs (kinds 41010-41012 on the Buzz relay)
   are not end-to-end encrypted, unlike the NIP-17 messages above: they are
   NIP-29 messages in a hidden private group, so the relay and its operator
