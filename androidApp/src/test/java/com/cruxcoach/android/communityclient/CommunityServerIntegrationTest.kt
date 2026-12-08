@@ -6,6 +6,7 @@ import com.cruxcoach.communityclient.CommunityApi
 import com.cruxcoach.communityclient.CommunityClient
 import com.cruxcoach.communityclient.CommunityEndpoint
 import com.cruxcoach.communityclient.CommunityEventTemplates
+import com.cruxcoach.communityclient.CommunityException
 import com.cruxcoach.communityclient.CommunityInvite
 import com.cruxcoach.communityclient.CommunityJoin
 import com.cruxcoach.communityclient.LeaveOutcome
@@ -312,7 +313,7 @@ class CommunityServerIntegrationTest {
             checkDmRequestsOutside(endpoint, mintInvite(endpoint, ownerSigner), dmId, listOf(owner.me, joiner.me), clock, http) { clientFor(endpoint, it, scope) }
 
             // Search (S15): messages by a word, everywhere, in one room and in the DM, never from a private room the joiner is not in; people by name.
-            checkSearch(owner, joiner, streamId)
+            checkSearch(endpoint, ownerSigner, scope, owner, joiner, streamId)
 
             // Roles from the relay's member list; the owner cannot leave the community.
             assertEquals("owner", owner.relayRole())
@@ -522,7 +523,14 @@ class CommunityServerIntegrationTest {
      * message is found once its insert commits; the poll covers a read replica and the relay's
      * 10 s cache of the rooms a key may read. Prints the counts, never the texts.
      */
-    private suspend fun checkSearch(owner: CommunityClient, joiner: CommunityClient, streamId: String) {
+    private suspend fun checkSearch(
+        endpoint: CommunityEndpoint,
+        ownerSigner: JvmTestSigner,
+        scope: CoroutineScope,
+        owner: CommunityClient,
+        joiner: CommunityClient,
+        streamId: String,
+    ) {
         // One token of letters and digits: Postgres' `simple` parser keeps it whole.
         val word = "zq" + UUID.randomUUID().toString().replace("-", "").take(12)
         val term = assertNotNull(SearchTerm.of(word))
@@ -551,7 +559,6 @@ class CommunityServerIntegrationTest {
         println("community-it: search found ${everywhere.messages.size} everywhere, ${inRoom.messages.size} in the room, ${inPrivate.ids.size} in a private room not joined")
 
         // The DM the DM step left (shown again for the joiner): a member finds its message, in the DM and everywhere.
-        // This test has no third person; that a non-member finds nothing is the private room's check above.
         val dmId = assertNotNull(DirectMessages.find(joiner.rooms.value.rooms, setOf(owner.me, joiner.me)), "the DM step's DM is in the joiner's list")
         val direct = owner.sendMessage(dmId, "direct $word").also { assertAccepted(it) }.event
         val inDm = withTimeout(30_000) {
@@ -565,6 +572,30 @@ class CommunityServerIntegrationTest {
         assertEquals(listOf(direct.id), inDm.messages.map { it.id }, "only the DM's message, in the DM")
         assertTrue(joiner.search.messages(term, null, null).messages.any { it.id == direct.id }, "and everywhere")
         println("community-it: search found the DM's message for a member of the DM")
+
+        // A third key, let in as the S14b step lets one in, is a member outside the DM: the message,
+        // already found above, comes to it neither everywhere nor when it names the DM (or the relay refuses).
+        val outsiderSigner = JvmTestSigner()
+        val outsiderJoin = CommunityJoin(CommunityApi(endpoint, OkHttpCommunityHttp(http), outsiderSigner, JvmTestVerifier, clock))
+        val invite = assertNotNull(CommunityInvite.parse(mintInvite(endpoint, ownerSigner), allowInsecure = true))
+        assertIs<ClaimResult.Joined>(outsiderJoin.join(invite, assertNotNull(outsiderJoin.rules()), ageConfirmed = true))
+        val outsider = clientFor(endpoint, outsiderSigner, scope)
+        outsider.start()
+        try {
+            withTimeout(30_000) { outsider.session.state.first { it == SessionState.Ready } }
+            val outside = outsider.search.messages(term, null, null).ids
+            assertTrue(direct.id !in outside, "the relay does not send a DM's message to a member outside it")
+            val named: Set<String> = try {
+                outsider.search.messages(term, dmId, null).ids
+            } catch (e: CommunityException) {
+                println("community-it: naming the DM, the relay refused: ${e.message.orEmpty().take(80)}")
+                emptySet()
+            }
+            assertTrue(direct.id !in named, "naming the DM finds nothing for a member outside it")
+            println("community-it: a member outside the DM found ${outside.size} everywhere, ${named.size} naming the DM")
+        } finally {
+            outsider.stop()
+        }
 
         // People: `POST /profiles/search` by the display name the joiner set.
         val people = owner.search.people(assertNotNull(SearchTerm.of("CI joiner")), online = true)
