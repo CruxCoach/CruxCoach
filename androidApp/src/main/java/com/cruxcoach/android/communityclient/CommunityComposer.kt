@@ -1,0 +1,285 @@
+package com.cruxcoach.android.communityclient
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.cruxcoach.android.R
+import com.cruxcoach.android.ui.theme.CruxCoachDesign
+import com.cruxcoach.android.ui.theme.OrangeAccent
+import com.cruxcoach.communityclient.MentionCandidate
+import com.cruxcoach.communityclient.Mentions
+import kotlinx.coroutines.launch
+
+/**
+ * The text field with `@` suggestions and the send button. The text clears when [sentCount]
+ * goes up; in a stream room that is at once, as the message waits in the timeline (with its
+ * text) until the relay has it. [sending] and [error] are the forum's: a topic waits here.
+ * [restored] is a failed message taken back from the timeline: its text goes in once, after
+ * what is already written (a blank line between), with its mentions. [attach]: "+" for pictures
+ * and files, shown above the field; a message may then go without text.
+ */
+@Composable
+internal fun Composer(
+    hint: String,
+    sending: Boolean,
+    error: PublishError?,
+    sentCount: Int,
+    onSend: (String, List<MentionCandidate>) -> Unit,
+    /** Room members the user can mention with `@`, without the user. */
+    mentionable: List<MentionCandidate> = emptyList(),
+    restored: RestoredDraft? = null,
+    attach: AttachUi? = null,
+) {
+    var value by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
+    // People picked from the suggestions; only those still named in the text are tagged.
+    // Saved like the text, so a rotation does not send "@Name" without its tag.
+    var chosen by rememberSaveable(stateSaver = mentionsSaver) { mutableStateOf(emptyList<MentionCandidate>()) }
+    var clearedAt by rememberSaveable { mutableStateOf(sentCount) }
+    var restoredId by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(restored?.id) {
+        val draft = restored ?: return@LaunchedEffect
+        if (draft.id == restoredId) return@LaunchedEffect
+        restoredId = draft.id
+        val text = if (value.text.isBlank()) draft.text else value.text.trimEnd() + "\n\n" + draft.text
+        value = TextFieldValue(text, selection = TextRange(text.length))
+        chosen = (chosen + draft.mentions).distinct()
+    }
+    // Clears only when the count goes up. After process death the view model starts again at 0
+    // while the text (also one put back from a failed message) and [clearedAt] are restored:
+    // keep the text and count from there.
+    LaunchedEffect(sentCount) {
+        if (sentCount > clearedAt) {
+            value = TextFieldValue("")
+            chosen = emptyList()
+        }
+        clearedAt = sentCount
+    }
+    val query = if (value.selection.collapsed) Mentions.queryAt(value.text, value.selection.start) else null
+    val suggestions = query?.let { Mentions.candidates(mentionable, it.query) }.orEmpty()
+    Surface(tonalElevation = 2.dp, modifier = Modifier.fillMaxWidth().imePadding()) {
+        Column(Modifier.fillMaxWidth()) {
+            error?.let { ErrorLine(stringResource(R.string.community_client_send_failed, shortReason(it))) }
+            attach?.let { AttachStrip(it) }
+            if (query != null && suggestions.isNotEmpty()) {
+                MentionSuggestions(suggestions) { picked ->
+                    val before = value.text.substring(0, query.start)
+                    val after = value.text.substring(value.selection.start)
+                    val inserted = "@${picked.label} "
+                    value = TextFieldValue(before + inserted + after, selection = TextRange(before.length + inserted.length))
+                    chosen = chosen + picked
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(start = if (attach != null) 0.dp else 8.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(if (attach != null) 2.dp else 6.dp),
+            ) {
+                attach?.let { AttachButton(it, enabled = !sending) }
+                TextField(
+                    value = value,
+                    onValueChange = { value = it },
+                    modifier = Modifier.weight(1f).testTag("community_composer"),
+                    // Read-only, not disabled, while sending: disabling would drop the focus and close the keyboard.
+                    readOnly = sending,
+                    placeholder = { Text(hint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    shape = RoundedCornerShape(24.dp),
+                    colors = TextFieldDefaults.colors(
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                        disabledIndicatorColor = Color.Transparent,
+                    ),
+                    maxLines = 5,
+                )
+                if (sending) {
+                    CircularProgressIndicator(Modifier.padding(8.dp).size(24.dp), color = OrangeAccent, strokeWidth = 2.dp)
+                } else {
+                    val text = value.text
+                    // Pictures still being prepared hold the send; prepared ones may go without text.
+                    val canSend = attach?.state?.preparing != true && (text.isNotBlank() || attach?.canSend == true)
+                    FilledIconButton(
+                        onClick = { onSend(text.trim(), chosen) },
+                        enabled = canSend,
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = OrangeAccent,
+                            contentColor = CruxCoachDesign.colors.onBrandAccent,
+                        ),
+                        modifier = Modifier.size(48.dp).testTag("community_send"),
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.Send, stringResource(R.string.action_send))
+                    }
+                }
+            }
+        }
+    }
+}
+
+private val mentionsSaver = androidx.compose.runtime.saveable.listSaver<List<MentionCandidate>, String>(
+    save = { list -> list.flatMap { listOf(it.pubkey, it.label) } },
+    restore = { flat -> flat.chunked(2).map { (pubkey, label) -> MentionCandidate(pubkey, label) } },
+)
+
+/** Members matching the `@` the user is typing; tapping one puts the name into the text. */
+@Composable
+internal fun MentionSuggestions(suggestions: List<MentionCandidate>, onPick: (MentionCandidate) -> Unit) {
+    Card(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).testTag("community_mention_suggestions"),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+    ) {
+        suggestions.forEach { candidate ->
+            Row(
+                Modifier.fillMaxWidth().clickable { onPick(candidate) }.padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                // Two with one name show the short key in the name, as in the timeline; the text gets the plain name.
+                val key = candidate.pickerLabel.removePrefix(candidate.label + " \u00b7 ").takeIf { it != candidate.pickerLabel }
+                NameText(
+                    "@" + candidate.pickerLabel, key, MaterialTheme.typography.bodyMedium, MaterialTheme.colorScheme.onSurfaceVariant,
+                    Modifier.weight(1f), FontWeight.SemiBold,
+                )
+                if (candidate.pickerLabel == candidate.label) {
+                    Text(shortNpubOf(candidate.pubkey), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+/** Not a member of an open room: one button to join and write. */
+@Composable
+internal fun JoinBar(onJoin: () -> Unit, joining: Boolean, error: PublishError?) {
+    Surface(tonalElevation = 2.dp, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            error?.let { ErrorLine(stringResource(R.string.community_client_join_failed, shortReason(it))) }
+            Button(onClick = onJoin, enabled = !joining, modifier = Modifier.fillMaxWidth().testTag("community_join_room")) {
+                Text(stringResource(R.string.community_client_join_to_write), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+/** An announce room or a guest: a lock and one line; [onJoin] adds the room to the user's rooms. */
+@Composable
+internal fun ReadOnlyBar(onJoin: (() -> Unit)?, joining: Boolean = false, error: PublishError? = null) {
+    Surface(tonalElevation = 2.dp, modifier = Modifier.fillMaxWidth().testTag("community_read_only_bar")) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+            error?.let { ErrorLine(stringResource(R.string.community_client_join_failed, shortReason(it))) }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Outlined.Lock, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                Text(
+                    stringResource(R.string.community_client_read_only),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (onJoin != null) {
+                    OutlinedButton(onClick = onJoin, enabled = !joining) { Text(stringResource(R.string.community_room_follow), maxLines = 1) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ErrorLine(text: String) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Icon(Icons.Outlined.ErrorOutline, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
+        Text(text, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** The reason in two or three words, for one-line messages. */
+@Composable
+internal fun shortReason(error: PublishError): String = stringResource(
+    when (error) {
+        PublishError.NETWORK -> R.string.community_list_reason_network
+        PublishError.RATE_LIMITED -> R.string.community_list_reason_rate_limited
+        PublishError.SIGN_REFUSED -> R.string.community_list_reason_sign_refused
+        PublishError.NOT_ALLOWED -> R.string.community_list_reason_not_allowed
+        PublishError.ONLY_OWNER -> R.string.community_list_reason_only_owner
+        PublishError.REFUSED, PublishError.PROFILE_UNAVAILABLE -> R.string.community_list_reason_refused
+    },
+)
+
+@Composable
+internal fun publishErrorText(error: PublishError): String = stringResource(
+    when (error) {
+        PublishError.SIGN_REFUSED -> R.string.community_client_publish_sign_refused
+        PublishError.NETWORK -> R.string.community_client_error_network
+        PublishError.RATE_LIMITED -> R.string.community_client_error_rate_limited
+        PublishError.NOT_ALLOWED -> R.string.community_client_publish_not_allowed
+        PublishError.REFUSED, PublishError.ONLY_OWNER -> R.string.community_client_publish_refused
+        PublishError.PROFILE_UNAVAILABLE -> R.string.community_client_publish_profile_unavailable
+    },
+)
+
+/** Shows the outcome of a message action once, then clears it. */
+@Composable
+internal fun ActionFeedbackEffect(feedback: ActionFeedback?, snackbar: SnackbarHostState, onShown: () -> Unit) {
+    val text = when (feedback) {
+        null -> null
+        is ActionFeedback.Failed -> stringResource(R.string.community_client_action_failed, publishErrorText(feedback.reason))
+        ActionFeedback.Reported -> stringResource(R.string.community_client_report_sent)
+    }
+    // The snackbar outlives the key: clearing the feedback must not cancel it.
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(feedback) {
+        if (text != null) {
+            onShown()
+            scope.launch { snackbar.showSnackbar(text) }
+        }
+    }
+}
+
+/**
+ * Room members as mention suggestions: the list shows the name the timeline shows (with a short
+ * key where two share one), the text gets the plain name minus what Markdown would read.
+ */
+internal fun mentionCandidates(members: List<String>, people: RoomPeople, me: String): List<MentionCandidate> =
+    members.filter { it != me }.map { key ->
+        val plain = Mentions.safeLabel(people.plain(key) ?: shortNpubOf(key)).ifEmpty { shortNpubOf(key) }
+        MentionCandidate(key, plain, people.name(key) ?: plain)
+    }

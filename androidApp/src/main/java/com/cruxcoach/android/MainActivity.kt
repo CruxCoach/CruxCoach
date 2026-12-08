@@ -152,6 +152,7 @@ class MainActivity : AppCompatActivity() {
                 ?: extractBoardDbDeepLink(intent)
                 ?: extractClimbAppLink(intent)
                 ?: extractPlaylistAppLink(intent)
+                ?: extractCommunityInvite(intent)
             handleUpdaterExtras(intent)
         }
         // userPreferences injected via Hilt
@@ -334,6 +335,7 @@ class MainActivity : AppCompatActivity() {
             ?: extractBoardDbDeepLink(intent)
             ?: extractClimbAppLink(intent)
             ?: extractPlaylistAppLink(intent)
+            ?: extractCommunityInvite(intent)
         handleUpdaterExtras(intent)
     }
 
@@ -383,6 +385,9 @@ class MainActivity : AppCompatActivity() {
             raw.startsWith("message_thread/") &&
                 raw.removePrefix("message_thread/")
                     .matches(Regex("^[0-9a-fA-F]{1,128}$")) -> raw
+            // A community notification: Community, or one room or thread by its ids. Opens a
+            // screen; sends nothing by itself.
+            com.cruxcoach.android.communityclient.isCommunityNavigateTo(raw) -> raw
             else -> {
                 android.util.Log.w(
                     "MainActivity",
@@ -391,6 +396,24 @@ class MainActivity : AppCompatActivity() {
                 null
             }
         }
+    }
+
+    /**
+     * A community invite link (`https://community.cruxcoach.org/invite/<code>`) opens
+     * Community, where "Join" uses it; nothing is sent before the user taps "Join". The code
+     * goes to the screen in memory, never into the navigation route, which Android keeps in
+     * saved state. Only the debug manifest declares the link: release builds open it in the
+     * browser until community.cruxcoach.org serves assetlinks.json and the filter can move to
+     * the main manifest with autoVerify. An app that sends such a link here explicitly gets
+     * the same handling in every build.
+     */
+    private fun extractCommunityInvite(intent: Intent?): String? {
+        if (intent?.action != Intent.ACTION_VIEW) return null
+        val link = intent.data?.toString() ?: return null
+        return com.cruxcoach.android.communityclient.communityInviteRoute(
+            link,
+            com.cruxcoach.android.communityclient.CommunityClientHolder.DEFAULT_COMMUNITY,
+        )
     }
 
     /**

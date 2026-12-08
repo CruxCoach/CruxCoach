@@ -1,0 +1,141 @@
+package com.cruxcoach.android.communityclient
+
+import android.app.Application
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollToNode
+import com.cruxcoach.communityclient.ChannelType
+import com.cruxcoach.communityclient.CommunityChannel
+import com.cruxcoach.communityclient.RoomListItem
+import com.cruxcoach.communityclient.RoomsState
+import com.cruxcoach.communityclient.SessionState
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import kotlin.test.assertEquals
+
+/** What the room list shows in the states the review found unclear, in German. Invented names only. */
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, qualifiers = "de")
+class CommunityListPaneTest {
+    @get:Rule val compose = createComposeRule()
+
+    private var reloads = 0
+    private var shown by mutableStateOf(CommunityListState())
+
+    private fun room(id: String, name: String, type: ChannelType = ChannelType.STREAM, private: Boolean = false, onlyOwner: Boolean = false) =
+        RoomListItem(
+            CommunityChannel(
+                id = id, name = name, type = type, about = "", topic = null, isPrivate = private, isHidden = false,
+                isArchived = false, joinRole = null, labels = emptyList(), creator = null, createdAt = null, revisionAt = 1,
+            ),
+            isMember = true,
+            lastActivityAt = null,
+            onlyOwner = onlyOwner,
+        )
+
+    /** Enough rooms that the list scrolls. */
+    private val listed = RoomsState(
+        loading = false,
+        firstListAfterSeconds = 1.0,
+        rooms = listOf(
+            room("general", "allgemein", onlyOwner = true),
+            room("setters", "Routensetzer", private = true),
+            room("team", "Team intern", type = ChannelType.FORUM, private = true),
+        ) + (1..14).map { room("wall-$it", "Wand $it") },
+    )
+
+    private fun show(state: CommunityListState) {
+        shown = state
+        compose.setContent {
+            MaterialTheme { CommunityListScreen(shown, CommunityListActions(onRefresh = { reloads++ }), onNavigateBack = {}) }
+        }
+    }
+
+    private fun state(rooms: RoomsState, session: SessionState = SessionState.Ready, choices: RoomListChoices = RoomListChoices()) =
+        buildListState(rooms, emptyMap(), RoomPrefs(), session, choices)
+
+    @Test
+    fun offlineBeforeTheFirstList_showsTheChipOnly() {
+        show(state(RoomsState(loading = false, error = "the community server did not name its key; trying again"), SessionState.Offline("down", 2)))
+        compose.onNodeWithTag("community_connection").assertIsDisplayed()
+        compose.onNodeWithTag("community_rooms_empty").assertDoesNotExist()
+        compose.onNodeWithTag("community_rooms_failed").assertDoesNotExist()
+        compose.onNodeWithText("Noch keine Räume.").assertDoesNotExist()
+    }
+
+    @Test
+    fun aFailedFirstLoad_whileConnected_showsRoomsNotLoadedOnly() {
+        show(state(RoomsState(loading = false, error = "timeout: no answer from the relay")))
+        compose.onNodeWithTag("community_rooms_failed").assertIsDisplayed()
+        compose.onNodeWithTag("community_rooms_empty").assertDoesNotExist()
+        compose.onNodeWithTag("community_connection").assertDoesNotExist()
+    }
+
+    @Test
+    fun anEmptyListThatLoaded_saysSo() {
+        show(state(RoomsState(loading = false, firstListAfterSeconds = 0.5)))
+        compose.onNodeWithText("Noch keine Räume.").assertIsDisplayed()
+    }
+
+    /** Wherever the list is scrolled to, a failed leave shows on top, names its room, and TalkBack reads it. */
+    @Test
+    fun aFailedLeave_staysOnTop_namesItsRoom_andIsAnnounced() {
+        val failure = RoomActionFailure(RoomAction.LEAVE, "setters", PublishError.ONLY_OWNER)
+        show(state(listed, choices = RoomListChoices(failure = failure)))
+        compose.onNodeWithTag("community_room_list").performScrollToNode(hasTestTag("community_list_account"))
+        compose.onNodeWithTag("community_room_failure")
+            .assertIsDisplayed()
+            .assert(hasContentDescription("Nicht verlassen"))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+            // "#Routensetzer: alleinige Inhaberschaft", the reason apart so it stays where the name is cut.
+            .assert(hasText("#Routensetzer:"))
+            .assert(hasText("alleinige Inhaberschaft"))
+    }
+
+    /** Switch and keyboard users cannot pull: the list offers "Neu laden" as an action. */
+    @Test
+    fun theList_offersReloadAsAnAccessibilityAction() {
+        show(state(listed))
+        val actions = compose.onNodeWithTag("community_room_list").fetchSemanticsNode().config[SemanticsActions.CustomActions]
+        val reload = actions.single { it.label == "Neu laden" }
+        compose.runOnIdle { reload.action() }
+        assertEquals(1, reloads)
+    }
+
+    /** The room's only owner gets no Leave in the menu; another room has it. */
+    @Test
+    fun theOnlyOwner_getsNoLeave() {
+        show(state(listed, choices = RoomListChoices(menuFor = "general")))
+        compose.onNodeWithTag("community_menu_favorite").assertIsDisplayed()
+        compose.onNodeWithTag("community_menu_leave").assertDoesNotExist()
+        compose.runOnIdle { shown = state(listed, choices = RoomListChoices(menuFor = "setters")) }
+        compose.onNodeWithTag("community_menu_leave").assertIsDisplayed()
+    }
+
+    /** "Privat" is spoken with a private room's row, also for a private forum. */
+    @Test
+    fun privateRooms_sayPrivate() {
+        show(state(listed))
+        compose.onNodeWithTag("community_room_setters").assert(hasContentDescription("Privat"))
+        compose.onNodeWithTag("community_room_general").assert(!hasContentDescription("Privat"))
+        compose.onNodeWithTag("community_room_list").performScrollToNode(hasTestTag("community_room_team"))
+        compose.onNodeWithTag("community_room_team").assert(hasContentDescription("Privat"))
+    }
+}

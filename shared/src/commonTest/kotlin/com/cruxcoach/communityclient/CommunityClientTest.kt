@@ -1,0 +1,262 @@
+package com.cruxcoach.communityclient
+
+import com.cruxcoach.communityclient.CommunityTestEvents.ALICE
+import com.cruxcoach.communityclient.CommunityTestEvents.BOB
+import com.cruxcoach.communityclient.CommunityTestEvents.RELAY
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/** Answers the relay info with the relay's key, and every query with [messages] (the user's own query with none). */
+private class FakeHttp(var messages: List<CommunityEvent> = emptyList()) : CommunityHttp {
+    override suspend fun get(url: String, headers: Map<String, String>) = HttpResult(200, """{"self":"$RELAY"}""")
+
+    override suspend fun post(url: String, body: String, headers: Map<String, String>): HttpResult {
+        val answer = if ("\"authors\"" in body) emptyList() else messages
+        return HttpResult(200, "[" + answer.joinToString(",") { it.toJson() } + "]")
+    }
+}
+
+/**
+ * The client over a fake socket and fake HTTP, with a clock the test sets: the room list with its
+ * owners, joining and leaving, and "Mark all read".
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class CommunityClientTest {
+    private val me = BOB
+    private var now = 1_800_000_000L
+    private val factory = FakeSocketFactory()
+    private val signer = FakeSigner(me)
+    private val http = FakeHttp()
+    private val answered = HashSet<String>()
+
+    /** Room → its member list as (key, role); the relay names only lists with the user to them. */
+    private val members = mutableMapOf(
+        OWNED to listOf(me to "owner", ALICE to "member"),
+        SHARED to listOf(me to "owner", ALICE to "owner"),
+        JOINED to listOf(ALICE to "owner", me to "member"),
+        OPEN to listOf(ALICE to "owner"),
+    )
+    private var revision = 1_700_000_000L
+
+    private fun meta(id: String, n: Int) = CommunityTestEvents.event(
+        CommunityKinds.GROUP_METADATA,
+        listOf(listOf("d", id), listOf("name", "room $n"), listOf("t", "stream"), listOf("public")),
+        pubkey = RELAY, id = CommunityTestEvents.id(100 + n),
+    )
+
+    private fun stored(filter: JsonObject): List<CommunityEvent> {
+        val kinds = filter["kinds"]?.jsonArray?.map { it.jsonPrimitive.int }.orEmpty()
+        return when {
+            CommunityKinds.GROUP_MEMBERS in kinds -> members.entries.mapIndexedNotNull { n, (room, list) ->
+                if (list.none { it.first == me }) return@mapIndexedNotNull null
+                CommunityTestEvents.event(
+                    CommunityKinds.GROUP_MEMBERS,
+                    listOf(listOf("d", room)) + list.map { (key, role) -> listOf("p", key, "", role) },
+                    pubkey = RELAY, createdAt = revision, id = CommunityTestEvents.id((revision % 1_000).toInt() * 10 + n + 1_000),
+                )
+            }
+            CommunityKinds.GROUP_METADATA in kinds -> {
+                val wanted = filter["#d"]?.jsonArray?.map { it.jsonPrimitive.content }
+                ROOMS.mapIndexedNotNull { n, id -> meta(id, n).takeIf { wanted == null || id in wanted } }
+            }
+            else -> emptyList()
+        }
+    }
+
+    /** Answers every REQ not answered yet with what the relay holds now, a few rounds deep. */
+    private fun TestScope.answerRelay() {
+        repeat(4) {
+            for (frame in factory.last.frames("REQ")) {
+                val parts = CommunityJson.parseToJsonElement(frame).jsonArray
+                val id = parts[1].jsonPrimitive.content
+                if (!answered.add(id)) continue
+                stored(parts[2].jsonObject).forEach { factory.last.listener.onMessage("""["EVENT","$id",${it.toJson()}]""") }
+                factory.last.listener.onMessage("""["EOSE","$id"]""")
+            }
+            runCurrent()
+        }
+    }
+
+    private fun TestScope.startedClient(): Pair<CommunityClient, CoroutineScope> {
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        val client = CommunityClient(CommunityEndpoint("community.example"), factory, http, signer, { true }, { now }, scope)
+        client.start()
+        runCurrent()
+        factory.last.listener.onOpen()
+        factory.last.listener.onMessage("""["AUTH","c"]""")
+        runCurrent()
+        factory.last.listener.onMessage("""["OK","${signer.signed.last { it.kind == 22242 }.id}",true,""]""")
+        runCurrent()
+        answerRelay()
+        return client to scope
+    }
+
+    private fun message(n: Int, room: String, at: Long) = CommunityTestEvents.event(
+        CommunityKinds.STREAM_MESSAGE, listOf(listOf("h", room)), "m$n", pubkey = ALICE, createdAt = at, id = CommunityTestEvents.id(n),
+    )
+
+    private fun CommunityClient.item(id: String) = rooms.value.rooms.single { it.channel.id == id }
+
+    /** The member list tells where the user is the only owner: there the relay refuses a leave. */
+    @Test
+    fun loadRooms_marksTheRoomsWhereTheUserIsTheOnlyOwner() = runTest {
+        val (client, scope) = startedClient()
+        assertTrue(client.item(OWNED).onlyOwner)
+        assertFalse(client.item(SHARED).onlyOwner, "another owner is left")
+        assertFalse(client.item(JOINED).onlyOwner, "a plain member")
+        assertFalse(client.item(OPEN).isMember)
+        assertFalse(client.item(OPEN).onlyOwner)
+        client.stop()
+        scope.cancel()
+    }
+
+    /** A leave returns with the relay's answer; the list follows in the background. */
+    @Test
+    fun leaveRoom_returnsWithTheAnswer_andTheListFollows() = runTest {
+        val (client, scope) = startedClient()
+        val leaving = async { client.leaveRoom(JOINED) }
+        runCurrent()
+        val leave = signer.signed.last { it.kind == CommunityKinds.GROUP_LEAVE_REQUEST }
+        factory.last.listener.onMessage("""["OK","${leave.id}",true,""]""")
+        runCurrent()
+        // Answered: done, although the reload has not come back yet.
+        assertTrue(leaving.isCompleted)
+        assertTrue(leaving.await().accepted)
+        assertTrue(client.item(JOINED).isMember, "the reload is still on its way")
+        // The relay took the user out of the room; the reload's answer shows it.
+        members[JOINED] = listOf(ALICE to "owner")
+        revision++
+        answerRelay()
+        assertFalse(client.item(JOINED).isMember)
+
+        // A refused leave reloads nothing.
+        val requests = factory.last.frames("REQ").size
+        val refused = async { client.leaveRoom(OWNED) }
+        runCurrent()
+        val second = signer.signed.last { it.kind == CommunityKinds.GROUP_LEAVE_REQUEST }
+        factory.last.listener.onMessage("""["OK","${second.id}",false,"invalid: cannot remove the last owner"]""")
+        runCurrent()
+        assertFalse(refused.await().accepted)
+        assertEquals(requests, factory.last.frames("REQ").size)
+        client.stop()
+        scope.cancel()
+    }
+
+    /** The phone's clock runs ahead of the messages: the mark is the newest message's time, not the clock. */
+    @Test
+    fun markAllRead_marksAtTheNewestMessage_whenTheClockIsAhead() = runTest {
+        http.messages = listOf(message(1, JOINED, now - 600), message(2, JOINED, now - 240))
+        val (client, scope) = startedClient()
+        assertEquals(RoomUnread(2, mentioned = false, oldestAt = now - 600), client.unreadRooms.value[JOINED])
+        assertEquals(listOf(JOINED), client.markAllRead())
+        runCurrent()
+        assertEquals(now - 240, client.readState.readAt.value[JOINED])
+        assertEquals(0L, client.unreadRooms.value[JOINED]?.count ?: 0L)
+        client.stop()
+        scope.cancel()
+    }
+
+    /** A message dated after now stays unread until the clock passed it; the rest is read. */
+    @Test
+    fun markAllRead_leavesAMessageDatedAfterNowUnread() = runTest {
+        http.messages = listOf(message(1, JOINED, now - 30), message(2, JOINED, now + 120))
+        val (client, scope) = startedClient()
+        assertEquals(listOf(JOINED), client.markAllRead())
+        runCurrent()
+        assertEquals(now - 30, client.readState.readAt.value[JOINED])
+        assertEquals(RoomUnread(1, mentioned = false, oldestAt = now + 120), client.unreadRooms.value[JOINED])
+        // Nothing it may read yet: no mark moves.
+        assertEquals(emptyList(), client.markAllRead())
+        runCurrent()
+        assertEquals(now - 30, client.readState.readAt.value[JOINED])
+        now += 120
+        assertEquals(listOf(JOINED), client.markAllRead())
+        runCurrent()
+        assertEquals(now, client.readState.readAt.value[JOINED])
+        assertEquals(0L, client.unreadRooms.value[JOINED]?.count ?: 0L)
+        client.stop()
+        scope.cancel()
+    }
+
+    /**
+     * The room screen marks a room only as far as the user read. A recount meanwhile (a reconnect
+     * while the room is on screen) keeps the messages above that mark.
+     */
+    @Test
+    fun recount_afterAPartialRead_keepsWhatTheUserDidNotReach() = runTest {
+        http.messages = listOf(message(1, JOINED, now - 600), message(2, JOINED, now - 300), message(3, JOINED, now - 60))
+        val (client, scope) = startedClient()
+        assertEquals(3L, client.unreadRooms.value[JOINED]?.count)
+        client.markRead(JOINED, now - 600)
+        runCurrent()
+        assertEquals(2L, client.unreadRooms.value[JOINED]?.count)
+        client.refreshUnread()
+        runCurrent()
+        assertEquals(RoomUnread(2, mentioned = false, oldestAt = now - 300), client.unreadRooms.value[JOINED])
+        client.stop()
+        scope.cancel()
+    }
+
+    /** A message dated a little ahead of this phone's clock is read once the clock got there, also with no screen left. */
+    @Test
+    fun markRead_aheadOfTheClock_marksNow_andTheRestOnceTheClockGotThere() = runTest {
+        http.messages = listOf(message(1, JOINED, now - 60), message(2, JOINED, now + 2))
+        val (client, scope) = startedClient()
+        client.markRead(JOINED, now + 2)
+        runCurrent()
+        assertEquals(now, client.readState.readAt.value[JOINED], "never past now")
+        assertEquals(RoomUnread(1, mentioned = false, oldestAt = now + 2), client.unreadRooms.value[JOINED])
+        now += 3
+        testScheduler.advanceTimeBy(3_000)
+        runCurrent()
+        assertEquals(now - 1, client.readState.readAt.value[JOINED])
+        assertEquals(0L, client.unreadRooms.value[JOINED]?.count ?: 0L)
+        client.stop()
+        scope.cancel()
+    }
+
+    /** Hiding a person on this device takes their messages out of the counts at once; showing them brings them back. */
+    @Test
+    fun hiddenAuthors_leaveTheUnreadCount_untilShownAgain() = runTest {
+        val carol = "c3".repeat(32)
+        http.messages = listOf(
+            message(1, JOINED, now - 600),
+            CommunityTestEvents.event(CommunityKinds.STREAM_MESSAGE, listOf(listOf("h", JOINED), listOf("p", me)), "hi", pubkey = carol, createdAt = now - 300, id = CommunityTestEvents.id(2)),
+        )
+        val (client, scope) = startedClient()
+        assertEquals(RoomUnread(2, mentioned = true, oldestAt = now - 600), client.unreadRooms.value[JOINED])
+        client.setHiddenAuthors(setOf(carol))
+        runCurrent()
+        assertEquals(RoomUnread(1, mentioned = false, oldestAt = now - 600), client.unreadRooms.value[JOINED])
+        assertEquals(1L, client.unread.value[JOINED])
+        client.setHiddenAuthors(emptySet())
+        runCurrent()
+        assertEquals(2L, client.unread.value[JOINED])
+        client.stop()
+        scope.cancel()
+    }
+
+    private companion object {
+        const val OWNED = "11111111-0000-4000-8000-000000000001"
+        const val SHARED = "11111111-0000-4000-8000-000000000002"
+        const val JOINED = "11111111-0000-4000-8000-000000000003"
+        const val OPEN = "11111111-0000-4000-8000-000000000004"
+        val ROOMS = listOf(OWNED, SHARED, JOINED, OPEN)
+    }
+}

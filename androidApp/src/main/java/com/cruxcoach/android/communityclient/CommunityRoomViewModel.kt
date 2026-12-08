@@ -1,0 +1,407 @@
+package com.cruxcoach.android.communityclient
+
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.cruxcoach.communityclient.BuzzLink
+import com.cruxcoach.communityclient.ChannelMember
+import com.cruxcoach.communityclient.ChannelType
+import com.cruxcoach.communityclient.CommunityClient
+import com.cruxcoach.communityclient.CommunityKinds
+import com.cruxcoach.communityclient.ForumView
+import com.cruxcoach.communityclient.Mentions
+import com.cruxcoach.communityclient.MentionCandidate
+import com.cruxcoach.communityclient.OutgoingMessage
+import com.cruxcoach.communityclient.StreamTimeline
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
+import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.ZoneId
+import javax.inject.Inject
+
+/** What the room screen shows beside the content: hidden people, wording, read marks, a connection problem. */
+private data class RoomView(val hidden: Set<String>, val words: PeopleWording, val marks: Map<String, Long>, val connection: ConnectionProblem?)
+
+/** What the room screen keeps besides the client's flows. */
+private data class RoomLocal(
+    /** Null until the relay's member list came (or failed: then empty). */
+    val members: List<ChannelMember>? = null,
+    val canvas: String? = null,
+    /**
+     * The read mark when the room opened, taken once with the first page: the "New" line does
+     * not jump. Moved to the oldest loaded row if the catch-up stopped before the first unread one.
+     */
+    val readMark: Long? = null,
+    /** Older pages load before the list is placed, until the first unread message is in (see [needsOlderBeforePlacing]). */
+    val catchingUp: Boolean = false,
+    val expanded: Set<String> = emptySet(),
+    val infoOpen: Boolean = false,
+    val sendError: PublishError? = null,
+    val sentCount: Int = 0,
+    val joining: Boolean = false,
+    /** The newest row time the user reached on this visit (and marked read). */
+    val reachedUpTo: Long = 0,
+    val restored: RestoredDraft? = null,
+    /** A forum: the order of its topics. */
+    val sort: ForumSort = ForumSort.ACTIVE,
+    /** A forum: topic → its newest activity when its card was on screen on this visit. */
+    val seenTopics: Map<String, Long> = emptyMap(),
+    /** A forum: topic → its newest activity when the user opened it on this visit. */
+    val seenUpTo: Map<String, Long> = emptyMap(),
+)
+
+/**
+ * A room: the stream timeline with dates, runs, the "New" line, folded joins and the user's
+ * messages on their way, or a forum's topic cards (sorted, with unread dots, paged, and the
+ * user's new topics on their way); the header with members, read-only and timer; the canvas;
+ * who is who (names, roles, agents) and the people the user hid. Builds the whole
+ * [RoomScreenState]; the screen keeps only its scroll position and open sheets.
+ *
+ * The timeline lives as long as the view model (a thread opened on top keeps it, however long),
+ * and the user's unsent messages (a forum: topics) of this room are mirrored into the saved state.
+ */
+@HiltViewModel
+class CommunityRoomViewModel @Inject constructor(
+    private val holder: CommunityClientHolder,
+    private val savedState: SavedStateHandle,
+) : ViewModel() {
+    val channelId: String = checkNotNull(savedState["channelId"])
+    private val isForum: Boolean = savedState.get<String>("type") == ChannelType.FORUM.wire
+    private val focus: String? = savedState.get<String>("focus")?.takeIf { it.isNotBlank() }
+    private val client: CommunityClient? = holder.client()
+
+    // On screen (also from a notification): the room's notification goes.
+    init { holder.roomOpened(channelId) }
+
+    /** The community's media (images, videos, voice notes, files) on this phone. */
+    val media: CommunityMediaStore? = holder.media()
+    private val local = MutableStateFlow(RoomLocal())
+    private val wording = MutableStateFlow(PeopleWording())
+    val actions = CommunityMessageActions(client, channelId, viewModelScope)
+
+    /** "Message" on a person's sheet, and a DM's menu, sheets and stranger line. */
+    internal val dm = DmControls(holder, client, channelId, viewModelScope, routeDm = savedState.get<String>("type") == ChannelType.DM.wire, wording = wording)
+    private val olderRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    /** "Retry" on the connection line: the first page again, if it has not come. */
+    private val firstPageRetries = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private val zone: ZoneId = ZoneId.systemDefault()
+    private val outgoingKind = if (isForum) CommunityKinds.FORUM_POST else CommunityKinds.STREAM_MESSAGE
+    private val mirror: OutboxMirror? = client?.let { c ->
+        OutboxMirror(
+            c, savedState, UNSENT_KEY,
+            belongs = { it.channelId == channelId && if (isForum) it.isTopic else it.inRoomTimeline },
+            rebuild = { OutgoingMessage(it.localId, channelId, it.text, it.mentions.map { m -> m.pubkey }, it.createdAt, kind = outgoingKind, attachments = it.attachments) },
+            release = { gone -> media?.outgoing?.delete(gone.map { a -> a.localName }) },
+        )
+    }
+
+    /** Pictures and files picked for the composer (a forum: the new-topic sheet); null without a client or media. */
+    internal val attach: AttachmentDraft? = if (client != null && media != null) {
+        AttachmentDraft(media.preparer, media.outgoing, savedState, ATTACH_KEY, viewModelScope)
+    } else {
+        null
+    }
+
+    // The catch-up before the list is placed: done, pages asked for, and the count of ended
+    // older-page loads when the last one was asked for (its end raises it).
+    private var caughtUp = false
+    private var catchUpPages = 0
+    private var catchUpAskedAt: Int? = null
+    private var latestStream = StreamTimeline()
+
+    init {
+        client?.let { c ->
+            mirror?.start(viewModelScope)
+            c.loadAgentOwners(viewModelScope)
+            viewModelScope.launch {
+                val members = runCatchingNotCancelled { c.roomMembers(channelId) }.orEmpty()
+                c.requestProfiles(members.map { it.pubkey })
+                local.update { it.copy(members = members) }
+            }
+            if (!isForum) {
+                viewModelScope.launch {
+                    val canvas = runCatchingNotCancelled { c.roomCanvas(channelId) }
+                    local.update { it.copy(canvas = canvas) }
+                }
+            }
+        }
+    }
+
+    val state: StateFlow<RoomScreenState> = run {
+        val c = client ?: return@run MutableStateFlow(RoomScreenState(channelId = channelId, isForum = isForum, loading = false)).asStateFlow()
+        val rooms = c.rooms.map { it.rooms }.distinctUntilChanged()
+        val source: Flow<Pair<StreamTimeline, ForumView>> =
+            if (isForum) c.forum(channelId, older = olderRequests).map { StreamTimeline(loading = false) to it }
+            else c.streamTimeline(channelId, older = olderRequests, retry = firstPageRetries).map { it to ForumView(loading = false) }
+        // Started once and kept until the view model ends: a restart would load from the newest
+        // page again and lose the older pages and the place in the list.
+        val content = source.onEach { (s, f) -> onContent(c, s, f) }.stateIn(viewModelScope, SharingStarted.Lazily, null).filterNotNull()
+        val loaded = combine(content, rooms, c.profiles) { pair, list, profiles -> Triple(pair, list, profiles) }
+        val connection = c.session.state.map(::connectionProblem).distinctUntilChanged()
+        val view = combine(holder.roomPrefs.map { it.hidden }.distinctUntilChanged(), wording, c.readState.readAt, connection, ::RoomView)
+        combine(loaded, local, actions.feedback, c.outbox.items, view) { (pair, list, profiles), l, feedback, outbox, (hidden, words, marks, problem) ->
+            val (stream, forum) = pair
+            val room = list.firstOrNull { it.channel.id == channelId }
+            val now = System.currentTimeMillis() / 1000
+            val members = l.members.orEmpty()
+            val shown = shownPeople(stream.messages) + stream.threads.values.flatMap { it.participants } + forum.posts.map { it.author }
+            RoomScreenState(
+                channelId = channelId,
+                room = room,
+                isForum = isForum,
+                header = roomHeader(room, l.members, l.canvas, now, newestActivity = if (isForum) forum.newestAt else newestActivity(stream.messages, stream.threads)),
+                // While the catch-up runs the screen shows its spinner, not rows it would place wrong.
+                items = if (isForum || l.catchingUp) emptyList() else buildTimeline(
+                    messages = stream.messages,
+                    threads = stream.threads,
+                    outgoing = outbox.filter { it.channelId == channelId && it.inRoomTimeline },
+                    me = c.me,
+                    readMark = l.readMark,
+                    quietJoiners = quietJoiners(room?.channel?.name, members, profiles),
+                    expanded = l.expanded,
+                    dayOf = ::dayOf,
+                    hidden = hidden,
+                ),
+                loading = if (isForum) forum.loading else stream.loading || l.catchingUp,
+                loadingOlder = if (isForum) forum.loadingOlder else stream.loadingOlder,
+                hasMore = if (isForum) forum.hasMore else stream.hasMore,
+                error = if (isForum) forum.error else stream.error,
+                olderError = if (isForum) forum.olderError else stream.olderError,
+                forum = forum,
+                topics = if (isForum) forumCards(forum, l.sort, c.me, hidden, marks, l.readMark, l.seenUpTo) else emptyList(),
+                sort = l.sort,
+                pendingTopics = if (isForum) pendingTopics(outbox, channelId, forum) else emptyList(),
+                people = roomPeople(profiles, members, shown, c.me, words),
+                hidden = hidden,
+                me = c.me,
+                today = dayOf(now),
+                roomNames = list.associate { it.channel.id to it.channel.name },
+                members = members.map { it.pubkey },
+                focus = focus,
+                infoOpen = l.infoOpen,
+                sendError = l.sendError,
+                sentCount = l.sentCount,
+                joining = l.joining,
+                feedback = feedback,
+                // While only the cache shows (no read mark yet): the stored marks, read without moving them.
+                readUpTo = shownReadUpTo(l.readMark, l.reachedUpTo, marks, channelId, now),
+                restored = l.restored,
+                connection = problem ?: firstPageProblem(stream.loading, stream.error),
+            )
+        }.let { base -> combine(base, dm.info) { s, info -> s.copy(dm = info) } }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), RoomScreenState(channelId = channelId, isForum = isForum, me = c.me))
+    }
+
+    private fun dayOf(unixSeconds: Long): Long = Instant.ofEpochSecond(unixSeconds).atZone(zone).toLocalDate().toEpochDay()
+
+    private fun onContent(c: CommunityClient, stream: StreamTimeline, forum: ForumView) {
+        // A notice is signed by the relay; the people it names are actor and target.
+        val authors = stream.messages.flatMap { it.notice?.pubkeys ?: listOf(it.author) } +
+            stream.threads.values.flatMap { it.participants } + forum.posts.map { it.author }
+        c.requestProfiles(authors.distinct())
+        val loading = if (isForum) forum.loading else stream.loading
+        if (!loading && local.value.readMark == null) {
+            // Before the screen marks anything read: what was unread when the room opened.
+            val mark = openReadMark(c.readState.readAt.value, channelId, System.currentTimeMillis() / 1000)
+            local.update { if (it.readMark == null) it.copy(readMark = mark) else it }
+        }
+        if (isForum) {
+            // Own topics the list now has are done.
+            c.outbox.delivered(channelId, forum.posts.mapTo(HashSet()) { it.id })
+            mirror?.shown(forum.posts)
+            return
+        }
+        latestStream = stream
+        catchUp(stream)
+        // Own messages the timeline now has are done.
+        c.outbox.delivered(channelId, stream.messages.mapTo(HashSet()) { it.id })
+        mirror?.shown(stream.messages)
+    }
+
+    /**
+     * Before the list is placed: loads older pages while the first unread message is not in yet,
+     * one at a time, at most [CATCH_UP_PAGES] and [CATCH_UP_ROWS] rows, and places the list
+     * anyway after [CATCH_UP_TIMEOUT_MS]. Upstream Buzz loads up to the oldest unread message
+     * before positioning too (channel_detail_page.dart `_loadDeepLinkEvents`).
+     */
+    private fun catchUp(stream: StreamTimeline) {
+        if (caughtUp || stream.loading) return
+        val mark = local.value.readMark ?: return
+        // The page asked for is still on its way (a load that ends, also a failed one, raises the count).
+        val asked = catchUpAskedAt
+        if (asked != null && stream.olderLoads <= asked) return
+        if (catchUpPages < CATCH_UP_PAGES && needsOlderBeforePlacing(stream.messages, mark, stream.hasMore)) {
+            if (catchUpPages == 0) {
+                viewModelScope.launch {
+                    delay(CATCH_UP_TIMEOUT_MS)
+                    if (!caughtUp) placeNow(latestStream)
+                }
+            }
+            catchUpPages++
+            catchUpAskedAt = stream.olderLoads
+            local.update { it.copy(catchingUp = true) }
+            olderRequests.tryEmit(Unit)
+            return
+        }
+        placeNow(stream)
+    }
+
+    private fun placeNow(stream: StreamTimeline) {
+        caughtUp = true
+        local.update { l -> l.copy(catchingUp = false, readMark = l.readMark?.let { placedReadMark(stream.messages, it) }) }
+    }
+
+    /** Offline: connects now instead of waiting for the next try; a first page that failed is asked for again. */
+    fun retryConnection() {
+        client?.retryNow()
+        firstPageRetries.tryEmit(Unit)
+    }
+
+    /** Loads the next older page when the user scrolls to the oldest message. */
+    fun loadOlder() {
+        olderRequests.tryEmit(Unit)
+    }
+
+    /**
+     * The user scrolled down to a row of time [at]: the room is read up to there (the room mark is
+     * the newest top-level message reached; newer thread replies are read in their thread).
+     */
+    fun reached(at: Long) {
+        val c = client ?: return
+        if (isForum || state.value.loading || at <= local.value.reachedUpTo) return
+        local.update { it.copy(reachedUpTo = maxOf(it.reachedUpTo, at)) }
+        c.markRead(channelId, at)
+    }
+
+    /**
+     * A forum: these topic cards were on screen for a moment, showing activity up to the times
+     * given ([shown]). The room mark follows as far as no newer activity was left unseen
+     * ([forumReadMark]), checked against every loaded topic, also those "New" leaves out.
+     */
+    fun seenTopics(shown: Map<String, Long>) {
+        val c = client ?: return
+        val now = state.value
+        val open = local.value.readMark
+        if (!isForum || now.loading || open == null || shown.isEmpty()) return
+        val l = local.updateAndGet { old -> old.copy(seenTopics = old.seenTopics + shown.mapValues { (id, at) -> maxOf(at, old.seenTopics[id] ?: 0L) }) }
+        val all = forumCards(now.forum, ForumSort.ACTIVE, c.me, now.hidden, c.readState.readAt.value, open, l.seenUpTo)
+        val mark = forumReadMark(all, l.seenTopics, open) ?: return
+        if (mark <= local.value.reachedUpTo) return
+        local.update { it.copy(reachedUpTo = maxOf(it.reachedUpTo, mark)) }
+        c.markRead(channelId, mark)
+    }
+
+    /**
+     * A forum: the user opens a topic. The topic gets the mark its card's dot used, so its "New"
+     * line shows what the dot announced, though the list may have moved the room mark past it
+     * already; and what the topic shows now counts as seen for the dot.
+     */
+    fun openedTopic(id: String) {
+        val card = state.value.topics.firstOrNull { it.id == id } ?: return
+        val l = local.value
+        val marks = client?.readState?.readAt?.value
+        if (l.readMark != null && marks != null) holder.handTopicMark(id, topicCommentMark(id, marks, l.readMark, l.seenUpTo))
+        local.update { it.copy(seenUpTo = it.seenUpTo + (id to card.activityAt)) }
+    }
+
+    fun setSort(sort: ForumSort) = local.update { it.copy(sort = sort) }
+
+    /**
+     * Sends a message (a forum: a new topic). It shows at once, in the timeline or as a card
+     * on its way, which keeps the text until the relay has it.
+     */
+    fun send(text: String, chosen: List<MentionCandidate>) {
+        val c = client ?: return
+        // More than a message takes (the line about the limit shows): nothing goes, the text stays.
+        val attachments = if (attach == null) emptyList() else attach.take() ?: return
+        if (text.isBlank() && attachments.isEmpty()) return
+        val mentions = Mentions.recipients(text, chosen, state.value.members.toSet())
+        val localId = c.outbox.send(channelId, text, mentions, kind = outgoingKind, attachments = attachments)
+        mirror?.sent(localId, chosen, mentions)
+        local.update { it.copy(sendError = null, sentCount = it.sentCount + 1) }
+    }
+
+    fun resend(localId: String) {
+        client?.outbox?.resend(localId)
+    }
+
+    /** A failed message goes back into the composer (a forum: the new-topic sheet), text, mentions and attachments, and leaves the list. */
+    fun restore(localId: String) {
+        val draft = mirror?.takeBackInto(attach, localId) ?: return
+        local.update { it.copy(restored = draft) }
+    }
+
+    /** The room screen is gone for good: pictures and files picked and not sent go with it, as the composer's text does. */
+    override fun onCleared() {
+        attach?.discardAll()
+    }
+
+    fun join() {
+        val c = client ?: return
+        if (local.value.joining) return
+        local.update { it.copy(joining = true, sendError = null) }
+        viewModelScope.launch {
+            val error = publishError { c.joinRoom(channelId) }
+            local.update { it.copy(joining = false, sendError = error) }
+        }
+    }
+
+    fun toggleJoins(id: String) = local.update { it.copy(expanded = if (id in it.expanded) it.expanded - id else it.expanded + id) }
+
+    fun openInfo() = local.update { it.copy(infoOpen = true) }
+
+    fun closeInfo() = local.update { it.copy(infoOpen = false) }
+
+    /** "Hide person" from the action sheet, or "Show" on a hidden line: in every room on this device. */
+    fun setHidden(pubkey: String, on: Boolean) {
+        if (pubkey != client?.me) holder.setHidden(pubkey, on)
+    }
+
+    /** How agents' names read in the app's language; the screen passes it from the resources. */
+    fun setWording(words: PeopleWording) {
+        wording.value = words
+    }
+
+    /** Where a tapped buzz:// link goes, with the rooms and messages known now. */
+    fun route(link: BuzzLink): LinkTarget {
+        val now = state.value
+        val loaded = now.items.mapNotNullTo(HashSet()) { (it as? TimelineItem.Message)?.message?.id }
+        val rooms = client?.rooms?.value?.rooms.orEmpty()
+        return routeBuzzLink(link, channelId, loaded) { id -> rooms.firstOrNull { it.channel.id == id }?.channel?.type }
+    }
+}
+
+/** Older pages the room loads at most before its list is placed (with the first page, [CATCH_UP_ROWS] rows). */
+private const val CATCH_UP_PAGES = 3
+
+/** The list is placed after this long even if an older page has not come. */
+private const val CATCH_UP_TIMEOUT_MS = 15_000L
+
+/** Saved-state key of the room's unsent messages. */
+private const val UNSENT_KEY = "unsentMessages"
+
+/** Saved-state key of the pictures and files picked for the composer or the new-topic sheet. */
+private const val ATTACH_KEY = "pickedAttachments"
+
+private suspend fun <T> runCatchingNotCancelled(block: suspend () -> T): T? = try {
+    block()
+} catch (e: kotlinx.coroutines.CancellationException) {
+    throw e
+} catch (e: Exception) {
+    null
+}

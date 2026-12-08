@@ -75,6 +75,7 @@ The following are out of scope:
 ### Backup Exclusions
 - SQLCipher key material is excluded from Android cloud backup and device transfer
 - Nostr keys are excluded from backup
+- The community account key is excluded from backup and device transfer
 
 ### Encrypted Cloud Backup (FEAT-002, 0.1.3+)
 
@@ -115,6 +116,142 @@ Implementation references: [BackupRepository](androidApp/src/main/java/com/cruxc
   held in `EncryptedSharedPreferences` (Android Keystore-backed). Push
   failures retry on a 6-hour periodic worker; the token is refreshed on
   401/expired-token responses.
+
+### Community Client and Account
+- **In every build.** Release builds include the in-app community client
+  (*Settings → Community*); before, it was in feature and development builds
+  only. Nothing reaches the community server before the user joins or signs
+  in there.
+- **A second key, apart from the CruxCoach Account key.** The in-app
+  community client (Buzz, community.cruxcoach.org) signs with its own
+  community account by default, so the community does not learn the
+  public profile, zaps or shared climbs of a member.
+  - With the app's own key it is derived:
+    `HKDF-SHA256(ikm = app secret key, salt = "cruxcoach-community-key",
+    info = "v1")`. An output that is no valid secp256k1 key is not
+    reduced; the next try uses info `v1|1`, `v1|2`, and so on. Until the
+    server confirmed it as a member (an accepted invite or a sign-in), it
+    follows the app key, so restoring the app key brings the same
+    community account back; after that it stays, whatever happens to the
+    app key.
+  - With Amber it is random, because Amber does not hand out key material.
+    It is not part of the encrypted cloud backup; its way to another phone
+    is the export below.
+  - A key brought from the Buzz app ("Already a member?") replaces it, and
+    only while it is no member.
+  - A replaced key is never deleted (only "Remove from device" deletes
+    keys, see below): it stays among the earlier keys in the
+    same file, because an admin may have added it as a member without this
+    device knowing. Own key and earlier keys are written in one commit.
+    "Try an earlier key" takes them back one by one; the key derived from
+    the current app key stays derived, any other key taken back stays until
+    the app key changes. An invite is always claimed with the derived key,
+    not with a key taken back, so a new membership belongs to the key a
+    restored app key brings back.
+- **Storage.** EncryptedSharedPreferences (`community_account_secure`,
+  AES-256-GCM, key in Android Keystore), excluded from cloud backup and
+  device transfer. Importing another app key, switching to Amber and
+  deleting the local key never touch a key that is a member; a derived key
+  that is not yet one follows the app key, as above. A stored key that
+  cannot be read is an error and is never replaced.
+- **No link through public relays.** The app never asks public relays about
+  the community key; the first community profile holds only the name the
+  user types. Using the CruxCoach identity instead is an explicit switch
+  that warns that the link cannot be undone.
+- **Export.** By default as ncryptsec (NIP-49) with a password of at least
+  8 characters. As a plain nsec only after an extra tap, because the Buzz
+  app reads nothing else. Both appear only in dialogs that block
+  screenshots; the copy is marked sensitive and cleared after 60 seconds,
+  or, if the app was in the background then (Android hides the clipboard
+  from it), as soon as a community screen or the key dialog is in front
+  again, if the clipboard still holds the key; this also holds after
+  Android ended the app meanwhile. A key brought into the import field
+  from the clipboard (the Paste button, or a paste from the text menu or
+  keyboard) leaves it once it is taken or the dialog closes. The clipboard
+  is read only then, and only if it holds plain text.
+  Nothing is written to a file.
+- **Joining without a link.** "Join" reads the community's current public
+  invite from `https://community.cruxcoach.org/join` with an HTTP client of
+  its own: it follows no redirect, keeps no cookies, speaks https only and
+  accepts only a 302 to exactly `https://<host>/invite/v2.<43 base64url>`
+  of the same host (or 503, paused). The invite code lives only in the view
+  model's memory: never in saved state, preferences, logs, crash reports or
+  error texts (`CommunityInvite.toString` hides it). Nothing is sent before
+  the tap.
+- **Invite links.** In release builds `https://community.cruxcoach.org/invite/<code>`
+  opens the website, where the web join flow works; in the app, *Settings →
+  Community → Join* works without a link. The community server serves no
+  `assetlinks.json` yet, and on Android 11 and older the system verifies the
+  app's App Links only if every web host in the manifest serves one, so an
+  unverified community link in the release manifest would stop the verified
+  `cruxcoach.org` `/c/` and `/l/` links from opening the app. Once the server
+  serves `assetlinks.json`, the filter moves to the main manifest with
+  `autoVerify`. Until then only debug and feature builds declare it (debug
+  manifest, not verified). Wherever a link reaches `MainActivity`, also sent
+  explicitly by another app, the app takes only an exact invite of its own
+  community (https, that host, `/invite/<code>`, no query, fragment or
+  credentials), keeps the code in memory like the join pass
+  (`CommunityInviteInbox`, never in the navigation route or saved state) and
+  only opens Community: nothing is sent before "Join".
+- **Offline cache.** The last room list, the profiles shown and, per room,
+  forum topic and thread, the newest messages loaded (at most 200 of the last
+  30 days, with their reactions, edits and deletions) are kept as the relay
+  sent them in one SQLCipher file per community key
+  (`cruxcoach_community_<16 hex of that key>.db`), keyed from the database
+  master key with its own HKDF label and the community key as salt. No media,
+  no outbox, no read state. Private rooms' messages are cached too, because
+  the file is encrypted.
+- **Leaving and removing.** "Leave community" sends the NIP-43 leave
+  (kind 28936) and then removes the community from the device. "Remove from
+  device" deletes the community keys (own and earlier), read state,
+  favourites, muted rooms, hidden people, the offline cache of every community
+  key and the joined community on this
+  phone; the account on the server stays, and so does the identity choice,
+  so a join with the CruxCoach identity does not make a second account.
+  Both confirmations say when a key does not come back (random, imported
+  or earlier keys without a backup, whatever the mode); the backup is
+  offered whenever an own key exists.
+- **Notifications.** With the switch on (default), the notification worker
+  connects every 15 minutes while the app is not on screen and signs in with
+  the community key on this phone (never Amber). It asks for new messages in
+  the user's rooms (in muted rooms only those that mention the user), the
+  user's read state, and the senders' profile names when something notifies;
+  on the first check after joining, or after the switch or the permission was
+  off, it also reads up to 500 of the user's own messages from the last 30
+  days to learn their threads. A phone locked with a PIN, pattern or
+  password shows at most "New message in the community"; once unlocked, a
+  notification shows the room, the sender and an excerpt. The worker logs no
+  message, name or room. Off, Amber or not allowed: no connection, no
+  signature. When the relay refuses the key, later runs connect to nothing
+  until the app loads the room list again.
+- **Direct messages.** Community DMs (kinds 41010-41012 on the Buzz relay)
+  are not end-to-end encrypted, unlike the NIP-17 messages above: they are
+  NIP-29 messages in a hidden private group, so the relay and its operator
+  can read them, and an attachment opens for any community member with its
+  link. The relay keeps the messages, each DM's people (member list and
+  kind 39000) and, per user, the DMs they hid (relay-signed kind 30622, sent
+  only to that user). It also keeps the requests themselves as ordinary,
+  signed events that it does not restrict on reading (Buzz source at
+  d676c7b, not yet confirmed against a running relay): a hide (41012) in
+  the DM, so the DM's other people can see who hid it and when, and an open
+  (41010) outside any channel with one `p` tag per person, so any member may
+  be able to list who opened a DM with whom. The app sends 41010 when the
+  user opens a DM and when a hidden DM comes back after someone wrote in it
+  (as the Buzz phone app does), so each adds such a record. DMs have no
+  Leave, as in the Buzz apps. The phone keeps DMs like private rooms
+  (encrypted offline cache, read state on the relay); the notification check
+  asks for DM messages and for the relay's notices of DMs others opened
+  with the user (kind 44100), and stores no name. Every DM screen and DM
+  thread shows "Server can read".
+- **Release build check.** The community integration workflow
+  (`.github/workflows/community-integration.yml`) has an advisory job, `r8`,
+  that builds the minified release APK (signed with the debug key, because
+  the runner has no release signing configuration) and lists R8's warnings
+  about missing classes. It does not block a merge, uses no secrets and
+  never publishes or uploads an APK.
+- Leakage of the community key from `CommunityAccounts`,
+  `EncryptedCommunityKeyVault` or the export dialogs, and of an invite code
+  from the join pass or an invite link, is in scope.
 
 ### Shiny Wall Account Import (0.2.5+)
 - **Shiny Wall account import (read-only).** When the user connects a Shiny

@@ -1,0 +1,282 @@
+package com.cruxcoach.communityclient
+
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.updateAndGet
+import kotlinx.serialization.Serializable
+
+/** A message a shown notification counts: enough to check it against later read marks, no text. */
+@Serializable
+data class NotifyPosted(
+    val id: String,
+    val createdAt: Long,
+    val rootId: String? = null,
+    val catchUp: Boolean = false,
+    val inThread: Boolean = false,
+    /** The thread a tap opens for it (a forum comment: its topic); null for a top-level message. */
+    val thread: String? = null,
+) {
+    val unread: UnreadRules.Item get() = UnreadRules.Item(id, createdAt, rootId, catchUp, inThread)
+
+    companion object {
+        fun of(item: NotifyItem) = NotifyPosted(item.id, item.createdAt, item.unread.rootId, item.unread.channelCatchUp, item.unread.inThread, item.rootId)
+    }
+}
+
+/**
+ * What the background check keeps between runs, for one community key and host: times, ids and
+ * room names, never a message's text or a person's name.
+ */
+@Serializable
+data class NotifyState(
+    /** Covered up to here (unix seconds): checked, or the app was on screen. Null: the next run starts from now. */
+    val cursor: Long? = null,
+    /** The user's own messages back to the retention floor were read once, for their threads. */
+    val seeded: Boolean = false,
+    /**
+     * When notifications last started fresh (first run, switch on, allowed again): no check asks
+     * from before it, so the overlap never brings back what came before the user turned them on.
+     */
+    val startedAt: Long? = null,
+    /** Threads the user started or answered: root → the user's newest message there. */
+    val threads: Map<String, Long> = emptyMap(),
+    /** Messages notified: id → created_at, kept while a check still asks that far back. */
+    val notified: Map<String, Long> = emptyMap(),
+    /** Room → the messages its notification counts, while it shows. */
+    val posted: Map<String, List<NotifyPosted>> = emptyMap(),
+    /** The rooms the user is in, as the app last loaded them; null before it did. */
+    val rooms: List<NotifyRoom>? = null,
+    /** When a check last connected (unix seconds), answered or not. */
+    val asked: Long? = null,
+    /** The relay's own key as the app learned it (NIP-11 `self`): only notices it signed count. */
+    val relayKey: String? = null,
+    /** DMs whose messages a check could not read yet (a new DM's first ones): asked again from where they were left. */
+    val catchUp: Map<String, NotifyCatchUp> = emptyMap(),
+) {
+    fun encode(): String = CommunityJson.encodeToString(serializer(), this)
+
+    companion object {
+        fun decode(text: String?): NotifyState =
+            text?.let { runCatching { CommunityJson.decodeFromString(serializer(), it) }.getOrNull() } ?: NotifyState()
+    }
+}
+
+/** A DM whose messages a check could not read: from when the next check asks, and how often it failed. */
+@Serializable
+data class NotifyCatchUp(val from: Long, val tries: Int = 1)
+
+/** Where the state lives. The poller and the app both change it, each through [update]. */
+interface NotifyStateStore {
+    fun load(): NotifyState
+
+    /** Replaces the state with [change] of the current one, atomically; [change] may run more than once. */
+    fun update(change: (NotifyState) -> NotifyState): NotifyState
+}
+
+/** State kept in memory only, e.g. in tests. */
+class MemoryNotifyStateStore(initial: NotifyState = NotifyState()) : NotifyStateStore {
+    private val state = MutableStateFlow(initial)
+    override fun load(): NotifyState = state.value
+    override fun update(change: (NotifyState) -> NotifyState): NotifyState = state.updateAndGet(change)
+}
+
+/** One notification: one room, its messages counted, the newest one shown. */
+data class RoomNotice(
+    val room: NotifyRoom,
+    /** Unread messages it counts: those still unread from before and the new ones. */
+    val count: Int,
+    /** The newest message: its sender and excerpt show. */
+    val latest: NotifyItem,
+    /** The newest sender's display name, if the relay had a profile. */
+    val senderName: String?,
+    /** Every message counted is in this thread (a forum: topic): a tap opens it. */
+    val threadRoot: String?,
+)
+
+/** How a run ended, for the log (no content). */
+enum class NotifyOutcome { FIRST_RUN, NO_ROOMS, NO_ANSWER, NOT_MEMBER, CHECKED }
+
+/** What a run changes on the phone: notifications to show (or update) and rooms whose notification goes. */
+data class NotifyPlan(
+    val outcome: NotifyOutcome,
+    val post: List<RoomNotice> = emptyList(),
+    val cancel: Set<String> = emptySet(),
+)
+
+/**
+ * The background check between runs: from where it asks, what was notified, which notifications
+ * show and when they go. The first run after joining, after the switch went on or after
+ * notifications were allowed again starts from now, without a connection: no backlog.
+ */
+class CommunityNotifyPoller(private val store: NotifyStateStore, private val clock: UnixClock) {
+
+    /**
+     * A run that may not ask the relay. [onScreen]: the app is open and shows unread itself; the
+     * next run in the background asks from where the last one ended, so what is still unread then
+     * notifies (a first run starts from now). Otherwise (switch off, notifications not allowed,
+     * Amber) nothing shows, and the next run that may ask starts from then.
+     */
+    fun skip(onScreen: Boolean) {
+        store.update { state ->
+            when {
+                onScreen -> if (state.cursor == null) clock.nowSeconds().let { state.copy(cursor = it, startedAt = it, catchUp = emptyMap()) } else state
+                state.cursor == null && state.posted.isEmpty() && !state.seeded && state.catchUp.isEmpty() -> state
+                // Threads the user starts or answers meanwhile are not seen: the next check reads the
+                // user's own messages back to the floor again. The threads known stay. DMs not read
+                // yet are not asked again: what came before the next start stays without a notification.
+                else -> state.copy(cursor = null, startedAt = null, posted = emptyMap(), seeded = false, catchUp = emptyMap())
+            }
+        }
+    }
+
+    /** No check connected in the last [gapSeconds] (a clock that went back counts as none). */
+    fun mayAsk(gapSeconds: Long): Boolean {
+        val asked = store.load().asked ?: return true
+        val now = clock.nowSeconds()
+        return now < asked || now - asked >= gapSeconds
+    }
+
+    /** One run with [check]; [muted] and [hidden] as the user set them on this device, [localMarks] as the room list has them. */
+    suspend fun poll(check: CommunityNotifyCheck, muted: Set<String>, hidden: Set<String>, localMarks: Map<String, Long>): NotifyPlan {
+        val state = store.load()
+        val rooms = state.rooms?.takeIf { it.isNotEmpty() } ?: return NotifyPlan(NotifyOutcome.NO_ROOMS)
+        val cursor = state.cursor
+        if (cursor == null) {
+            store.update { if (it.cursor == null) clock.nowSeconds().let { now -> it.copy(cursor = now, startedAt = now, catchUp = emptyMap()) } else it }
+            return NotifyPlan(NotifyOutcome.FIRST_RUN)
+        }
+        val ask = NotifyAsk(
+            rooms = rooms,
+            since = maxOf(cursor - OVERLAP_SECONDS, state.startedAt ?: Long.MIN_VALUE),
+            myThreads = state.threads.keys,
+            seedThreads = !state.seeded,
+            localMarks = localMarks,
+            muted = muted,
+            hidden = hidden,
+            notified = state.notified.keys,
+            relayKey = state.relayKey,
+            // Never from before notifications started (a check that ended after they were turned off may have kept one).
+            catchUp = state.catchUp.filterValues { it.from >= (state.startedAt ?: Long.MIN_VALUE) }.mapValues { it.value.from },
+        )
+        store.update { it.copy(asked = clock.nowSeconds()) }
+        val found = when (val result = check.run(ask)) {
+            is NotifyCheckResult.Found -> result.findings
+            NotifyCheckResult.NoAnswer -> return NotifyPlan(NotifyOutcome.NO_ANSWER)
+            NotifyCheckResult.NotMember -> {
+                // Left or removed: no room list, so no run connects or signs again until the app loads
+                // one (a new membership); that one starts from then, as after joining.
+                var shown = emptySet<String>()
+                store.update { s -> shown = s.posted.keys; s.copy(rooms = null, posted = emptyMap(), cursor = null, startedAt = null, seeded = false, catchUp = emptyMap()) }
+                return NotifyPlan(NotifyOutcome.NOT_MEMBER, cancel = shown)
+            }
+        }
+        var plan = NotifyPlan(NotifyOutcome.CHECKED)
+        store.update { fresh -> commit(fresh, found).also { plan = it.second }.first }
+        return plan
+    }
+
+    private fun commit(state: NotifyState, found: NotifyFindings): Pair<NotifyState, NotifyPlan> {
+        val floor = ReadStateBlob.floor(found.at)
+        // DMs others opened while the app was closed: asked about from now on, until the app loads its list.
+        val known = state.rooms.orEmpty()
+        val withNew = known + found.newRooms.filter { new -> known.none { it.id == new.id } }
+        val rooms = withNew.associateBy { it.id }
+        val fresh = found.items.filter { it.channelId in rooms }.groupBy { it.channelId }
+        val posted = state.posted.toMutableMap()
+        val notices = ArrayList<RoomNotice>()
+        for ((roomId, items) in fresh) {
+            val earlier = posted[roomId].orEmpty().filter { old -> items.none { it.id == old.id } && UnreadRules.isUnread(old.unread, roomId, found.marks, floor) }
+            val all = earlier + items.map(NotifyPosted::of)
+            val latest = items.maxWith(NotifyRules.NEWEST_LAST)
+            val threads = all.map { it.thread }.distinct()
+            notices += RoomNotice(rooms.getValue(roomId), all.size, latest, found.names[latest.author], threads.singleOrNull())
+            posted[roomId] = all.sortedBy { it.createdAt }.takeLast(MAX_POSTED_PER_ROOM)
+        }
+        val cancel = goneFrom(posted, found.marks, floor, rooms.keys) - fresh.keys
+        cancel.forEach(posted::remove)
+        // Read now, or left: done. Not read: asked again from where it was left, a few times, while kept.
+        val failedAgain = found.askAgain.mapValues { (id, from) -> NotifyCatchUp(from, (state.catchUp[id]?.tries ?: 0) + 1) }
+        val catchUp = (state.catchUp - found.followedUp - found.askAgain.keys + failedAgain)
+            .filter { (id, c) -> id in rooms && c.tries <= MAX_CATCH_UP_TRIES && c.from >= floor }
+        // Kept as far back as a check still asks: the next one, or one that asks a DM again from earlier.
+        val since = found.at - OVERLAP_SECONDS
+        val keepFrom = minOf(since, catchUp.values.minOfOrNull { it.from } ?: since)
+        val notified = (state.notified + found.items.associate { it.id to it.createdAt })
+            .filterValues { it >= keepFrom }
+            .newest(MAX_NOTIFIED)
+        val threads = (state.threads + found.myThreads.mapValues { (root, at) -> maxOf(at, state.threads[root] ?: 0) })
+            .filterValues { it > floor }
+            .newest(MAX_THREADS)
+        val next = state.copy(
+            catchUp = catchUp,
+            rooms = if (withNew.size == known.size) state.rooms else withNew,
+            cursor = maxOf(state.cursor ?: 0, found.at),
+            seeded = true,
+            threads = threads,
+            notified = notified,
+            posted = posted,
+        )
+        return next to NotifyPlan(NotifyOutcome.CHECKED, notices, cancel)
+    }
+
+    /**
+     * The read marks moved ([marks], the merged view): rooms whose notification counts nothing
+     * unread any more. They are forgotten here; the caller takes the notifications away.
+     */
+    fun reconcile(marks: Map<String, Long>): Set<String> {
+        var gone = emptySet<String>()
+        store.update { state ->
+            if (state.posted.isEmpty()) return@update state
+            gone = goneFrom(state.posted, marks, ReadStateBlob.floor(clock.nowSeconds()), state.rooms?.map { it.id }?.toSet())
+            if (gone.isEmpty()) state else state.copy(posted = state.posted - gone)
+        }
+        return gone
+    }
+
+    /** The user opened [roomId] (or a thread in it): its notification goes. */
+    fun opened(roomId: String) {
+        store.update { state -> if (roomId in state.posted) state.copy(posted = state.posted - roomId) else state }
+    }
+
+    /**
+     * The rooms the user is in, as the app loaded them: their names title the notifications. Rooms
+     * the user left lose theirs; returned, for the caller to take away. [relayKey]: the relay's own
+     * key once the app knows it (null keeps the one known).
+     */
+    fun rememberRooms(rooms: List<NotifyRoom>, relayKey: String? = null): Set<String> {
+        var gone = emptySet<String>()
+        store.update { state ->
+            val ids = rooms.map { it.id }.toSet()
+            gone = state.posted.keys - ids
+            val key = relayKey ?: state.relayKey
+            if (state.rooms == rooms && gone.isEmpty() && key == state.relayKey) state
+            else state.copy(rooms = rooms, posted = state.posted - gone, relayKey = key)
+        }
+        return gone
+    }
+
+    /** Rooms in [posted] that count nothing unread against [marks], or that are no longer the user's ([rooms], when known). */
+    private fun goneFrom(posted: Map<String, List<NotifyPosted>>, marks: Map<String, Long>, floor: Long, rooms: Set<String>?): Set<String> =
+        posted.filter { (room, items) ->
+            (rooms != null && room !in rooms) || items.none { UnreadRules.isUnread(it.unread, room, marks, floor) }
+        }.keys
+
+    private fun Map<String, Long>.newest(limit: Int): Map<String, Long> =
+        if (size <= limit) this else entries.sortedByDescending { it.value }.take(limit).associate { it.key to it.value }
+
+    companion object {
+        /**
+         * Each check asks this far before the last one: a message may reach the relay after its
+         * `created_at` (a sender's clock, "send again" with the same signed event), and the relay
+         * takes `created_at` up to 900 s in the past. What was notified in the overlap is not
+         * notified again: the notified ids are kept for the same window. Never before
+         * [NotifyState.startedAt].
+         */
+        const val OVERLAP_SECONDS = 900L
+
+        /** How often a check asks again for the messages of a DM it could not read, after the first try. */
+        const val MAX_CATCH_UP_TRIES = 3
+        private const val MAX_NOTIFIED = 2_000
+        private const val MAX_THREADS = 500
+        private const val MAX_POSTED_PER_ROOM = 100
+    }
+}

@@ -1,0 +1,363 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The in-app community client (issue #61), in a file of its own. -->
+<resources>
+
+    <string name="community_client_title">Community</string>
+    <string name="community_client_connecting">Connecting…</string>
+    <string name="community_client_offline">Offline</string>
+
+    <string name="community_client_identity_local">You sign as %1$s with the app\'s own key.</string>
+    <string name="community_client_identity_amber">You sign as %1$s with Amber.</string>
+    <string name="community_client_copy_key">Copy key</string>
+
+    <string name="community_client_paste">Paste</string>
+    <string name="community_client_already_member">Already a member?</string>
+    <string name="community_client_rules_terms">Community rules</string>
+    <string name="community_client_rules_privacy">Privacy</string>
+    <string name="community_client_rules_age">I am old enough to join this community.</string>
+    <string name="community_client_join">Join</string>
+    <string name="community_account_try_earlier">Try an earlier key</string>
+    <string name="community_client_error_rate_limited">Too many tries. Wait a minute and try again.</string>
+    <string name="community_client_error_network">The community could not be reached. Check your connection.</string>
+
+    <string name="community_client_section_rooms">Rooms</string>
+    <string name="community_client_section_forums">Forums</string>
+    <string name="community_client_no_rooms">No rooms yet.</string>
+    <string name="community_client_join_room">Join</string>
+    <string name="community_client_join_failed">Could not join: %1$s</string>
+
+    <string name="community_client_message_hint">Message #%1$s</string>
+    <string name="community_client_no_messages">No messages yet. Say hello!</string>
+    <string name="community_client_no_posts">No topics yet.</string>
+    <string name="community_client_join_to_write">Join this room to write</string>
+    <string name="community_client_read_only">Only admins post</string>
+    <string name="community_client_follow_room">Add to my rooms</string>
+    <string name="community_client_send_failed">Not sent: %1$s</string>
+
+    <string name="community_client_thread_title">Thread</string>
+    <string name="community_client_post_title">Topic</string>
+    <string name="community_client_reply_hint">Reply in thread</string>
+    <string name="community_client_comment_hint">Write a comment</string>
+    <string name="community_client_reply_action">Reply</string>
+    <string name="community_client_edited">(edited)</string>
+    <string name="community_client_deleted">This message was deleted.</string>
+    <!-- Author of your own messages while you have no profile name -->
+    <string name="community_client_you">You</string>
+    <!-- Room notices from the server: %1$s and %2$s are names -->
+    <string name="community_client_notice_someone">Someone</string>
+    <string name="community_client_notice_joined">%1$s joined</string>
+    <string name="community_client_notice_added">%1$s added %2$s</string>
+    <string name="community_client_notice_left">%1$s left</string>
+    <string name="community_client_notice_removed">%1$s removed %2$s</string>
+    <string name="community_client_notice_topic">%1$s changed the topic to “%2$s”</string>
+    <string name="community_client_notice_topic_cleared">%1$s cleared the topic</string>
+    <string name="community_client_notice_purpose">%1$s changed the description to “%2$s”</string>
+    <string name="community_client_notice_purpose_cleared">%1$s cleared the description</string>
+    <string name="community_client_notice_created">%1$s created this room</string>
+    <string name="community_client_notice_archived">%1$s archived this room</string>
+    <string name="community_client_notice_unarchived">%1$s restored this room</string>
+    <!-- The same notices when they are about you -->
+    <string name="community_client_notice_you_joined">You joined</string>
+    <string name="community_client_notice_added_you">%1$s added you</string>
+    <string name="community_client_notice_you_left">You left</string>
+    <string name="community_client_notice_removed_you">%1$s removed you</string>
+    <plurals name="community_client_replies">
+        <item quantity="one">%d reply</item>
+        <item quantity="other">%d replies</item>
+    </plurals>
+    <plurals name="community_client_comments">
+        <item quantity="one">%d comment</item>
+        <item quantity="other">%d comments</item>
+    </plurals>
+    <!-- Display name at joining and in the room list -->
+    <string name="community_client_name_skip">Not now</string>
+    <string name="community_client_name_change">Change</string>
+    <string name="community_client_name_failed">Not saved: %1$s</string>
+
+    <!-- Amber: which signatures the community needs -->
+    <string name="community_client_amber_title">Signing with Amber</string>
+    <string name="community_client_amber_body">The community needs two kinds of signatures again and again: signing in (kind 22242) and loading messages over HTTP (kind 27235). When Amber asks for one of them the first time, choose “Always” under “Remember my choice for”, so it does not ask every time.\n\nDo not allow signing everything: Amber should still ask before each message you write.</string>
+
+    <!-- Why a message, a room join or the name was not saved -->
+    <string name="community_client_publish_sign_refused">Signing was refused.</string>
+    <string name="community_client_publish_not_allowed">The community does not allow this.</string>
+    <string name="community_client_publish_refused">The community did not accept it.</string>
+    <string name="community_client_publish_profile_unavailable">Your public profile could not be loaded. Try again.</string>
+
+    <!-- Message menu: reactions, edit, delete, remove, report -->
+    <string name="community_client_action_copy">Copy text</string>
+    <string name="community_client_action_edit">Edit</string>
+    <string name="community_client_action_delete">Delete</string>
+    <string name="community_client_action_remove">Remove message</string>
+    <string name="community_client_action_failed">That did not work: %1$s</string>
+    <string name="community_client_edit_title">Edit message</string>
+    <string name="community_client_delete_title">Delete this message?</string>
+    <string name="community_client_remove_title">Remove this message?</string>
+    <string name="community_client_report_message_title">Report message</string>
+    <string name="community_client_report_person_title">Report person</string>
+    <string name="community_client_report_body">Your report goes only to the community\'s moderators. Nobody else sees it.</string>
+    <string name="community_client_report_reason_hint">What happened? (optional)</string>
+    <string name="community_client_report_send">Send report</string>
+    <string name="community_client_report_sent">Report sent to the moderators.</string>
+    <string name="community_client_report_spam">Spam</string>
+    <string name="community_client_report_profanity">Insults or profanity</string>
+    <string name="community_client_report_impersonation">Pretends to be someone else</string>
+    <string name="community_client_report_nudity">Nudity</string>
+    <string name="community_client_report_illegal">Illegal content</string>
+    <string name="community_client_report_malware">Malware or a scam link</string>
+    <string name="community_client_report_other">Something else</string>
+    <string name="community_client_identity_own">Community account %1$s</string>
+    <string name="community_client_identity_new">Your own community account is made when you join.</string>
+    <string name="community_account_section">Account</string>
+    <string name="community_account_member_import">Bring your Buzz key</string>
+    <string name="community_account_import_body">Paste the key you exported from the Buzz app, or pick its file.</string>
+    <string name="community_account_import_key">Key (nsec)</string>
+    <string name="community_account_import_file">File</string>
+    <string name="community_account_import_confirm">Use this key</string>
+    <string name="community_account_import_invalid">That is not a key.</string>
+    <string name="community_account_import_needs_password">Enter the password.</string>
+    <string name="community_account_import_wrong_password">Wrong password.</string>
+    <string name="community_account_import_failed">The key was not saved.</string>
+    <string name="community_account_password">Password</string>
+    <string name="community_account_password_repeat">Repeat password</string>
+    <string name="community_account_export">Back up community account</string>
+    <string name="community_account_export_body">Encrypted with a password you choose (at least 8 characters).</string>
+    <string name="community_account_export_encrypt">Encrypt</string>
+    <string name="community_account_export_for_buzz">For the Buzz app (not encrypted)</string>
+    <string name="community_account_export_plain_warning">Anyone with this key can write as you. Paste it only into the Buzz app.</string>
+    <string name="community_account_export_show">Show</string>
+    <string name="community_account_export_hint">Read it back in CruxCoach with the password.</string>
+    <string name="community_account_export_plain_hint">In the Buzz app: Import a Nostr key.</string>
+    <string name="community_account_export_qr">QR code of the key</string>
+    <string name="community_account_copied">Copied. Cleared in %1$d s.</string>
+    <string name="community_account_use_identity">Use my CruxCoach identity</string>
+    <string name="community_account_use_identity_title">Use your CruxCoach identity?</string>
+    <string name="community_account_use_identity_body">Links your public profile to the community. This cannot be undone. You join again with it.</string>
+    <string name="community_account_use_own_title">Use the community account?</string>
+    <string name="community_account_use_own_body">You connect again with your own community account.</string>
+    <string name="community_account_switch">Switch</string>
+    <plurals name="community_client_unread">
+        <item quantity="one">%s new message</item>
+        <item quantity="other">%s new messages</item>
+    </plurals>
+
+    <!-- Room list: sections, filter, long-press menu, one-line messages -->
+    <string name="community_list_favorites">Favourites</string>
+    <string name="community_list_more">More rooms</string>
+    <string name="community_list_filter_all">All</string>
+    <string name="community_list_filter_unread">Unread</string>
+    <string name="community_list_mark_all_read">Mark all read</string>
+    <string name="community_list_retry">Retry</string>
+    <string name="community_list_rooms_failed">Rooms not loaded</string>
+    <string name="community_list_nothing_unread">Nothing unread</string>
+    <string name="community_list_favorite">Favourite</string>
+    <string name="community_list_mute">Mute</string>
+    <string name="community_list_leave">Leave</string>
+    <string name="community_list_leave_title">Leave #%1$s?</string>
+    <string name="community_list_leave_private">You can only come back if someone adds you again.</string>
+    <string name="community_list_room_failed">#%1$s: %2$s</string>
+    <string name="community_list_join_failed">Not joined</string>
+    <string name="community_list_leave_failed">Not left</string>
+    <string name="community_list_reason_network">offline</string>
+    <string name="community_list_reason_rate_limited">too many tries</string>
+    <string name="community_list_reason_sign_refused">signature refused</string>
+    <string name="community_list_reason_not_allowed">not allowed</string>
+    <string name="community_list_reason_refused">refused</string>
+    <string name="community_list_reason_only_owner">only owner</string>
+    <string name="community_list_mentioned">Mentions you</string>
+    <string name="community_list_muted">Muted</string>
+    <string name="community_list_options">Options</string>
+    <string name="community_list_reload">Reload</string>
+    <string name="community_list_private">Private</string>
+    <string name="community_list_info">\@ next to a room: someone mentioned you.\n\nCrossed-out bell: muted. The room keeps its count; it lights the dot in Settings only when someone mentions you.\n\nPress and hold a room for Favourite, Mute and Leave. Favourites and muted rooms are kept on this phone only. Pull the list down to load it again.</string>
+    <!-- The dot at Settings, Community -->
+    <string name="community_settings_unread">New messages</string>
+
+    <!-- Room screen: header chips, timeline rows, own messages on their way, links -->
+    <string name="community_room_info">Room info</string>
+    <string name="community_room_no_info">No description</string>
+    <string name="community_room_read_only">Read only</string>
+    <plurals name="community_room_members">
+        <item quantity="one">%d member</item>
+        <item quantity="other">%d members</item>
+    </plurals>
+    <string name="community_room_timer_minutes">%d min</string>
+    <string name="community_room_timer_hours">%d h</string>
+    <string name="community_room_timer_days">%d d</string>
+    <string name="community_room_timer_left">Without a new message, the room is archived in %1$s.</string>
+    <string name="community_room_timer_ttl">The room is archived %1$s after its last message.</string>
+    <string name="community_room_today">Today</string>
+    <string name="community_room_yesterday">Yesterday</string>
+    <string name="community_room_new">New</string>
+    <plurals name="community_room_joined">
+        <item quantity="one">+%d joined</item>
+        <item quantity="other">+%d joined</item>
+    </plurals>
+    <string name="community_room_to_newest">To the newest</string>
+    <string name="community_room_sending">Sending</string>
+    <string name="community_room_restore">Back to the composer</string>
+    <string name="community_room_follow">Follow</string>
+    <string name="community_room_link_unsupported">This link does not open here.</string>
+
+    <!-- Action sheet (S6b): report, hide, the honest delete line, report target -->
+    <string name="community_client_action_report">Report</string>
+    <string name="community_client_action_hide">Hide person</string>
+    <string name="community_client_delete_effect">Hidden for everyone. Stays stored on the server; attachments stay reachable.</string>
+    <string name="community_client_report_target_message">Message</string>
+    <string name="community_client_report_target_person">Person</string>
+
+    <!-- People: who reacted, role and agent chips, agent names, hidden people -->
+    <string name="community_reactors_title">Who reacted</string>
+    <string name="community_chip_owner">Owner</string>
+    <string name="community_chip_admin">Admin</string>
+    <string name="community_chip_agent">Agent</string>
+    <string name="community_chip_bot">Bot</string>
+    <string name="community_agent_info">AI agent – an external AI service processes messages to it</string>
+    <string name="community_agent_info_owner">AI agent of %1$s – an external AI service processes messages to it</string>
+    <string name="community_agent_name_of_owner">%1$s’s %2$s</string>
+    <string name="community_agent_name_marked">%1$s (agent)</string>
+    <string name="community_hidden_run">Hidden</string>
+    <string name="community_hidden_show">Show</string>
+    <string name="community_hidden_people">Hidden people</string>
+    <!-- Threads and forums (slice 7) -->
+    <string name="community_thread_also_in_room">also in room</string>
+    <string name="community_thread_open_room">Open %1$s</string>
+    <string name="community_forum_new_topic">New topic</string>
+    <string name="community_forum_topic_title_hint">Title</string>
+    <string name="community_forum_topic_body_hint">Details (optional)</string>
+    <string name="community_forum_sort_active">Active</string>
+    <string name="community_forum_sort_new">New</string>
+    <string name="community_forum_sort">Order of topics</string>
+    <string name="community_forum_last_comment">Last comment %1$s</string>
+    <string name="community_forum_unread">New activity</string>
+    <string name="community_forum_load_failed">Not loaded</string>
+
+    <!-- Start, joining in one pass, nickname, account (S8) -->
+    <string name="community_start_info_title">Joining</string>
+    <string name="community_start_info">Visible to all members\nYour community key and your nickname.\n\nWelcome\nA bot welcomes you by name, with a mention in #welcome-everyone.\n\nTest builds\nYour key, nickname and join time go to the CruxCoach test-build service, so members can share and install test builds.\n\nOperator\nThe operator of the server can read everything.\n\nDeleting\nDeleting only hides a post; it stays on the server.\n\nNotifications\nWith notifications on, the app asks the community server every 15 minutes, signed with your community key.\n\nBefore you tap\nNothing is sent before you tap Join.</string>
+    <string name="community_start_point_read">Read the rooms</string>
+    <string name="community_start_point_talk">Join in</string>
+    <string name="community_start_point_ask">Ask questions</string>
+    <string name="community_start_visible">Your nickname and your posts are visible to all members.</string>
+    <string name="community_start_invite_chip">Invite link</string>
+    <string name="community_start_not_member">Not a member (any more).</string>
+    <string name="community_rules_title">Rules</string>
+    <string name="community_rules_point_kind">Be kind, write in English</string>
+    <string name="community_rules_point_spam">No one else\'s data, no spam</string>
+    <string name="community_rules_point_mods">Moderators can remove posts and members</string>
+    <string name="community_rules_full">Rules (English)</string>
+    <string name="community_rules_accept">Accept</string>
+    <string name="community_join_full">Joining is full right now.</string>
+    <string name="community_join_paused">Joining is paused.</string>
+    <string name="community_join_offline">Offline.</string>
+    <string name="community_join_rate_limited_wait">Wait %1$d s.</string>
+    <string name="community_join_rate_limited">Too many tries.</string>
+    <string name="community_join_policy_changed">Rules changed. Accept again.</string>
+    <string name="community_join_invalid">Invite not valid.</string>
+    <string name="community_join_sign_refused">Signature refused.</string>
+    <string name="community_join_server">Joining did not work.</string>
+    <string name="community_name_title">Your nickname</string>
+    <string name="community_name_label">Nickname</string>
+    <string name="community_name_visible">Visible to all members</string>
+    <string name="community_name_none">No nickname</string>
+    <string name="community_account_remove">Remove from device</string>
+    <string name="community_account_leave">Leave community</string>
+    <string name="community_account_advanced">Advanced</string>
+    <string name="community_account_remove_title">Remove from this device?</string>
+    <string name="community_account_remove_body">Key, read state and room settings leave this phone. Your account stays.</string>
+    <string name="community_account_remove_key_lost">Without a backup the key is gone for good.</string>
+    <string name="community_account_remove_confirm">Remove</string>
+    <string name="community_account_leave_title">Leave the community?</string>
+    <string name="community_account_leave_body">You are then no longer a member. Your posts stay visible.</string>
+    <string name="community_account_leave_admin">Your admin role ends.</string>
+    <string name="community_account_leave_confirm">Leave</string>
+    <string name="community_account_leave_failed">Not left: %1$s</string>
+
+    <!-- Notifications (slice 11) -->
+    <string name="community_notify_channel">Community</string>
+    <string name="community_notify_channel_desc">Mentions and replies in the community</string>
+    <string name="community_notify_row">Notifications</string>
+    <string name="community_notify_interval">15 min</string>
+    <string name="community_notify_interval_spoken">every 15 minutes</string>
+    <string name="community_notify_amber">Only while the app is open</string>
+    <string name="community_notify_off">Notifications off</string>
+    <string name="community_notify_allow">Allow</string>
+    <string name="community_notify_settings">Settings</string>
+    <string name="community_notify_public">New message in the community</string>
+    <string name="community_notify_picture">Picture</string>
+    <string name="community_notify_file">File</string>
+    <string name="community_notify_video">Video</string>
+    <string name="community_notify_voice">Voice message</string>
+    <plurals name="community_notify_count">
+        <item quantity="one">%d new message</item>
+        <item quantity="other">%d new messages</item>
+    </plurals>
+
+    <!-- Media (slice 9) -->
+    <string name="community_media_load_images">Load images</string>
+    <string name="community_media_failed">Not loaded</string>
+    <string name="community_media_corrupt">File damaged</string>
+    <string name="community_media_too_large">Too large</string>
+    <string name="community_media_unplayable">Can’t be played here</string>
+    <string name="community_media_save">Save</string>
+    <string name="community_media_saved">Saved</string>
+    <string name="community_media_save_failed">Not saved</string>
+    <string name="community_media_program">Program</string>
+    <string name="community_media_file">File %1$s</string>
+    <string name="community_media_open">Show large</string>
+    <string name="community_media_close">Close</string>
+    <string name="community_media_position">%1$d of %2$d</string>
+    <string name="community_media_video">Video</string>
+    <string name="community_media_video_duration">Video, %1$s</string>
+    <string name="community_media_play">Play</string>
+    <string name="community_media_pause">Pause</string>
+    <string name="community_media_voice_playing">Voice message, %1$s, playing</string>
+    <string name="community_media_voice_paused">Voice message, %1$s, paused</string>
+
+    <!-- S10: sending pictures and files -->
+    <string name="community_attach_add">Add picture or file</string>
+    <string name="community_attach_photo">Photo</string>
+    <string name="community_attach_camera">Camera</string>
+    <string name="community_attach_file">File</string>
+    <string name="community_attach_image_item">Picture %1$d</string>
+    <string name="community_attach_preparing">Preparing</string>
+    <string name="community_attach_remove">Remove %1$s</string>
+    <string name="community_attach_too_big_image">Too big · max. 40 MB</string>
+    <string name="community_attach_too_big_file">Too big · max. 100 MB</string>
+    <string name="community_attach_audio">No audio files</string>
+    <string name="community_attach_program">No programs</string>
+    <string name="community_attach_video">No videos yet</string>
+    <string name="community_attach_unsupported">Type not possible</string>
+    <string name="community_attach_unreadable">Not readable</string>
+    <string name="community_attach_limit">At most 10</string>
+    <string name="community_attach_camera_refused">Camera not allowed</string>
+    <string name="community_attach_settings">Settings</string>
+    <string name="community_attach_dismiss">Hide</string>
+    <string name="community_camera_shutter">Take photo</string>
+    <string name="community_camera_unavailable">No camera</string>
+    <string name="community_upload_percent">%1$d%%</string>
+    <string name="community_upload_progress">Uploading, %1$d%%</string>
+
+    <!-- Direct messages (DMs): not end-to-end encrypted, the chip and sheet say so. -->
+    <string name="community_dm_section">Direct</string>
+    <string name="community_dm_new">New message</string>
+    <string name="community_dm_new_chip">New</string>
+    <string name="community_dm_server_reads">Server can read</string>
+    <string name="community_dm_honesty_e2e">Not end-to-end encrypted.</string>
+    <string name="community_dm_honesty_operator">The server operator can read it.</string>
+    <string name="community_dm_honesty_links">Attachments: any member with the link can open them.</string>
+    <string name="community_dm_attach_note">Attachment: any member with the link can open it</string>
+    <string name="community_dm_hide">Hide</string>
+    <string name="community_dm_hide_failed">Not hidden</string>
+    <string name="community_dm_add">Add person</string>
+    <string name="community_dm_add_done">Add</string>
+    <string name="community_dm_message">Message</string>
+    <string name="community_dm_hint">Message %1$s</string>
+    <string name="community_dm_untitled">Direct message</string>
+    <string name="community_dm_search">Search names</string>
+    <string name="community_dm_open">Open</string>
+    <string name="community_dm_nobody">No one found</string>
+    <string name="community_dm_unpick">Remove %1$s</string>
+    <string name="community_dm_failed">%1$s: %2$s</string>
+    <string name="community_dm_more">+%1$d more</string>
+</resources>

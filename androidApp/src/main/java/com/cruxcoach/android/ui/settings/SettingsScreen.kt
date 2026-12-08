@@ -36,8 +36,6 @@ import com.cruxcoach.android.ui.common.RestTimerBannerSlot
 import com.cruxcoach.android.ui.common.SyncStatusBannerSlot
 import com.cruxcoach.android.ui.common.BleStatusArea
 import com.cruxcoach.android.ui.common.openUriOrToast
-import com.cruxcoach.android.ui.devcontact.COMMUNITY_JOIN_URL
-import com.cruxcoach.android.ui.devcontact.CommunityJoinSection
 import com.cruxcoach.android.ui.devcontact.DevContactSection
 import androidx.compose.ui.res.stringResource
 import com.cruxcoach.android.R
@@ -71,6 +69,10 @@ internal fun SettingsScreen(
     onDonateClick: () -> Unit = {},
     /** The training area's settings; null hides the row. */
     onNavigateToTrainingSettings: (() -> Unit)? = null,
+    /** The Community row opens the in-app community client. */
+    onNavigateToCommunity: () -> Unit = {},
+    /** A community room the user did not mute has unread messages: a dot at the Community row. */
+    communityDot: Boolean = false,
     viewModel: SettingsViewModel = hiltViewModel(),
     backupViewModel: BackupSettingsViewModel = hiltViewModel(),
     // Created on their own pages only: opening the settings must not open the
@@ -158,11 +160,15 @@ internal fun SettingsScreen(
             SyncStatusBannerSlot()
             BleStatusArea()
         },
-        externalPages = listOfNotNull(onNavigateToTrainingSettings?.let { SettingsPage.TRAINING to it }).toMap(),
+        externalPages = listOfNotNull(
+            onNavigateToTrainingSettings?.let { SettingsPage.TRAINING to it },
+            SettingsPage.COMMUNITY to onNavigateToCommunity,
+        ).toMap(),
+        dots = if (communityDot) mapOf(SettingsPage.COMMUNITY to stringResource(R.string.community_settings_unread)) else emptyMap(),
     ) { page ->
         when (page) {
-            // Opens the training area's settings screen; never a page here.
-            SettingsPage.TRAINING -> Unit
+            // Open the training area's settings and the community client; never a page here.
+            SettingsPage.TRAINING, SettingsPage.COMMUNITY -> Unit
             SettingsPage.DISPLAY -> {
                 SettingsSectionCard {
                     LanguageSection()
@@ -455,13 +461,6 @@ internal fun SettingsScreen(
                         onCategoryChange = { cat, enabled -> viewModel.updateAnnouncementCategory(cat, enabled) },
                         onDrainQueue = { viewModel.drainQueue() }
                     )
-                }
-            }
-            SettingsPage.COMMUNITY -> {
-                val uriHandler = LocalUriHandler.current
-                val context = LocalContext.current
-                SettingsSectionCard {
-                    CommunityJoinSection(onJoin = { uriHandler.openUriOrToast(context, COMMUNITY_JOIN_URL) })
                 }
             }
             SettingsPage.ABOUT -> {
