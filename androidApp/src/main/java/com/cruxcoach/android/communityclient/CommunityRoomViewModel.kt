@@ -8,6 +8,7 @@ import com.cruxcoach.communityclient.ChannelMember
 import com.cruxcoach.communityclient.ChannelType
 import com.cruxcoach.communityclient.CommunityClient
 import com.cruxcoach.communityclient.CommunityKinds
+import com.cruxcoach.communityclient.CommunityMessage
 import com.cruxcoach.communityclient.ForumView
 import com.cruxcoach.communityclient.Mentions
 import com.cruxcoach.communityclient.MentionCandidate
@@ -26,7 +27,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
@@ -164,7 +164,7 @@ class CommunityRoomViewModel @Inject constructor(
             val now = System.currentTimeMillis() / 1000
             val members = l.members.orEmpty()
             val shown = shownPeople(stream.messages) + stream.threads.values.flatMap { it.participants } + forum.posts.map { it.author }
-            RoomScreenState(
+            val screen = RoomScreenState(
                 channelId = channelId,
                 room = room,
                 isForum = isForum,
@@ -207,9 +207,10 @@ class CommunityRoomViewModel @Inject constructor(
                 restored = l.restored,
                 connection = problem ?: firstPageProblem(stream.loading, stream.error),
             )
-        }.let { base -> combine(base, dm.info) { s, info -> s.copy(dm = info) } }
+            BuiltState(screen, own = (if (isForum) forum.posts else stream.messages).filter { it.author == c.me })
+        }.let { base -> combine(base, dm.info) { built, info -> BuiltState(built.state.copy(dm = info), built.own) } }
             // Built in the background: the steps read only their inputs and the view model's fixed values.
-            .flowOn(Dispatchers.Default)
+            .shownThen(Dispatchers.Default) { own -> delivered(c, own) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), RoomScreenState(channelId = channelId, isForum = isForum, me = c.me))
     }
 
@@ -226,17 +227,18 @@ class CommunityRoomViewModel @Inject constructor(
             val mark = openReadMark(c.readState.readAt.value, channelId, System.currentTimeMillis() / 1000)
             local.update { if (it.readMark == null) it.copy(readMark = mark) else it }
         }
-        if (isForum) {
-            // Own topics the list now has are done.
-            c.outbox.delivered(channelId, forum.posts.mapTo(HashSet()) { it.id })
-            mirror?.shown(forum.posts)
-            return
-        }
+        if (isForum) return
         latestStream = stream
         catchUp(stream)
-        // Own messages the timeline now has are done.
-        c.outbox.delivered(channelId, stream.messages.mapTo(HashSet()) { it.id })
-        mirror?.shown(stream.messages)
+    }
+
+    /**
+     * Own messages (a forum: topics) that a state made from the relay's content shows are done;
+     * one put back after the app ended that it shows went out after all.
+     */
+    private fun delivered(c: CommunityClient, own: List<CommunityMessage>) {
+        c.outbox.delivered(channelId, own.mapTo(HashSet()) { it.id })
+        mirror?.shown(own)
     }
 
     /**
