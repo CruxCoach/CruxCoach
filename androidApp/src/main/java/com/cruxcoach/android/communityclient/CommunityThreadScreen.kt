@@ -112,6 +112,7 @@ fun CommunityThreadScreen(
                 onMenu = sheets::openMenu,
                 onToggleReaction = { message, emoji -> viewModel.actions.toggleReaction(message, emoji) },
                 onShowReactors = sheets::openReactors,
+                justSent = viewModel.justSent,
                 onShowPerson = { viewModel.setHidden(it, false) },
                 onOpenRoom = { onOpenRoom(viewModel.channelId, viewModel.type, null) },
                 dm = dmActions(viewModel.dm),

@@ -89,6 +89,8 @@ data class RoomActions(
     val onToggleReaction: (CommunityMessage, String) -> Unit = { _, _ -> },
     /** Long press on a reaction: who reacted with it. */
     val onShowReactors: (CommunityMessage, String) -> Unit = { _, _ -> },
+    /** The user's messages sent since the state was built, drawn at once; null: only the state's rows. */
+    val justSent: InstantSends? = null,
     /** "Show" on a hidden person's line: shows the person again everywhere. */
     val onShowPerson: (String) -> Unit = {},
     /** The room chip on a thread's head: back to its room. */
@@ -176,6 +178,7 @@ fun CommunityRoomScreen(
                 onMenu = sheets::openMenu,
                 onToggleReaction = { message, emoji -> viewModel.actions.toggleReaction(message, emoji) },
                 onShowReactors = sheets::openReactors,
+                justSent = viewModel.justSent,
                 onShowPerson = { viewModel.setHidden(it, false) },
                 onSort = viewModel::setSort,
                 onSeenTopics = viewModel::seenTopics,

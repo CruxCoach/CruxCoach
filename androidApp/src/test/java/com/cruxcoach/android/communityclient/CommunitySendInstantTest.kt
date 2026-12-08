@@ -5,12 +5,20 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.text.AnnotatedString
 import com.cruxcoach.communityclient.ChannelType
 import com.cruxcoach.communityclient.CommunityChannel
 import com.cruxcoach.communityclient.CommunityEvent
@@ -18,6 +26,12 @@ import com.cruxcoach.communityclient.CommunityMessage
 import com.cruxcoach.communityclient.OutgoingMessage
 import com.cruxcoach.communityclient.OutgoingState
 import com.cruxcoach.communityclient.RoomListItem
+import com.cruxcoach.communityclient.RoomOutbox
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -64,6 +78,15 @@ class CommunitySendInstantTest {
     private fun rows(messages: List<CommunityMessage>, outgoing: List<OutgoingMessage>, shownAs: Map<String, String> = emptyMap()) =
         buildTimeline(messages, emptyMap(), outgoing, me, null, emptySet(), emptySet()) { it / 86_400 }.ownRows(outgoing, shownAs, me)
 
+    /**
+     * One frame, with the clock stopped, after the changes made so far reached the composition
+     * (on the phone the snapshot's apply runs before the next frame; here the looper runs it).
+     */
+    private fun nextFrame() {
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeByFrame()
+    }
+
     /** The newest row in the list's last layout: its key and height. */
     private fun LazyListState.newest() = layoutInfo.visibleItemsInfo.last().let { it.key to it.size }
 
@@ -98,12 +121,69 @@ class CommunitySendInstantTest {
         compose.mainClock.autoAdvance = false
         for (next in 1..2) {
             compose.runOnIdle { step = next }
-            compose.mainClock.advanceTimeByFrame()
+            nextFrame()
+            // Drawn in this very frame: the row is the relay's copy now, not the message on its way.
+            val copyRow = hasTestTag("community_message") and hasAnyDescendant(hasText("Tape"))
+            assertEquals("step $next", 1, compose.onAllNodes(copyRow, useUnmergedTree = true).fetchSemanticsNodes().size)
             assertEquals("step $next", "local-1" to height, compose.runOnIdle { list.newest() })
             assertEquals("step $next", 1, compose.onAllNodes(ownRow, useUnmergedTree = true).fetchSemanticsNodes().size)
             // The relay said OK: its one tick, told by its description.
             assertEquals("step $next", 1, compose.onAllNodes(hasTestTag("community_outgoing_stored") and hasContentDescription("On the server"), useUnmergedTree = true).fetchSemanticsNodes().size)
         }
-        compose.onNode(hasTestTag("community_message") and hasAnyDescendant(hasText("Tape")), useUnmergedTree = true).assertExists()
+    }
+
+    /**
+     * The tap on "Send": in the first frame after it the field is empty and the new row is there
+     * with its text, at the bottom of the list in full, with the clock, while the state (built in
+     * the background) does not have it yet. The state comes with the row: still one row, same key,
+     * same height. Before, the row came only with the state, frames after the tap.
+     */
+    @Test
+    fun aTapOnSend_showsItsRowInTheFirstFrame_andTheStateKeepsIt() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val outbox = RoomOutbox(
+            scope,
+            { u -> CommunityEvent(hex(900), me, u.createdAt, u.kind, u.tags, u.content, "5a".repeat(64)) },
+            { awaitCancellation() },
+            { t0 + 1_500 },
+        )
+        val sends = InstantSends(me, { it / 86_400 })
+        sends.follow(outbox.items, scope) { it.channelId == room.channel.id && it.inRoomTimeline }
+        var built by mutableStateOf(rows(messages, emptyList()))
+        lateinit var list: LazyListState
+        compose.setContent {
+            list = rememberLazyListState()
+            val actions = remember {
+                RoomActions(onSend = { text, _ -> outbox.send(room.channel.id, text, emptyList()); true }, justSent = sends)
+            }
+            CommunityRoomContent(state(built), actions, listState = list)
+        }
+        // A line of plain words: drawn at once (Markdown is parsed a frame later, see CommunityMarkdown).
+        val line = "Bin um 19 Uhr da."
+        compose.onNodeWithTag("community_composer").performTextInput(line)
+        compose.waitForIdle()
+        val field = hasTestTag("community_composer")
+        val newRow = hasTestTag("community_outgoing") and hasAnyDescendant(hasText(line))
+
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithTag("community_send").performClick()
+        nextFrame()
+        val localId = outbox.items.value.single().localId
+        compose.onNode(field).assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
+        assertEquals(1, compose.onAllNodes(newRow, useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(1, compose.onAllNodes(hasTestTag("community_outgoing_pending") and hasContentDescription("Sending"), useUnmergedTree = true).fetchSemanticsNodes().size)
+        val (key, height) = compose.runOnIdle { list.newest() }
+        assertEquals(localId, key)
+        compose.runOnIdle {
+            val last = list.layoutInfo.visibleItemsInfo.last()
+            assertTrue("the row is drawn in full", last.offset + last.size <= list.layoutInfo.viewportEndOffset)
+        }
+
+        // The background build: the state with the row on its way, as the outbox has it now.
+        compose.runOnIdle { built = rows(messages, outbox.items.value) }
+        nextFrame()
+        assertEquals(localId to height, compose.runOnIdle { list.newest() })
+        assertEquals(1, compose.onAllNodes(newRow, useUnmergedTree = true).fetchSemanticsNodes().size)
+        scope.cancel()
     }
 }

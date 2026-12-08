@@ -109,7 +109,15 @@ fun rememberTimelineScroll(): TimelineScroll =
  */
 @Composable
 internal fun Timeline(state: RoomScreenState, actions: RoomActions, listState: LazyListState, scroll: TimelineScroll) {
-    val items = state.items
+    val sends = actions.justSent
+    // A message just sent is drawn in the frame after the tap, before the state has it; the list goes down to it in that frame.
+    val items = sends?.rows(state.items) ?: state.items
+    sends?.Drawn(state.items) {
+        if (scroll.positioned && items.isNotEmpty()) {
+            scroll.anchor = BOTTOM
+            listState.requestScrollToItem(items.lastIndex, PAST_LAST_ROW)
+        }
+    }
     if (items.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             if (state.loading) CircularProgressIndicator()

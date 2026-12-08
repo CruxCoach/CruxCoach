@@ -120,6 +120,11 @@ class CommunityRoomViewModel @Inject constructor(
         )
     }
 
+    /** The room's messages from the tap that sends them until [state] has their rows; not in a forum. */
+    internal val justSent: InstantSends? = client?.takeIf { !isForum }?.let { c ->
+        InstantSends(c.me, ::dayOf).also { sends -> sends.follow(c.outbox.items, viewModelScope) { it.channelId == channelId && it.inRoomTimeline } }
+    }
+
     /** Pictures and files picked for the composer (a forum: the new-topic sheet); null without a client or media. */
     internal val attach: AttachmentDraft? = if (client != null && media != null) {
         AttachmentDraft(media.preparer, media.outgoing, savedState, ATTACH_KEY, viewModelScope)

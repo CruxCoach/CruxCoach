@@ -107,6 +107,11 @@ class CommunityThreadViewModel @Inject constructor(
         )
     }
 
+    /** The thread's replies from the tap that sends them until [state] has their rows. */
+    internal val justSent: InstantSends? = client?.let { c ->
+        InstantSends(c.me, ::dayOf).also { sends -> sends.follow(c.outbox.items, viewModelScope) { it.channelId == channelId && it.inThread(rootId) } }
+    }
+
     /** Pictures and files picked for the reply (a forum: the comment); null without a client or media. */
     internal val attach: AttachmentDraft? = if (client != null && media != null) {
         AttachmentDraft(media.preparer, media.outgoing, savedState, ATTACH_REPLY_KEY, viewModelScope)
