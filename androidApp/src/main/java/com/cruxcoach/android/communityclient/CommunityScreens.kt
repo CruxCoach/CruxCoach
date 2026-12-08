@@ -1,6 +1,7 @@
 package com.cruxcoach.android.communityclient
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -27,6 +28,8 @@ fun CommunityHomeScreen(
     listViewModel: CommunityListViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    // Above the branches: the room list keeps its place while the account shows instead.
+    val listState = rememberLazyListState()
     ClearCopiedKeyOnFocus()
     val member = state.enabled && state.joined && !state.notMember
     val showList = member && !state.askName
@@ -45,6 +48,7 @@ fun CommunityHomeScreen(
                 state = list,
                 actions = rememberListActions(listViewModel, onOpenRoom, onOpenAccount = { accountOpen = true }, onSearch = onOpenSearch),
                 onNavigateBack = onNavigateBack,
+                listState = listState,
             )
         }
         member -> CommunityNameScreen(state.name, onSave = viewModel::saveName, onSkip = viewModel::skipName, onBack = onNavigateBack)
