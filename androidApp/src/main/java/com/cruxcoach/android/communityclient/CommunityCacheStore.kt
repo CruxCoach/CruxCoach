@@ -50,7 +50,8 @@ internal object CommunityCacheFiles {
  * label and the key as salt ([open]). The file opens on first use; all its work runs on
  * [CommunityCacheFiles.io]. A file that does not open, is corrupt or has another schema is deleted
  * and made again; if that fails too, the cache stays empty for this client. It only saves time:
- * losing it loses nothing. Logs say only what happened, never what the file holds.
+ * losing it loses nothing but the composer drafts it also keeps ([DraftStore]). Logs say only
+ * what happened, never what the file holds.
  */
 internal class SqlCommunityCache(
     private val context: Context,
@@ -60,7 +61,7 @@ internal class SqlCommunityCache(
     private val io: CoroutineDispatcher = CommunityCacheFiles.io,
     /** Opens the file with its key: SQLCipher in the app, plain SQLite in JVM tests. */
     private val open: (fileName: String) -> SqlDriver,
-) : CommunityCache {
+) : CommunityCache, DraftStore {
     private var driver: SqlDriver? = null
     private var queries: CommunityCacheQueries? = null
     private var unusable = false
@@ -94,7 +95,10 @@ internal class SqlCommunityCache(
         return null
     }
 
-    /** Empties a file of another key or community, and drops what is past the limits ([CachePolicy.viewsToDrop]). */
+    /**
+     * Empties a file of another key or community, drafts included, and drops what is past the
+     * limits ([CachePolicy.viewsToDrop], [DraftLimits.toDrop]).
+     */
     private fun prepare(q: CommunityCacheQueries) {
         val now = clock.nowSeconds()
         q.transaction {
@@ -105,6 +109,8 @@ internal class SqlCommunityCache(
             }
             val views = q.viewSummary().executeAsList().map { CachedViewInfo(it.view_key, it.newest ?: 0, it.saved ?: 0) }
             CachePolicy.viewsToDrop(views, now).forEach { q.clearView(it) }
+            val drafts = q.draftSizes { room, root, at, chars -> DraftLimits.Size(DraftKey(room, root), at, chars) }.executeAsList()
+            DraftLimits.toDrop(drafts, now).forEach { q.deleteDraft(it.room, it.root) }
         }
     }
 
@@ -154,21 +160,60 @@ internal class SqlCommunityCache(
     }
 
     /**
-     * Closes the file once the work asked before is done; work asked later fails, and the client
-     * reads that as an empty cache. Never opens the file again.
+     * The relay's room list has the user in [rooms] only: the drafts of every other room and DM go,
+     * with those of their threads and topics (a room left on another device, or one the user was
+     * removed from, also while it stays listed as an open room).
+     */
+    override suspend fun keepMemberRooms(rooms: Set<String>) {
+        withContext<Unit>(io) {
+            val q = queries() ?: return@withContext
+            val gone = q.draftRooms().executeAsList().filter { it !in rooms }
+            if (gone.isNotEmpty()) q.transaction { gone.forEach { q.clearRoomDrafts(it) } }
+        }
+    }
+
+    override suspend fun drafts(): Map<DraftKey, ComposerDraft> = withContext(io) {
+        val q = queries() ?: return@withContext emptyMap()
+        q.allDrafts { room, root, text, mentions, at -> DraftKey(room, root) to ComposerDraft(text, DraftMentions.decode(mentions), at) }
+            .executeAsList()
+            .toMap()
+    }
+
+    override suspend fun putDraft(key: DraftKey, draft: ComposerDraft) {
+        withContext<Unit>(io) {
+            val q = queries() ?: return@withContext
+            if (draft.text.length > DraftLimits.MAX_CHARS) {
+                q.deleteDraft(key.room, key.root)
+            } else {
+                q.putDraft(key.room, key.root, draft.text, DraftMentions.encode(draft.mentions), draft.updatedAt)
+            }
+        }
+    }
+
+    override suspend fun deleteDraft(key: DraftKey) {
+        withContext<Unit>(io) { queries()?.deleteDraft(key.room, key.root) }
+    }
+
+    override suspend fun clearRoomDrafts(room: String) {
+        withContext<Unit>(io) { queries()?.clearRoomDrafts(room) }
+    }
+
+    /**
+     * Closes the file once the work asked before is done (a draft written on the way out among it);
+     * work asked later fails, and the client reads that as an empty cache. Never opens the file again.
      */
     fun close(scope: CoroutineScope) {
-        closed = true
         scope.launch(io) { closeNow() }
     }
 
     /** [close] on the caller's coroutine, for tests that wait for it. */
     suspend fun closeAndWait() {
-        closed = true
         withContext(io) { closeNow() }
     }
 
+    /** On [io], after the work asked before: work asked later finds it closed. */
     private fun closeNow() {
+        closed = true
         runCatching { driver?.close() }
         driver = null
         queries = null

@@ -44,6 +44,16 @@ interface CommunityCache {
     suspend fun keepRooms(rooms: Set<String>)
 
     /**
+     * The relay's room list has the user in [rooms] (rooms and DMs) and in no other: what the cache
+     * keeps only for the user's own rooms goes for the others (on Android, the composer drafts).
+     * Told only with a list the relay answered in full: never with one from the cache, nor when
+     * the relay's answer holds none of the user's memberships (a relay whose query failed may still
+     * end its answer) or as many as were asked for (it may be cut off), nor when the connection
+     * dropped and signed in again before the answer ended (part of it may come from each).
+     */
+    suspend fun keepMemberRooms(rooms: Set<String>) {}
+
+    /**
      * Offline search: the room views (in [room] only, when given) holding an event whose stored
      * JSON is SQL `LIKE` [pattern], the views with the newest events first, at most [limit].
      * [CommunitySearch.likePattern] makes a pattern that matches inside the message text only.

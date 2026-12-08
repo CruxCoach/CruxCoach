@@ -27,6 +27,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -37,6 +38,10 @@ internal class MemoryCache : CommunityCache {
     var adds = 0
     /** The views written with [replace], in order. */
     val replaced = mutableListOf<CacheView>()
+    /** The rooms [keepMemberRooms] was told last; null while it was never told. */
+    var memberRooms: Set<String>? = null
+    /** Every list [keepMemberRooms] was told, in order. */
+    val memberRoomsTold = mutableListOf<Set<String>>()
 
     fun put(view: CacheView, vararg events: CommunityEvent) {
         val rows = views.getOrPut(view) { LinkedHashMap() }
@@ -61,6 +66,11 @@ internal class MemoryCache : CommunityCache {
 
     override suspend fun keepRooms(rooms: Set<String>) {
         views.keys.removeAll { it.room.isNotEmpty() && it.room !in rooms }
+    }
+
+    override suspend fun keepMemberRooms(rooms: Set<String>) {
+        memberRooms = rooms
+        memberRoomsTold += rooms
     }
 }
 
@@ -434,6 +444,122 @@ class CommunityCacheTest {
         runCurrent()
         answerRelay()
         assertEquals(setOf(id(31)), cache.ids(CacheView.PROFILES))
+        client.stop()
+        scope.cancel()
+    }
+
+    /**
+     * The rooms the user is in, as the relay's list says: an open room it still shows, which the
+     * user left on another device (or was removed from), is not among them. A list from the cache
+     * tells nothing, so an offline start takes no draft.
+     */
+    @Test
+    fun theRelaysRoomList_tellsTheRoomsTheUserIsIn_notAnOpenRoomLeftElsewhere_theCachedListNothing() = runTest {
+        val forumWithBob = CommunityTestEvents.event(
+            CommunityKinds.GROUP_MEMBERS, listOf(listOf("d", forumId), listOf("p", BOB, "", "guest")), pubkey = RELAY, id = id(6),
+        )
+        val cache = MemoryCache().apply {
+            put(CacheView.ROOMS, *(rooms + CommunityTestEvents.forumMetadata + forumWithBob).toTypedArray())
+        }
+        // On the relay the user is in the room only; the forum stays open to everyone.
+        stored += rooms
+        stored += CommunityTestEvents.forumMetadata
+        val (client, scope) = newClient(cache, GatedHttp())
+        assertTrue(client.rooms.value.rooms.single { it.channel.id == forumId }.isMember, "the cached list still has the user in the forum")
+        runCurrent()
+        assertNull(cache.memberRooms, "a list from the cache tells nothing")
+
+        signIn()
+        assertFalse(client.rooms.value.rooms.single { it.channel.id == forumId }.isMember, "the relay lists the forum, without the user")
+        assertEquals(setOf(CHANNEL), cache.memberRooms)
+        client.stop()
+        scope.cancel()
+    }
+
+    @Test
+    fun aMembershipAnswerAsLongAsAskedFor_mayBeCutOff_andTellsNothing() = runTest {
+        val cache = MemoryCache()
+        // The user is in the room and in 499 more: as many memberships as the list asks for.
+        stored += rooms
+        val asked = CommunityFilters.myMemberships(BOB).limit!!
+        repeat(asked - 1) { n ->
+            stored += CommunityTestEvents.event(
+                CommunityKinds.GROUP_MEMBERS, listOf(listOf("d", "room-$n"), listOf("p", BOB, "", "member")), pubkey = RELAY, id = id(20_000 + n),
+            )
+        }
+        val (client, scope) = newClient(cache, GatedHttp())
+        signIn()
+        assertTrue(client.rooms.value.rooms.any { it.channel.id == CHANNEL && it.isMember })
+        assertTrue(CacheView.ROOMS in cache.replaced, "the list is still kept")
+        assertNull(cache.memberRooms, "a room cut off the answer is no room left")
+        client.stop()
+        scope.cancel()
+    }
+
+    @Test
+    fun aMembershipAnswerWithNone_mayBeARelayError_andTellsNothing() = runTest {
+        val cache = MemoryCache()
+        // A relay whose query failed still ends its answer: no membership of the user at all.
+        stored += CommunityTestEvents.groupMetadata
+        val (client, scope) = newClient(cache, GatedHttp())
+        signIn()
+        assertFalse(client.rooms.value.rooms.any { it.isMember })
+        assertTrue(CacheView.ROOMS in cache.replaced, "the list is still kept")
+        assertNull(cache.memberRooms, "no membership at all is no room left")
+        client.stop()
+        scope.cancel()
+    }
+
+    /**
+     * The connection drops while the relay sends the user's memberships; after the new sign-in the
+     * query is asked again and the relay's history query fails (an empty answer). What came before
+     * the drop is half the list: it tells nothing. The reload after the sign-in then tells all.
+     */
+    @Test
+    fun aMembershipAnswerAcrossAReconnect_mayBeHalfOfIt_andTellsNothing() = runTest {
+        val cache = MemoryCache()
+        val otherRoom = CommunityTestEvents.event(
+            CommunityKinds.GROUP_MEMBERS, listOf(listOf("d", "room-b"), listOf("p", BOB, "", "member")), pubkey = RELAY, id = id(30_001),
+        )
+        stored += rooms
+        stored += otherRoom
+        val (client, scope) = newClient(cache, GatedHttp())
+        fun membershipQuery(): String = factory.last.frames("REQ").map { CommunityJson.parseToJsonElement(it).jsonArray }
+            .first { req ->
+                req.drop(2).any { f ->
+                    f.jsonObject["kinds"]?.jsonArray?.any { it.jsonPrimitive.int == CommunityKinds.GROUP_MEMBERS } == true &&
+                        "#p" in f.jsonObject && "since" !in f.jsonObject
+                }
+            }[1].jsonPrimitive.content
+        fun authenticate() {
+            factory.last.listener.onOpen()
+            factory.last.listener.onMessage("""["AUTH","c"]""")
+            runCurrent()
+            factory.last.listener.onMessage("""["OK","${signer.signed.last { it.kind == CommunityKinds.AUTH }.id}",true,""]""")
+            runCurrent()
+        }
+
+        // The first connection sends one of the two memberships, then drops.
+        authenticate()
+        val asked = membershipQuery()
+        answered += "${factory.sockets.size}:$asked"
+        factory.last.listener.onMessage("""["EVENT","$asked",${CommunityTestEvents.groupMembers.toJson()}]""")
+        answerRelay()
+        factory.last.listener.onClosed(null)
+        runCurrent()
+        client.retryNow()
+        runCurrent()
+
+        // The new connection asks again under the same id; the relay's query fails and ends empty.
+        authenticate()
+        assertEquals(asked, membershipQuery())
+        answered += "${factory.sockets.size}:$asked"
+        factory.last.listener.onMessage("""["EOSE","$asked"]""")
+        runCurrent()
+        answerRelay()
+
+        assertTrue(client.rooms.value.rooms.any { it.channel.id == CHANNEL && it.isMember })
+        assertEquals(listOf(setOf(CHANNEL, "room-b")), cache.memberRoomsTold, "only the reload after the sign-in, which got all")
         client.stop()
         scope.cancel()
     }

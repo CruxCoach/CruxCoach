@@ -566,6 +566,7 @@ class CommunityClient(
     private suspend fun loadRooms() {
         _rooms.value = _rooms.value.copy(loading = true, error = null)
         val signIn = session.signIns
+        var membershipsWhole = false
         try {
             // The open-room directory does not depend on my memberships: fetch both at once.
             val events = coroutineScope {
@@ -573,7 +574,14 @@ class CommunityClient(
                     session.query(listOf(CommunityFilters.channelDirectory())).also { timing("directory") }
                 }
                 // The hidden-DM snapshot comes along: both are asked by the user's own `#p`.
-                val memberEvents = session.query(listOf(CommunityFilters.myMemberships(me), CommunityFilters.dmVisibility(me)))
+                val memberFilter = CommunityFilters.myMemberships(me)
+                val memberEvents = session.query(listOf(memberFilter, CommunityFilters.dmVisibility(me)))
+                // Sure only between none and as many as asked for: a relay whose query failed may still end
+                // an empty answer, and a full one may be cut off; a room missing from either is no room left.
+                // Only from one connection, too: after a drop the query keeps what the old one sent and asks
+                // again, and the new answer (an empty one if its query failed) ends it.
+                val held = memberEvents.count { it.kind == CommunityKinds.GROUP_MEMBERS }
+                membershipsWhole = held > 0 && held < (memberFilter.limit ?: Int.MAX_VALUE) && session.signIns == signIn
                 timing("memberships")
                 val mine = myRoomIds(memberEvents)
                 val myMetas = if (mine.isEmpty()) emptyList() else session.query(listOf(CommunityFilters.channelMetadata(mine.toList())))
@@ -593,6 +601,10 @@ class CommunityClient(
             saveToCache { c ->
                 c.replace(CacheView.ROOMS, events.distinctBy { it.id })
                 c.keepRooms(shown)
+                // An open room stays listed after the user left it (also on another device): what
+                // is kept for the user's own rooms follows the memberships, not the list; only
+                // when the relay's answer holds them all.
+                if (membershipsWhole) c.keepMemberRooms(mine)
             }
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) {
