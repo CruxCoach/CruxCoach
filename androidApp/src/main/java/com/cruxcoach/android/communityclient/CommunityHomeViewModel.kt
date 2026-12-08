@@ -73,7 +73,7 @@ data class AccountEdit(
     val importedCount: Int = 0,
     /**
      * The key brought in last (hex), confirmed on the start screen until the user joins or picks
-     * another key. Public, and only in memory.
+     * another key, and only while it is the key in use. Public, and only in memory.
      */
     val importedKey: String? = null,
     val exporting: Boolean = false,
@@ -171,6 +171,16 @@ class CommunityHomeViewModel internal constructor(private val port: CommunityHom
         }
         // An own key joined without ever being let in (a connect left before the relay answered).
         port.setup.value.let { if (it.joined != null && it.mode == CommunityAccountMode.OWN && !it.ownIsMember) watchProbe() }
+        // The key brought in is confirmed only while it is the one in use: removed from the device
+        // (leaving does that too) or the CruxCoach identity used instead, its confirmation goes.
+        viewModelScope.launch {
+            port.setup.collect { setup ->
+                account.update { edit ->
+                    val key = edit.importedKey
+                    if (key != null && (key != setup.pubkey || setup.mode != CommunityAccountMode.OWN)) edit.copy(importedKey = null) else edit
+                }
+            }
+        }
     }
 
     /**
