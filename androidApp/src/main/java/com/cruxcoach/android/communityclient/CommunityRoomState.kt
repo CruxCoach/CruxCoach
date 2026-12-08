@@ -29,7 +29,7 @@ sealed interface TimelineItem {
      * [newLine]: the first message that was unread when the room opened, with the "New" line above it.
      * [inThread]: a reply on a thread screen (a broadcast one carries "also in the room").
      * [localKey]: an own message sent from this phone, keyed as it was on its way
-     * ([Outgoing.key]), so the relay's copy keeps its row ([ownRows]).
+     * ([Outgoing.key]), so the relay's copy keeps its row ([ownRows]); [mark]: its clock or tick.
      */
     data class Message(
         val message: CommunityMessage,
@@ -40,6 +40,7 @@ sealed interface TimelineItem {
         override val day: Long? = null,
         val inThread: Boolean = false,
         val localKey: String? = null,
+        val mark: SendMark = SendMark.NONE,
     ) : TimelineItem {
         override val key: String get() = localKey ?: message.id
     }
@@ -68,8 +69,11 @@ sealed interface TimelineItem {
         override val key: String get() = joinsKey(id)
     }
 
-    /** An own message the relay has not shown back yet. */
-    data class Outgoing(val outgoing: OutgoingMessage, val showHeader: Boolean, override val day: Long? = null) : TimelineItem {
+    /**
+     * An own message the relay has not shown back yet. [stored]: the relay took it and it is the
+     * user's last message here, so it carries the tick ([ownRows]).
+     */
+    data class Outgoing(val outgoing: OutgoingMessage, val showHeader: Boolean, override val day: Long? = null, val stored: Boolean = false) : TimelineItem {
         override val key: String get() = outgoing.localId
     }
 

@@ -74,4 +74,50 @@ class CommunityOwnRowsTest {
         assertEquals(1, initialIndex(items, hex(900)))
         assertEquals(-1, indexOfMessage(items, hex(3)))
     }
+
+    /** Each row's mark, in order: "-" someone else's row (no place for one), else the [SendMark]. */
+    private fun marks(items: List<TimelineItem>) = items.map { sendMarkOf(it, me)?.name ?: "-" }
+
+    /**
+     * The clock while it goes, the tick once the relay said OK, kept when the copy comes and after
+     * the outbox let it go. Before there was no tick at all.
+     */
+    @Test
+    fun theTick_comesWithTheRelaysOk_andStaysWithTheCopy() {
+        val before = listOf(msg(hex(1), mira, t0, "Wer kommt heute?"))
+        val copy = msg(hex(900), me, t0 + 60, "Bin um 19 Uhr da.")
+        assertEquals(listOf("-", "SENDING"), marks(rows(before, listOf(outgoing(OutgoingState.SENDING, eventId = null)))))
+        assertEquals(listOf("-", "SENDING"), marks(rows(before, listOf(outgoing(OutgoingState.SENDING)))))
+        assertEquals(listOf("-", "STORED"), marks(rows(before, listOf(outgoing(OutgoingState.SENT)))))
+        assertEquals(listOf("-", "STORED"), marks(rows(before + copy, listOf(outgoing(OutgoingState.SENT)))))
+        assertEquals(listOf("-", "STORED"), marks(rows(before + copy, emptyList(), shownAs = mapOf(hex(900) to "local-1"))))
+        // Its copy before the relay's OK: still the clock.
+        assertEquals(listOf("-", "SENDING"), marks(rows(before + copy, listOf(outgoing(OutgoingState.SENDING)))))
+    }
+
+    /** One tick, at the user's last message: an earlier one loses it, someone's answer after it does not. */
+    @Test
+    fun onlyTheLastOwnMessage_hasTheTick() {
+        val first = msg(hex(900), me, t0, "Bin um 19 Uhr da.")
+        val answer = msg(hex(2), mira, t0 + 30, "Super!")
+        val second = OutgoingMessage("local-2", room, "Bringe Tape mit.", emptyList(), t0 + 60, event(hex(901), t0 + 60), OutgoingState.SENT)
+        val known = mapOf(hex(900) to "local-1")
+        assertEquals(listOf("STORED", "-"), marks(rows(listOf(first, answer), emptyList(), known)))
+        assertEquals(listOf("NONE", "-", "STORED"), marks(rows(listOf(first, answer), listOf(second), known)))
+        assertEquals(listOf("NONE", "-", "SENDING"), marks(rows(listOf(first, answer), listOf(second.copy(state = OutgoingState.SENDING)), known)))
+        // Sent from another phone, or before the app started: from the server, no tick of this phone's.
+        assertEquals(listOf("NONE", "-"), marks(rows(listOf(first, answer), emptyList())))
+    }
+
+    /** Failed, or written offline and waiting for "Retry": no tick, on it or on an earlier message. */
+    @Test
+    fun noTick_offlineOrFailed() {
+        val first = msg(hex(900), me, t0, "Bin um 19 Uhr da.")
+        val known = mapOf(hex(900) to "local-1")
+        val offline = OutgoingMessage("local-2", room, "Bringe Tape mit.", emptyList(), t0 + 60, event(hex(901), t0 + 60), OutgoingState.FAILED, error = "offline: not connected")
+        val refused = offline.copy(error = "invalid: refused")
+        assertEquals(listOf("NONE", "NONE"), marks(rows(listOf(first), listOf(offline), known)))
+        assertEquals(listOf("NONE", "NONE"), marks(rows(listOf(first), listOf(refused), known)))
+        assertEquals(listOf("NONE"), marks(rows(emptyList(), listOf(offline.copy(event = null)))))
+    }
 }

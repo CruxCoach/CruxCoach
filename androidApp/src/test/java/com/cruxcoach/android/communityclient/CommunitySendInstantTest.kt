@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -100,6 +101,8 @@ class CommunitySendInstantTest {
             compose.mainClock.advanceTimeByFrame()
             assertEquals("step $next", "local-1" to height, compose.runOnIdle { list.newest() })
             assertEquals("step $next", 1, compose.onAllNodes(ownRow, useUnmergedTree = true).fetchSemanticsNodes().size)
+            // The relay said OK: its one tick, told by its description.
+            assertEquals("step $next", 1, compose.onAllNodes(hasTestTag("community_outgoing_stored") and hasContentDescription("On the server"), useUnmergedTree = true).fetchSemanticsNodes().size)
         }
         compose.onNode(hasTestTag("community_message") and hasAnyDescendant(hasText("Tape")), useUnmergedTree = true).assertExists()
     }

@@ -11,34 +11,50 @@ import com.cruxcoach.communityclient.OutgoingState
  * it takes the row's place, and the list keeps the row instead of making a new one. [outgoing]:
  * the messages still in the outbox (their copy may show already); [shownAs]: those that left it
  * ([com.cruxcoach.communityclient.RoomOutbox.shownAs]). Other rows stay as they are.
+ *
+ * The user's last message here gets the tick ([SendMark.STORED]) once the server stored it: the
+ * relay said OK, or its copy came back. Only that one (every row from the server is stored), and
+ * only one sent from this phone; never while it goes, failed or waits for a connection.
  */
 fun List<TimelineItem>.ownRows(outgoing: List<OutgoingMessage>, shownAs: Map<String, String>, me: String): List<TimelineItem> {
     if (outgoing.isEmpty() && shownAs.isEmpty()) return this
-    val waiting = HashMap<String, String>()
+    val waiting = HashMap<String, OutgoingMessage>()
     for (item in outgoing) {
-        item.event?.id?.let { waiting[it] = item.localId }
-        item.priorIds.forEach { waiting[it] = item.localId }
+        item.event?.id?.let { waiting[it] = item }
+        item.priorIds.forEach { waiting[it] = item }
     }
-    var rows: MutableList<TimelineItem>? = null
-    forEachIndexed { i, row ->
+    val rows = toMutableList()
+    rows.forEachIndexed { i, row ->
         if (row !is TimelineItem.Message || row.message.author != me || row.localKey != null) return@forEachIndexed
-        val local = shownAs[row.message.id] ?: waiting[row.message.id] ?: return@forEachIndexed
-        (rows ?: toMutableList().also { rows = it })[i] = row.copy(localKey = local)
+        val on = waiting[row.message.id]
+        val local = shownAs[row.message.id] ?: on?.localId ?: return@forEachIndexed
+        // Its copy came before the relay's OK: still the clock.
+        rows[i] = row.copy(localKey = local, mark = if (on?.state == OutgoingState.SENDING) SendMark.SENDING else SendMark.NONE)
     }
-    return rows ?: this
+    val last = rows.indexOfLast { it is TimelineItem.Outgoing || (it is TimelineItem.Message && it.message.author == me) }
+    when (val row = rows.getOrNull(last)) {
+        is TimelineItem.Outgoing -> if (row.outgoing.state == OutgoingState.SENT) rows[last] = row.copy(stored = true)
+        is TimelineItem.Message -> if (row.localKey != null && row.mark == SendMark.NONE) rows[last] = row.copy(mark = SendMark.STORED)
+        else -> Unit
+    }
+    return rows
 }
 
 /** The row of the message [id] (also an own one keyed by its local id, [TimelineItem.Message.localKey]); -1 if it is not loaded. */
 fun indexOfMessage(items: List<TimelineItem>, id: String): Int =
     items.indexOfFirst { it.key == id || (it is TimelineItem.Message && it.message.id == id) }
 
-/** What ends an own row of a timeline: the clock while the message goes, else nothing. */
-enum class SendMark { NONE, SENDING }
+/** What ends an own row of a timeline: the clock while the message goes, one tick once the server stored it, else nothing. */
+enum class SendMark { NONE, SENDING, STORED }
 
 /** The mark of a timeline row: null for someone else's message, which has no place for one. */
 internal fun sendMarkOf(item: TimelineItem, me: String): SendMark? = when (item) {
-    is TimelineItem.Outgoing -> if (item.outgoing.state == OutgoingState.SENDING) SendMark.SENDING else SendMark.NONE
-    is TimelineItem.Message -> if (item.message.author == me) SendMark.NONE else null
+    is TimelineItem.Outgoing -> when {
+        item.outgoing.state == OutgoingState.SENDING -> SendMark.SENDING
+        item.stored -> SendMark.STORED
+        else -> SendMark.NONE
+    }
+    is TimelineItem.Message -> if (item.message.author == me) item.mark else null
     else -> null
 }
 

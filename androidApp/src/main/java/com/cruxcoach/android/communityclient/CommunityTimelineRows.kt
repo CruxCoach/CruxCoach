@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Reply
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Done
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.ExpandLess
@@ -180,6 +181,13 @@ private fun SendMarkSlot(mark: SendMark, modifier: Modifier) {
                 contentDescription = stringResource(R.string.community_room_sending),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(16.dp).testTag("community_outgoing_pending"),
+            )
+            // Stored on the server; nothing about who got it or read it.
+            SendMark.STORED -> Icon(
+                Icons.Outlined.Done,
+                contentDescription = stringResource(R.string.community_room_stored),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp).testTag("community_outgoing_stored"),
             )
             SendMark.NONE -> Unit
         }
