@@ -111,7 +111,7 @@ internal fun ForumList(state: RoomScreenState, actions: RoomActions, listState: 
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             items(state.pendingTopics, key = { it.localId }) { item ->
-                PendingTopicCard(item, onResend = { actions.onResend(item.localId) }, onRestore = { actions.onRestore(item.localId) })
+                PendingTopicCard(item, online = state.connection == null, onResend = { actions.onResend(item.localId) }, onRestore = { actions.onRestore(item.localId) })
             }
             items(state.topics, key = { it.id }) { card ->
                 if (card.hidden) {
@@ -254,7 +254,7 @@ private fun Meta(icon: androidx.compose.ui.graphics.vector.ImageVector, text: St
 
 /** An own new topic on its way: its title with a clock, or refused: the reason, "Retry" and "×" (back into the sheet). */
 @Composable
-private fun PendingTopicCard(item: OutgoingMessage, onResend: () -> Unit, onRestore: () -> Unit) {
+private fun PendingTopicCard(item: OutgoingMessage, online: Boolean, onResend: () -> Unit, onRestore: () -> Unit) {
     Card(
         Modifier.fillMaxWidth().testTag("community_topic_pending"),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
@@ -270,7 +270,7 @@ private fun PendingTopicCard(item: OutgoingMessage, onResend: () -> Unit, onRest
                 }
             }
             Box(Modifier.padding(end = 8.dp)) { OutgoingAttachments(item) }
-            if (item.state == OutgoingState.FAILED) FailedLine(item, onResend, onRestore)
+            if (item.state == OutgoingState.FAILED) FailedLine(item, online, onResend, onRestore)
         }
     }
 }

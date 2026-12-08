@@ -8,12 +8,15 @@ import com.cruxcoach.communityclient.ChannelMember
 import com.cruxcoach.communityclient.ChannelType
 import com.cruxcoach.communityclient.CommunityClient
 import com.cruxcoach.communityclient.CommunityKinds
+import com.cruxcoach.communityclient.CommunityProfile
 import com.cruxcoach.communityclient.MentionCandidate
 import com.cruxcoach.communityclient.Mentions
 import com.cruxcoach.communityclient.OutgoingMessage
 import com.cruxcoach.communityclient.ThreadRef
 import com.cruxcoach.communityclient.ThreadView
+import com.cruxcoach.communityclient.offMainThread
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -31,6 +34,9 @@ import java.time.Instant
 import java.time.ZoneId
 import javax.inject.Inject
 
+/** What the thread shows beside its replies: names, hidden people, wording, a connection problem. */
+private data class ThreadLook(val profiles: Map<String, CommunityProfile>, val hidden: Set<String>, val words: PeopleWording, val connection: ConnectionProblem?)
+
 /** What the thread screen keeps besides the client's flows. */
 private data class ThreadVisit(
     /** The relay's member list with roles; null until it came (or failed: then empty). */
@@ -39,7 +45,6 @@ private data class ThreadVisit(
     val readMark: Long? = null,
     /** The newest row time the user reached on this visit (and marked read). */
     val reachedUpTo: Long = 0,
-    val sentCount: Int = 0,
     val restored: RestoredDraft? = null,
 )
 
@@ -118,14 +123,16 @@ class CommunityThreadViewModel @Inject constructor(
     val state: StateFlow<ThreadScreenState> = run {
         val c = client ?: return@run MutableStateFlow(ThreadScreenState(RoomScreenState(channelId = channelId, loading = false), rootId, isTopic)).asStateFlow()
         val rooms = c.rooms.map { it.rooms }.distinctUntilChanged()
-        // Started once and kept until the view model ends, with the earlier pages loaded.
-        val thread = c.thread(channelId, rootId, older = olderRequests).onEach { onContent(c, it) }
+        // Started once and kept until the view model ends, with the earlier pages loaded. Made in
+        // the background; only what it makes comes here.
+        val thread = c.thread(channelId, rootId, older = olderRequests).offMainThread().onEach { onContent(c, it) }
             .stateIn(viewModelScope, SharingStarted.Lazily, null).filterNotNull()
-        val view = combine(c.profiles, holder.roomPrefs.map { it.hidden }.distinctUntilChanged(), wording) { p, h, w -> Triple(p, h, w) }
+        val connection = c.session.state.map(::connectionProblem).distinctUntilChanged()
+        val view = combine(c.profiles, holder.roomPrefs.map { it.hidden }.distinctUntilChanged(), wording, connection, ::ThreadLook)
         // Only whether the honesty sheet is open: a thread shows no DM menu, stranger line or picker.
         val honesty = dm.info.map { it?.honestyOpen == true }.distinctUntilChanged()
         combine(thread, rooms, combine(view, honesty) { v, h -> v to h }, local, c.outbox.items) { t, list, (shown, honestyOpen), l, outbox ->
-            val (profiles, hidden, words) = shown
+            val (profiles, hidden, words, problem) = shown
             val room = list.firstOrNull { it.channel.id == channelId }
             // A DM's thread: the chip names its people, as the DM's screen does.
             val dmLook = room?.takeIf { it.channel.type == ChannelType.DM }?.let { dmLooks(listOf(it), profiles, c.me, words)[channelId] }
@@ -161,10 +168,16 @@ class CommunityThreadViewModel @Inject constructor(
                 restored = l.restored,
                 roomNames = list.associate { it.channel.id to it.channel.name },
                 members = members.map { it.pubkey },
-                sentCount = l.sentCount,
+                connection = problem,
             )
-            ThreadScreenState(timeline, rootId, isTopic)
-        }.combine(actions.feedback) { s, feedback -> s.copy(timeline = s.timeline.copy(feedback = feedback)) }
+            BuiltState(ThreadScreenState(timeline, rootId, isTopic), own = t.replies.filter { it.author == c.me })
+        }.combine(actions.feedback) { built, feedback -> BuiltState(built.state.copy(timeline = built.state.timeline.copy(feedback = feedback)), built.own) }
+            // Built in the background: the steps read only their inputs and the view model's fixed values.
+            // Own replies the thread shows are done once a state with them is made; put-back ones it shows went out after all.
+            .shownThen(Dispatchers.Default) { own ->
+                c.outbox.delivered(channelId, own.mapTo(HashSet()) { it.id })
+                mirror?.shown(own)
+            }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ThreadScreenState(RoomScreenState(channelId = channelId, me = c.me), rootId, isTopic))
     }
 
@@ -177,9 +190,6 @@ class CommunityThreadViewModel @Inject constructor(
             val mark = openMark(c.readState.readAt.value, System.currentTimeMillis() / 1000)
             local.update { if (it.readMark == null) it.copy(readMark = mark) else it }
         }
-        // Own replies the thread now shows are done.
-        c.outbox.delivered(channelId, thread.replies.mapTo(HashSet()) { it.id })
-        mirror?.shown(thread.replies)
     }
 
     /** The thread's mark as it opens: the topic card's handed mark, else the room and thread marks. */
@@ -201,16 +211,19 @@ class CommunityThreadViewModel @Inject constructor(
         c.markThreadRead(rootId, at)
     }
 
-    /** A reply (in a forum: a comment). It shows at once at the end, and keeps its text until the relay has it. */
-    fun send(text: String, chosen: List<MentionCandidate>) {
-        val c = client ?: return
+    /**
+     * A reply (in a forum: a comment). It shows at once at the end, and keeps its text until the
+     * relay has it. False if nothing went: the composer keeps the text then.
+     */
+    fun send(text: String, chosen: List<MentionCandidate>): Boolean {
+        val c = client ?: return false
         // More than a message takes (the line about the limit shows): nothing goes, the text stays.
-        val attachments = if (attach == null) emptyList() else attach.take() ?: return
-        if (text.isBlank() && attachments.isEmpty()) return
+        val attachments = if (attach == null) emptyList() else attach.take() ?: return false
+        if (text.isBlank() && attachments.isEmpty()) return false
         val mentions = Mentions.recipients(text, chosen, state.value.timeline.members.toSet())
         val localId = c.outbox.send(channelId, text, mentions, replyTo = replyTo, kind = replyKind, attachments = attachments)
         mirror?.sent(localId, chosen, mentions)
-        local.update { it.copy(sentCount = it.sentCount + 1) }
+        return true
     }
 
     fun resend(localId: String) {

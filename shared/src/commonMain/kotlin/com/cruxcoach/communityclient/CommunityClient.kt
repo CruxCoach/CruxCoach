@@ -1,8 +1,10 @@
 package com.cruxcoach.communityclient
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -27,6 +29,7 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
@@ -41,6 +44,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.ContinuationInterceptor
 
 /** The room list as the screen shows it. */
 data class RoomsState(
@@ -78,10 +82,12 @@ class CommunityClient(
     uploader: MediaUploader? = null,
     /** Keeps the last room list, profiles and messages between runs ([CommunityCache]); null keeps nothing. */
     private val cache: CommunityCache? = null,
+    /** Where HTTP answers are read and their signatures checked ([CommunityApi]); by default [scope]'s dispatcher. */
+    work: CoroutineDispatcher = scope.coroutineContext[ContinuationInterceptor] as? CoroutineDispatcher ?: Dispatchers.Default,
 ) {
     val session = CommunitySession(endpoint, socketFactory, signer, verifier, clock, scope)
     private val owners = OwnerAttestations(ownerSignatures, verifier)
-    val api = CommunityApi(endpoint, http, signer, verifier, clock)
+    val api = CommunityApi(endpoint, http, signer, verifier, clock, work)
 
     /** How far the user has read in each room, synced across their devices. */
     val readState = ReadStateSync(session, signer.pubkey, cipher, readStore, clock, scope)
@@ -143,8 +149,32 @@ class CommunityClient(
 
     val me: String get() = signer.pubkey
 
-    /** Own room messages from send until the room shows them; they outlive room screens. */
-    val outbox = RoomOutbox(scope, signer::sign, { session.publishSigned(it) }, clock, uploader)
+    /**
+     * Own room messages from send until the room shows them; they outlive room screens. Those that
+     * failed for want of a connection go again by themselves on the next one.
+     */
+    val outbox = RoomOutbox(scope, signer::sign, { session.publishSigned(it) }, clock, uploader) {
+        session.signIns.takeIf { session.state.value == SessionState.Ready }
+    }
+
+    /**
+     * Replies thread views loaded, per room, by id: when one of them is deleted, the room takes
+     * it off its head's reply count, also where the relay's summary counted it.
+     */
+    private val loadedReplies = MutableStateFlow<Map<String, Map<String, KnownReply>>>(emptyMap())
+
+    private fun rememberReplies(channelId: String, replies: List<CommunityMessage>) {
+        val known = loadedReplies.value[channelId].orEmpty()
+        val new = replies.mapNotNull { reply -> reply.thread?.takeIf { reply.id !in known }?.let { reply.id to KnownReply(it.rootId, it.parentId, reply.createdAt) } }
+        if (new.isEmpty()) return
+        loadedReplies.update { all ->
+            val room = LinkedHashMap(all[channelId].orEmpty())
+            new.forEach { (id, reply) -> room[id] = reply }
+            // The oldest go first past the cap.
+            room.keys.take(maxOf(0, room.size - MAX_LOADED_REPLIES)).forEach(room::remove)
+            all + (channelId to room)
+        }
+    }
 
     private val _rooms = MutableStateFlow(RoomsState())
     val rooms: StateFlow<RoomsState> = _rooms.asStateFlow()
@@ -181,6 +211,8 @@ class CommunityClient(
                 timing("relay_info")
             }
             session.start()
+            // Each sign-in: what failed for want of a connection goes out by itself.
+            launch { session.state.collect { if (it == SessionState.Ready) outbox.reconnected() } }
             launch {
                 combine(session.state, relayKey) { state, key -> state == SessionState.Ready && key != null }
                     .distinctUntilChanged()
@@ -837,7 +869,7 @@ class CommunityClient(
         var buffer = TimelineBuffer(channelId, topLevelOnly = true)
         var state = StreamTimeline()
         fun emit(update: StreamTimeline.() -> StreamTimeline = { this }) {
-            state = state.update().copy(messages = buffer.messages(), threads = buffer.threadSummaries())
+            state = state.update().copy(messages = buffer.messages(), threads = buffer.threadSummaries(loadedReplies.value[channelId].orEmpty()))
             trySend(state)
             saver.changed { buffer.events() }
         }
@@ -992,6 +1024,7 @@ class CommunityClient(
             if (change() && repliesLoaded && rootLoaded) {
                 // Every row of the reply subscription tags the root, so all but the root are replies.
                 val all = buffer.messages()
+                rememberReplies(channelId, all.filter { it.id != rootId })
                 send(
                     ThreadView(
                         all.firstOrNull { it.id == rootId }, all.filter { it.id != rootId },
@@ -1266,6 +1299,9 @@ private const val UNREAD_PARALLEL_QUERIES = 3
 /** Live deletions remembered for recounts. */
 private const val MAX_LIVE_DELETED = 2_000
 
+/** Replies remembered per room from thread views, for the room's reply counts. */
+private const val MAX_LOADED_REPLIES = 2_000
+
 /** How long a user action waits for the connection before it gives up. */
 private const val READY_TIMEOUT_MS = 15_000L
 
@@ -1308,3 +1344,11 @@ class CommunityJoin(private val api: CommunityApi) {
 
 /** How long a mark wanted ahead of the clock waits at most: the relay refuses events more than 900 s ahead. */
 private const val LATER_MARK_MAX_SECONDS = 900L
+
+/**
+ * A room's or thread's content ([CommunityClient.streamTimeline], [CommunityClient.forum],
+ * [CommunityClient.thread]) made on a background thread for a screen that collects it on the main
+ * thread: reading pages, checking signatures and rebuilding the rows stay off it. One thread at a
+ * time, because the producer keeps its rows unsynchronized; what it sends arrives in order.
+ */
+fun <T> Flow<T>.offMainThread(): Flow<T> = flowOn(Dispatchers.Default.limitedParallelism(1))

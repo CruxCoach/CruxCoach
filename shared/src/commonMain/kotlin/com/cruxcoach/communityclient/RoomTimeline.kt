@@ -14,15 +14,23 @@ class TimelineBuffer(private val channelId: String, private val topLevelOnly: Bo
     /** Replies seen live, per thread head: id → message. */
     private val liveReplies = HashMap<String, LinkedHashMap<String, CommunityMessage>>()
 
+    /** The order things came in: a deletion that came after a head's summary may be counted in it. */
+    private var arrived = 0L
+    private val auxArrived = HashMap<String, Long>()
+    private val summaryArrived = HashMap<String, Long>()
+
     /** Adds stored or live events. Returns true if anything visible may have changed. */
     fun add(events: Collection<CommunityEvent>): Boolean {
         var changed = false
         for (event in events) {
             if (event.channelId != null && event.channelId != channelId && event.kind != CommunityKinds.REACTION) continue
             when {
-                event.kind in CommunityKinds.AUX -> if (aux.put(event.id, event) == null) changed = true
+                event.kind in CommunityKinds.AUX -> if (aux.put(event.id, event) == null) {
+                    auxArrived[event.id] = ++arrived
+                    changed = true
+                }
                 event.kind == CommunityKinds.THREAD_SUMMARY -> ThreadSummary.fromEvent(event)?.let {
-                    summaries[it.rootId] = it
+                    setSummary(it)
                     summaryEvents[it.rootId] = event
                     changed = true
                 }
@@ -33,7 +41,12 @@ class TimelineBuffer(private val channelId: String, private val topLevelOnly: Bo
     }
 
     fun addSummaries(list: Collection<ThreadSummary>) {
-        list.forEach { summaries[it.rootId] = it }
+        list.forEach(::setSummary)
+    }
+
+    private fun setSummary(summary: ThreadSummary) {
+        summaries[summary.rootId] = summary
+        summaryArrived[summary.rootId] = ++arrived
     }
 
     private fun addRow(event: CommunityEvent): Boolean {
@@ -55,24 +68,52 @@ class TimelineBuffer(private val channelId: String, private val topLevelOnly: Bo
 
     /**
      * Reply stats per thread head: the relay's summary plus replies that arrived live
-     * after it. A live reply no newer than the summary's last reply is already counted.
+     * after it. A live reply no newer than the summary's last reply is already counted;
+     * one deleted since (by its author or a room admin) no longer counts, as on the relay. A
+     * reply the summary counted that is deleted after the summary came is taken off it, when
+     * this room saw it live or a thread view loaded it ([loaded]). A head whose replies were all
+     * deleted has none.
      */
-    fun threadSummaries(): Map<String, ThreadSummary> {
+    fun threadSummaries(loaded: Map<String, KnownReply> = emptyMap()): Map<String, ThreadSummary> {
+        // Each deleted id, with when its newest deletion came.
+        val deletedAt = HashMap<String, Long>()
+        for (deletion in aux.values) {
+            if (deletion.kind != CommunityKinds.DELETION && deletion.kind != CommunityKinds.GROUP_DELETE_EVENT) continue
+            val at = auxArrived[deletion.id] ?: 0L
+            for (id in deletion.tagValues("e")) deletedAt[id] = maxOf(deletedAt[id] ?: 0L, at)
+        }
+        // Deleted replies by thread head, as seen live or loaded in a thread.
+        val deletedReplies = HashMap<String, MutableList<Pair<KnownReply, Long>>>()
+        for ((id, at) in deletedAt) {
+            val reply = liveReplies.values.firstNotNullOfOrNull { it[id] }?.let { live -> live.thread?.let { KnownReply(it.rootId, it.parentId, live.createdAt) } }
+                ?: loaded[id] ?: continue
+            deletedReplies.getOrPut(reply.rootId) { ArrayList() } += reply to at
+        }
         val keys = summaries.keys + liveReplies.keys
-        return keys.associateWith { root ->
+        return keys.mapNotNull { root ->
             val base = summaries[root]
             val newer = liveReplies[root]?.values.orEmpty()
-                .filter { base?.lastReplyAt == null || it.createdAt > base.lastReplyAt }
+                .filter { it.id !in deletedAt && (base?.lastReplyAt == null || it.createdAt > base.lastReplyAt) }
                 .sortedByDescending { it.createdAt }
+            // Counted in the summary (no newer than its last reply), deleted after it came.
+            val counted = summaryArrived[root] ?: 0L
+            val gone = if (base?.lastReplyAt == null) {
+                emptyList()
+            } else {
+                deletedReplies[root].orEmpty().filter { (reply, at) -> reply.createdAt <= base.lastReplyAt && at > counted }.map { it.first }
+            }
             val directNew = newer.count { it.thread?.parentId == root }
-            ThreadSummary(
+            val replyCount = maxOf(0, (base?.replyCount ?: 0) - gone.count { it.parentId == root }) + directNew
+            val descendantCount = maxOf(0, (base?.descendantCount ?: 0) - gone.size) + newer.size
+            if (replyCount == 0 && descendantCount == 0) return@mapNotNull null
+            root to ThreadSummary(
                 rootId = root,
-                replyCount = (base?.replyCount ?: 0) + directNew,
-                descendantCount = (base?.descendantCount ?: 0) + newer.size,
+                replyCount = replyCount,
+                descendantCount = descendantCount,
                 lastReplyAt = listOfNotNull(base?.lastReplyAt, newer.firstOrNull()?.createdAt).maxOrNull(),
                 participants = (newer.map { it.author } + base?.participants.orEmpty()).distinct().take(10),
             )
-        }
+        }.toMap()
     }
 
     val size: Int get() = rows.size
@@ -83,6 +124,9 @@ class TimelineBuffer(private val channelId: String, private val topLevelOnly: Bo
     /** Oldest row time, for a timestamp-only fallback page. */
     fun oldestCreatedAt(): Long? = rows.values.minOfOrNull { it.createdAt }
 }
+
+/** A reply a thread view loaded: its thread head, the message it answers, and its time. */
+data class KnownReply(val rootId: String, val parentId: String, val createdAt: Long)
 
 /**
  * A forum's topics and comments as loaded, with the edits and deletions of both: what [ForumView]

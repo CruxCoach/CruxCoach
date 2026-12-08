@@ -8,7 +8,11 @@ import com.cruxcoach.communityclient.OutgoingAttachment
 import com.cruxcoach.communityclient.OutgoingMedia
 import com.cruxcoach.communityclient.OutgoingMessage
 import com.cruxcoach.communityclient.OutgoingState
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 
 /**
@@ -76,17 +80,18 @@ internal class OutboxMirror(
         if (draft.attachments.all { it.uploaded != null }) OutgoingMedia.content(draft.text, draft.attachments) else null
 
     /**
-     * A failed message taken back (text, mentions and attachments) and out of the outbox; null if
-     * it is not failed, or if [putBack] did not take its attachments (no room next to the picks):
-     * then it stays failed in the outbox, with nothing lost.
+     * A failed message taken back (text, mentions and attachments) and out of the outbox, its
+     * attachments handed to [putBack]; null if it is not failed, or if they do not [fit] next to
+     * the picks: then it stays failed in the outbox, with nothing lost. One that goes again
+     * meanwhile (by itself, on a new connection) is not taken: it goes, and nothing comes back.
      */
-    fun takeBack(localId: String, putBack: (List<OutgoingAttachment>) -> Boolean): RestoredDraft? {
-        val item = client.outbox.items.value.firstOrNull { it.localId == localId && it.state == OutgoingState.FAILED } ?: return null
-        if (!putBack(item.attachments)) return null
-        val draft = RestoredDraft(localId, item.text, mentionsOf(item), item.attachments)
+    fun takeBack(localId: String, fit: (List<OutgoingAttachment>) -> Boolean, putBack: (List<OutgoingAttachment>) -> Unit): RestoredDraft? {
+        val failed = client.outbox.items.value.firstOrNull { it.localId == localId && it.state == OutgoingState.FAILED } ?: return null
+        if (!fit(failed.attachments)) return null
+        val item = client.outbox.takeBack(localId) ?: return null
+        putBack(item.attachments)
         restoredFromSaved.remove(localId)
-        client.outbox.discard(localId)
-        return draft
+        return RestoredDraft(localId, item.text, mentionsOf(item), item.attachments)
     }
 
     /** The mentions of an own message with the labels its text uses: as picked, else as the composer would offer them now. */
@@ -103,7 +108,26 @@ internal class OutboxMirror(
  * the picks show the line about the limit.
  */
 internal fun OutboxMirror.takeBackInto(attach: AttachmentDraft?, localId: String): RestoredDraft? =
-    takeBack(localId) { attachments -> attach?.putBack(attachments) ?: attachments.isEmpty() }
+    takeBack(localId, fit = { attachments -> attach?.fits(attachments) ?: attachments.isEmpty() }, putBack = { attachments -> attach?.putBack(attachments) })
+
+/** A screen's state, and the own messages of the relay's content it was built from. */
+internal class BuiltState<S>(val state: S, val own: List<CommunityMessage>)
+
+/**
+ * The states, built on [building], each handed on first; then [shown] gets its own messages, and
+ * these leave the outbox ([com.cruxcoach.communityclient.RoomOutbox.delivered]) only once a state
+ * that has them as rows was emitted. Taken out earlier, while the content on its way had not
+ * reached the build, a state would show such a message neither as a row nor on its way.
+ */
+internal fun <S> Flow<BuiltState<S>>.shownThen(building: CoroutineDispatcher, shown: (List<CommunityMessage>) -> Unit): Flow<S> {
+    val built = flowOn(building)
+    return flow {
+        built.collect {
+            emit(it.state)
+            shown(it.own)
+        }
+    }
+}
 
 /** How far the relay's time of an own message may be before the phone's time when it was written. */
 private const val CLOCK_SLACK_SECONDS = 60L

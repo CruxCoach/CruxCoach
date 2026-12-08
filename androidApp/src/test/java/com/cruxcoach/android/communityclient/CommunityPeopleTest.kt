@@ -7,8 +7,11 @@ import com.cruxcoach.communityclient.CommunityKinds
 import com.cruxcoach.communityclient.CommunityMessage
 import com.cruxcoach.communityclient.CommunityProfile
 import com.cruxcoach.communityclient.applyAux
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Test
 
 /** Who is who in a room: names with short keys, chips, who reacted, the action set, hidden runs. */
@@ -71,12 +74,33 @@ class CommunityPeopleTest {
     fun anAgentMeetingAPerson_takesItsOwnersName_inTheAppsWording() {
         val person = "1".repeat(64)
         val all = profiles + (person to profile(person, "Honey"))
-        val german = PeopleWording(AgentWording({ owner, name -> "$name von $owner" }, { name -> "$name (Agent)" }), "Du")
+        val german = PeopleWording(ofOwner = "%2\$s von %1\$s", marked = "%1\$s (Agent)", you = "Du")
         // Wes is no member here: his profile only lends the name.
         val people = roomPeople(all, listOf(ChannelMember(person, "member"), ChannelMember(honey, "member")), emptyList(), me, german)
         assertEquals("Honey", people.name(person))
         assertEquals("Honey von Wes", people.name(honey))
         assertEquals("Wes", people.ownerName(honey))
+    }
+
+    @Test
+    fun wordingsWithTheSameWords_areEqual_andReadAsBefore() {
+        val german = PeopleWording("%2\$s von %1\$s", "%1\$s (Agent)", "Du", "+%1\$d weitere")
+        val again = PeopleWording("%2\$s von %1\$s", "%1\$s (Agent)", "Du", "+%1\$d weitere")
+        assertNotSame(german, again)
+        assertEquals(german, again)
+        assertEquals(german.hashCode(), again.hashCode())
+        assertEquals("Honey von Wes", german.agents.ofOwner("Wes", "Honey"))
+        assertEquals("Honey (Agent)", german.agents.marked("Honey"))
+        assertEquals("+2 weitere", german.more(2))
+        // Without the app's words: the Buzz apps' English, as before.
+        assertEquals(AgentWording.BUZZ.ofOwner("Wes", "Honey"), PeopleWording().agents.ofOwner("Wes", "Honey"))
+        assertEquals(AgentWording.BUZZ.marked("Honey"), PeopleWording().agents.marked("Honey"))
+        assertEquals("+2 more", PeopleWording().more(2))
+
+        // A screen coming back hands over the same words: the view model's flow keeps what it has.
+        val words = MutableStateFlow(german)
+        words.value = again
+        assertSame(german, words.value)
     }
 
     @Test

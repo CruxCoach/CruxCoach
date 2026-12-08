@@ -8,12 +8,15 @@ import com.cruxcoach.communityclient.ChannelMember
 import com.cruxcoach.communityclient.ChannelType
 import com.cruxcoach.communityclient.CommunityClient
 import com.cruxcoach.communityclient.CommunityKinds
+import com.cruxcoach.communityclient.CommunityMessage
 import com.cruxcoach.communityclient.ForumView
 import com.cruxcoach.communityclient.Mentions
 import com.cruxcoach.communityclient.MentionCandidate
 import com.cruxcoach.communityclient.OutgoingMessage
 import com.cruxcoach.communityclient.StreamTimeline
+import com.cruxcoach.communityclient.offMainThread
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -145,9 +148,10 @@ class CommunityRoomViewModel @Inject constructor(
     val state: StateFlow<RoomScreenState> = run {
         val c = client ?: return@run MutableStateFlow(RoomScreenState(channelId = channelId, isForum = isForum, loading = false)).asStateFlow()
         val rooms = c.rooms.map { it.rooms }.distinctUntilChanged()
+        // Pages, signatures and rows are made in the background; only what they make comes here.
         val source: Flow<Pair<StreamTimeline, ForumView>> =
-            if (isForum) c.forum(channelId, older = olderRequests).map { StreamTimeline(loading = false) to it }
-            else c.streamTimeline(channelId, older = olderRequests, retry = firstPageRetries).map { it to ForumView(loading = false) }
+            if (isForum) c.forum(channelId, older = olderRequests).offMainThread().map { StreamTimeline(loading = false) to it }
+            else c.streamTimeline(channelId, older = olderRequests, retry = firstPageRetries).offMainThread().map { it to ForumView(loading = false) }
         // Started once and kept until the view model ends: a restart would load from the newest
         // page again and lose the older pages and the place in the list.
         val content = source.onEach { (s, f) -> onContent(c, s, f) }.stateIn(viewModelScope, SharingStarted.Lazily, null).filterNotNull()
@@ -160,7 +164,7 @@ class CommunityRoomViewModel @Inject constructor(
             val now = System.currentTimeMillis() / 1000
             val members = l.members.orEmpty()
             val shown = shownPeople(stream.messages) + stream.threads.values.flatMap { it.participants } + forum.posts.map { it.author }
-            RoomScreenState(
+            val screen = RoomScreenState(
                 channelId = channelId,
                 room = room,
                 isForum = isForum,
@@ -203,7 +207,10 @@ class CommunityRoomViewModel @Inject constructor(
                 restored = l.restored,
                 connection = problem ?: firstPageProblem(stream.loading, stream.error),
             )
-        }.let { base -> combine(base, dm.info) { s, info -> s.copy(dm = info) } }
+            BuiltState(screen, own = (if (isForum) forum.posts else stream.messages).filter { it.author == c.me })
+        }.let { base -> combine(base, dm.info) { built, info -> BuiltState(built.state.copy(dm = info), built.own) } }
+            // Built in the background: the steps read only their inputs and the view model's fixed values.
+            .shownThen(Dispatchers.Default) { own -> delivered(c, own) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), RoomScreenState(channelId = channelId, isForum = isForum, me = c.me))
     }
 
@@ -220,17 +227,18 @@ class CommunityRoomViewModel @Inject constructor(
             val mark = openReadMark(c.readState.readAt.value, channelId, System.currentTimeMillis() / 1000)
             local.update { if (it.readMark == null) it.copy(readMark = mark) else it }
         }
-        if (isForum) {
-            // Own topics the list now has are done.
-            c.outbox.delivered(channelId, forum.posts.mapTo(HashSet()) { it.id })
-            mirror?.shown(forum.posts)
-            return
-        }
+        if (isForum) return
         latestStream = stream
         catchUp(stream)
-        // Own messages the timeline now has are done.
-        c.outbox.delivered(channelId, stream.messages.mapTo(HashSet()) { it.id })
-        mirror?.shown(stream.messages)
+    }
+
+    /**
+     * Own messages (a forum: topics) that a state made from the relay's content shows are done;
+     * one put back after the app ended that it shows went out after all.
+     */
+    private fun delivered(c: CommunityClient, own: List<CommunityMessage>) {
+        c.outbox.delivered(channelId, own.mapTo(HashSet()) { it.id })
+        mirror?.shown(own)
     }
 
     /**
@@ -323,17 +331,19 @@ class CommunityRoomViewModel @Inject constructor(
 
     /**
      * Sends a message (a forum: a new topic). It shows at once, in the timeline or as a card
-     * on its way, which keeps the text until the relay has it.
+     * on its way, which keeps the text until the relay has it. False if nothing went: the
+     * composer keeps the text then.
      */
-    fun send(text: String, chosen: List<MentionCandidate>) {
-        val c = client ?: return
+    fun send(text: String, chosen: List<MentionCandidate>): Boolean {
+        val c = client ?: return false
         // More than a message takes (the line about the limit shows): nothing goes, the text stays.
-        val attachments = if (attach == null) emptyList() else attach.take() ?: return
-        if (text.isBlank() && attachments.isEmpty()) return
+        val attachments = if (attach == null) emptyList() else attach.take() ?: return false
+        if (text.isBlank() && attachments.isEmpty()) return false
         val mentions = Mentions.recipients(text, chosen, state.value.members.toSet())
         val localId = c.outbox.send(channelId, text, mentions, kind = outgoingKind, attachments = attachments)
         mirror?.sent(localId, chosen, mentions)
         local.update { it.copy(sendError = null, sentCount = it.sentCount + 1) }
+        return true
     }
 
     fun resend(localId: String) {

@@ -1,6 +1,8 @@
 package com.cruxcoach.communityclient
 
-import kotlinx.serialization.json.JsonArray
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.jsonArray
@@ -22,7 +24,8 @@ data class WindowPage(
 
 /**
  * The community's HTTP endpoints. Authenticated routes carry a NIP-98 header signed
- * for exactly this URL, method and body.
+ * for exactly this URL, method and body. The events a query brings are read and their
+ * signatures checked on [work], not where the caller waits (a screen's main thread).
  */
 class CommunityApi(
     private val endpoint: CommunityEndpoint,
@@ -30,6 +33,7 @@ class CommunityApi(
     private val signer: CommunitySigner,
     private val verifier: EventVerifier,
     private val clock: UnixClock,
+    private val work: CoroutineDispatcher = Dispatchers.Default,
 ) {
     /** NIP-11 relay information; `self` is the key that signs relay-only kinds. */
     suspend fun relayInfo(): RelayInfo {
@@ -69,24 +73,32 @@ class CommunityApi(
      * Events with a bad signature are dropped.
      */
     suspend fun query(filters: List<RelayFilter>): List<CommunityEvent> {
-        val url = endpoint.httpUrl("/query")
-        val body = buildJsonArray { filters.forEach { add(it.toJsonObject()) } }.toString()
-        val result = http.post(url, body, JSON_HEADERS + authHeader(url, "POST", body))
-        if (result.status !in 200..299) throw CommunityException("query: HTTP ${result.status} ${result.body.take(200)}")
-        val array = runCatching { CommunityJson.parseToJsonElement(result.body).jsonArray }.getOrNull()
-            ?: throw CommunityException("query: not a JSON array")
-        return parseVerified(array)
+        val answer = post(filters)
+        return withContext(work) { parseVerified(answer) }
     }
 
     /** One NIP-CW channel window page (top-level rows, newest first). */
     suspend fun channelWindow(channelId: String, cursor: WindowCursor?, limit: Int = 50, relayPubkey: String?): WindowPage {
-        val events = query(listOf(CommunityFilters.channelWindow(channelId, limit, cursor)))
-        return splitWindowPage(events, channelId, cursor, relayPubkey)
+        val answer = post(listOf(CommunityFilters.channelWindow(channelId, limit, cursor)))
+        return withContext(work) { splitWindowPage(parseVerified(answer), channelId, cursor, relayPubkey) }
             ?: throw CommunityException("query: page without valid bounds")
     }
 
-    private fun parseVerified(array: JsonArray): List<CommunityEvent> =
-        array.mapNotNull { CommunityEvent.fromJson(it) }.filter { runCatching { verifier.verify(it) }.getOrDefault(false) }
+    /** `POST /query` with [filters]; the answer's body as it came. */
+    private suspend fun post(filters: List<RelayFilter>): String {
+        val url = endpoint.httpUrl("/query")
+        val body = buildJsonArray { filters.forEach { add(it.toJsonObject()) } }.toString()
+        val result = http.post(url, body, JSON_HEADERS + authHeader(url, "POST", body))
+        if (result.status !in 200..299) throw CommunityException("query: HTTP ${result.status} ${result.body.take(200)}")
+        return result.body
+    }
+
+    /** The events of a `/query` answer whose signatures hold: tens of milliseconds for a page on a phone. */
+    private fun parseVerified(answer: String): List<CommunityEvent> {
+        val array = runCatching { CommunityJson.parseToJsonElement(answer).jsonArray }.getOrNull()
+            ?: throw CommunityException("query: not a JSON array")
+        return array.mapNotNull { CommunityEvent.fromJson(it) }.filter { runCatching { verifier.verify(it) }.getOrDefault(false) }
+    }
 
     private suspend fun authHeader(url: String, method: String, body: String?): Map<String, String> {
         val payload = body?.let { sha256Hex(it.encodeToByteArray()) }

@@ -74,6 +74,8 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 private val AVATAR = 32.dp
 
@@ -250,13 +252,17 @@ internal fun ThreadChip(count: Int, onOpen: () -> Unit) {
     }
 }
 
-/** An own message on its way: a clock until the relay takes it; refused, the reason and "Again" in one line. */
+/**
+ * An own message on its way: a clock until the relay takes it; refused, the reason and "Again"
+ * in one line ([online]: the session is connected, see [FailedLine]).
+ */
 @Composable
 internal fun OutgoingRow(
     item: OutgoingMessage,
     showHeader: Boolean,
     people: RoomPeople,
     me: String,
+    online: Boolean,
     onResend: () -> Unit,
     onRestore: () -> Unit,
 ) {
@@ -279,22 +285,25 @@ internal fun OutgoingRow(
                 }
             }
             OutgoingAttachments(item)
-            if (item.state == OutgoingState.FAILED) FailedLine(item, onResend, onRestore)
+            if (item.state == OutgoingState.FAILED) FailedLine(item, online, onResend, onRestore)
         }
     }
 }
 
 /**
  * Why a message did not go, with "Retry" (only its symbol at large font sizes) and "×", which
- * puts the text back into the composer: nothing the user wrote is lost.
+ * puts the text back into the composer: nothing the user wrote is lost. One that failed for want
+ * of a connection says "offline" only while the session is [online] not: connected again, one
+ * still here did not go by itself and waits for "Retry".
  */
 @Composable
-internal fun FailedLine(item: OutgoingMessage, onResend: () -> Unit, onRestore: () -> Unit) {
+internal fun FailedLine(item: OutgoingMessage, online: Boolean, onResend: () -> Unit, onRestore: () -> Unit) {
     val error = MaterialTheme.colorScheme.error
+    val reason = if (item.signFailed) PublishError.SIGN_REFUSED else publishErrorOf(item.error.orEmpty())
     Row(Modifier.fillMaxWidth().testTag("community_outgoing_failed"), verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Outlined.ErrorOutline, null, tint = error, modifier = Modifier.size(16.dp))
         Text(
-            shortReason(if (item.signFailed) PublishError.SIGN_REFUSED else publishErrorOf(item.error.orEmpty())),
+            if (online && reason == PublishError.NETWORK) stringResource(R.string.community_room_not_sent) else shortReason(reason),
             color = error,
             style = MaterialTheme.typography.labelMedium,
             maxLines = 1,
@@ -458,11 +467,21 @@ internal fun linkStyle(): RichTextStyle {
 internal fun rememberTimeFormat(withDate: Boolean = false): DateTimeFormatter {
     val locale = LocalConfiguration.current.locales[0]
     val hours24 = android.text.format.DateFormat.is24HourFormat(LocalContext.current)
-    return remember(locale, hours24, withDate) {
-        val skeleton = (if (withDate) "yMd" else "") + (if (hours24) "Hm" else "hm")
-        DateTimeFormatter.ofPattern(android.text.format.DateFormat.getBestDateTimePattern(locale, skeleton), locale)
-            .withZone(ZoneId.systemDefault())
+    val skeleton = (if (withDate) "yMd" else "") + (if (hours24) "Hm" else "hm")
+    return remember(locale, skeleton) { timeFormat(locale, skeleton) }
+}
+
+/**
+ * The formatter for [skeleton] in [locale] and the phone's time zone, made once for the process:
+ * every row coming into view would ask ICU for its pattern again.
+ */
+internal fun timeFormat(locale: Locale, skeleton: String): DateTimeFormatter {
+    val zone = ZoneId.systemDefault()
+    return timeFormats.getOrPut(Triple(locale, skeleton, zone)) {
+        DateTimeFormatter.ofPattern(android.text.format.DateFormat.getBestDateTimePattern(locale, skeleton), locale).withZone(zone)
     }
 }
+
+private val timeFormats = ConcurrentHashMap<Triple<Locale, String, ZoneId>, DateTimeFormatter>()
 
 internal fun DateTimeFormatter.ofSeconds(unixSeconds: Long): String = format(Instant.ofEpochSecond(unixSeconds))

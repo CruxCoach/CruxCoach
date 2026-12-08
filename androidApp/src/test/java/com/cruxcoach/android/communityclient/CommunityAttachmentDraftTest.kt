@@ -180,6 +180,29 @@ class CommunityAttachmentDraftTest {
         assertEquals(failedFiles(3), d.state.value.ready.takeLast(3))
     }
 
+    /**
+     * × on a failed message just as it goes again by itself (a new connection, on another
+     * thread): it goes, or it comes back into the composer with its attachments, never both.
+     */
+    @Test
+    fun takenBackAsItGoesAgain_isInOnePlaceOnly() = runTest {
+        val d = draft()
+        val client = offlineClient()
+        val mirror = OutboxMirror(client, SavedStateHandle(), "unsent", belongs = { true }, rebuild = { error("not used") })
+        client.outbox.restore(listOf(OutgoingMessage("local-1", "raum", "zwei Pläne", emptyList(), 990, attachments = failedFiles(2))))
+        // It goes again before it is taken out: it stays in the outbox, and the composer gets nothing.
+        assertNull(mirror.takeBack("local-1", fit = { client.outbox.resend("local-1"); d.fits(it) }, putBack = { d.putBack(it) }))
+        assertEquals(OutgoingState.SENDING, client.outbox.items.value.single().state)
+        assertTrue(d.state.value.items.isEmpty())
+
+        // Taken out first, it does not go when it would go again right after.
+        client.outbox.restore(listOf(OutgoingMessage("local-2", "raum", "drei Pläne", emptyList(), 991, attachments = failedFiles(3))))
+        val back = mirror.takeBack("local-2", fit = d::fits, putBack = { d.putBack(it); client.outbox.resend("local-2") })
+        assertEquals("drei Pläne", back?.text)
+        assertTrue(client.outbox.items.value.none { it.localId == "local-2" }, "taken back, it does not go")
+        assertEquals(failedFiles(3), d.state.value.ready)
+    }
+
     /** Never more than ten to the outbox: a composer past it (only an old saved state can be) refuses to send, and keeps all. */
     @Test
     fun take_pastTen_refusesWithTheLimitLine_andKeepsThePicks() = runTest {

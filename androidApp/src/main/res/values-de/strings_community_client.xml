@@ -8,7 +8,7 @@
 
     <string name="community_client_identity_local">Du unterschreibst als %1$s mit dem eigenen Schlüssel der App.</string>
     <string name="community_client_identity_amber">Du unterschreibst als %1$s mit Amber.</string>
-    <string name="community_client_copy_key">Schlüssel kopieren</string>
+    <string name="community_client_copy_key">npub kopieren</string>
 
     <string name="community_client_paste">Einfügen</string>
     <string name="community_client_already_member">Schon Mitglied?</string>
@@ -196,6 +196,8 @@
     <string name="community_room_to_newest">Zum Neuesten</string>
     <string name="community_room_sending">Wird gesendet</string>
     <string name="community_room_restore">Zurück ins Eingabefeld</string>
+    <!-- A message that failed for want of a connection, once connected again: it waits for "Retry". -->
+    <string name="community_room_not_sent">nicht gesendet</string>
     <string name="community_room_follow">Folgen</string>
     <string name="community_room_link_unsupported">Dieser Link öffnet sich hier nicht.</string>
 
@@ -234,13 +236,14 @@
 
     <!-- Start, joining in one pass, nickname, account (S8) -->
     <string name="community_start_info_title">Beitritt</string>
-    <string name="community_start_info">Für alle Mitglieder sichtbar\nDein Community-Schlüssel und dein Spitzname.\n\nBegrüßung\nEin Bot begrüßt dich mit Namen und einer Erwähnung in #welcome-everyone.\n\nTest-Builds\nSchlüssel, Spitzname und Beitrittszeit gehen an den Test-Build-Dienst von CruxCoach, damit Mitglieder Test-Builds teilen und installieren können.\n\nBetreiber\nDer Betreiber des Servers kann alles lesen.\n\nLöschen\nLöschen blendet einen Beitrag nur aus; er bleibt auf dem Server.\n\nBenachrichtigungen\nMit Benachrichtigungen fragt die App alle 15 Minuten beim Community-Server nach, mit deinem Community-Schlüssel signiert.\n\nVor dem Tippen\nBevor du auf „Beitreten“ tippst, wird nichts gesendet.</string>
+    <string name="community_start_info">Für alle Mitglieder sichtbar\nDein Community-Schlüssel und dein Spitzname.\n\nBegrüßung\nEin Bot begrüßt dich mit Namen und einer Erwähnung in #welcome-everyone.\n\nTest-Builds\nSchlüssel, Spitzname und Beitrittszeit gehen an den Test-Build-Dienst von CruxCoach, damit Mitglieder Test-Builds teilen und installieren können.\n\nBetreiber\nDer Betreiber des Servers kann alles lesen.\n\nLöschen\nLöschen blendet einen Beitrag nur aus; er bleibt auf dem Server.\n\nBenachrichtigungen\nMit Benachrichtigungen fragt die App alle 15 Minuten beim Community-Server nach, mit deinem Community-Schlüssel signiert.\n\nVor dem Tippen\nBevor du auf „Beitreten“ oder „Schon Mitglied?“ tippst, wird nichts gesendet.</string>
     <string name="community_start_point_read">Räume lesen</string>
     <string name="community_start_point_talk">Mitreden</string>
     <string name="community_start_point_ask">Fragen stellen</string>
     <string name="community_start_visible">Dein Spitzname und deine Beiträge sind für alle Mitglieder sichtbar.</string>
     <string name="community_start_invite_chip">Einladungslink</string>
-    <string name="community_start_not_member">Kein Mitglied (mehr).</string>
+    <string name="community_start_not_member">Kein Mitglied.</string>
+    <string name="community_start_key_imported">Schlüssel übernommen</string>
     <string name="community_rules_title">Regeln</string>
     <string name="community_rules_point_kind">Freundlich bleiben, auf Englisch schreiben</string>
     <string name="community_rules_point_spam">Keine Daten anderer, kein Spam</string>

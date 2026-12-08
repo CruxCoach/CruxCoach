@@ -26,7 +26,6 @@ import java.util.concurrent.TimeUnit
  */
 internal class CommunityInviteFetcher(
     private val allowInsecure: Boolean = false,
-    private val client: OkHttpClient = newClient(),
 ) {
     /** Throws an IOException when the server cannot be reached. */
     suspend fun fetch(endpoint: CommunityEndpoint): JoinRedirect = withContext(Dispatchers.IO) {
@@ -36,13 +35,16 @@ internal class CommunityInviteFetcher(
             .header("Cache-Control", "no-store")
             .get()
             .build()
-        client.newCall(request).execute().use { response ->
+        sharedClient.newCall(request).execute().use { response ->
             // Several Location headers are as wrong as none.
             PublicInvite.fromResponse(response.code, response.headers("Location").singleOrNull(), endpoint)
         }
     }
 
     private companion object {
+        /** Made on the first fetch (off the main thread), then shared for the process: a TLS client is not cheap. */
+        val sharedClient: OkHttpClient by lazy { newClient() }
+
         private const val CONNECT_SECONDS = 10L
         private const val READ_SECONDS = 10L
         private const val CALL_SECONDS = 15L

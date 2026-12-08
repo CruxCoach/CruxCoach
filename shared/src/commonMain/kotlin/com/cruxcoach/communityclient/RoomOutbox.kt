@@ -21,7 +21,10 @@ enum class OutgoingState {
     /** Signing or waiting for the relay's answer. */
     SENDING,
 
-    /** Signing failed or the relay did not take it; "send again" is up to the user. */
+    /**
+     * Signing failed or the relay did not take it; "send again" is up to the user. One that failed
+     * only for want of a connection goes again by itself once the session is back ([RoomOutbox.reconnected]).
+     */
     FAILED,
 
     /** The relay took it; it goes once the room's timeline has it. */
@@ -88,6 +91,11 @@ data class OutgoingMessage(
  * only one upload runs at a time (Buzz allows two per key), and every event is signed at least a
  * second after the one before, so the timeline keeps the order. The relay's answer is awaited
  * outside the turn.
+ *
+ * A message that failed only because there was no connection (it never got out, the line dropped,
+ * or the relay did not answer) goes again by itself on the session's next connection: once, in the
+ * order the messages were sent, and never so that it could show twice ([reconnected]). One the
+ * relay refused keeps waiting for the user's "send again".
  */
 class RoomOutbox(
     private val scope: CoroutineScope,
@@ -95,6 +103,8 @@ class RoomOutbox(
     private val publish: suspend (CommunityEvent) -> PublishResult,
     private val clock: UnixClock,
     private val uploader: MediaUploader? = null,
+    /** The session's sign-in count while it is connected, else null: a higher count is a later connection. */
+    private val connection: () -> Int? = { null },
 ) {
     private val _items = MutableStateFlow<List<OutgoingMessage>>(emptyList())
 
@@ -112,6 +122,12 @@ class RoomOutbox(
 
     /** The time of the last event signed here: the next one is signed at least a second later, so the timeline keeps the send order. */
     private var lastSignedAt = 0L
+
+    /**
+     * Messages that failed only for want of a connection, with the connection their try went out
+     * on ([NO_CONNECTION] for none): they go again on a later one.
+     */
+    private val waiting = MutableStateFlow<Map<String, Int>>(emptyMap())
 
     /**
      * Adds [text] to [channelId]'s outbox at once and sends it; returns its local id. [replyTo]:
@@ -155,13 +171,70 @@ class RoomOutbox(
             all.map { item ->
                 if (item.localId != localId || item.state != OutgoingState.FAILED) return@map item
                 again = conversationOf(item)
-                val same = item.event?.takeIf { (outcomeUnknown(item.error) || it.id in item.priorIds) && now - it.createdAt <= SAME_EVENT_SECONDS }
-                item.copy(state = OutgoingState.SENDING, error = null, event = same)
+                retried(item, now)
             }
         }
         val conversation = again ?: return
+        waiting.update { it - localId }
         val turn = queueTurn(conversation)
         scope.launch { deliver(localId, conversation, turn) }
+    }
+
+    /**
+     * The session signed in again: the messages that failed only for want of a connection on an
+     * earlier one go again, in the order they were sent. A message that never left the phone is
+     * signed anew; one the relay may have goes as that same event while it is young enough
+     * ([SAME_EVENT_SECONDS]), so the relay keeps it once. Otherwise it could show twice, so it
+     * waits for the user's "send again" like a refused one.
+     */
+    fun reconnected() {
+        val on = connection() ?: return
+        var due: Set<String> = emptySet()
+        // Taken out of the waiting list in one step: two calls never send a message twice.
+        waiting.update { all -> all.filterValues { it < on }.keys.also { due = it }.let { all - it } }
+        if (due.isEmpty()) return
+        val now = clock.nowSeconds()
+        val again = ArrayList<Pair<String, String>>()
+        _items.update { all ->
+            again.clear()
+            all.map { item ->
+                if (item.localId !in due || !goesByItself(item, now)) return@map item
+                again += item.localId to conversationOf(item)
+                retried(item, now)
+            }
+        }
+        for ((localId, conversation) in again) {
+            val turn = queueTurn(conversation)
+            scope.launch { deliver(localId, conversation, turn) }
+        }
+    }
+
+    /**
+     * A failed message sent again: the same signed event while the relay may have it (an earlier
+     * try got no answer in time, or the line dropped after it went out) and it is young enough,
+     * else none, so it is signed anew ([resend]).
+     */
+    private fun retried(item: OutgoingMessage, now: Long): OutgoingMessage {
+        val same = item.event?.takeIf { (outcomeUnknown(item.error) || it.id in item.priorIds) && now - it.createdAt <= SAME_EVENT_SECONDS }
+        return item.copy(state = OutgoingState.SENDING, error = null, event = same)
+    }
+
+    /**
+     * Whether a waiting message may go by itself now without showing twice: it never reached the
+     * relay (signed anew then), or the only event the relay may have is the one that goes again.
+     */
+    private fun goesByItself(item: OutgoingMessage, now: Long): Boolean {
+        if (item.state != OutgoingState.FAILED || !connectionLost(item.error)) return false
+        if (item.priorIds.isEmpty()) return true
+        val event = item.event ?: return false
+        return item.priorIds.all { it == event.id } && now - event.createdAt <= SAME_EVENT_SECONDS
+    }
+
+    /** [localId] failed for want of connection [on]: it waits for a later one, or goes now if that came meanwhile. */
+    private fun waitForConnection(localId: String, on: Int) {
+        waiting.update { it + (localId to on) }
+        val now = connection()
+        if (now != null && now > on) reconnected()
     }
 
     /**
@@ -175,9 +248,26 @@ class RoomOutbox(
         if (back.isNotEmpty()) _items.update { (it + back).capped() }
     }
 
-    /** Drops a failed message (its text went back to the composer, or it went out after all). */
+    /**
+     * Takes a failed message out, to be written again; null if it is not failed (any more): one
+     * that goes again meanwhile, also by itself on a new connection ([reconnected]), stays and
+     * goes. One step against that, so a message never both goes and comes back to be written.
+     */
+    fun takeBack(localId: String): OutgoingMessage? {
+        var taken: OutgoingMessage? = null
+        _items.update { all ->
+            taken = all.firstOrNull { it.localId == localId && it.state == OutgoingState.FAILED }
+            if (taken == null) all else all.filterNot { it.localId == localId }
+        }
+        val item = taken ?: return null
+        waiting.update { it - localId }
+        return item
+    }
+
+    /** Drops a failed message (it went out after all). */
     fun discard(localId: String) {
         _items.update { all -> all.filterNot { it.localId == localId && it.state == OutgoingState.FAILED } }
+        waiting.update { it - localId }
     }
 
     /**
@@ -193,6 +283,7 @@ class RoomOutbox(
         val files = done.flatMap { it.attachments }
         if (files.isNotEmpty()) uploader?.sent(files)
         _items.update { all -> all.filterNot { it.localId in gone } }
+        waiting.update { it - gone }
     }
 
     /** The conversation a message keeps its order in: its thread or topic, else its room (a forum: its new topics). */
@@ -213,7 +304,7 @@ class RoomOutbox(
                 if (rest.isEmpty()) all - conversation else all + (conversation to rest)
             }
         }
-        val (item, signed, answer) = started ?: return
+        val (item, signed, answer, on) = started ?: return
         val result = answer.await()
         // `duplicate:` answers a second try of an event the relay already stored.
         val taken = result.accepted || relayReasonPrefix(result.message) == "duplicate"
@@ -225,14 +316,18 @@ class RoomOutbox(
             if (taken) it.copy(state = OutgoingState.SENT, error = null, priorIds = prior)
             else it.copy(state = OutgoingState.FAILED, error = result.message, priorIds = prior)
         }
+        if (!taken && connectionLost(result.message)) waitForConnection(localId, on)
     }
+
+    /** One try of a message on its way: the event, the relay's answer to come, and the connection it went out on. */
+    private data class Attempt(val item: OutgoingMessage, val signed: CommunityEvent, val answer: Deferred<PublishResult>, val on: Int)
 
     /**
      * The message's turn: uploads what the server does not have yet, signs it (unless the same
      * event goes again) and hands it to the relay. Null when it failed on the way (it is failed then).
      */
-    private suspend fun start(localId: String): Triple<OutgoingMessage, CommunityEvent, Deferred<PublishResult>>? {
-        if (!uploadAll(localId)) return null
+    private suspend fun start(localId: String): Attempt? {
+        if (!uploadAll(localId, connection() ?: NO_CONNECTION)) return null
         val item = _items.value.firstOrNull { it.localId == localId } ?: return null
         val signed = item.event ?: try {
             signLock.withLock {
@@ -245,6 +340,8 @@ class RoomOutbox(
             return null
         }
         change(localId) { it.copy(event = signed, createdAt = signed.createdAt) }
+        // After signing, which may have waited for Amber: the connection the event goes out on.
+        val on = connection() ?: NO_CONNECTION
         // Started at once, so it is in the session's queue before the next message is.
         val answer = scope.async(start = CoroutineStart.UNDISPATCHED) {
             try {
@@ -255,21 +352,22 @@ class RoomOutbox(
                 PublishResult(signed, false, "$PUBLISH_NOT_SENT: ${e.message.orEmpty()}")
             }
         }
-        return Triple(item, signed, answer)
+        return Attempt(item, signed, answer, on)
     }
 
     /**
      * Uploads the attachments the server does not have yet, one after the other, with the
      * progress over all of them on the message. False when one failed: the message is failed
      * then, with the upload's reason (none when its token was not signed, as for a refused event).
-     * A message that keeps its signed event uploaded everything before.
+     * A message that keeps its signed event uploaded everything before. [on]: the session's
+     * connection when the uploads started, for an upload that failed for want of a connection.
      */
-    private suspend fun uploadAll(localId: String): Boolean {
+    private suspend fun uploadAll(localId: String, on: Int): Boolean {
         val item = _items.value.firstOrNull { it.localId == localId } ?: return false
         if (item.event != null) return true
         val pending = item.attachments.indices.filter { item.attachments[it].uploaded == null }
         if (pending.isEmpty()) return true
-        val up = uploader ?: return false.also { failUpload(localId, "$PUBLISH_NOT_SENT: no media server") }
+        val up = uploader ?: return false.also { failUpload(localId, NO_MEDIA_SERVER, on) }
         val total = item.attachments.size
         var done = total - pending.size
         for (index in pending) {
@@ -290,13 +388,13 @@ class RoomOutbox(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: UploadSignException) {
-                failUpload(localId, null)
+                failUpload(localId, null, on)
                 return false
             } catch (e: MediaUploadException) {
-                failUpload(localId, e.reason)
+                failUpload(localId, e.reason, on)
                 return false
             } catch (e: Exception) {
-                failUpload(localId, "$PUBLISH_NOT_SENT: upload")
+                failUpload(localId, "$PUBLISH_NOT_SENT: upload", on)
                 return false
             }
             change(localId) { it.copy(attachments = it.attachments.mapIndexed { i, a -> if (i == index) a.copy(uploaded = blob) else a }) }
@@ -306,8 +404,9 @@ class RoomOutbox(
         return true
     }
 
-    private fun failUpload(localId: String, reason: String?) {
+    private fun failUpload(localId: String, reason: String?, on: Int) {
         change(localId) { it.copy(state = OutgoingState.FAILED, error = reason, uploadProgress = null) }
+        if (connectionLost(reason)) waitForConnection(localId, on)
     }
 
     /** The event [item] goes out as, in the tag shapes of the Buzz apps: attachments as `imeta` tags and Markdown links. */
@@ -340,6 +439,21 @@ class RoomOutbox(
 
         /** How long a signed event may wait for a second try as it is; the relay allows 900 s of drift. */
         const val SAME_EVENT_SECONDS = 600L
+
+        /** The connection of a try made while the session was not connected: before every connection. */
+        private const val NO_CONNECTION = -1
+
+        /** A message with attachments and no media server to take them: a connection does not help. */
+        private const val NO_MEDIA_SERVER = "$PUBLISH_NOT_SENT: no media server"
+
+        /**
+         * The message failed only for want of a connection: it never left the phone (also an
+         * upload that did not go through), the line dropped after it went out, or no answer came.
+         */
+        fun connectionLost(error: String?): Boolean {
+            val reason = error ?: return false
+            return reason != NO_MEDIA_SERVER && relayReasonPrefix(reason).let { it == "offline" || it == "timeout" }
+        }
 
         /** The relay may have the event after all: it did not answer in time, or the connection dropped after the event went out. */
         fun outcomeUnknown(error: String?): Boolean {

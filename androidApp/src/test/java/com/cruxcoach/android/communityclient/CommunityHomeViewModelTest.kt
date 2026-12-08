@@ -13,6 +13,7 @@ import com.cruxcoach.communityclient.JoinRedirect
 import com.cruxcoach.communityclient.SessionState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -328,6 +329,61 @@ class CommunityHomeViewModelTest {
         advanceUntilIdle()
         assertEquals("connect", port.calls.last())
         assertTrue(vm.state.value.joined)
+    }
+
+    /** The start screen confirms the key brought in until the user joins or picks another key; a failed import changes nothing. */
+    @Test
+    fun anImportedKey_isConfirmed_untilTheUserJoinsOrPicksAnother() = runTest(main) {
+        val vm = viewModel()
+        assertNull(vm.state.value.account.importedKey)
+        vm.importAccount("nsec1made-up", null)
+        advanceUntilIdle()
+        assertEquals(HomeFixtures.ME, vm.state.value.account.importedKey)
+
+        port.importResult = AccountImportError.WRONG_PASSWORD
+        vm.importAccount("ncryptsec1made-up", "wrong")
+        advanceUntilIdle()
+        assertEquals(HomeFixtures.ME, vm.state.value.account.importedKey, "the key brought in before is still the one")
+
+        vm.join()
+        advanceUntilIdle()
+        assertNull(vm.state.value.account.importedKey)
+
+        port.importResult = null
+        vm.importAccount("nsec1made-up", null)
+        advanceUntilIdle()
+        assertEquals(HomeFixtures.ME, vm.state.value.account.importedKey)
+        vm.useEarlierAccount()
+        advanceUntilIdle()
+        assertNull(vm.state.value.account.importedKey)
+    }
+
+    /**
+     * The confirmation names only the key in use: the CruxCoach identity chosen on the account
+     * screen, or the key removed from the device (leaving the community removes it too), and it goes.
+     */
+    @Test
+    fun anImportedKey_isNoLongerConfirmed_onceItIsNotTheKeyInUse() = runTest(main) {
+        val vm = viewModel()
+        vm.importAccount("nsec1made-up", null)
+        advanceUntilIdle()
+        assertEquals(HomeFixtures.ME, vm.state.value.account.importedKey)
+        // Another connect of the same key keeps it.
+        port.setup.update { it.copy(joined = null) }
+        advanceUntilIdle()
+        assertEquals(HomeFixtures.ME, vm.state.value.account.importedKey)
+
+        port.setup.update { it.copy(mode = CommunityAccountMode.APP_IDENTITY, pubkey = "a1".repeat(32)) }
+        advanceUntilIdle()
+        assertNull(vm.state.value.account.importedKey)
+
+        port.setup.update { it.copy(mode = CommunityAccountMode.OWN, pubkey = null) }
+        vm.importAccount("nsec1made-up", null)
+        advanceUntilIdle()
+        assertEquals(HomeFixtures.ME, vm.state.value.account.importedKey)
+        port.removeFromDevice()
+        advanceUntilIdle()
+        assertNull(vm.state.value.account.importedKey)
     }
 
     @Test

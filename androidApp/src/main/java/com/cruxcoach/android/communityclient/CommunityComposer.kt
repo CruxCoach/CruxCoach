@@ -52,9 +52,10 @@ import com.cruxcoach.communityclient.Mentions
 import kotlinx.coroutines.launch
 
 /**
- * The text field with `@` suggestions and the send button. The text clears when [sentCount]
- * goes up; in a stream room that is at once, as the message waits in the timeline (with its
- * text) until the relay has it. [sending] and [error] are the forum's: a topic waits here.
+ * The text field with `@` suggestions and the send button. Send empties the field on the tap
+ * when [onSend] takes the message (it waits in the timeline, with its text, until the relay has
+ * it); one it does not take (nothing to send, more attachments than a message takes) keeps its
+ * text and mentions. [sending] and [error] are the forum's: a topic waits here.
  * [restored] is a failed message taken back from the timeline: its text goes in once, after
  * what is already written (a blank line between), with its mentions. [attach]: "+" for pictures
  * and files, shown above the field; a message may then go without text.
@@ -64,8 +65,8 @@ internal fun Composer(
     hint: String,
     sending: Boolean,
     error: PublishError?,
-    sentCount: Int,
-    onSend: (String, List<MentionCandidate>) -> Unit,
+    /** True if the message was taken. */
+    onSend: (String, List<MentionCandidate>) -> Boolean,
     /** Room members the user can mention with `@`, without the user. */
     mentionable: List<MentionCandidate> = emptyList(),
     restored: RestoredDraft? = null,
@@ -75,7 +76,6 @@ internal fun Composer(
     // People picked from the suggestions; only those still named in the text are tagged.
     // Saved like the text, so a rotation does not send "@Name" without its tag.
     var chosen by rememberSaveable(stateSaver = mentionsSaver) { mutableStateOf(emptyList<MentionCandidate>()) }
-    var clearedAt by rememberSaveable { mutableStateOf(sentCount) }
     var restoredId by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(restored?.id) {
         val draft = restored ?: return@LaunchedEffect
@@ -84,16 +84,6 @@ internal fun Composer(
         val text = if (value.text.isBlank()) draft.text else value.text.trimEnd() + "\n\n" + draft.text
         value = TextFieldValue(text, selection = TextRange(text.length))
         chosen = (chosen + draft.mentions).distinct()
-    }
-    // Clears only when the count goes up. After process death the view model starts again at 0
-    // while the text (also one put back from a failed message) and [clearedAt] are restored:
-    // keep the text and count from there.
-    LaunchedEffect(sentCount) {
-        if (sentCount > clearedAt) {
-            value = TextFieldValue("")
-            chosen = emptyList()
-        }
-        clearedAt = sentCount
     }
     val query = if (value.selection.collapsed) Mentions.queryAt(value.text, value.selection.start) else null
     val suggestions = query?.let { Mentions.candidates(mentionable, it.query) }.orEmpty()
@@ -138,7 +128,14 @@ internal fun Composer(
                     // Pictures still being prepared hold the send; prepared ones may go without text.
                     val canSend = attach?.state?.preparing != true && (text.isNotBlank() || attach?.canSend == true)
                     FilledIconButton(
-                        onClick = { onSend(text.trim(), chosen) },
+                        // The text as it is at the tap, not as the button was drawn: a second tap
+                        // before the next frame finds the field empty and sends nothing again.
+                        onClick = {
+                            if (onSend(value.text.trim(), chosen)) {
+                                value = TextFieldValue("")
+                                chosen = emptyList()
+                            }
+                        },
                         enabled = canSend,
                         colors = IconButtonDefaults.filledIconButtonColors(
                             containerColor = OrangeAccent,

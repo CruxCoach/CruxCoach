@@ -8,7 +8,7 @@
 
     <string name="community_client_identity_local">You sign as %1$s with the app\'s own key.</string>
     <string name="community_client_identity_amber">You sign as %1$s with Amber.</string>
-    <string name="community_client_copy_key">Copy key</string>
+    <string name="community_client_copy_key">Copy npub</string>
 
     <string name="community_client_paste">Paste</string>
     <string name="community_client_already_member">Already a member?</string>
@@ -196,6 +196,8 @@
     <string name="community_room_to_newest">To the newest</string>
     <string name="community_room_sending">Sending</string>
     <string name="community_room_restore">Back to the composer</string>
+    <!-- A message that failed for want of a connection, once connected again: it waits for "Retry". -->
+    <string name="community_room_not_sent">not sent</string>
     <string name="community_room_follow">Follow</string>
     <string name="community_room_link_unsupported">This link does not open here.</string>
 
@@ -234,13 +236,14 @@
 
     <!-- Start, joining in one pass, nickname, account (S8) -->
     <string name="community_start_info_title">Joining</string>
-    <string name="community_start_info">Visible to all members\nYour community key and your nickname.\n\nWelcome\nA bot welcomes you by name, with a mention in #welcome-everyone.\n\nTest builds\nYour key, nickname and join time go to the CruxCoach test-build service, so members can share and install test builds.\n\nOperator\nThe operator of the server can read everything.\n\nDeleting\nDeleting only hides a post; it stays on the server.\n\nNotifications\nWith notifications on, the app asks the community server every 15 minutes, signed with your community key.\n\nBefore you tap\nNothing is sent before you tap Join.</string>
+    <string name="community_start_info">Visible to all members\nYour community key and your nickname.\n\nWelcome\nA bot welcomes you by name, with a mention in #welcome-everyone.\n\nTest builds\nYour key, nickname and join time go to the CruxCoach test-build service, so members can share and install test builds.\n\nOperator\nThe operator of the server can read everything.\n\nDeleting\nDeleting only hides a post; it stays on the server.\n\nNotifications\nWith notifications on, the app asks the community server every 15 minutes, signed with your community key.\n\nBefore you tap\nNothing is sent before you tap “Join” or “Already a member?”</string>
     <string name="community_start_point_read">Read the rooms</string>
     <string name="community_start_point_talk">Join in</string>
     <string name="community_start_point_ask">Ask questions</string>
     <string name="community_start_visible">Your nickname and your posts are visible to all members.</string>
     <string name="community_start_invite_chip">Invite link</string>
-    <string name="community_start_not_member">Not a member (any more).</string>
+    <string name="community_start_not_member">Not a member.</string>
+    <string name="community_start_key_imported">Key imported</string>
     <string name="community_rules_title">Rules</string>
     <string name="community_rules_point_kind">Be kind, write in English</string>
     <string name="community_rules_point_spam">No one else\'s data, no spam</string>

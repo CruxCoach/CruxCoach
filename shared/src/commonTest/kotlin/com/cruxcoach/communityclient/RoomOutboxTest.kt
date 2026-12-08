@@ -26,8 +26,119 @@ class RoomOutboxTest {
 
     private var now = 1_000L
 
+    /** The session's sign-in count while it is connected; null while it is not. */
+    private var connected: Int? = null
+
     private fun TestScope.outbox(signer: FakeSigner, relay: Relay, failSigning: () -> Boolean = { false }) =
-        RoomOutbox(this, { if (failSigning()) error("refused") else signer.sign(it) }, relay::publish, { now })
+        RoomOutbox(this, { if (failSigning()) error("refused") else signer.sign(it) }, relay::publish, { now }, connection = { connected })
+
+    private fun RoomOutbox.state(localId: String) = items.value.single { it.localId == localId }.state
+
+    /**
+     * Written offline: on the next connection the messages go by themselves, signed anew in the
+     * order they were sent, once. The one the relay refused waits for "Nochmal".
+     */
+    @Test
+    fun offlineFailures_goAgainOnTheNextConnection_onceAndInOrder_refusalsWait() = runTest {
+        val relay = Relay()
+        relay.next().complete(false to "$PUBLISH_NOT_SENT, not connected to the community")
+        relay.next().complete(false to "invalid: refused")
+        relay.next().complete(false to "$PUBLISH_NOT_SENT, not connected to the community")
+        val signer = FakeSigner()
+        val box = outbox(signer, relay)
+        val first = box.send(CHANNEL, "first", emptyList())
+        val refused = box.send(CHANNEL, "refused", emptyList())
+        val third = box.send(CHANNEL, "third", emptyList())
+        runCurrent()
+        assertEquals(List(3) { OutgoingState.FAILED }, box.items.value.map { it.state })
+        // Still offline: nothing goes.
+        box.reconnected()
+        runCurrent()
+        assertEquals(3, relay.sent.size)
+
+        connected = 1
+        now += 30
+        relay.next().complete(true to "")
+        relay.next().complete(true to "")
+        box.reconnected()
+        runCurrent()
+        assertEquals(listOf("first", "third"), relay.sent.drop(3).map { it.content })
+        assertEquals(listOf(now, now + 1), relay.sent.drop(3).map { it.createdAt })
+        assertEquals(OutgoingState.SENT, box.state(first))
+        assertEquals(OutgoingState.SENT, box.state(third))
+        assertEquals(OutgoingState.FAILED, box.state(refused))
+        assertEquals("invalid: refused", box.items.value.single { it.localId == refused }.error)
+        // Once: neither this connection again nor the next one sends anything more.
+        box.reconnected()
+        connected = 2
+        box.reconnected()
+        runCurrent()
+        assertEquals(5, relay.sent.size)
+    }
+
+    /** A try that failed on this connection waits for the next one; then the event the relay may have goes as it is. */
+    @Test
+    fun aDropOnThisConnection_waitsForTheNext_thenTheSameEventGoes() = runTest {
+        val relay = Relay()
+        relay.next().complete(false to "offline: connection closed")
+        val signer = FakeSigner()
+        connected = 1
+        val box = outbox(signer, relay)
+        box.send(CHANNEL, "maybe there", emptyList())
+        runCurrent()
+        box.reconnected()
+        runCurrent()
+        assertEquals(1, relay.sent.size, "the line it went out on is no new connection")
+
+        connected = 2
+        now += 60
+        relay.next().complete(false to "duplicate: already have this event")
+        box.reconnected()
+        runCurrent()
+        assertEquals(relay.sent[0], relay.sent[1], "the relay may have it: the same id goes again")
+        assertEquals(1, signer.count)
+        assertEquals(OutgoingState.SENT, box.items.value.single().state)
+    }
+
+    /** No answer, and too old to go as it is: signed anew it could show twice, so it waits for "Nochmal". */
+    @Test
+    fun anOldEventTheRelayMayHave_waitsForTheUser() = runTest {
+        val relay = Relay()
+        relay.next().complete(false to "timeout: no answer from the relay")
+        val signer = FakeSigner()
+        connected = 1
+        val box = outbox(signer, relay)
+        box.send(CHANNEL, "maybe there", emptyList())
+        runCurrent()
+        connected = 2
+        now += RoomOutbox.SAME_EVENT_SECONDS + 1
+        box.reconnected()
+        runCurrent()
+        assertEquals(1, relay.sent.size)
+        assertEquals(OutgoingState.FAILED, box.items.value.single().state)
+    }
+
+    /** The connection came back before the failure did: the message goes at once. */
+    @Test
+    fun aFailureAfterTheConnectionCameBack_goesAtOnce() = runTest {
+        val relay = Relay()
+        val answer = relay.next()
+        val box = outbox(FakeSigner(), relay)
+        box.send(CHANNEL, "late", emptyList())
+        runCurrent()
+        connected = 1
+        box.reconnected()
+        runCurrent()
+        assertEquals(1, relay.sent.size, "nothing waited yet")
+        relay.next().complete(true to "")
+        answer.complete(false to "$PUBLISH_NOT_SENT, not connected to the community")
+        runCurrent()
+        assertEquals(2, relay.sent.size)
+        assertEquals(OutgoingState.SENT, box.items.value.single().state)
+        assertTrue(RoomOutbox.connectionLost("timeout: no answer from the relay"))
+        assertTrue(!RoomOutbox.connectionLost("rate-limited: slow down"))
+        assertTrue(!RoomOutbox.connectionLost(null))
+    }
 
     @Test
     fun showsAtOnce_thenSentWhenTheRelayTakesIt() = runTest {
@@ -222,6 +333,31 @@ class RoomOutboxTest {
         box.discard(sending)
         box.discard(failed)
         assertEquals(listOf("b"), box.items.value.map { it.text })
+        pending.complete(true to "")
+        runCurrent()
+    }
+
+    /** × takes a failed message out in one step: then it does not go again; one going again cannot be taken. */
+    @Test
+    fun takeBack_takesOnlyAFailedMessage_whichThenDoesNotGo() = runTest {
+        val relay = Relay()
+        relay.next().complete(false to "blocked: no")
+        val box = outbox(FakeSigner(), relay)
+        val failed = box.send(CHANNEL, "a", emptyList())
+        runCurrent()
+        assertEquals("a", box.takeBack(failed)?.text)
+        assertTrue(box.items.value.isEmpty())
+        box.resend(failed)
+        runCurrent()
+        assertEquals(1, relay.sent.size, "taken back, it does not go")
+
+        relay.next().complete(false to "blocked: no")
+        val again = box.send(CHANNEL, "b", emptyList())
+        runCurrent()
+        val pending = relay.next()
+        box.resend(again)
+        assertNull(box.takeBack(again))
+        assertEquals(listOf(OutgoingState.SENDING), box.items.value.map { it.state })
         pending.complete(true to "")
         runCurrent()
     }

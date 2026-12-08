@@ -20,7 +20,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import com.cruxcoach.android.R
 import com.cruxcoach.android.data.DarkModeSetting
@@ -42,10 +45,11 @@ import org.robolectric.annotation.GraphicsMode
 
 /**
  * Design review of joining and leaving (slice 8): the start screen (and with "Already a member?"
- * first), its info, the rules sheet folded and open, the nickname step, every problem line, the
- * account (and with "Advanced" open) and both confirmations. Every screen dark and light, English
- * and German, at 320 and 411 dp and font scale 1.0 and 2.0 into `CRUXCOACH_UI_REVIEW_DIR`. Skipped
- * unless that variable is set. Invented names, initials only, no pictures.
+ * first, and after a key was brought in), its info, the import dialog at its password, the rules
+ * sheet folded and open, the nickname step, every problem line, the account (and with "Advanced"
+ * open) and both confirmations. Every screen dark and light, English and German, at 320 and 411 dp
+ * and font scale 1.0 and 2.0 into `CRUXCOACH_UI_REVIEW_DIR`. Skipped unless that variable is set.
+ * Invented names, initials only, no pictures.
  */
 @RunWith(ParameterizedRobolectricTestRunner::class)
 @Config(application = Application::class)
@@ -232,6 +236,48 @@ class CommunityJoinUiReviewTest(
             CommunityHomeState(enabled = true, joined = true, session = SessionState.NotMember("restricted: not a relay member"), earlierKeys = 1),
             StartActions(),
         )
+    }
+
+    /**
+     * A key brought in that the relay does not know, with an invite link waiting (device test 08):
+     * both chips, the line with both fixes, and the bar with "Join" and "Already a member?".
+     * Scrolled to the line (by its tag: at a large font its fixes are icons), so the chips and the
+     * line show above the bar.
+     */
+    @Test
+    fun startAfterImport() = shoot(
+        "start-after-import",
+        waitFor = visible,
+        before = { compose.onNodeWithTag("community_not_member").performScrollTo() },
+    ) {
+        CommunityStartScreen(
+            CommunityHomeState(
+                enabled = true, hasInvite = true, refusedProbe = true, earlierKeys = 1,
+                account = AccountEdit(importedCount = 1, importedKey = ME),
+            ),
+            StartActions(),
+        )
+    }
+
+    /**
+     * "Already a member?" with an encrypted key: the password field has the focus (the keyboard
+     * itself is not drawn here). At 320 dp only: wider than that, Robolectric lays out any dialog
+     * with a text field again and again and never gets idle (a plain AlertDialog with one
+     * OutlinedTextField does it too), which the phone does not.
+     */
+    @Test
+    fun importPassword() {
+        Assume.assumeTrue(width == 320)
+        shoot(
+            "import-password",
+            waitFor = t("Passwort", "Password"),
+            before = {
+                compose.onNodeWithTag("community_already_member").performClick()
+                compose.onNodeWithTag("community_account_import_field").performTextInput("ncryptsec1made-up")
+                // Below the fold where the text is long: scrolled into the dialog's view first, as a finger would.
+                compose.onNodeWithTag("community_account_import_password").performScrollTo().performClick()
+            },
+        ) { CommunityStartScreen(CommunityHomeState(enabled = true, refusedProbe = true), StartActions()) }
     }
 
     /** Every problem line once, with its fix, as the screens show them. */

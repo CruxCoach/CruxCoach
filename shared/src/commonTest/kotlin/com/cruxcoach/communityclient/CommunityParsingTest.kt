@@ -230,6 +230,67 @@ class CommunityParsingTest {
         assertFalse(buffer.add(listOf(CommunityTestEvents.reply)))
     }
 
+    /** A reply deleted after it came live no longer counts: the only one deleted, the head shows no replies. */
+    @Test
+    fun timelineBuffer_aDeletedLiveReply_leavesTheCount() {
+        fun deletion(kind: Int, target: String, n: Int) =
+            event(kind, listOf(listOf("h", CHANNEL), listOf("e", target)), pubkey = BOB, createdAt = 1_760_025_900, id = id(n))
+        val buffer = TimelineBuffer(CHANNEL, topLevelOnly = true)
+        buffer.add(listOf(CommunityTestEvents.message, CommunityTestEvents.reply))
+        assertEquals(1, buffer.threadSummaries().getValue(id(10)).replyCount)
+        // Its author deletes the only reply: nothing is left to count, so the head has no chip.
+        assertTrue(buffer.add(listOf(deletion(CommunityKinds.DELETION, id(11), 40))))
+        assertNull(buffer.threadSummaries()[id(10)])
+
+        // On top of the relay's summary: a room admin removes one of two live replies.
+        val withSummary = TimelineBuffer(CHANNEL, topLevelOnly = true)
+        withSummary.add(listOf(CommunityTestEvents.message))
+        withSummary.addSummaries(listOfNotNull(ThreadSummary.fromEvent(CommunityTestEvents.threadSummary)))
+        withSummary.add(listOf(CommunityTestEvents.reply, CommunityTestEvents.nestedReply))
+        withSummary.add(listOf(deletion(CommunityKinds.GROUP_DELETE_EVENT, id(12), 41)))
+        val summary = withSummary.threadSummaries().getValue(id(10))
+        assertEquals(5, summary.replyCount)
+        assertEquals(8, summary.descendantCount)
+        assertEquals(1_760_025_700L, summary.lastReplyAt)
+    }
+
+    /**
+     * A reply the relay's summary counted, deleted after the summary came (device test: an older
+     * reply deleted in its thread): it leaves the count when this room saw it live or a thread
+     * view loaded it. A deletion that came before the summary is already left out of it.
+     */
+    @Test
+    fun timelineBuffer_aDeletedReplyTheSummaryCounted_leavesTheCount() {
+        fun deletion(target: String, n: Int) =
+            event(CommunityKinds.DELETION, listOf(listOf("h", CHANNEL), listOf("e", target)), pubkey = BOB, createdAt = 1_760_025_900, id = id(n))
+        val summary = ThreadSummary(rootId = id(10), replyCount = 1, descendantCount = 1, lastReplyAt = 1_760_025_700, participants = listOf(BOB))
+        // The reply in the summary (id 11, at its last reply time), as the thread view loaded it.
+        val loaded = mapOf(id(11) to KnownReply(rootId = id(10), parentId = id(10), createdAt = 1_760_025_700))
+        val buffer = TimelineBuffer(CHANNEL, topLevelOnly = true)
+        buffer.add(listOf(CommunityTestEvents.message))
+        buffer.addSummaries(listOf(summary))
+        assertEquals(1, buffer.threadSummaries(loaded).getValue(id(10)).replyCount)
+        assertTrue(buffer.add(listOf(deletion(id(11), 41))))
+        assertNull(buffer.threadSummaries(loaded)[id(10)], "no reply left: no chip")
+        // A reply no view here loaded: the count stays as the relay gave it.
+        assertEquals(1, buffer.threadSummaries().getValue(id(10)).replyCount)
+
+        // The deletion came before the summary (with the page): the summary counts what is left.
+        val fromPage = TimelineBuffer(CHANNEL, topLevelOnly = true)
+        fromPage.add(listOf(CommunityTestEvents.message, deletion(id(11), 42)))
+        fromPage.addSummaries(listOf(summary))
+        assertEquals(1, fromPage.threadSummaries(loaded).getValue(id(10)).replyCount)
+
+        // Seen live, no newer than the summary (so counted in it), then deleted: off the count too.
+        val live = TimelineBuffer(CHANNEL, topLevelOnly = true)
+        live.add(listOf(CommunityTestEvents.message))
+        live.addSummaries(listOf(summary.copy(replyCount = 2, descendantCount = 3)))
+        live.add(listOf(CommunityTestEvents.reply, deletion(id(11), 43)))
+        val left = live.threadSummaries().getValue(id(10))
+        assertEquals(1, left.replyCount)
+        assertEquals(2, left.descendantCount)
+    }
+
     @Test
     fun systemNotices_parseKnownTypes_andHideUnknownOnes() {
         val joined = assertNotNull(CommunityMessage.fromEvent(CommunityTestEvents.memberJoined))
