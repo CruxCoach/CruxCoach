@@ -107,6 +107,8 @@ data class RoomActions(
     val onNotifyLevel: (RoomNotifyLevel) -> Unit = {},
     /** The bell in a thread's app bar: follow it, or stop. */
     val onFollowThread: (Boolean) -> Unit = {},
+    /** Where the user is in the timeline, once it settled and when the screen goes; null at the newest row. */
+    val onPlace: (TimelinePlace?) -> Unit = {},
 )
 
 /** The room screen with its view model: navigation, the message menu and where links go. */
@@ -181,6 +183,7 @@ fun CommunityRoomScreen(
                 onRetryConnection = viewModel::retryConnection,
                 dm = dmActions(viewModel.dm),
                 onSearch = { onOpenSearch(viewModel.channelId) },
+                onPlace = viewModel::leftAt,
             )
         }
         // "+" for pictures and files: in the composer, in a forum in the new-topic sheet.

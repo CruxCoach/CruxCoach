@@ -104,6 +104,12 @@ class CommunityRoomViewModel @Inject constructor(
     private val wording = MutableStateFlow(PeopleWording())
     val actions = CommunityMessageActions(client, channelId, viewModelScope)
 
+    /** Where this room's timeline was left, in memory: it opens there again ([initialPlacement]). */
+    private val place = PlaceKeeper(holder.placesOf(client), PlaceKey(channelId))
+
+    /** Taken once, as the room opens: the place it opens at; none with a link's message to show. */
+    private val openAt: TimelinePlace? = place.opening(focus)
+
     /** "Message" on a person's sheet, and a DM's menu, sheets and stranger line. */
     internal val dm = DmControls(holder, client, channelId, viewModelScope, routeDm = savedState.get<String>("type") == ChannelType.DM.wire, wording = wording)
     private val olderRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
@@ -216,6 +222,7 @@ class CommunityRoomViewModel @Inject constructor(
                 connection = problem ?: firstPageProblem(stream.loading, stream.error),
                 // A DM notifies for every message; its mute is in the list's menu.
                 notifyLevel = level.takeIf { room?.isMember == true && room.channel.type != ChannelType.DM },
+                place = openAt,
             )
             BuiltState(screen, own = (if (isForum) forum.posts else stream.messages).filter { it.author == c.me })
         }.let { base -> combine(base, dm.info) { built, info -> BuiltState(built.state.copy(dm = info), built.own) } }
@@ -353,8 +360,13 @@ class CommunityRoomViewModel @Inject constructor(
         val localId = c.outbox.send(channelId, text, mentions, kind = outgoingKind, attachments = attachments)
         mirror?.sent(localId, chosen, mentions)
         local.update { it.copy(sendError = null, sentCount = it.sentCount + 1) }
+        // The user wrote: the room opens at the newest next time, also if the screen goes before it followed.
+        place.sent()
         return true
     }
+
+    /** Where the user is in the timeline ([RoomActions.onPlace]): the room opens there next time; null at the newest row. */
+    fun leftAt(at: TimelinePlace?) = place.left(at)
 
     fun resend(localId: String) {
         client?.outbox?.resend(localId)

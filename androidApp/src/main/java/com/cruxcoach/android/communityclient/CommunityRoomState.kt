@@ -176,6 +176,8 @@ data class RoomScreenState(
     val dm: DmInfo? = null,
     /** What this room notifies for, as the bell chip under its title shows it; null where there is no choice (not a member, a DM, a thread). */
     val notifyLevel: RoomNotifyLevel? = null,
+    /** Where the user left this timeline before, to open there again ([initialPlacement]); null: none kept, or a link's message shows first. */
+    val place: TimelinePlace? = null,
 )
 
 /** Messages of one author within this many seconds share one name and time, as in the phone app. */

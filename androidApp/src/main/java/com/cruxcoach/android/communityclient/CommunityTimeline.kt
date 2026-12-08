@@ -25,6 +25,7 @@ import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
@@ -49,9 +50,14 @@ import androidx.compose.ui.unit.dp
 import com.cruxcoach.android.R
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
 import com.cruxcoach.android.ui.theme.OrangeAccent
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Where the timeline holds, and which scrolls are the screen's own. [anchor] is a row kept at the
@@ -98,8 +104,9 @@ fun rememberTimelineScroll(): TimelineScroll =
 
 /**
  * The timeline, oldest at the top. It opens once at the message from a link, the first unread
- * message or the newest row; follows new rows while the user is at the bottom; loads older pages
- * near the top; tells the view model how far the user got; and shows "↓" while the newest is out
+ * message, the place the user left it at or the newest row ([initialPlacement]); follows new rows
+ * while the user is at the bottom; loads older pages near the top; tells the view model how far
+ * the user got and where they are ([RoomActions.onPlace]); and shows "↓" while the newest is out
  * of sight, with the number of unread messages below.
  *
  * Rows with Markdown grow after their first frame (the renderer parses it one frame later, on the
@@ -119,15 +126,18 @@ internal fun Timeline(state: RoomScreenState, actions: RoomActions, listState: L
     }
     val rows by rememberUpdatedState(items)
     val onReached by rememberUpdatedState(actions.onReached)
+    val onPlace by rememberUpdatedState(actions.onPlace)
     // Only cached rows so far (the network has not answered): the anchor holds them (from the start
     // the newest, see rememberTimelineScroll) until the user scrolls; nothing counts as read yet.
     val cachedOnly by rememberUpdatedState(state.loading && !scroll.positioned)
     LaunchedEffect(state.loading) {
         if (!scroll.positioned && !state.loading) {
-            val start = initialIndex(items, state.focus)
-            scroll.anchor = if (start == items.lastIndex) BOTTOM else items[start].key
-            scroll.own { listState.scrollToItem(start) }
+            val start = initialPlacement(items, state.focus, state.place)
+            scroll.anchor = start.anchor
+            scroll.own { listState.scrollToItem(start.index) }
             scroll.positioned = true
+            // Left inside a row: its top goes back above the screen's, once the row reaches that far.
+            if (start.offset > 0) scroll.own { restoreOffset(listState, scroll, start.anchor, start.offset) { rows } }
         }
     }
     LaunchedEffect(listState, scroll) {
@@ -159,6 +169,25 @@ internal fun Timeline(state: RoomScreenState, actions: RoomActions, listState: L
             if (reach == null || reach.index < 0) return@collectLatest
             delay(SETTLE_MS)
             newestReached(rows, reach.index)?.let { onReached(it) }
+        }
+    }
+    // Where the user is, once the list settled and when the screen goes: where it opens next time
+    // (nothing at the newest row). Not before the list was placed: the place kept from before stays.
+    LaunchedEffect(listState, scroll) {
+        snapshotFlow {
+            if (!scroll.positioned || listState.isScrollInProgress || scroll.ownScrolls > 0) null
+            else Settled(placeOf(listState, scroll, rows))
+        }.collectLatest { settled ->
+            if (settled == null) return@collectLatest
+            delay(SETTLE_MS)
+            onPlace(settled.place)
+        }
+    }
+    DisposableEffect(listState, scroll) {
+        onDispose {
+            // Halfway through a scroll of the screen's own (to the place, to a link's message) the
+            // place kept stays; one to the newest row ("↓", an own message) forgets it.
+            if (scroll.positioned && (scroll.ownScrolls == 0 || scroll.anchor == BOTTOM)) onPlace(placeOf(listState, scroll, rows))
         }
     }
     val lastKey = items.last().key
@@ -263,6 +292,62 @@ private data class Reach(val index: Int, val height: Int, val rows: Int)
 
 /** What the anchor is checked again on. */
 private data class ListShape(val anchor: String?, val rows: Int, val height: Int, val scrolling: Boolean)
+
+/** The place of a list that settled; null as a whole while it moves. */
+private data class Settled(val place: TimelinePlace?)
+
+/** Where the user is ([timelinePlace]): the first row on screen and how far past its top; nothing at the newest row. */
+private fun placeOf(listState: LazyListState, scroll: TimelineScroll, rows: List<TimelineItem>): TimelinePlace? =
+    timelinePlace(rows, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, atNewest = scroll.anchor == BOTTOM || !listState.canScrollForward)
+
+/**
+ * Scrolls row [key] [offset] px past its top, where the user left it. A row with Markdown is short
+ * in its first frame (the renderer parses it a frame later), and a list scrolled past a row's end
+ * goes on to the next row, which the anchor would then snap back to the row's top. So this waits
+ * until the row reaches below [offset]: its top then stays where the user saw it, however the row
+ * grows. A hold of the anchor decided on an older layout may still put the row's top back: then
+ * once more, [RESTORE_TRIES] times at most. If the row does not get there within [RESTORE_MS], it
+ * stays with its top at the list's top. Not after the user scrolled meanwhile.
+ */
+private suspend fun restoreOffset(listState: LazyListState, scroll: TimelineScroll, key: String, offset: Int, rows: () -> List<TimelineItem>) {
+    var tries = 0
+    withTimeoutOrNull(RESTORE_MS) {
+        // Again on every layout, until the list shows the place or there is nothing to put back.
+        snapshotFlow { listState.layoutInfo }.first { layout ->
+            val index = rows().indexOfFirst { it.key == key }
+            val size = layout.visibleItemsInfo.firstOrNull { it.key == key }?.size ?: 0
+            when {
+                index < 0 || scroll.anchor != key || tries >= RESTORE_TRIES -> true
+                listState.firstVisibleItemIndex == index && listState.firstVisibleItemScrollOffset == offset -> true
+                size > offset -> {
+                    tries++
+                    listState.snapTo(index, offset)
+                    false
+                }
+                else -> false
+            }
+        }
+    }
+}
+
+/**
+ * Scrolls to row [index], [offset] px past its top. Another scroll (the anchor's hold) may cut it
+ * short: false then, and the caller tries again on the next layout. The caller's own end still
+ * ends it.
+ */
+private suspend fun LazyListState.snapTo(index: Int, offset: Int): Boolean = try {
+    scrollToItem(index, offset)
+    true
+} catch (e: CancellationException) {
+    currentCoroutineContext().ensureActive()
+    false
+}
+
+/** How often [restoreOffset] puts the place back at most. */
+private const val RESTORE_TRIES = 3
+
+/** How long a reopened timeline waits for the row it was left in to reach the place ([restoreOffset]). */
+internal const val RESTORE_MS = 1_000L
 
 /** The anchor that keeps the newest row of the timeline in view. */
 internal const val BOTTOM = "timeline-bottom"
