@@ -8,6 +8,7 @@ import com.cruxcoach.communityclient.ChannelMember
 import com.cruxcoach.communityclient.ChannelType
 import com.cruxcoach.communityclient.CommunityClient
 import com.cruxcoach.communityclient.CommunityKinds
+import com.cruxcoach.communityclient.CommunityProfile
 import com.cruxcoach.communityclient.MentionCandidate
 import com.cruxcoach.communityclient.Mentions
 import com.cruxcoach.communityclient.OutgoingMessage
@@ -32,6 +33,9 @@ import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
 import javax.inject.Inject
+
+/** What the thread shows beside its replies: names, hidden people, wording, a connection problem. */
+private data class ThreadLook(val profiles: Map<String, CommunityProfile>, val hidden: Set<String>, val words: PeopleWording, val connection: ConnectionProblem?)
 
 /** What the thread screen keeps besides the client's flows. */
 private data class ThreadVisit(
@@ -123,11 +127,12 @@ class CommunityThreadViewModel @Inject constructor(
         // the background; only what it makes comes here.
         val thread = c.thread(channelId, rootId, older = olderRequests).offMainThread().onEach { onContent(c, it) }
             .stateIn(viewModelScope, SharingStarted.Lazily, null).filterNotNull()
-        val view = combine(c.profiles, holder.roomPrefs.map { it.hidden }.distinctUntilChanged(), wording) { p, h, w -> Triple(p, h, w) }
+        val connection = c.session.state.map(::connectionProblem).distinctUntilChanged()
+        val view = combine(c.profiles, holder.roomPrefs.map { it.hidden }.distinctUntilChanged(), wording, connection, ::ThreadLook)
         // Only whether the honesty sheet is open: a thread shows no DM menu, stranger line or picker.
         val honesty = dm.info.map { it?.honestyOpen == true }.distinctUntilChanged()
         combine(thread, rooms, combine(view, honesty) { v, h -> v to h }, local, c.outbox.items) { t, list, (shown, honestyOpen), l, outbox ->
-            val (profiles, hidden, words) = shown
+            val (profiles, hidden, words, problem) = shown
             val room = list.firstOrNull { it.channel.id == channelId }
             // A DM's thread: the chip names its people, as the DM's screen does.
             val dmLook = room?.takeIf { it.channel.type == ChannelType.DM }?.let { dmLooks(listOf(it), profiles, c.me, words)[channelId] }
@@ -163,6 +168,7 @@ class CommunityThreadViewModel @Inject constructor(
                 restored = l.restored,
                 roomNames = list.associate { it.channel.id to it.channel.name },
                 members = members.map { it.pubkey },
+                connection = problem,
             )
             BuiltState(ThreadScreenState(timeline, rootId, isTopic), own = t.replies.filter { it.author == c.me })
         }.combine(actions.feedback) { built, feedback -> BuiltState(built.state.copy(timeline = built.state.timeline.copy(feedback = feedback)), built.own) }

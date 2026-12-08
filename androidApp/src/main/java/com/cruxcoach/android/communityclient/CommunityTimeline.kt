@@ -247,7 +247,7 @@ private fun TimelineRow(item: TimelineItem, state: RoomScreenState, actions: Roo
         is TimelineItem.Notice -> NoticeRow(item.message.notice!!, item.message.createdAt, state.people, state.me)
         is TimelineItem.Joins -> JoinsRow(item.count, item.expanded) { actions.onToggleJoins(item.id) }
         is TimelineItem.Outgoing -> OutgoingRow(
-            item.outgoing, item.showHeader, state.people, state.me,
+            item.outgoing, item.showHeader, state.people, state.me, online = state.connection == null,
             onResend = { actions.onResend(item.outgoing.localId) },
             onRestore = { actions.onRestore(item.outgoing.localId) },
         )

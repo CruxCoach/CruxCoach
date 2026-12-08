@@ -252,13 +252,17 @@ internal fun ThreadChip(count: Int, onOpen: () -> Unit) {
     }
 }
 
-/** An own message on its way: a clock until the relay takes it; refused, the reason and "Again" in one line. */
+/**
+ * An own message on its way: a clock until the relay takes it; refused, the reason and "Again"
+ * in one line ([online]: the session is connected, see [FailedLine]).
+ */
 @Composable
 internal fun OutgoingRow(
     item: OutgoingMessage,
     showHeader: Boolean,
     people: RoomPeople,
     me: String,
+    online: Boolean,
     onResend: () -> Unit,
     onRestore: () -> Unit,
 ) {
@@ -281,22 +285,25 @@ internal fun OutgoingRow(
                 }
             }
             OutgoingAttachments(item)
-            if (item.state == OutgoingState.FAILED) FailedLine(item, onResend, onRestore)
+            if (item.state == OutgoingState.FAILED) FailedLine(item, online, onResend, onRestore)
         }
     }
 }
 
 /**
  * Why a message did not go, with "Retry" (only its symbol at large font sizes) and "×", which
- * puts the text back into the composer: nothing the user wrote is lost.
+ * puts the text back into the composer: nothing the user wrote is lost. One that failed for want
+ * of a connection says "offline" only while the session is [online] not: connected again, one
+ * still here did not go by itself and waits for "Retry".
  */
 @Composable
-internal fun FailedLine(item: OutgoingMessage, onResend: () -> Unit, onRestore: () -> Unit) {
+internal fun FailedLine(item: OutgoingMessage, online: Boolean, onResend: () -> Unit, onRestore: () -> Unit) {
     val error = MaterialTheme.colorScheme.error
+    val reason = if (item.signFailed) PublishError.SIGN_REFUSED else publishErrorOf(item.error.orEmpty())
     Row(Modifier.fillMaxWidth().testTag("community_outgoing_failed"), verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Outlined.ErrorOutline, null, tint = error, modifier = Modifier.size(16.dp))
         Text(
-            shortReason(if (item.signFailed) PublishError.SIGN_REFUSED else publishErrorOf(item.error.orEmpty())),
+            if (online && reason == PublishError.NETWORK) stringResource(R.string.community_room_not_sent) else shortReason(reason),
             color = error,
             style = MaterialTheme.typography.labelMedium,
             maxLines = 1,

@@ -2,6 +2,14 @@ package com.cruxcoach.android.communityclient
 
 import android.app.Application
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -10,6 +18,8 @@ import androidx.compose.ui.test.performSemanticsAction
 import com.cruxcoach.communityclient.ChannelType
 import com.cruxcoach.communityclient.CommunityChannel
 import com.cruxcoach.communityclient.CommunityMessage
+import com.cruxcoach.communityclient.OutgoingMessage
+import com.cruxcoach.communityclient.OutgoingState
 import com.cruxcoach.communityclient.RoomListItem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -119,6 +129,27 @@ class CommunityTimelineTest {
         assertEquals(ConnectionProblem.OFFLINE, firstPageProblem(loading = true, error = "query: HTTP 500"))
         assertNull(firstPageProblem(loading = false, error = "query: HTTP 500"))
         assertNull(firstPageProblem(loading = true, error = null))
+    }
+
+    /**
+     * A message that failed for want of a connection says "offline" while the session is down;
+     * connected again, one that is still there did not go by itself (device test picture 40):
+     * it says "not sent", next to "Retry".
+     */
+    @Test
+    fun aMessageThatFailedOffline_saysNotSent_onceConnected() {
+        val failed = OutgoingMessage("local-1", room.channel.id, "Wer kommt mit?", emptyList(), t0, state = OutgoingState.FAILED, error = "offline: not sent")
+        val items = buildTimeline(emptyList(), emptyMap(), listOf(failed), me, null, emptySet(), emptySet()) { it / 86_400 }
+        var problem by mutableStateOf<ConnectionProblem?>(ConnectionProblem.OFFLINE)
+        compose.setContent {
+            CommunityRoomContent(RoomScreenState(channelId = room.channel.id, room = room, items = items, loading = false, me = me, today = t0 / 86_400, connection = problem), RoomActions())
+        }
+        val reason = { text: String -> hasText(text) and hasAnyAncestor(hasTestTag("community_outgoing_failed")) }
+        compose.onNode(reason("offline"), useUnmergedTree = true).assertIsDisplayed()
+        problem = null
+        compose.onNode(reason("not sent"), useUnmergedTree = true).assertIsDisplayed()
+        compose.onAllNodes(reason("offline"), useUnmergedTree = true).assertCountEquals(0)
+        compose.onNodeWithTag("community_outgoing_retry").assertIsDisplayed()
     }
 
     @Test

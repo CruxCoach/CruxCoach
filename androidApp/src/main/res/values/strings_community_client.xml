@@ -196,6 +196,8 @@
     <string name="community_room_to_newest">To the newest</string>
     <string name="community_room_sending">Sending</string>
     <string name="community_room_restore">Back to the composer</string>
+    <!-- A message that failed for want of a connection, once connected again: it waits for "Retry". -->
+    <string name="community_room_not_sent">not sent</string>
     <string name="community_room_follow">Follow</string>
     <string name="community_room_link_unsupported">This link does not open here.</string>
 
