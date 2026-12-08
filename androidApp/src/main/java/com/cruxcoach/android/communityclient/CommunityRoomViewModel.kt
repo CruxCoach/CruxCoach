@@ -164,7 +164,7 @@ class CommunityRoomViewModel @Inject constructor(
         // Pages, signatures and rows are made in the background; only what they make comes here.
         val source: Flow<Pair<StreamTimeline, ForumView>> =
             if (isForum) c.forum(channelId, older = olderRequests).offMainThread().map { StreamTimeline(loading = false) to it }
-            else c.streamTimeline(channelId, older = olderRequests, retry = firstPageRetries).offMainThread().map { it to ForumView(loading = false) }
+            else c.streamTimeline(channelId, pageSize = ROOM_FIRST_PAGE, older = olderRequests, retry = firstPageRetries).offMainThread().map { it to ForumView(loading = false) }
         // Started once and kept until the view model ends: a restart would load from the newest
         // page again and lose the older pages and the place in the list.
         val content = source.onEach { (s, f) -> onContent(c, s, f) }.stateIn(viewModelScope, SharingStarted.Lazily, null).filterNotNull()

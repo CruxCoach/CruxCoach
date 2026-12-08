@@ -77,6 +77,35 @@ private fun wroteSince(items: List<TimelineItem>, place: TimelinePlace, me: Stri
 }
 
 /**
+ * Where rows from the cache open, before the relay's first page: at [place], if its row is among
+ * them and so near the newest that the first page ([firstPage] rows) will have it too, with
+ * [PAGE_SPARE] rows to spare for what came since; else null, and they hold the newest row as
+ * before. The page then replaces them under a list that need not move, and a place further up
+ * never makes the list jump from it to the newest row.
+ */
+fun cachedPlacement(items: List<TimelineItem>, place: TimelinePlace?, firstPage: Int): Placement? {
+    if (place == null) return null
+    val at = items.indexOfFirst { it.key == place.key }
+    if (at < 0) return null
+    val fromNewest = (at..items.lastIndex).sumOf { relayRows(items[it]) }
+    return if (fromNewest <= firstPage - PAGE_SPARE) Placement(at, place.offset, place.key) else null
+}
+
+/** How many of the relay's rows [item] stands for: a run of joins or of hidden messages one each, an own message on its way none. */
+private fun relayRows(item: TimelineItem): Int = when (item) {
+    is TimelineItem.Joins -> item.count
+    is TimelineItem.Hidden -> item.count
+    is TimelineItem.Outgoing -> 0
+    else -> 1
+}
+
+/** A room's first page from the relay, in rows: its view model asks for this many. */
+const val ROOM_FIRST_PAGE = 50
+
+/** Rows of the first page left for rows that came after the user left ([cachedPlacement]). */
+const val PAGE_SPARE = 10
+
+/**
  * The place to keep for a timeline whose first row on screen is [firstIndex], scrolled
  * [firstOffset] px past its top; null at the newest row ([atNewest]): the timeline opens there
  * anyway, so nothing is kept.

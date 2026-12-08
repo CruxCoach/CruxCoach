@@ -7,6 +7,7 @@ import com.cruxcoach.communityclient.BuzzLink
 import com.cruxcoach.communityclient.ChannelMember
 import com.cruxcoach.communityclient.ChannelType
 import com.cruxcoach.communityclient.CommunityClient
+import com.cruxcoach.communityclient.CommunityFilters
 import com.cruxcoach.communityclient.CommunityKinds
 import com.cruxcoach.communityclient.CommunityProfile
 import com.cruxcoach.communityclient.MentionCandidate
@@ -198,6 +199,7 @@ class CommunityThreadViewModel @Inject constructor(
                 members = members.map { it.pubkey },
                 connection = problem,
                 place = openAt,
+                firstPage = CommunityFilters.THREAD_PAGE,
             )
             // The bell says what the counts and the background check do: the thread is the user's when
             // the client knows it as one, not when an old message of the user's happens to be on screen.

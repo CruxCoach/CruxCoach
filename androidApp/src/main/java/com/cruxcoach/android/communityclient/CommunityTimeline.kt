@@ -66,10 +66,17 @@ import kotlinx.coroutines.withTimeoutOrNull
  * other scroll (a drag, TalkBack, Switch Access, a mouse wheel, the keyboard) releases the anchor.
  */
 @Stable
-class TimelineScroll(positioned: Boolean = false, anchor: String? = null) {
+class TimelineScroll(positioned: Boolean = false, anchor: String? = null, touched: Boolean = false) {
     /** The timeline opened at its first row (a link's message, the first unread one or the newest). */
     var positioned by mutableStateOf(positioned)
     var anchor by mutableStateOf(anchor)
+
+    /**
+     * The user moved the list: a scroll, "↓" or an own message. Before the list is placed (only
+     * the cache's rows show), it then stays where the user put it when the relay answers.
+     */
+    var touched by mutableStateOf(touched)
+        private set
     var ownScrolls by mutableIntStateOf(0)
         private set
 
@@ -97,6 +104,18 @@ class TimelineScroll(positioned: Boolean = false, anchor: String? = null) {
         }
     }
 
+    /** The user scrolled: the list lets go of the row it held. */
+    fun release() {
+        anchor = null
+        touched = true
+    }
+
+    /** The user went to the newest row ("↓", an own message): the list holds it. */
+    fun toNewest() {
+        anchor = BOTTOM
+        touched = true
+    }
+
     /** A link to a loaded message: scrolls there and keeps it at the top while rows grow. */
     suspend fun showMessage(listState: LazyListState, index: Int, key: String) {
         anchor = key
@@ -105,8 +124,8 @@ class TimelineScroll(positioned: Boolean = false, anchor: String? = null) {
 
     companion object {
         val Saver: Saver<TimelineScroll, Any> = listSaver<TimelineScroll, Any>(
-            save = { listOf(it.positioned, it.anchor.orEmpty()) },
-            restore = { TimelineScroll(it[0] as Boolean, (it[1] as String).ifEmpty { null }) },
+            save = { listOf(it.positioned, it.anchor.orEmpty(), it.touched) },
+            restore = { TimelineScroll(it[0] as Boolean, (it[1] as String).ifEmpty { null }, it.getOrNull(2) as? Boolean ?: false) },
         )
     }
 }
@@ -145,36 +164,54 @@ internal fun Timeline(state: RoomScreenState, actions: RoomActions, listState: L
     // (from the start the newest, see rememberTimelineScroll, or the place the user left) until
     // the user scrolls; nothing counts as read yet.
     val cachedOnly by rememberUpdatedState(state.loading && !scroll.positioned)
-    // The cache's rows open at the place the user left, if they have its row: offline the list is
-    // never placed, and online it then need not move when the relay answers. The anchor, which
-    // holds the cache's rows, brings the row to the top; then the offset goes back.
+    // Whether the list first showed the cache's rows (not a spinner): when the relay answers, a
+    // place they did not show must not move it.
+    val openedOnCache = remember { cachedOnly }
+    // The row on top while only the cache's rows show: the relay's first page replaces them.
+    var cachedTop by remember { mutableStateOf<Any?>(null) }
+    LaunchedEffect(listState) {
+        snapshotFlow { if (cachedOnly) listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == listState.firstVisibleItemIndex }?.key else null }
+            .collect { top -> if (top != null) cachedTop = top }
+    }
+    // The cache's rows open at the place the user left, if they have its row and the relay's first
+    // page will have it too ([cachedPlacement]): offline the list is never placed, and online it
+    // then need not move when the relay answers. The anchor, which holds the cache's rows, brings
+    // the row to the top; then the offset goes back.
     LaunchedEffect(Unit) {
-        val (key, offset) = state.place ?: return@LaunchedEffect
-        if (items.none { it.key == key } || !cachedOnly || scroll.anchor != BOTTOM) return@LaunchedEffect
-        scroll.anchor = key
-        if (offset > 0) restoreOffset(listState, scroll, key, offset) { rows }
+        if (!cachedOnly || scroll.touched || scroll.anchor != BOTTOM) return@LaunchedEffect
+        val start = cachedPlacement(items, state.place, state.firstPage) ?: return@LaunchedEffect
+        scroll.anchor = start.anchor
+        if (start.offset > 0) restoreOffset(listState, scroll, start.anchor, start.offset) { rows }
     }
     LaunchedEffect(state.loading) {
-        if (!scroll.positioned && !state.loading) {
-            val start = initialPlacement(items, state.focus, state.place, state.me)
-            // The cache's rows showed it already (the place): nothing moves.
-            val there = listState.firstVisibleItemIndex == start.index && listState.firstVisibleItemScrollOffset == start.offset
-            scroll.anchor = start.anchor
-            if (!there) scroll.own { listState.scrollToItem(start.index) }
+        if (scroll.positioned || state.loading) return@LaunchedEffect
+        // The user moved the cache's rows (a scroll, "↓", an own message): the list stays where they
+        // put it, at the newest row, or with their row on top if the relay's page has it.
+        val anchor = scroll.anchor
+        if (scroll.touched && (anchor == BOTTOM || (anchor == null && items.any { it.key == cachedTop }))) {
             scroll.positioned = true
-            // Left inside a row: its top goes back above the screen's, once the row reaches that far.
-            if (!there && start.offset > 0) restoreOffset(listState, scroll, start.anchor, start.offset) { rows }
+            return@LaunchedEffect
         }
+        // The cache's rows held the newest row: moving to the place now would be a jump.
+        val place = state.place?.takeIf { !scroll.touched && (!openedOnCache || anchor == it.key) }
+        val start = initialPlacement(items, state.focus, place, state.me)
+        // The cache's rows show the row on top already (the place): the relay's page keeps it there.
+        val onTop = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == listState.firstVisibleItemIndex }?.key == start.anchor
+        scroll.anchor = start.anchor
+        if (!onTop) scroll.own { listState.scrollToItem(start.index) }
+        scroll.positioned = true
+        // Left inside a row: its top goes back above the screen's, once the row reaches that far.
+        if (start.offset > 0 && !(onTop && listState.firstVisibleItemScrollOffset == start.offset)) restoreOffset(listState, scroll, start.anchor, start.offset) { rows }
     }
     LaunchedEffect(listState, scroll) {
-        listState.interactionSource.interactions.collect { if (it is DragInteraction.Start) scroll.anchor = null }
+        listState.interactionSource.interactions.collect { if (it is DragInteraction.Start) scroll.release() }
     }
     // A scroll the screen did not start is the user's: it releases the anchor. One that stops at
     // the bottom follows new rows again.
     LaunchedEffect(listState, scroll) {
         snapshotFlow { listState.isScrollInProgress to (scroll.ownScrolls == 0) }.collect { (scrolling, notOwn) ->
-            if (scrolling && notOwn) scroll.anchor = null
-            else if (!scrolling && scroll.positioned && scroll.anchor == null && !listState.canScrollForward) scroll.anchor = BOTTOM
+            if (scrolling && notOwn) scroll.release()
+            else if (!scrolling && (scroll.positioned || scroll.touched) && scroll.anchor == null && !listState.canScrollForward) scroll.anchor = BOTTOM
         }
     }
     LaunchedEffect(listState, scroll) {
@@ -223,7 +260,13 @@ internal fun Timeline(state: RoomScreenState, actions: RoomActions, listState: L
     LaunchedEffect(lastKey) {
         val before = shownLast
         shownLast = lastKey
-        if (!scroll.positioned || before == lastKey || scroll.anchor == BOTTOM) return@LaunchedEffect
+        if (before == lastKey) return@LaunchedEffect
+        // An own message on the cache's rows: the list follows it down, the user's own move.
+        if (!scroll.positioned) {
+            if (items.last() is TimelineItem.Outgoing) scroll.toNewest()
+            return@LaunchedEffect
+        }
+        if (scroll.anchor == BOTTOM) return@LaunchedEffect
         val beforeIndex = items.indexOfFirst { it.key == before }
         val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
         // Follow new rows only for a user at the bottom (or who just wrote); others get the "↓".
@@ -268,7 +311,7 @@ internal fun Timeline(state: RoomScreenState, actions: RoomActions, listState: L
         if (canScrollDown) {
             val newer = newerCount(items, lastVisible, state.me, state.readUpTo)
             ToNewest(newer, Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
-                scroll.anchor = BOTTOM
+                scroll.toNewest()
                 coroutines.launch { scroll.own { listState.animateScrollToItem(items.lastIndex) } }
             }
         }
@@ -324,8 +367,8 @@ private data class ListShape(val anchor: String?, val rows: Int, val height: Int
 /** The place of a list that settled; null as a whole while it moves. */
 private data class Settled(val place: TimelinePlace?)
 
-/** Where the list is now is the user's: it was placed, or the user scrolled the cache's rows (they released the anchor). */
-private val TimelineScroll.chosen: Boolean get() = positioned || anchor == null
+/** Where the list is now is the user's: it was placed, or the user moved the cache's rows (a scroll, "↓", an own message). */
+private val TimelineScroll.chosen: Boolean get() = positioned || touched
 
 /** Where the user is ([timelinePlace]): the first row on screen and how far past its top; nothing at the newest row. */
 private fun placeOf(listState: LazyListState, scroll: TimelineScroll, rows: List<TimelineItem>): TimelinePlace? =

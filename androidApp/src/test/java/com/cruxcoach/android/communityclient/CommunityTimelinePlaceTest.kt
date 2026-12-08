@@ -136,6 +136,22 @@ class CommunityTimelinePlaceTest {
     }
 
     @Test
+    fun theCachesRows_openAtThePlace_onlyIfTheRelaysFirstPageWillHaveIt() {
+        val read = build(twenty, readMark = null)
+        assertEquals(Placement(4, 37, hex(5)), cachedPlacement(read, leftAt(5), firstPage = 50))
+        // Sixteen rows from the place to the newest: a first page of 20 leaves too few to spare.
+        assertNull(cachedPlacement(read, leftAt(5), firstPage = 20))
+        assertEquals(Placement(14, 37, hex(15)), cachedPlacement(read, leftAt(15), firstPage = 20))
+        // A run of joins counts as the relay's rows it stands for; an own message on its way as none.
+        val joins = (21..30).map { joined(it, t0 + it * 60L, "e4".repeat(32)) }
+        val pending = OutgoingMessage("local-1", room, "unterwegs", emptyList(), t0 + 5_000)
+        assertNull(cachedPlacement(build(twenty + joins, readMark = null), leftAt(15), firstPage = 20))
+        assertEquals(Placement(14, 37, hex(15)), cachedPlacement(build(twenty, readMark = null, outgoing = listOf(pending)), leftAt(15), firstPage = 20))
+        assertNull("not among them", cachedPlacement(read, leftAt(99), firstPage = 50))
+        assertNull(cachedPlacement(read, null, firstPage = 50))
+    }
+
+    @Test
     fun theKeeper_opensAtThePlace_anOwnMessageForgetsIt_untilTheNewestRowWasReported() {
         val places = TimelinePlaces()
         val keeper = PlaceKeeper(places, PlaceKey(room))
