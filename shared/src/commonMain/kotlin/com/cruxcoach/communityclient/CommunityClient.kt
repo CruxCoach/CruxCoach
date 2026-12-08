@@ -8,15 +8,19 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ProducerScope
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.channelFlow
@@ -216,6 +220,15 @@ class CommunityClient(
     /** The relay's own key (NIP-11 `self`) once known: the notification check trusts its notices by it. */
     val relayPubkey: StateFlow<String?> = relayKey.asStateFlow()
 
+    private val live = MutableSharedFlow<CommunityEvent>(extraBufferCapacity = LIVE_BUFFER, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /**
+     * Messages in the user's rooms as the live subscription brings them, the user's own too, for
+     * the notifications while the app is open ([NotifyRules]). Only while collected: nothing is
+     * kept for a later collector.
+     */
+    val liveMessages: SharedFlow<CommunityEvent> = live.asSharedFlow()
+
     private var watcher: Job? = null
     private var startedAt: Long = 0
     private val roomsLock = Mutex()
@@ -318,6 +331,8 @@ class CommunityClient(
                             val room = event.channelId?.takeIf { it in mine } ?: return@collect
                             if (event.pubkey == me && room in dmWrote.value) dmWrote.update { it + (room to true) }
                             myThreads.update { it + UnreadRules.threadsOf(listOf(event), me) }
+                            // Also what does not count here: a DM reply in a thread of others still notifies.
+                            live.tryEmit(event)
                             val unreadItem = UnreadRules.item(event, me, myThreads.value + followedThreads.value) ?: return@collect
                             unreadIds.update { all ->
                                 if (!UnreadRules.isUnread(unreadItem, room, readState.readAt.value, ReadStateBlob.floor(clock.nowSeconds()))) all
@@ -1338,6 +1353,9 @@ private const val UNREAD_PARALLEL_QUERIES = 3
 
 /** Live deletions remembered for recounts. */
 private const val MAX_LIVE_DELETED = 2_000
+
+/** Live messages waiting for the notifications; the oldest go when they fall that far behind. */
+private const val LIVE_BUFFER = 64
 
 /** Replies remembered per room from thread views, for the room's reply counts. */
 private const val MAX_LOADED_REPLIES = 2_000

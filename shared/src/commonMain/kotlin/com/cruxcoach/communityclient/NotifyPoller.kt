@@ -190,18 +190,10 @@ class CommunityNotifyPoller(private val store: NotifyStateStore, private val clo
         val known = state.rooms.orEmpty()
         val withNew = known + found.newRooms.filter { new -> known.none { it.id == new.id } }
         val rooms = withNew.associateBy { it.id }
-        val fresh = found.items.filter { it.channelId in rooms }.groupBy { it.channelId }
         val posted = state.posted.toMutableMap()
-        val notices = ArrayList<RoomNotice>()
-        for ((roomId, items) in fresh) {
-            val earlier = posted[roomId].orEmpty().filter { old -> items.none { it.id == old.id } && UnreadRules.isUnread(old.unread, roomId, found.marks, floor) }
-            val all = earlier + items.map(NotifyPosted::of)
-            val latest = items.maxWith(NotifyRules.NEWEST_LAST)
-            val threads = all.map { it.thread }.distinct()
-            notices += RoomNotice(rooms.getValue(roomId), all.size, latest, found.names[latest.author], threads.singleOrNull())
-            posted[roomId] = all.sortedBy { it.createdAt }.takeLast(MAX_POSTED_PER_ROOM)
-        }
-        val cancel = goneFrom(posted, found.marks, floor, rooms.keys) - fresh.keys
+        // The open app's session may have notified some of them while this check ran ([live]): not twice.
+        val notices = show(posted, found.items.filter { it.id !in state.notified }, rooms, found.marks, found.names, floor)
+        val cancel = goneFrom(posted, found.marks, floor, rooms.keys) - notices.mapTo(HashSet()) { it.room.id }
         cancel.forEach(posted::remove)
         // Read now, or left: done. Not read: asked again from where it was left, a few times, while kept.
         val failedAgain = found.askAgain.mapValues { (id, from) -> NotifyCatchUp(from, (state.catchUp[id]?.tries ?: 0) + 1) }
@@ -226,6 +218,87 @@ class CommunityNotifyPoller(private val store: NotifyStateStore, private val clo
             posted = posted,
         )
         return next to NotifyPlan(NotifyOutcome.CHECKED, notices, cancel)
+    }
+
+    /**
+     * [items] (new, each once) as one notification per room of [rooms], each counting with them
+     * the messages it counted before that are still unread ([marks]); [posted] takes them in.
+     */
+    private fun show(
+        posted: MutableMap<String, List<NotifyPosted>>,
+        items: List<NotifyItem>,
+        rooms: Map<String, NotifyRoom>,
+        marks: Map<String, Long>,
+        names: Map<String, String>,
+        floor: Long,
+    ): List<RoomNotice> {
+        val notices = ArrayList<RoomNotice>()
+        for ((roomId, fresh) in items.filter { it.channelId in rooms }.groupBy { it.channelId }) {
+            val earlier = posted[roomId].orEmpty().filter { old -> fresh.none { it.id == old.id } && UnreadRules.isUnread(old.unread, roomId, marks, floor) }
+            val all = earlier + fresh.map(NotifyPosted::of)
+            val latest = fresh.maxWith(NotifyRules.NEWEST_LAST)
+            val threads = all.map { it.thread }.distinct()
+            notices += RoomNotice(rooms.getValue(roomId), all.size, latest, names[latest.author], threads.singleOrNull())
+            posted[roomId] = all.sortedBy { it.createdAt }.takeLast(MAX_POSTED_PER_ROOM)
+        }
+        return notices
+    }
+
+    /**
+     * What of [events], messages the open app's session got as they came, notifies: picked as a
+     * check picks ([NotifyRules.pick]), with the threads the checks learned and those the session
+     * knows ([ownThreads]), against what either notified so far. [rooms]: the user's rooms as the
+     * session loaded them; a message elsewhere is not picked, and every message in a DM is for the user.
+     */
+    fun pickLive(
+        events: Collection<CommunityEvent>,
+        me: String,
+        ownThreads: Set<String>,
+        rooms: List<NotifyRoom>,
+        marks: Map<String, Long>,
+        muted: Set<String>,
+        hidden: Set<String>,
+        choices: NotifyChoices = NotifyChoices(),
+    ): List<NotifyItem> {
+        val state = store.load()
+        val ids = rooms.mapTo(HashSet()) { it.id }
+        val direct = rooms.filter { it.type == ChannelType.DM.wire }.mapTo(HashSet()) { it.id }
+        val floor = ReadStateBlob.floor(clock.nowSeconds())
+        return NotifyRules.pick(events.filter { it.channelId in ids }, me, state.threads.keys + ownThreads, direct, marks, floor, muted, hidden, state.notified.keys, choices)
+    }
+
+    /**
+     * Shows [items] ([pickLive]) now: their room's notification counts them with what it counted
+     * before and is still unread ([marks]), as after a check. They count as notified, so neither a
+     * check nor the session notifies them again; one that either notified meanwhile is left out.
+     * The cursor stays where the last check left it, so the next check in the background still
+     * asks from there, for what the session did not hear (it hears only what comes while it is
+     * connected). Before any check (no cursor) notifications start with [items], as after a first
+     * run: the session hears only new messages, so these are new, also when the wait for a name or
+     * the sender's clock puts them a few seconds back (at most [LIVE_START_SLACK_SECONDS]).
+     */
+    fun live(items: List<NotifyItem>, rooms: List<NotifyRoom>, marks: Map<String, Long>, names: Map<String, String>): List<RoomNotice> {
+        var notices = emptyList<RoomNotice>()
+        store.update { current ->
+            val now = clock.nowSeconds()
+            val state = if (current.cursor == null) {
+                val start = (items.minOfOrNull { it.createdAt } ?: now).coerceIn(now - LIVE_START_SLACK_SECONDS, now)
+                current.copy(cursor = now, startedAt = start, catchUp = emptyMap())
+            } else {
+                current
+            }
+            val from = state.startedAt ?: Long.MIN_VALUE
+            val fresh = items.filter { it.id !in state.notified && it.createdAt >= from }
+            val posted = state.posted.toMutableMap()
+            notices = show(posted, fresh, rooms.associateBy { it.id }, marks, names, ReadStateBlob.floor(now))
+            if (notices.isEmpty()) {
+                state
+            } else {
+                val shown = fresh.filter { item -> notices.any { it.room.id == item.channelId } }
+                state.copy(posted = posted, notified = (state.notified + shown.associate { it.id to it.createdAt }).newest(MAX_NOTIFIED))
+            }
+        }
+        return notices
     }
 
     /**
@@ -282,6 +355,13 @@ class CommunityNotifyPoller(private val store: NotifyStateStore, private val clo
          * [NotifyState.startedAt].
          */
         const val OVERLAP_SECONDS = 900L
+
+        /**
+         * How far back the first messages the open app's session shows may start notifications
+         * ([live], before any check): it hears only new messages, so one that arrives now is new,
+         * even when its `created_at` is a little older.
+         */
+        const val LIVE_START_SLACK_SECONDS = 60L
 
         /** How often a check asks again for the messages of a DM it could not read, after the first try. */
         const val MAX_CATCH_UP_TRIES = 3
