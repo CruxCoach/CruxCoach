@@ -127,17 +127,29 @@ internal fun Timeline(state: RoomScreenState, actions: RoomActions, listState: L
     val rows by rememberUpdatedState(items)
     val onReached by rememberUpdatedState(actions.onReached)
     val onPlace by rememberUpdatedState(actions.onPlace)
-    // Only cached rows so far (the network has not answered): the anchor holds them (from the start
-    // the newest, see rememberTimelineScroll) until the user scrolls; nothing counts as read yet.
+    // Only cached rows so far (offline, or the network has not answered): the anchor holds them
+    // (from the start the newest, see rememberTimelineScroll, or the place the user left) until
+    // the user scrolls; nothing counts as read yet.
     val cachedOnly by rememberUpdatedState(state.loading && !scroll.positioned)
+    // The cache's rows open at the place the user left, if they have its row: offline the list is
+    // never placed, and online it then need not move when the relay answers. The anchor, which
+    // holds the cache's rows, brings the row to the top; then the offset goes back.
+    LaunchedEffect(Unit) {
+        val (key, offset) = state.place ?: return@LaunchedEffect
+        if (items.none { it.key == key } || !cachedOnly || scroll.anchor != BOTTOM) return@LaunchedEffect
+        scroll.anchor = key
+        if (offset > 0) scroll.own { restoreOffset(listState, scroll, key, offset) { rows } }
+    }
     LaunchedEffect(state.loading) {
         if (!scroll.positioned && !state.loading) {
             val start = initialPlacement(items, state.focus, state.place)
+            // The cache's rows showed it already (the place): nothing moves.
+            val there = listState.firstVisibleItemIndex == start.index && listState.firstVisibleItemScrollOffset == start.offset
             scroll.anchor = start.anchor
-            scroll.own { listState.scrollToItem(start.index) }
+            if (!there) scroll.own { listState.scrollToItem(start.index) }
             scroll.positioned = true
             // Left inside a row: its top goes back above the screen's, once the row reaches that far.
-            if (start.offset > 0) scroll.own { restoreOffset(listState, scroll, start.anchor, start.offset) { rows } }
+            if (!there && start.offset > 0) scroll.own { restoreOffset(listState, scroll, start.anchor, start.offset) { rows } }
         }
     }
     LaunchedEffect(listState, scroll) {
@@ -172,10 +184,11 @@ internal fun Timeline(state: RoomScreenState, actions: RoomActions, listState: L
         }
     }
     // Where the user is, once the list settled and when the screen goes: where it opens next time
-    // (nothing at the newest row). Not before the list was placed: the place kept from before stays.
+    // (nothing at the newest row). Only once the list was placed or the user scrolled the cache's
+    // rows: before, the place kept from the last visit stays.
     LaunchedEffect(listState, scroll) {
         snapshotFlow {
-            if (!scroll.positioned || listState.isScrollInProgress || scroll.ownScrolls > 0) null
+            if (!scroll.chosen || listState.isScrollInProgress || scroll.ownScrolls > 0) null
             else Settled(placeOf(listState, scroll, rows))
         }.collectLatest { settled ->
             if (settled == null) return@collectLatest
@@ -187,7 +200,7 @@ internal fun Timeline(state: RoomScreenState, actions: RoomActions, listState: L
         onDispose {
             // Halfway through a scroll of the screen's own (to the place, to a link's message) the
             // place kept stays; one to the newest row ("↓", an own message) forgets it.
-            if (scroll.positioned && (scroll.ownScrolls == 0 || scroll.anchor == BOTTOM)) onPlace(placeOf(listState, scroll, rows))
+            if (scroll.chosen && (scroll.ownScrolls == 0 || scroll.anchor == BOTTOM)) onPlace(placeOf(listState, scroll, rows))
         }
     }
     val lastKey = items.last().key
@@ -295,6 +308,9 @@ private data class ListShape(val anchor: String?, val rows: Int, val height: Int
 
 /** The place of a list that settled; null as a whole while it moves. */
 private data class Settled(val place: TimelinePlace?)
+
+/** Where the list is now is the user's: it was placed, or the user scrolled the cache's rows (they released the anchor). */
+private val TimelineScroll.chosen: Boolean get() = positioned || anchor == null
 
 /** Where the user is ([timelinePlace]): the first row on screen and how far past its top; nothing at the newest row. */
 private fun placeOf(listState: LazyListState, scroll: TimelineScroll, rows: List<TimelineItem>): TimelinePlace? =
