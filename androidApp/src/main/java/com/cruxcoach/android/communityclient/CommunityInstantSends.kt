@@ -2,6 +2,7 @@ package com.cruxcoach.android.communityclient
 
 import android.os.SystemClock
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableStateListOf
@@ -18,7 +19,9 @@ import kotlinx.coroutines.launch
  * the first frame, as the composer empties ([rows]), and the list goes down to them in that frame.
  *
  * Fed on the main thread from the outbox, in the tap itself ([follow]); a row leaves once a state
- * with it was drawn ([shown]), so no frame goes without it. Only on the main thread.
+ * with it was drawn ([shown]), so no frame goes without it. Only while the screen's list is drawn
+ * ([Drawn]): another screen of the same room on top (from a link or a search) sends its own, and
+ * this one, back on top, shows them from its state like any other row. Only on the main thread.
  */
 @Stable
 class InstantSends(private val me: String, private val dayOf: (Long) -> Long, private val now: () -> Long = SystemClock::uptimeMillis) {
@@ -32,6 +35,9 @@ class InstantSends(private val me: String, private val dayOf: (Long) -> Long, pr
     /** The rows the list went down to already. */
     private val followed = HashSet<String>()
 
+    /** The screen's list is drawn ([Drawn]): only then are messages taken. */
+    private var drawn = false
+
     /** Takes the messages sent from now on that [belongs] to this screen, as the outbox takes them. */
     fun follow(items: StateFlow<List<OutgoingMessage>>, scope: CoroutineScope, belongs: (OutgoingMessage) -> Boolean) {
         // On the main thread without a dispatch: a message sent in a tap is here in that tap.
@@ -44,7 +50,7 @@ class InstantSends(private val me: String, private val dayOf: (Long) -> Long, pr
         known = ids
         // Only a message that left without its row ever drawn (none should): never one about to be drawn.
         if (waiting.isNotEmpty()) waiting.removeAll { it.item.localId !in ids && now() - it.since > GONE_MS }
-        if (before == null) return
+        if (before == null || !drawn) return
         // Once each: a row per message (a list's key is one row's).
         outbox.forEach { item ->
             if (item.localId !in before && item.state == OutgoingState.SENDING && belongs(item) && waiting.none { it.item.localId == item.localId }) waiting += Waiting(item, now())
@@ -79,10 +85,25 @@ class InstantSends(private val me: String, private val dayOf: (Long) -> Long, pr
      */
     @Composable
     fun Drawn(items: List<TimelineItem>, follow: () -> Unit) {
+        DisposableEffect(this) {
+            onScreen(true)
+            onDispose { onScreen(false) }
+        }
         SideEffect {
             shown(items)
             if (toFollow()) follow()
         }
+    }
+
+    /**
+     * The list is drawn, or it left the screen ([drawn] false): then nothing waits any longer and
+     * nothing is taken until it is back. Its state has the messages once it is back.
+     */
+    internal fun onScreen(drawn: Boolean) {
+        this.drawn = drawn
+        if (drawn) return
+        waiting.clear()
+        followed.clear()
     }
 
     /** A state with these rows was drawn: the messages it has are no longer added. */

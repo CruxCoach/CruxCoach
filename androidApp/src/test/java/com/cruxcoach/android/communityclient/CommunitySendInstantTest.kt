@@ -230,6 +230,56 @@ class CommunitySendInstantTest {
     }
 
     /**
+     * Another screen of the room on top (a link or a search result opened it), where the user
+     * sends: back on the first screen, with its state from before, the list stays where the user
+     * was reading and draws no row for that message (its state brings it, like any other row).
+     * Before, the screen below took the message while off the screen, drew it from its old state
+     * and went down to it.
+     */
+    @Test
+    fun aMessageSentOnAnotherScreenOfTheRoom_leavesThisOneWhereItWas() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val outbox = RoomOutbox(
+            scope,
+            { u -> CommunityEvent(hex(900), me, u.createdAt, u.kind, u.tags, u.content, "5a".repeat(64)) },
+            { awaitCancellation() },
+            { t0 + 3_000 },
+        )
+        val sends = InstantSends(me, { it / 86_400 })
+        sends.follow(outbox.items, scope) { it.channelId == room.channel.id && it.inRoomTimeline }
+        // Far more rows than the screen holds: row 5 on top is far from the newest.
+        val many = (0 until 120).map { n -> CommunityMessage(hex(n + 1), room.channel.id, mira, t0 + n * 60L, 9, "Nachricht $n", null, false, emptyList()) }
+        val built = rows(many, emptyList())
+        val list = LazyListState()
+        val scroll = TimelineScroll(anchor = BOTTOM)
+        var onTop by mutableStateOf(true)
+        compose.setContent {
+            val actions = remember { RoomActions(justSent = sends) }
+            if (onTop) CommunityRoomContent(state(built), actions, listState = list, scroll = scroll)
+        }
+        compose.waitForIdle()
+        // The user reads further up: the list holds no row.
+        compose.runOnIdle {
+            scroll.anchor = null
+            list.requestScrollToItem(5)
+        }
+        compose.waitForIdle()
+        val place = compose.runOnIdle { list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset }
+        assertEquals(5, place.first)
+
+        compose.runOnIdle { onTop = false }
+        compose.waitForIdle()
+        compose.runOnIdle { outbox.send(room.channel.id, "Bin um 19 Uhr da.", emptyList()) }
+        compose.waitForIdle()
+        compose.runOnIdle { onTop = true }
+        compose.waitForIdle()
+        assertEquals(0, compose.onAllNodes(hasTestTag("community_outgoing"), useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(place, compose.runOnIdle { list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset })
+        assertEquals(null, scroll.anchor)
+        scope.cancel()
+    }
+
+    /**
      * A tap on a reaction chip: in the next frame it counts the user and is theirs, before the
      * relay answered. Refused, the chip is as before again and a short note says why. Before,
      * the chip changed only with the relay's copy.

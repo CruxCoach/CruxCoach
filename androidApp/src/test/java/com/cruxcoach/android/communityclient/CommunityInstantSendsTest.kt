@@ -33,7 +33,8 @@ class CommunityInstantSendsTest {
     private fun out(localId: String, at: Long, state: OutgoingState = OutgoingState.SENDING, eventId: String? = null, replyTo: ThreadRef? = null) =
         OutgoingMessage(localId, room, "Bin um 19 Uhr da.", emptyList(), at, eventId?.let { CommunityEvent(it, me, at, 9, emptyList(), "", "5a".repeat(64)) }, state, replyTo = replyTo)
 
-    private fun sends() = InstantSends(me, ::dayOf) { clock }
+    /** As on a screen whose list is drawn. */
+    private fun sends() = InstantSends(me, ::dayOf) { clock }.also { it.onScreen(true) }
 
     private fun roomRows(messages: List<CommunityMessage>, outgoing: List<OutgoingMessage>, shownAs: Map<String, DeliveredAs> = emptyMap(), hidden: Set<String> = emptySet()) =
         buildTimeline(messages, emptyMap(), outgoing, me, null, emptySet(), emptySet(), hidden) { dayOf(it) }.ownRows(outgoing, shownAs, me)
@@ -147,5 +148,29 @@ class CommunityInstantSendsTest {
         val withIt = roomRows(listOf(msg(1, mira, t0), msg(900, me, t0 + 60)), listOf(sent))
         assertEquals(base.map { it.key } + "new", withIt.map { it.key })
         assertEquals(withIt.map { it.key }, sends.rows(withIt).map { it.key })
+    }
+
+    /**
+     * Its list off the screen (another screen of the room on top, from a link or a search): what
+     * is sent there is that screen's. Back on top, nothing of it is added or followed, and what
+     * waited when the list left is gone (the state has it by then). Sent here again: taken.
+     */
+    @Test
+    fun offTheScreen_takesNothing() {
+        val sends = sends()
+        sends.take(emptyList(), inRoom)
+        val before = out("before", t0 + 30)
+        sends.take(listOf(before), inRoom)
+        sends.onScreen(false)
+        val elsewhere = out("elsewhere", t0 + 60)
+        sends.take(listOf(before, elsewhere), inRoom)
+        sends.onScreen(true)
+        val base = roomRows(listOf(msg(1, mira, t0)), emptyList())
+        assertSame(base, sends.rows(base))
+        assertFalse(sends.toFollow())
+        val mine = out("mine", t0 + 90)
+        sends.take(listOf(before, elsewhere, mine), inRoom)
+        assertEquals(base.map { it.key } + "mine", sends.rows(base).map { it.key })
+        assertTrue(sends.toFollow())
     }
 }
