@@ -196,6 +196,8 @@
     <string name="community_room_to_newest">Zum Neuesten</string>
     <string name="community_room_sending">Wird gesendet</string>
     <string name="community_room_restore">Zurück ins Eingabefeld</string>
+    <!-- A message that failed for want of a connection, once connected again: it waits for "Retry". -->
+    <string name="community_room_not_sent">nicht gesendet</string>
     <string name="community_room_follow">Folgen</string>
     <string name="community_room_link_unsupported">Dieser Link öffnet sich hier nicht.</string>
 
