@@ -35,7 +35,7 @@ sealed interface SessionState {
     /** The relay knows the key but it is not a member of the community. No retry. */
     data class NotMember(val message: String) : SessionState
 
-    /** Lost or failed; [retryInSeconds] until the next attempt, null if stopped. */
+    /** Lost or failed; at most [retryInSeconds] until the next attempt, null if stopped. */
     data class Offline(val reason: String, val retryInSeconds: Long?) : SessionState
 }
 
@@ -77,6 +77,7 @@ class CommunityException(message: String) : Exception(message)
  * - When the relay rate-limits a request (`rate-limited:`), sends it again after the wait the
  *   relay names, a few times. An event is sent again only if that fits in the time its sender
  *   waits; otherwise the sender gets the reason at once, and nothing is sent after it gave up.
+ * - Spreads the waits between tries at random, up to a quarter shorter.
  *
  * All state lives in one actor coroutine; socket callbacks only post messages to it.
  */
@@ -89,6 +90,8 @@ class CommunitySession(
     private val scope: CoroutineScope,
     private val retryDelaysSeconds: List<Long> = listOf(1, 2, 5, 10, 30, 60),
     private val authChallengeTimeoutMs: Long = 10_000,
+    /** Spreads the waits before a new connection, so phones that lost the relay together do not come back together. */
+    private val random: Random = Random.Default,
 ) {
     private val _state = MutableStateFlow<SessionState>(SessionState.Idle)
     val state: StateFlow<SessionState> = _state.asStateFlow()
@@ -350,8 +353,10 @@ class CommunitySession(
         _state.value = SessionState.Offline(reason, delaySeconds)
         val gen = generation
         timerJob?.cancel()
+        // Up to a quarter shorter, at random, never longer: phones that lost the relay together spread out.
+        val waitMs = delaySeconds * 1000 - random.nextLong(delaySeconds * 1000 / 4 + 1)
         timerJob = scope.launch {
-            delay(delaySeconds * 1000)
+            delay(waitMs)
             inbox.trySend(Msg.Retry(gen))
         }
     }
