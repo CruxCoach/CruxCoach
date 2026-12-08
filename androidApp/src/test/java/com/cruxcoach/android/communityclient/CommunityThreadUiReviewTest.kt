@@ -44,7 +44,8 @@ import java.time.ZoneId
  * unread count, a long thread opened at its end (runs, reactions, a mention, a hidden run), a
  * failed and a pending own reply, a broadcast reply with "also in room", the forum's topics by
  * activity and by age with unread dots (a hidden person's topic, a failed own topic), an empty
- * forum, the new-topic sheet, and a forum topic with its comments. Every screen dark and light,
+ * forum, the new-topic sheet, and a forum topic with its comments; a thread offline (from the cache,
+ * and with no replies yet) and connecting, with the room's connection line. Every screen dark and light,
  * English and German, at 320 and 411 dp and font scale 1.0 and 2.0 into `CRUXCOACH_UI_REVIEW_DIR`.
  * Skipped unless that variable is set. Invented names, initials only.
  */
@@ -251,6 +252,26 @@ class CommunityThreadUiReviewTest(
     fun threadOlderFailed() = shoot("older-failed", waitFor = t("Nicht geladen", "Not loaded")) {
         val state = thread(head, replies.take(3), readMark = replies[2].createdAt)
         Thread(state.copy(timeline = state.timeline.copy(hasMore = true, olderError = "closed: error: database error")))
+    }
+
+    /** Offline, the replies from the offline cache: the room's line under the app bar, "Offline" with "Retry". */
+    @Test
+    fun threadOffline() = shoot("offline", waitFor = "Kilterwand") {
+        val state = thread(head, replies, readMark = replies.last().createdAt)
+        Thread(state.copy(timeline = state.timeline.copy(loading = true, connection = ConnectionProblem.OFFLINE)))
+    }
+
+    /** Opened offline without a cache: no replies yet; the line with "Retry" instead of a spinner alone. */
+    @Test
+    fun threadOfflineEmpty() = shoot("offline-empty", waitFor = "Offline") {
+        Thread(ThreadScreenState(RoomScreenState(channelId = ROOM, me = ME, connection = ConnectionProblem.OFFLINE), head.id))
+    }
+
+    /** Connecting again: the line with its spinner and no button, the replies stay. */
+    @Test
+    fun threadConnecting() = shoot("connecting", waitFor = "Kilterwand") {
+        val state = thread(head, replies, readMark = replies.last().createdAt)
+        Thread(state.copy(timeline = state.timeline.copy(connection = ConnectionProblem.CONNECTING)))
     }
 
     // ── Forum ────────────────────────────────────────────────────────────────
