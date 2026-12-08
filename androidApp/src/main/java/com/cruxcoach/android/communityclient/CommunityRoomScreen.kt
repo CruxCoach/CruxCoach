@@ -103,6 +103,10 @@ data class RoomActions(
     val dm: DmActions = DmActions(),
     /** The magnifier: search in this room. */
     val onSearch: () -> Unit = {},
+    /** The bell chip under a room's title: what the room notifies for. */
+    val onNotifyLevel: (RoomNotifyLevel) -> Unit = {},
+    /** The bell in a thread's app bar: follow it, or stop. */
+    val onFollowThread: (Boolean) -> Unit = {},
 )
 
 /** The room screen with its view model: navigation, the message menu and where links go. */
@@ -154,6 +158,7 @@ fun CommunityRoomScreen(
                 onToggleJoins = viewModel::toggleJoins,
                 onOpenInfo = viewModel::openInfo,
                 onCloseInfo = viewModel::closeInfo,
+                onNotifyLevel = viewModel::setNotifyLevel,
                 onLink = { link ->
                     viewModel.closeInfo()
                     when (val target = viewModel.route(link)) {
@@ -255,7 +260,8 @@ fun CommunityRoomContent(
                             }
                         },
                     )
-                    if (dm != null) DmChips(dm, state.header.members) { actions.dm.onHonesty(true) } else RoomChips(state.header, actions.onOpenInfo)
+                    if (dm != null) DmChips(dm, state.header.members) { actions.dm.onHonesty(true) }
+                    else RoomChips(state.header, state.notifyLevel, actions.onOpenInfo, actions.onNotifyLevel)
                     // Not connected (the rows may come from the offline cache): the list's chip, nothing more.
                     state.connection?.let { ConnectionLine(it, actions.onRetryConnection) }
                     dm?.stranger?.let { StrangerLine(it, state.people, state.me, dm.busy, actions.dm) }
@@ -296,11 +302,14 @@ private fun BottomBar(state: RoomScreenState, actions: RoomActions, attach: Atta
     }
 }
 
-/** Members, "Read only" and the cleanup timer, as chips under the title; a tap opens the room's info. */
+/**
+ * Members, "Read only" and the cleanup timer, as chips under the title; a tap opens the room's
+ * info. Last the bell with what the room notifies for ([level], for a member); a tap opens its levels.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun RoomChips(header: RoomHeader, onOpen: () -> Unit) {
-    if (header.members == null && !header.readOnly && header.timer == null) return
+private fun RoomChips(header: RoomHeader, level: RoomNotifyLevel?, onOpen: () -> Unit, onLevel: (RoomNotifyLevel) -> Unit) {
+    if (header.members == null && !header.readOnly && header.timer == null && level == null) return
     FlowRow(
         Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 6.dp).testTag("community_room_chips"),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -316,6 +325,7 @@ private fun RoomChips(header: RoomHeader, onOpen: () -> Unit) {
         header.timer?.let { timer ->
             HeaderChip(Icons.Outlined.Timer, durationText(timer.seconds), timerText(timer), onOpen, "community_chip_timer")
         }
+        level?.let { NotifyLevelChip(it, onLevel) }
     }
 }
 

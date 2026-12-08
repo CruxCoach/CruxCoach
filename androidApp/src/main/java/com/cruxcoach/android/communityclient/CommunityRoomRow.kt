@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.AlternateEmail
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.outlined.Tag
@@ -57,8 +58,8 @@ import com.cruxcoach.android.ui.theme.OrangeAccent
 
 /**
  * One room: symbol (a lock for a private room, which TalkBack names), name, and on the right
- * what is new (count, `@`) and whether it is muted. A room the user is not in has "Join" there
- * instead. Long press opens Favourite, Mute, Leave.
+ * what is new (count, `@`) and whether it is muted or notifies for everything. A room the user is
+ * not in has "Join" there instead. Long press opens Favourite, the notification level, Leave.
  */
 @Composable
 internal fun RoomRowItem(row: RoomRow, busy: Boolean, menuOpen: Boolean, actions: CommunityListActions) {
@@ -132,11 +133,19 @@ private fun RoomSymbol(row: RoomRow, tint: androidx.compose.ui.graphics.Color) {
     )
 }
 
-/** Muted bell, `@` and the count, in that order towards the edge. */
+/** The bell (crossed out: muted; ringing: every message notifies), `@` and the count, in that order towards the edge. */
 @Composable
 private fun RoomMarks(row: RoomRow) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         if (row.dm?.stranger == true) NewChip()
+        if (row.loud) {
+            Icon(
+                Icons.Outlined.NotificationsActive,
+                contentDescription = stringResource(R.string.community_notify_all),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp).testTag("community_room_loud"),
+            )
+        }
         if (row.muted) {
             Icon(
                 Icons.Outlined.NotificationsOff,
@@ -208,8 +217,8 @@ private fun JoinChip(compact: Boolean, onClick: () -> Unit) {
 }
 
 /**
- * Long press on a room the user is in: Favourite and Mute (ticked when on), Leave. Not Leave for
- * the room's only owner: the relay would refuse it.
+ * Long press on a room the user is in: Favourite (ticked when on), the three notification levels
+ * (the room's one ticked), Leave. Not Leave for the room's only owner: the relay would refuse it.
  */
 @Composable
 private fun RoomMenu(row: RoomRow, expanded: Boolean, actions: CommunityListActions) {
@@ -231,13 +240,8 @@ private fun RoomMenu(row: RoomRow, expanded: Boolean, actions: CommunityListActi
             onClick = { actions.onFavorite(row.id, !row.favorite) },
             modifier = Modifier.semantics { selected = row.favorite }.testTag("community_menu_favorite"),
         )
-        DropdownMenuItem(
-            text = { Text(stringResource(R.string.community_list_mute)) },
-            leadingIcon = { Icon(Icons.Outlined.NotificationsOff, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-            trailingIcon = if (row.muted) ({ Icon(Icons.Filled.Check, null) }) else null,
-            onClick = { actions.onMute(row.id, !row.muted) },
-            modifier = Modifier.semantics { selected = row.muted }.testTag("community_menu_mute"),
-        )
+        HorizontalDivider()
+        NotifyLevelItems(row.notifyLevel) { actions.onNotifyLevel(row.id, it) }
         if (!row.onlyOwner) {
             HorizontalDivider()
             DropdownMenuItem(

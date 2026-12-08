@@ -217,7 +217,8 @@ Implementation references: [BackupRepository](androidApp/src/main/java/com/cruxc
 - **Leaving and removing.** "Leave community" sends the NIP-43 leave
   (kind 28936) and then removes the community from the device. "Remove from
   device" deletes the community keys (own and earlier), read state,
-  favourites, muted rooms, hidden people, the offline cache of every community
+  favourites, notification levels, followed and quiet threads, hidden people,
+  the offline cache of every community
   key and the joined community on this
   phone; the account on the server stays, and so does the identity choice,
   so a join with the CruxCoach identity does not make a second account.
@@ -229,6 +230,15 @@ Implementation references: [BackupRepository](androidApp/src/main/java/com/cruxc
   the community key on this phone (never Amber). It asks for new messages in
   the user's rooms (in muted rooms only those that mention the user), the
   user's read state, and the senders' profile names when something notifies;
+  what the user chose per room or thread (a room on "all messages",
+  "mentions and replies" or muted; a thread followed or kept quiet) is kept in
+  the app's community preferences on this phone only, as room and thread ids
+  (a thread with the time it was chosen), and is never sent to the server. The
+  first request changes only with mute, as said; the other choices decide on
+  the phone which of the messages notify and count as unread. The server can
+  still tell that a message notified, because the names are asked for its
+  sender only then, and so guess at a room on "all messages" or a followed
+  thread;
   on the first check after joining, or after the switch or the permission was
   off, it also reads up to 500 of the user's own messages from the last 30
   days to learn their threads. A phone locked with a PIN, pattern or

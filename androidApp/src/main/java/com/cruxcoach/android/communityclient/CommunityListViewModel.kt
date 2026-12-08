@@ -88,6 +88,12 @@ class CommunityListViewModel @Inject constructor(
         closeMenu()
     }
 
+    /** On this device only: what the room notifies for ([RoomNotifyLevel]). */
+    fun setNotifyLevel(channelId: String, level: RoomNotifyLevel) {
+        holder.setNotifyLevel(channelId, level)
+        closeMenu()
+    }
+
     fun askLeave(channelId: String) = choices.update { it.copy(menuFor = null, confirmLeave = channelId) }
 
     fun cancelLeave() = choices.update { it.copy(confirmLeave = null) }

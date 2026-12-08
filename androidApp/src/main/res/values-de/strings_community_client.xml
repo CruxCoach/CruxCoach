@@ -169,7 +169,14 @@
     <string name="community_list_options">Optionen</string>
     <string name="community_list_reload">Neu laden</string>
     <string name="community_list_private">Privat</string>
-    <string name="community_list_info">\@ neben einem Raum: Jemand hat dich erwähnt.\n\nDurchgestrichene Glocke: stumm. Der Raum behält seine Zahl; den Punkt in den Einstellungen löst er nur noch aus, wenn dich jemand erwähnt.\n\nRaum lange drücken für Favorit, Stumm und Verlassen. Favoriten und stumme Räume gelten nur auf diesem Handy. Liste nach unten ziehen lädt sie neu.</string>
+    <string name="community_list_info">\@ neben einem Raum: Jemand hat dich erwähnt.\n\nKlingelnde Glocke: Jede Nachricht des Raums meldet sich. Durchgestrichene Glocke: stumm. Der Raum behält seine Zahl; den Punkt in den Einstellungen löst er nur noch aus, wenn dich jemand erwähnt.\n\nRaum lange drücken für Favorit, Benachrichtigungen und Verlassen. Im Thread folgst du ihm mit der Glocke oben oder hörst damit auf. Das alles gilt nur auf diesem Handy. Liste nach unten ziehen lädt sie neu.</string>
+    <!-- Benachrichtigungen je Raum und je Thread -->
+    <string name="community_notify_level">Benachrichtigungen</string>
+    <string name="community_notify_all">Alle Nachrichten</string>
+    <string name="community_notify_all_short">Alle</string>
+    <string name="community_notify_mentions">Erwähnungen und Antworten</string>
+    <string name="community_notify_mentions_short">Erwähnungen</string>
+    <string name="community_thread_follow">Folgen</string>
     <!-- Der Punkt bei Einstellungen, Community -->
     <string name="community_settings_unread">Neue Nachrichten</string>
 
@@ -278,7 +285,7 @@
 
     <!-- Benachrichtigungen (Slice 11) -->
     <string name="community_notify_channel">Community</string>
-    <string name="community_notify_channel_desc">Erwähnungen und Antworten in der Community</string>
+    <string name="community_notify_channel_desc">Nachrichten aus der Community</string>
     <string name="community_notify_row">Benach\u00ADrich\u00ADti\u00ADgungen</string>
     <string name="community_notify_interval">15 min</string>
     <string name="community_notify_interval_spoken">alle 15 Minuten</string>

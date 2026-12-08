@@ -89,7 +89,7 @@ class CommunityNotificationsTest {
         val channel = manager.getNotificationChannel("community")
         assertEquals(NotificationManager.IMPORTANCE_DEFAULT, channel.importance)
         assertEquals("Community", channel.name.toString())
-        assertEquals("Mentions and replies in the community", channel.description)
+        assertEquals("Messages from the community", channel.description)
     }
 
     @Test

@@ -13,7 +13,18 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 
 /** Why a message reaches the user as a notification ([NotifyRules]). */
-enum class NotifyReason { MENTION, THREAD_REPLY, TOPIC_COMMENT, DIRECT }
+enum class NotifyReason { MENTION, THREAD_REPLY, TOPIC_COMMENT, DIRECT, ROOM }
+
+/**
+ * What the user chose on this device besides mute: rooms that notify for every message
+ * ([allRooms]), threads and topics followed without having written there ([followed]), and
+ * threads and topics that stay quiet ([quietThreads]). Room and thread ids only.
+ */
+data class NotifyChoices(
+    val allRooms: Set<String> = emptySet(),
+    val followed: Set<String> = emptySet(),
+    val quietThreads: Set<String> = emptySet(),
+)
 
 /** A room the user is in, as the app last saw it: the notification's title and where a tap goes. */
 @Serializable
@@ -47,13 +58,33 @@ data class NotifyItem(
  * Every message in a DM ([direct] rooms) is for the user: it notifies like a mention, but never in a
  * muted DM, also when it names the user (the Buzz apps name every person of a DM in each message,
  * and Buzz pushes nothing from a muted DM).
+ *
+ * On top of that, the user's own choices on this device ([NotifyChoices]), which Buzz has no push
+ * for: a room set to "all" notifies for every message that shows in its timeline (a forum: every
+ * topic), a followed thread counts as one of the user's, and a quiet thread notifies for nothing,
+ * a mention included (the room list still marks it with `@`).
  */
 object NotifyRules {
     /** More `p` tags than this make a message a mass mention, which Buzz never pushes (`suppress.p_tags_max`). */
     const val MAX_P_TAGS = 20
 
-    fun reasonOf(event: CommunityEvent, me: String, myThreads: Set<String>, direct: Set<String> = emptySet()): NotifyReason? {
+    fun reasonOf(
+        event: CommunityEvent,
+        me: String,
+        myThreads: Set<String>,
+        direct: Set<String> = emptySet(),
+        all: Set<String> = emptySet(),
+    ): NotifyReason? {
         if (event.kind !in UnreadRules.KINDS || event.pubkey == me) return null
+        forUser(event, me, myThreads, direct)?.let { return it }
+        // A room set to "all": what shows in its timeline, as the room list counts it. Not a reply
+        // that shows only inside a thread the user neither wrote in nor follows.
+        val shown = event.channelId in all && UnreadRules.item(event, me, myThreads)?.inThread == false
+        return if (shown) NotifyReason.ROOM else null
+    }
+
+    /** Why [event] is for the user in particular, as Buzz pushes it; null when it is not. */
+    private fun forUser(event: CommunityEvent, me: String, myThreads: Set<String>, direct: Set<String>): NotifyReason? {
         if (event.tags.count { it.size >= 2 && it[0] == "p" } > MAX_P_TAGS) return null
         // Before the mention: in a DM a `p` tag for the user says nothing more, and must not get past mute.
         if (event.channelId in direct) return NotifyReason.DIRECT
@@ -63,8 +94,14 @@ object NotifyRules {
         return if (event.kind == CommunityKinds.FORUM_COMMENT) NotifyReason.TOPIC_COMMENT else NotifyReason.THREAD_REPLY
     }
 
-    fun item(event: CommunityEvent, me: String, myThreads: Set<String>, direct: Set<String> = emptySet()): NotifyItem? {
-        val reason = reasonOf(event, me, myThreads, direct) ?: return null
+    fun item(
+        event: CommunityEvent,
+        me: String,
+        myThreads: Set<String>,
+        direct: Set<String> = emptySet(),
+        all: Set<String> = emptySet(),
+    ): NotifyItem? {
+        val reason = reasonOf(event, me, myThreads, direct, all) ?: return null
         val room = event.channelId ?: return null
         val thread = ThreadRef.of(event)
         // A DM reply in someone else's thread does not count in the list, but it is for the user: its own item.
@@ -84,9 +121,12 @@ object NotifyRules {
         muted: Set<String>,
         hidden: Set<String>,
         notified: Set<String>,
+        quietThreads: Set<String> = emptySet(),
     ): List<NotifyItem> = items.asSequence()
         .distinctBy { it.id }
         .filter { it.id !in notified && it.author !in hidden }
+        // A quiet thread says nothing, whatever the reason.
+        .filter { it.rootId == null || it.rootId !in quietThreads }
         .filter { it.channelId !in muted || it.reason == NotifyReason.MENTION }
         .filter { UnreadRules.isUnread(it.unread, it.channelId, marks, floor) }
         .sortedWith(NEWEST_LAST)
@@ -159,6 +199,8 @@ data class NotifyAsk(
     val relayKey: String? = null,
     /** DMs whose messages an earlier check could not read: room → from when to ask (unix seconds). */
     val catchUp: Map<String, Long> = emptyMap(),
+    /** Rooms set to "all", threads followed and threads kept quiet on this device. */
+    val choices: NotifyChoices = NotifyChoices(),
 )
 
 /** How a check ended: findings, a key the relay does not let in, or no answer in time. */
@@ -283,10 +325,13 @@ class CommunityNotifyCheck(
             val root = ThreadRef.of(event)?.rootId ?: event.id
             newThreads[root] = maxOf(newThreads[root] ?: 0, event.createdAt)
         }
-        val threads = ask.myThreads + newThreads.keys
+        // A followed thread counts like one the user wrote in.
+        val threads = ask.myThreads + newThreads.keys + ask.choices.followed
         val marks = mergeReadState(ask.localMarks, remoteMarks(events.filter { it.kind == CommunityKinds.APP_DATA }, me))
-        val candidates = messages.mapNotNull { NotifyRules.item(it, me, threads, direct + added) }
-        val items = NotifyRules.select(candidates, marks, floor, ask.muted, ask.hidden, ask.notified)
+        // A muted room is never "all": the app keeps one level per room, and mute wins here too.
+        val all = ask.choices.allRooms - ask.muted
+        val candidates = messages.mapNotNull { NotifyRules.item(it, me, threads, direct + added, all) }
+        val items = NotifyRules.select(candidates, marks, floor, ask.muted, ask.hidden, ask.notified, ask.choices.quietThreads)
         val failed = answer == FollowUp.Failed
         return NotifyFindings(
             items, marks, newThreads, names(session, items), at,

@@ -12,6 +12,10 @@ data class ThreadScreenState(
     val timeline: RoomScreenState = RoomScreenState(),
     val rootId: String = "",
     val isTopic: Boolean = false,
+    /** The bell in the app bar: the user follows this thread; null where there is none (not a member, a DM, a muted room). */
+    val following: Boolean? = null,
+    /** The client counts this thread as one the user wrote in, so it is followed without a choice ([RoomPrefs.follows]). */
+    val wroteHere: Boolean = false,
 )
 
 /**

@@ -37,7 +37,7 @@ internal interface CommunityNotifyPort {
     suspend fun onScreen(): Boolean
     fun store(target: NotifyTarget): NotifyStateStore
 
-    /** Muted rooms and hidden people of this key and community on this device. */
+    /** Notification levels, followed and quiet threads, and hidden people of this key and community on this device. */
     fun roomPrefs(target: NotifyTarget): RoomPrefs
 
     /** The read marks this device keeps (the room list's merged view). */
@@ -59,7 +59,8 @@ internal enum class NotifyRun { OFF, AMBER, SWITCH_OFF, NOT_ALLOWED, ON_SCREEN, 
 
 /**
  * The community leg of the notification worker: every 15 minutes, while the app is not on screen,
- * one short check for mentions and replies ([CommunityNotifyPoller], [CommunityNotifyCheck]).
+ * one short check for mentions and replies, and for every message of the rooms the user set to
+ * "all" ([CommunityNotifyPoller], [CommunityNotifyCheck]).
  * It runs only for a joined community with the feature on, a key on this phone (never Amber), the
  * switch on and notifications allowed; otherwise it connects to nothing and signs nothing. It
  * never throws and never logs a message, a name or a room: only how it ended.
@@ -127,7 +128,7 @@ class CommunityNotifier internal constructor(
         }
         if (!poller.mayAsk(MIN_GAP_SECONDS)) return NotifyRun.TOO_SOON
         val prefs = port.roomPrefs(target)
-        val plan = poller.poll(port.check(target), prefs.muted, prefs.hidden, port.localMarks(target))
+        val plan = poller.poll(port.check(target), prefs.muted, prefs.hidden, port.localMarks(target), prefs.notifyChoices)
         if (plan.outcome == NotifyOutcome.NOT_MEMBER) {
             // The relay refused the key: nothing of that membership shows, and no run asks again
             // until the app loads the room list again.

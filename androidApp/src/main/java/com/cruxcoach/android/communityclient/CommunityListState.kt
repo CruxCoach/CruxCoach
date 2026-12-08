@@ -34,11 +34,21 @@ data class RoomRow(
     val mentioned: Boolean = false,
     val favorite: Boolean = false,
     val muted: Boolean = false,
+    /** The room notifies for every message ("all"); never together with [muted], never a DM. */
+    val loud: Boolean = false,
     /** The user is the room's only owner: the relay refuses the leave, so the menu does not offer it. */
     val onlyOwner: Boolean = false,
     /** A DM: its look (name, avatar or group symbol, "New"); null for a room. */
     val dm: DmLook? = null,
-)
+) {
+    /** What the room notifies for, as its menu ticks it. */
+    val notifyLevel: RoomNotifyLevel
+        get() = when {
+            muted -> RoomNotifyLevel.MUTED
+            loud -> RoomNotifyLevel.ALL
+            else -> RoomNotifyLevel.MENTIONS
+        }
+}
 
 /** A join or leave the relay did not take, until the user tries again or dismisses it. */
 data class RoomActionFailure(val action: RoomAction, val roomId: String, val error: PublishError)
@@ -181,6 +191,8 @@ private fun RoomListItem.toRow(unread: RoomUnread?, prefs: RoomPrefs, look: DmLo
         mentioned = dm == null && counted?.let { it.mentioned && it.count > 0 } ?: false,
         favorite = isMember && id in prefs.favorites,
         muted = isMember && id in prefs.muted,
+        // A DM notifies for every message as it is: no level above that.
+        loud = isMember && dm == null && prefs.levelOf(id) == RoomNotifyLevel.ALL,
         onlyOwner = onlyOwner,
         dm = dm,
     )

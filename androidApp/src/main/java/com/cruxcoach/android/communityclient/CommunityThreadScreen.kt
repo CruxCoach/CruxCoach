@@ -114,6 +114,7 @@ fun CommunityThreadScreen(
                 onShowPerson = { viewModel.setHidden(it, false) },
                 onOpenRoom = { onOpenRoom(viewModel.channelId, viewModel.type, null) },
                 dm = dmActions(viewModel.dm),
+                onFollowThread = viewModel::follow,
             )
         }
         AttachHost(viewModel.attach, note = if (timeline.dm != null) stringResource(R.string.community_dm_attach_note) else null) { attach ->
@@ -156,6 +157,7 @@ fun CommunityThreadContent(
                         navigationIcon = {
                             IconButton(onClick = actions.onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.action_back)) }
                         },
+                        actions = { state.following?.let { FollowButton(it, actions.onFollowThread) } },
                     )
                     // A DM's thread is the DM too: "Server can read", always.
                     timeline.dm?.let { dm -> DmChips(dm, members = null) { actions.dm.onHonesty(true) } }
