@@ -214,6 +214,9 @@ class CommunityClientHolder @Inject constructor(
     /** The client while one runs ([client] starts it, a switch of key or community ends it). */
     val running: StateFlow<CommunityClient?> = _running.asStateFlow()
 
+    // While the app is on screen, Android's network reaches the running client's session at once.
+    init { scope.followPhoneNetwork(context, running) }
+
     /**
      * The dot at Settings → Community: a room the user is in has unread messages, and it is not
      * muted or one of them mentions the user ([hasUnreadForDot]). Opening Settings starts the
