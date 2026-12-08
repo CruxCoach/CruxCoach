@@ -58,6 +58,17 @@ internal interface CommunityNoticeSink {
 internal enum class NotifyRun { OFF, AMBER, SWITCH_OFF, NOT_ALLOWED, ON_SCREEN, TOO_SOON, FIRST_RUN, NO_ROOMS, NO_ANSWER, NOT_MEMBER, CHECKED, TIMEOUT, FAILED }
 
 /**
+ * Why nothing of the community may notify now, whichever way it would: Amber (nothing signs
+ * without the user), the switch off, or notifications not allowed. Null: they may.
+ */
+internal fun CommunityNotifyPort.blocked(): NotifyRun? = when {
+    usesAmber -> NotifyRun.AMBER
+    !switchOn() -> NotifyRun.SWITCH_OFF
+    permission() != NotifyPermission.ALLOWED -> NotifyRun.NOT_ALLOWED
+    else -> null
+}
+
+/**
  * The community leg of the notification worker: every 15 minutes, while the app is not on screen,
  * one short check for mentions and replies, and for every message of the rooms the user set to
  * "all" ([CommunityNotifyPoller], [CommunityNotifyCheck]).
@@ -110,12 +121,7 @@ class CommunityNotifier internal constructor(
         val target = port.target() ?: return NotifyRun.OFF
         val clock = parts.clock
         val poller = CommunityNotifyPoller(port.store(target), clock)
-        val blocked = when {
-            port.usesAmber -> NotifyRun.AMBER
-            !port.switchOn() -> NotifyRun.SWITCH_OFF
-            port.permission() != NotifyPermission.ALLOWED -> NotifyRun.NOT_ALLOWED
-            else -> null
-        }
+        val blocked = port.blocked()
         if (blocked != null) {
             // Nothing shows now; the next run that may ask starts from then.
             poller.skip(onScreen = false)

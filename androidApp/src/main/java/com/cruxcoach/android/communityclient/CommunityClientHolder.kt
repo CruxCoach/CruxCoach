@@ -54,6 +54,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -197,6 +198,17 @@ class CommunityClientHolder @Inject constructor(
     /** The user left [channelId]: its favourite and mute go, so a rejoin starts plain. */
     fun forgetRoom(channelId: String) {
         RoomPrefsStore.scopeOf(_setup.value)?.let { roomPrefsStore.forgetRoom(it, channelId) }
+    }
+
+    /** Rooms whose screen shows (the room, one of its threads or topics), once per screen. */
+    private val roomsOnScreen = MutableStateFlow<List<String>>(emptyList())
+
+    /**
+     * A screen of [channelId] (the room, one of its threads or topics) shows, or no longer does:
+     * while one shows, the room's messages notify nothing ([CommunityLiveNotices]).
+     */
+    fun roomOnScreen(channelId: String, shown: Boolean) {
+        roomsOnScreen.update { if (shown) it + channelId else it - channelId }
     }
 
     private val topicMarks = java.util.concurrent.ConcurrentHashMap<String, Long>()
@@ -564,6 +576,9 @@ class CommunityClientHolder @Inject constructor(
                         .collect { (rooms, key) -> notices.roomsLoaded(notifyTarget, rooms, key) }
                 }
                 ownScope.launch(Dispatchers.IO) { started.readState.readAt.collect { notices.marksMoved(notifyTarget, it) } }
+                // While it runs: messages for rooms not on screen notify at once, as the background check would.
+                val live = CommunityLiveNotices(notifyTarget, notifyPort, notices.sink, clock) { roomsOnScreen.value.toSet() }
+                ownScope.launch(Dispatchers.IO) { live.follow(ClientLiveSource(started)) }
                 // Time to the first room list, for the spike report (logcat only, no content).
                 ownScope.launch {
                     val seconds = started.rooms.first { it.firstListAfterSeconds != null }.firstListAfterSeconds

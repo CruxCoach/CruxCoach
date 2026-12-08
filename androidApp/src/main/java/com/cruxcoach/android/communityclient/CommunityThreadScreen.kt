@@ -45,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cruxcoach.android.R
 import com.cruxcoach.communityclient.ChannelType
@@ -62,6 +63,11 @@ fun CommunityThreadScreen(
     viewModel: CommunityThreadViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    // While it shows, the room's messages notify nothing: they show here.
+    LifecycleStartEffect(viewModel) {
+        viewModel.onScreen(true)
+        onStopOrDispose { viewModel.onScreen(false) }
+    }
     val timeline = state.timeline
     val listState = rememberLazyListState()
     val scroll = rememberTimelineScroll()

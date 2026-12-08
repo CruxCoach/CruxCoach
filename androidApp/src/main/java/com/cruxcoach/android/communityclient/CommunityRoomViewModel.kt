@@ -98,6 +98,9 @@ class CommunityRoomViewModel @Inject constructor(
     // On screen (also from a notification): the room's notification goes.
     init { holder.roomOpened(channelId) }
 
+    /** The screen shows, or no longer does: while it shows, the room's messages notify nothing. */
+    fun onScreen(shown: Boolean) = holder.roomOnScreen(channelId, shown)
+
     /** The community's media (images, videos, voice notes, files) on this phone. */
     val media: CommunityMediaStore? = holder.media()
     private val local = MutableStateFlow(RoomLocal())
