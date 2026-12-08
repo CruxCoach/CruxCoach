@@ -274,6 +274,26 @@ class CommunityDraftsTest {
     }
 
     @Test
+    fun theRoomsWithADraft_forTheList_onlyTheRoomsOwnComposer() = runTest {
+        val drafts = drafts(FakeDraftStore(mapOf(dm to ComposerDraft("alt", updatedAt = now - 60))))
+        assertEquals(emptySet(), drafts.rooms.value)
+        runCurrent()
+        assertEquals(setOf(dm.room), drafts.rooms.value)
+        drafts.put(thread, "nur im Thread", emptyList())
+        assertEquals(setOf(dm.room), drafts.rooms.value)
+        drafts.put(room, "im Raum", emptyList())
+        drafts.put(room, "im Raum, länger", emptyList())
+        assertEquals(setOf(dm.room, room.room), drafts.rooms.value)
+        drafts.clear(dm)
+        assertEquals(setOf(room.room), drafts.rooms.value)
+        drafts.keepMemberRooms(setOf(dm.room))
+        assertEquals(emptySet(), drafts.rooms.value)
+        drafts.put(room, "wieder", emptyList())
+        drafts.forgetRoom(room.room)
+        assertEquals(emptySet(), drafts.rooms.value)
+    }
+
+    @Test
     fun inMemory_theNewest100_ofTheLast30Days_andALongDraftStaysOffTheFile() = runTest {
         val store = FakeDraftStore(mapOf(DraftKey("old") to ComposerDraft("alt", updatedAt = now - 31 * 86_400L)))
         val drafts = drafts(store)

@@ -166,6 +166,7 @@
     <string name="community_list_reason_only_owner">alleinige Inhaberschaft</string>
     <string name="community_list_mentioned">Erwähnt dich</string>
     <string name="community_list_muted">Stumm</string>
+    <string name="community_list_draft">Entwurf</string>
     <string name="community_list_options">Optionen</string>
     <string name="community_list_reload">Neu laden</string>
     <string name="community_list_private">Privat</string>

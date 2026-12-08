@@ -40,6 +40,8 @@ data class RoomRow(
     val onlyOwner: Boolean = false,
     /** A DM: its look (name, avatar or group symbol, "New"); null for a room. */
     val dm: DmLook? = null,
+    /** The room's or DM's composer has text the user has not sent ([CommunityDrafts]). */
+    val draft: Boolean = false,
 ) {
     /** What the room notifies for, as its menu ticks it. */
     val notifyLevel: RoomNotifyLevel
@@ -113,7 +115,7 @@ data class RoomListChoices(
  * hidden ones, named by [dmLooks]), each by name (case and accents aside), then the open rooms
  * the user may join. With the unread filter only rooms with unread messages show, muted ones
  * included (they keep their count). [now]: the device's clock in unix seconds, for messages dated
- * ahead of it.
+ * ahead of it. [draftRooms]: rooms and DMs whose composer keeps unsent text.
  */
 internal fun buildListState(
     rooms: RoomsState,
@@ -123,11 +125,12 @@ internal fun buildListState(
     choices: RoomListChoices = RoomListChoices(),
     now: Long = System.currentTimeMillis() / 1000,
     dmLooks: Map<String, DmLook> = emptyMap(),
+    draftRooms: Set<String> = emptySet(),
 ): CommunityListState {
     val collator = Collator.getInstance(Locale.ROOT).apply { strength = Collator.SECONDARY }
     val byName = Comparator<RoomRow> { a, b -> collator.compare(a.name, b.name) }.thenBy { it.id }
     // A hidden DM is not in the list until someone writes in it again.
-    val rows = rooms.rooms.filter { !it.dmHidden }.map { it.toRow(unread[it.channel.id], prefs, dmLooks[it.channel.id]) }
+    val rows = rooms.rooms.filter { !it.dmHidden }.map { it.toRow(unread[it.channel.id], prefs, dmLooks[it.channel.id], it.channel.id in draftRooms) }
     val mine = rows.filter { it.isMember }
     val shown = mine.filter { choices.filter == RoomFilter.ALL || it.unread > 0 }
     val connection = connectionProblem(session)
@@ -173,7 +176,7 @@ internal fun buildListState(
     )
 }
 
-private fun RoomListItem.toRow(unread: RoomUnread?, prefs: RoomPrefs, look: DmLook?): RoomRow {
+private fun RoomListItem.toRow(unread: RoomUnread?, prefs: RoomPrefs, look: DmLook?, drafted: Boolean): RoomRow {
     val id = channel.id
     // A room the user is not in has no count (the client counts member rooms only).
     val counted = unread?.takeIf { isMember }
@@ -195,6 +198,8 @@ private fun RoomListItem.toRow(unread: RoomUnread?, prefs: RoomPrefs, look: DmLo
         loud = isMember && dm == null && prefs.levelOf(id) == RoomNotifyLevel.ALL,
         onlyOwner = onlyOwner,
         dm = dm,
+        // Only where the user can write; a room left takes its drafts along (CommunityDrafts).
+        draft = isMember && drafted,
     )
 }
 

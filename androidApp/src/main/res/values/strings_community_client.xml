@@ -166,6 +166,7 @@
     <string name="community_list_reason_only_owner">only owner</string>
     <string name="community_list_mentioned">Mentions you</string>
     <string name="community_list_muted">Muted</string>
+    <string name="community_list_draft">Draft</string>
     <string name="community_list_options">Options</string>
     <string name="community_list_reload">Reload</string>
     <string name="community_list_private">Private</string>

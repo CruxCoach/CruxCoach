@@ -51,6 +51,14 @@ internal class CommunityDrafts(
     /** The drafts were read from the file (or it could not be read): [get] knows them now. */
     val loaded: StateFlow<Boolean> = _loaded.asStateFlow()
 
+    private val _rooms = MutableStateFlow<Set<String>>(emptySet())
+
+    /**
+     * The rooms and DMs whose own composer (not a thread's or topic's) has a draft, for the room
+     * list; it changes when one gains or loses its draft, not with every keystroke.
+     */
+    val rooms: StateFlow<Set<String>> = _rooms.asStateFlow()
+
     /** Reads the file's drafts, once, on [io]. */
     fun load() {
         scope.launch(io) {
@@ -68,6 +76,7 @@ internal class CommunityDrafts(
                 }
                 touched.clear()
                 leftRooms.clear()
+                publish()
                 _loaded.value = true
             }
         }
@@ -90,6 +99,7 @@ internal class CommunityDrafts(
                 dirty += gone
             }
             dirty += key
+            publish()
             if (!closed && writer == null) {
                 writer = scope.launch(io) {
                     delay(WRITE_DELAY_MS)
@@ -107,6 +117,7 @@ internal class CommunityDrafts(
             if (!_loaded.value) touched += key
             memory.remove(key)
             dirty.remove(key)
+            publish()
             dropWriterIfIdle()
             if (!closed) scope.launch(io) { write { store.deleteDraft(key) } }
         }
@@ -118,6 +129,7 @@ internal class CommunityDrafts(
             if (!_loaded.value) leftRooms += room
             memory.keys.removeAll { it.room == room }
             dirty.removeAll { it.room == room }
+            publish()
             dropWriterIfIdle()
             if (!closed) scope.launch(io) { write { store.clearRoomDrafts(room) } }
         }
@@ -132,6 +144,7 @@ internal class CommunityDrafts(
         synchronized(lock) {
             memory.keys.removeAll { it.room !in rooms }
             dirty.removeAll { it.room !in rooms }
+            publish()
             dropWriterIfIdle()
         }
     }
@@ -159,6 +172,11 @@ internal class CommunityDrafts(
             flush()
             closed = true
         }
+    }
+
+    /** [rooms] after a change of memory. Under [lock]. */
+    private fun publish() {
+        _rooms.value = memory.keys.mapNotNullTo(HashSet()) { key -> key.room.takeIf { key.root.isEmpty() } }
     }
 
     private fun dropWriterIfIdle() {

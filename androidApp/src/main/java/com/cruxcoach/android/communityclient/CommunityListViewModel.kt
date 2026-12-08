@@ -58,9 +58,11 @@ class CommunityListViewModel @Inject constructor(
                 chosen?.let { buildPicker(pickablePeople(keys, profiles, client.me, hidden, wording = words), it) }
             }
             val dm = combine(looks, people, opened) { l, p, o -> Triple(l, p, o) }
-            val chosen = combine(choices, dm) { c, d -> c to d }
-            combine(client.rooms, client.unreadRooms, client.session.state, holder.roomPrefs, chosen) { rooms, unread, session, prefs, (choice, d) ->
-                buildListState(rooms, unread, prefs, session, choice, dmLooks = d.first).copy(picker = d.second, openDm = d.third)
+            // Rooms and DMs with unsent text: a pen in their row.
+            val drafted = holder.draftsOf(client)?.rooms ?: flowOf(emptySet())
+            val chosen = combine(choices, dm, drafted) { c, d, r -> Triple(c, d, r) }
+            combine(client.rooms, client.unreadRooms, client.session.state, holder.roomPrefs, chosen) { rooms, unread, session, prefs, (choice, d, draftRooms) ->
+                buildListState(rooms, unread, prefs, session, choice, dmLooks = d.first, draftRooms = draftRooms).copy(picker = d.second, openDm = d.third)
             }
         }
     }
