@@ -252,5 +252,31 @@ class CommunityForumStateTest {
         val asWritten = listOf("5* Boulder", "5* und 6* Boulder", "5*-Hotel und 6*", "Ein * Stern", "snake_case_name", "1. Bouldercup", "#hashtag bleibt")
         asWritten.forEach { assertEquals(it, topicTitle(it)) }
         assertEquals("*kein* Fett", topicTitle("\\*kein\\* Fett"))
+        // Code ends at a run of as many backticks, as the topic shows it.
+        assertEquals("`a`` bleibt", topicTitle("`a`` bleibt"))
+        // A star after an emoji is no mark where the topic shows it as a star.
+        assertEquals("\$\uD83D\uDE00*!/*", topicTitle("\$\uD83D\uDE00*!/*"))
+    }
+
+    /**
+     * A first line of thousands of marks without their pairs (a topic anyone in the forum can
+     * write) is read in about the time of its length: the forum's cards are made for every change,
+     * and once on the main thread when the user scrolls.
+     */
+    @Test
+    fun aLongLineOfUnpairedMarks_takesNoLongerThanItsLength() {
+        val patterns = listOf(
+            "*a ", "**a ", "***a ", "__a ", "_a ", "~~a ", "`a ``a ", "![a ", "[a ", "[a](", "<http:a", "> ", "- ", "# ", "\\*", "a*-", "_",
+        )
+        topicTitle("**warm** up _and_ [go](x)")
+        for (pattern in patterns) {
+            val line = pattern.repeat(20_000 / pattern.length) + "x"
+            val started = System.nanoTime()
+            val title = topicTitle(line)
+            val millis = (System.nanoTime() - started) / 1_000_000
+            // Expected: a few milliseconds. The bound leaves room for a slow test machine.
+            assertTrue("\"$pattern\" × ${line.length / pattern.length}: $millis ms", millis < 500)
+            assertTrue(title.length <= 140)
+        }
     }
 }
