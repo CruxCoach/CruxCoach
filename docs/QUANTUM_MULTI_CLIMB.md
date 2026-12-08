@@ -118,30 +118,45 @@ known wall and the lamp is the ordinary one.
   or the wall has four routes, the lamp shows a clock and, where the times
   are known, how long it takes. A press lets the climb wait. One climb waits
   at a time.
-- **A waiting climb lights by itself.** Whenever the route list (read every
-  10 s) changes, the page checks whether its holds and a place are free, and
-  then sends it.
+- **A waiting climb lights by itself.** It belongs to the connection, not to
+  a page (`QuantumWaitingClimbs`): the climber may go back to the list or
+  open another climb, and every open page shows the same wait. Whenever the
+  route list (read every 10 s) changes, it is checked whether its holds and a
+  place are free, and then it is sent.
   It keeps the colour the lamp showed: other climbs take that colour only
   when no other is free. It takes the place of the route it was pressed
   against; when that route is gone, or another climb was lit there meanwhile,
   it takes a place of its own (`waitingPlan`).
 - **What ends the wait.** The climb lit, on this phone or on somebody
   else's; the lamp was pressed again ("stop waiting", which also stops a send
-  that is on its way); the connection ended; the climb pages were left. While
-  a climb waits, the page holds the connection
-  (`BoardConnectionOwner.WAITING_CLIMB`), so the idle timer does not end it.
-  Nothing lights by itself while automatic projection is paused (PaintBox
-  editor).
+  that is on its way); the connection ended; a session took the wall over;
+  the PaintBox editor was opened (at once; a send that is on its way is
+  stopped); 30 minutes have passed, also when the phone slept through them,
+  so that a climb nobody thinks of any more does not light up on somebody
+  else. While a
+  climb waits, the connection is held (`BoardConnectionOwner.WAITING_CLIMB`),
+  so the idle timer does not end it; a session that needs the controller
+  gets it all the same (`hasOwnersASessionMustNotInterrupt`).
 - **Refused and lost sends** (`afterFailure`). A refusal by the checks or
   the controller (a hold, the place or the colour is taken) makes the climb
-  wait until the route list has changed. A waiting climb's send that got lost
-  (no answer, the route list changed under it) is repeated after 5 s, three
-  times at most; then the wait ends. A send that is not of the page's climb
-  has no send line, so the controller keeps its error
-  (`BoardSendController.offPageLightError`).
-- **A command of the climber goes first.** Lighting, restarting the time,
-  switching off and clearing the wall end a waiting climb's send; it is tried
-  again with the next route list.
+  wait until the route list has changed, and it is tried again every 30 s:
+  what is in the way may be something the list does not show. A waiting
+  climb's send that got lost (no answer, the route list changed under it) is
+  repeated after 5 s, three times at most; then the wait ends, and the page
+  of that climb, when it is open, shows the error. A waiting climb is sent
+  with no page behind it. There is no send line, so the controller keeps its
+  error (`BoardSendController.offPageLightError`); the entry in the history
+  of sent climbs is written by the wait; and whether the climb belongs on
+  the connected wall is asked at the press instead
+  (`whenQuantumClimbFitsWall`).
+- **A command of the climber goes first.** Taking the lit route along with a
+  swipe, restarting the time, switching off and clearing the wall end a
+  waiting climb's send; it is tried again shortly after. While a page or the
+  private playlist sends, the waiting climb holds back; a plan of the
+  playlist that is not on the wall yet gets 10 s for it, then it counts as
+  left behind and is taken away. The lamp of another
+  climb and a change of colour do nothing for the second or two such a send
+  takes.
 - **Remaining times.** The controller's value counts only once it was seen
   to fall. Until then this phone runs its own clock from the moment the
   controller accepted the route, and other climbers' routes show no time.
@@ -497,11 +512,13 @@ light, follow on swipe, wait for a shared hold and light afterwards in the
 promised colour, a second route with the plus, remaining times with two
 routes, an unknown route of a second app, disconnect and reconnect. Not on a
 real wall. Open there: whether the route list counts the play time down, and
-what the controller does with a hold shared with an unknown route.
+what the controller does with a hold shared with an unknown route. That a
+climb keeps waiting after the climb pages are left is covered by unit tests
+against a fake wall (`QuantumWaitingClimbsTest`), not yet on a phone.
 
 Known limits:
-- A climb waits only while the climb pages are open: going back to the list
-  ends the wait without a word.
+- Away from the climb pages nothing shows that a climb waits; it lights, and
+  the next climb page shows it again.
 - An S Fitness is handled like the other models (four layers, one colour per
   route). Start and finish holds get their own colours only when one climb is
   alone on the board (see "Start and finish holds"); middle holds never do.

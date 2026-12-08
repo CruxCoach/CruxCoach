@@ -100,6 +100,10 @@ internal class BoardSendController(
     private val isSharingEnabled: () -> Boolean,
     private val boardLayerManager: BoardLayerManager,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    /** A command of the climber starts: a climb that waits and is just being sent gives way. */
+    private val onClimberCommand: () -> Unit = {},
+    /** Whether somebody else sends a climb for this phone right now (a climb that waited). */
+    private val otherSendInFlight: () -> Boolean = { false },
 ) {
 
     private var sendJob: Job? = null
@@ -122,12 +126,17 @@ internal class BoardSendController(
     fun canLightQuantumClimb(): Boolean =
         localQuantumLayerManagementAllowed(sessionQueueManager.state.value) &&
             state.value.ble.connectionState == ConnectionState.CONNECTED &&
-            sendJob?.isActive != true && offPageJob?.isActive != true
+            sendJob?.isActive != true && offPageJob?.isActive != true && !otherSendInFlight()
+
+    /** Whether a send of this controller is on its way. */
+    val sendInFlight: Boolean
+        get() = sendJob?.isActive == true || offPageJob?.isActive == true
 
     /** A command of the climber goes first: it ends a waiting climb's send like the page's own. */
     private fun cancelSendsForCommand() {
         sendJob?.cancel()
         offPageJob?.cancel()
+        onClimberCommand()
     }
 
     /** Cancel any in-flight send (used when switching climbs). */
@@ -728,6 +737,32 @@ internal class BoardSendController(
     }
 
     /**
+     * The question a send asks first, for a climb that is left to wait instead:
+     * does the page's climb belong on the wall that is connected? A climb that
+     * waits lights later with no page behind it, so it is asked at the press. A
+     * mismatch is reported on the page the way a send reports it; [fits] runs
+     * when there is none.
+     */
+    fun whenQuantumClimbFitsWall(fits: () -> Unit) {
+        val snapshot = state.value
+        scope.launch {
+            val mismatch = sendIdentity(snapshot)?.let { resolveBoardConfigurationMismatch(it) }
+            // The page has moved on: the press was for another climb.
+            if (state.value.variant() != snapshot.variant()) return@launch
+            if (mismatch == null) {
+                fits()
+            } else {
+                state.update {
+                    it.copy(
+                        ble = it.ble.copy(error = mismatchError(mismatch), mismatch = mismatch),
+                        nearby = it.nearby.copy(debugInfo = "board configuration mismatch: ${mismatch.kind}"),
+                    )
+                }
+            }
+        }
+    }
+
+    /**
      * Light [request] on [slot] in [color]: the lamp of the colour model, where
      * the page has decided before the press what it does (see
      * [QuantumWallColourPolicy]). The climb is the one on the page, or one that
@@ -744,7 +779,7 @@ internal class BoardSendController(
         if (!localQuantumLayerManagementAllowed(sessionQueueManager.state.value)) return null
         val snapshot = state.value
         if (request.holds.isEmpty() || snapshot.ble.connectionState != ConnectionState.CONNECTED) return null
-        if (sendJob?.isActive == true || offPageJob?.isActive == true) return null
+        if (sendJob?.isActive == true || offPageJob?.isActive == true || otherSendInFlight()) return null
         val onPage = snapshot.climb?.uuid == request.climbUuid && snapshot.angle == request.angle &&
             snapshot.holds == request.holds
         val slotBefore = boardLayerManager.state.value.layers.firstOrNull { it.slot == slot }
