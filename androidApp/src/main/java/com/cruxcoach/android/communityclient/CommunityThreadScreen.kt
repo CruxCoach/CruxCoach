@@ -180,7 +180,6 @@ private fun ThreadBottomBar(state: ThreadScreenState, actions: RoomActions, atta
             hint = stringResource(if (state.isTopic) R.string.community_client_comment_hint else R.string.community_client_reply_hint),
             sending = false,
             error = null,
-            sentCount = timeline.sentCount,
             onSend = actions.onSend,
             mentionable = mentionCandidates(timeline.members, timeline.people, timeline.me),
             restored = timeline.restored,

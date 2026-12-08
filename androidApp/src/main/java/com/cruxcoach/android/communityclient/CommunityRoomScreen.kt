@@ -75,7 +75,8 @@ data class RoomActions(
     val onLoadOlder: () -> Unit = {},
     /** The newest row on screen has this time: the room is read up to there. */
     val onReached: (Long) -> Unit = {},
-    val onSend: (String, List<MentionCandidate>) -> Unit = { _, _ -> },
+    /** Sends a message (a forum: a topic); true if it was taken, and the composer empties. */
+    val onSend: (String, List<MentionCandidate>) -> Boolean = { _, _ -> false },
     val onResend: (String) -> Unit = {},
     /** A failed message goes back into the composer, text and mentions, and leaves the timeline. */
     val onRestore: (String) -> Unit = {},
@@ -264,7 +265,7 @@ fun CommunityRoomContent(
         }
         if (state.infoOpen) RoomInfoCard(state.header, actions.onCloseInfo)
         state.dm?.let { DmOverlays(it, actions.dm) }
-        if (canPost) TopicSheet(topicDraft, mentionCandidates(state.members, state.people, state.me), actions.onSend, attach)
+        if (canPost) TopicSheet(topicDraft, mentionCandidates(state.members, state.people, state.me), { text, chosen -> actions.onSend(text, chosen) }, attach)
     }
 }
 
@@ -282,7 +283,6 @@ private fun BottomBar(state: RoomScreenState, actions: RoomActions, attach: Atta
                 ?: stringResource(R.string.community_client_message_hint, room.channel.name),
             sending = false,
             error = state.sendError,
-            sentCount = state.sentCount,
             onSend = actions.onSend,
             mentionable = mentionCandidates(state.members, state.people, state.me),
             restored = state.restored,

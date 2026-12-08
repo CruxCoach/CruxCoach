@@ -329,17 +329,19 @@ class CommunityRoomViewModel @Inject constructor(
 
     /**
      * Sends a message (a forum: a new topic). It shows at once, in the timeline or as a card
-     * on its way, which keeps the text until the relay has it.
+     * on its way, which keeps the text until the relay has it. False if nothing went: the
+     * composer keeps the text then.
      */
-    fun send(text: String, chosen: List<MentionCandidate>) {
-        val c = client ?: return
+    fun send(text: String, chosen: List<MentionCandidate>): Boolean {
+        val c = client ?: return false
         // More than a message takes (the line about the limit shows): nothing goes, the text stays.
-        val attachments = if (attach == null) emptyList() else attach.take() ?: return
-        if (text.isBlank() && attachments.isEmpty()) return
+        val attachments = if (attach == null) emptyList() else attach.take() ?: return false
+        if (text.isBlank() && attachments.isEmpty()) return false
         val mentions = Mentions.recipients(text, chosen, state.value.members.toSet())
         val localId = c.outbox.send(channelId, text, mentions, kind = outgoingKind, attachments = attachments)
         mirror?.sent(localId, chosen, mentions)
         local.update { it.copy(sendError = null, sentCount = it.sentCount + 1) }
+        return true
     }
 
     fun resend(localId: String) {
