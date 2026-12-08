@@ -42,6 +42,13 @@ interface CommunityCache {
 
     /** The relay shows only [rooms] now: the views of every other room go. */
     suspend fun keepRooms(rooms: Set<String>)
+
+    /**
+     * Offline search: the room views (in [room] only, when given) holding an event whose stored
+     * JSON is SQL `LIKE` [pattern], the views with the newest events first, at most [limit].
+     * [CommunitySearch.likePattern] makes a pattern that matches inside the message text only.
+     */
+    suspend fun viewsMatching(pattern: String, room: String?, limit: Int): List<CacheView> = emptyList()
 }
 
 /** A view as the cache holds it, for [CachePolicy.viewsToDrop]: its newest event and when it was saved last. */

@@ -6,10 +6,12 @@ import com.cruxcoach.communityclient.CommunityApi
 import com.cruxcoach.communityclient.CommunityClient
 import com.cruxcoach.communityclient.CommunityEndpoint
 import com.cruxcoach.communityclient.CommunityEventTemplates
+import com.cruxcoach.communityclient.CommunityException
 import com.cruxcoach.communityclient.CommunityInvite
 import com.cruxcoach.communityclient.CommunityJoin
 import com.cruxcoach.communityclient.LeaveOutcome
 import com.cruxcoach.communityclient.CommunityKinds
+import com.cruxcoach.communityclient.DirectMessages
 import com.cruxcoach.communityclient.MediaKind
 import com.cruxcoach.communityclient.MediaReadTokens
 import com.cruxcoach.communityclient.MediaUploader
@@ -22,6 +24,8 @@ import com.cruxcoach.communityclient.ReadStateBlob
 import com.cruxcoach.communityclient.Mentions
 import com.cruxcoach.communityclient.ReportTarget
 import com.cruxcoach.communityclient.ReportType
+import com.cruxcoach.communityclient.SearchFilters
+import com.cruxcoach.communityclient.SearchTerm
 import com.cruxcoach.communityclient.SessionState
 import com.cruxcoach.communityclient.ThreadRef
 import com.cruxcoach.communityclient.ThreadView
@@ -82,6 +86,8 @@ import kotlin.test.assertTrue
  * read token, and a request without one is refused. The joiner sends a picture
  * (written without its metadata) and a text file through the outbox, which
  * uploads both before it signs; the owner's media client loads the same bytes.
+ * The joiner finds the owner's message by a word in it (NIP-50), everywhere and in the room,
+ * but not one in a private room it is not in; the owner finds the joiner by name.
  * Then the joiner leaves the community again.
  *
  * It runs the app's OkHttp transport and the shared protocol core. Signing uses
@@ -306,6 +312,9 @@ class CommunityServerIntegrationTest {
                 .rooms.first { it.channel.type == ChannelType.DM }.channel.id
             checkDmRequestsOutside(endpoint, mintInvite(endpoint, ownerSigner), dmId, listOf(owner.me, joiner.me), clock, http) { clientFor(endpoint, it, scope) }
 
+            // Search (S15): messages by a word, everywhere, in one room and in the DM, never from a private room the joiner is not in; people by name.
+            checkSearch(endpoint, ownerSigner, scope, owner, joiner, streamId)
+
             // Roles from the relay's member list; the owner cannot leave the community.
             assertEquals("owner", owner.relayRole())
             assertEquals("member", joiner.relayRole())
@@ -332,10 +341,10 @@ class CommunityServerIntegrationTest {
     )
 
     /** NIP-29 group creation as the Buzz apps write it. */
-    private fun createChannel(id: String, name: String, type: String) = UnsignedEvent(
+    private fun createChannel(id: String, name: String, type: String, visibility: String = "open") = UnsignedEvent(
         createdAt = clock.nowSeconds(),
         kind = 9007,
-        tags = listOf(listOf("h", id), listOf("name", name), listOf("visibility", "open"), listOf("channel_type", type)),
+        tags = listOf(listOf("h", id), listOf("name", name), listOf("visibility", visibility), listOf("channel_type", type)),
         content = "",
     )
 
@@ -506,6 +515,93 @@ class CommunityServerIntegrationTest {
         val x = i % 8
         val y = i / 8
         (0xFF shl 24) or ((30 * x) shl 16) or ((200 - 20 * y) shl 8) or (seed + 60)
+    }
+
+    /**
+     * Search (S15) as the app runs it: `POST /query` with NIP-50, `search_sort` and `search_mode`
+     * ([SearchFilters]), then the phone's filters. The relay's index is a generated column, so a
+     * message is found once its insert commits; the poll covers a read replica and the relay's
+     * 10 s cache of the rooms a key may read. Prints the counts, never the texts.
+     */
+    private suspend fun checkSearch(
+        endpoint: CommunityEndpoint,
+        ownerSigner: JvmTestSigner,
+        scope: CoroutineScope,
+        owner: CommunityClient,
+        joiner: CommunityClient,
+        streamId: String,
+    ) {
+        // One token of letters and digits: Postgres' `simple` parser keeps it whole.
+        val word = "zq" + UUID.randomUUID().toString().replace("-", "").take(12)
+        val term = assertNotNull(SearchTerm.of(word))
+        val shown = owner.sendMessage(streamId, "search check $word").also { assertAccepted(it) }.event
+        val privateId = UUID.randomUUID().toString()
+        assertAccepted(owner.session.publish(createChannel(privateId, "it-private-${privateId.take(6)}", "stream", visibility = "private")))
+        val secret = owner.sendMessage(privateId, "private $word").also { assertAccepted(it) }.event
+
+        // The owner, a member of both rooms, gets both from the relay: the private one is in the index.
+        withTimeout(30_000) {
+            while (owner.api.query(listOf(SearchFilters.messages(term))).map { it.id }.containsAll(listOf(shown.id, secret.id)).not()) delay(1_000)
+        }
+        val everywhere = withTimeout(30_000) {
+            var page = joiner.search.messages(term, null, null)
+            while (page.messages.none { it.id == shown.id }) {
+                delay(1_000)
+                page = joiner.search.messages(term, null, null)
+            }
+            page
+        }
+        assertTrue(secret.id !in everywhere.ids, "the relay does not send the private room's message to a non-member")
+        val inRoom = joiner.search.messages(term, streamId, null)
+        assertEquals(listOf(shown.id), inRoom.messages.map { it.id })
+        val inPrivate = joiner.search.messages(term, privateId, null)
+        assertTrue(inPrivate.ids.isEmpty(), "naming the private room finds nothing")
+        println("community-it: search found ${everywhere.messages.size} everywhere, ${inRoom.messages.size} in the room, ${inPrivate.ids.size} in a private room not joined")
+
+        // The DM the DM step left (shown again for the joiner): a member finds its message, in the DM and everywhere.
+        val dmId = assertNotNull(DirectMessages.find(joiner.rooms.value.rooms, setOf(owner.me, joiner.me)), "the DM step's DM is in the joiner's list")
+        val direct = owner.sendMessage(dmId, "direct $word").also { assertAccepted(it) }.event
+        val inDm = withTimeout(30_000) {
+            var page = joiner.search.messages(term, dmId, null)
+            while (page.messages.none { it.id == direct.id }) {
+                delay(1_000)
+                page = joiner.search.messages(term, dmId, null)
+            }
+            page
+        }
+        assertEquals(listOf(direct.id), inDm.messages.map { it.id }, "only the DM's message, in the DM")
+        assertTrue(joiner.search.messages(term, null, null).messages.any { it.id == direct.id }, "and everywhere")
+        println("community-it: search found the DM's message for a member of the DM")
+
+        // A third key, let in as the S14b step lets one in, is a member outside the DM: the message,
+        // already found above, comes to it neither everywhere nor when it names the DM (or the relay refuses).
+        val outsiderSigner = JvmTestSigner()
+        val outsiderJoin = CommunityJoin(CommunityApi(endpoint, OkHttpCommunityHttp(http), outsiderSigner, JvmTestVerifier, clock))
+        val invite = assertNotNull(CommunityInvite.parse(mintInvite(endpoint, ownerSigner), allowInsecure = true))
+        assertIs<ClaimResult.Joined>(outsiderJoin.join(invite, assertNotNull(outsiderJoin.rules()), ageConfirmed = true))
+        val outsider = clientFor(endpoint, outsiderSigner, scope)
+        outsider.start()
+        try {
+            withTimeout(30_000) { outsider.session.state.first { it == SessionState.Ready } }
+            val outside = outsider.search.messages(term, null, null).ids
+            assertTrue(direct.id !in outside, "the relay does not send a DM's message to a member outside it")
+            val named: Set<String> = try {
+                outsider.search.messages(term, dmId, null).ids
+            } catch (e: CommunityException) {
+                println("community-it: naming the DM, the relay refused: ${e.message.orEmpty().take(80)}")
+                emptySet()
+            }
+            assertTrue(direct.id !in named, "naming the DM finds nothing for a member outside it")
+            println("community-it: a member outside the DM found ${outside.size} everywhere, ${named.size} naming the DM")
+        } finally {
+            outsider.stop()
+        }
+
+        // People: `POST /profiles/search` by the display name the joiner set.
+        val people = owner.search.people(assertNotNull(SearchTerm.of("CI joiner")), online = true)
+        assertTrue(people.any { it.pubkey == joiner.me && it.label == "CI joiner" }, "the joiner is found by name")
+        assertTrue(people.none { it.pubkey == owner.me }, "the searcher is left out")
+        println("community-it: people search found ${people.size}")
     }
 
     private fun assertAccepted(result: com.cruxcoach.communityclient.PublishResult) {
