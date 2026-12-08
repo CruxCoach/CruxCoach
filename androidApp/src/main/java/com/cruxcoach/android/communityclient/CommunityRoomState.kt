@@ -165,7 +165,7 @@ data class RoomScreenState(
     val infoOpen: Boolean = false,
     /** Why joining the room failed. */
     val sendError: PublishError? = null,
-    /** Messages sent from this screen; the composer (a forum: the new-topic sheet) clears its text when this goes up. */
+    /** Messages sent from this screen; a forum's new-topic sheet clears its text when this goes up. */
     val sentCount: Int = 0,
     val joining: Boolean = false,
     /** The outcome of the last reaction, edit, deletion or report, until it was shown. */

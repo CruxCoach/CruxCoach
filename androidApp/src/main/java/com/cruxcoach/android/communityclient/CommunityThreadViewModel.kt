@@ -42,7 +42,6 @@ private data class ThreadVisit(
     val readMark: Long? = null,
     /** The newest row time the user reached on this visit (and marked read). */
     val reachedUpTo: Long = 0,
-    val sentCount: Int = 0,
     val restored: RestoredDraft? = null,
 )
 
@@ -165,7 +164,6 @@ class CommunityThreadViewModel @Inject constructor(
                 restored = l.restored,
                 roomNames = list.associate { it.channel.id to it.channel.name },
                 members = members.map { it.pubkey },
-                sentCount = l.sentCount,
             )
             ThreadScreenState(timeline, rootId, isTopic)
         }.combine(actions.feedback) { s, feedback -> s.copy(timeline = s.timeline.copy(feedback = feedback)) }
@@ -207,16 +205,19 @@ class CommunityThreadViewModel @Inject constructor(
         c.markThreadRead(rootId, at)
     }
 
-    /** A reply (in a forum: a comment). It shows at once at the end, and keeps its text until the relay has it. */
-    fun send(text: String, chosen: List<MentionCandidate>) {
-        val c = client ?: return
+    /**
+     * A reply (in a forum: a comment). It shows at once at the end, and keeps its text until the
+     * relay has it. False if nothing went: the composer keeps the text then.
+     */
+    fun send(text: String, chosen: List<MentionCandidate>): Boolean {
+        val c = client ?: return false
         // More than a message takes (the line about the limit shows): nothing goes, the text stays.
-        val attachments = if (attach == null) emptyList() else attach.take() ?: return
-        if (text.isBlank() && attachments.isEmpty()) return
+        val attachments = if (attach == null) emptyList() else attach.take() ?: return false
+        if (text.isBlank() && attachments.isEmpty()) return false
         val mentions = Mentions.recipients(text, chosen, state.value.timeline.members.toSet())
         val localId = c.outbox.send(channelId, text, mentions, replyTo = replyTo, kind = replyKind, attachments = attachments)
         mirror?.sent(localId, chosen, mentions)
-        local.update { it.copy(sentCount = it.sentCount + 1) }
+        return true
     }
 
     fun resend(localId: String) {
