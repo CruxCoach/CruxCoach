@@ -19,11 +19,13 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
- * The community on the app's way back to the screen (3.1c): the session signs in at once, so the
- * open app's notifications work from the start; only when notifications may come, and nothing on a
- * phone that never joined. Made-up keys.
+ * The community on the app's way to and from the screen: back on screen the session signs in at
+ * once (3.1c) and the follow-ups that wait go; off screen three follow-up checks are planned
+ * (3.1d). Only when notifications may come (never with Amber), and nothing on a phone that never
+ * joined. Made-up keys.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -50,11 +52,31 @@ class CommunityForegroundTest {
         override fun check(target: NotifyTarget): CommunityNotifyCheck = error("not used")
     }
 
+    /** What was planned and cancelled, in order. */
+    private val planned = mutableListOf<String>()
+    private val followUps = object : FollowUpScheduler {
+        override fun schedule() {
+            planned += "schedule"
+        }
+        override fun cancel() {
+            planned += "cancel"
+        }
+    }
+
     private var signIns = 0
     private var built = 0
 
     private fun foreground(scope: CoroutineScope, gates: Gates = Gates(), joined: Boolean = true) =
-        CommunityForeground({ joined }, { built++; CommunityForeground.Parts(gates) { signIns++ } }, scope, EmptyCoroutineContext)
+        CommunityForeground({ joined }, { built++; CommunityForeground.Parts(gates) { signIns++ } }, followUps, scope, EmptyCoroutineContext)
+
+    private val closedGates = listOf<(Gates) -> Unit>(
+        { it.usesAmber = true },
+        { it.switch = false },
+        { it.allowed = NotifyPermission.NOT_ALLOWED },
+        { it.allowed = NotifyPermission.CHANNEL_BLOCKED },
+        { it.target = null },
+        { it.rooms = null },
+    )
 
     @Test
     fun backOnScreen_theSessionSignsInAtOnce_inTheBackground() = runTest {
@@ -72,25 +94,32 @@ class CommunityForegroundTest {
     }
 
     @Test
-    fun amber_theSwitchOff_notAllowed_noCommunity_orARefusedKey_signNothingIn() = runTest {
-        val cases = listOf<(Gates) -> Unit>(
-            { it.usesAmber = true },
-            { it.switch = false },
-            { it.allowed = NotifyPermission.NOT_ALLOWED },
-            { it.allowed = NotifyPermission.CHANNEL_BLOCKED },
-            { it.target = null },
-            { it.rooms = null },
-        )
-        for (set in cases) {
-            val foreground = foreground(backgroundScope, Gates().also(set))
-            foreground.onStart(owner)
-            runCurrent()
-        }
-        assertEquals(0, signIns)
+    fun offScreen_threeFollowUpsArePlanned_andBackOnScreen_theyGo() = runTest {
+        val foreground = foreground(backgroundScope)
+        foreground.onStart(owner)
+        runCurrent()
+        foreground.onStop(owner)
+        runCurrent()
+        foreground.onStart(owner)
+        runCurrent()
+        assertEquals(listOf("cancel", "schedule", "cancel"), planned)
     }
 
     @Test
-    fun aPhoneThatNeverJoined_buildsNoHolder() = runTest {
+    fun amber_theSwitchOff_notAllowed_noCommunity_orARefusedKey_signNothingIn_andPlanNoFollowUp() = runTest {
+        for (set in closedGates) {
+            val foreground = foreground(backgroundScope, Gates().also(set))
+            foreground.onStart(owner)
+            runCurrent()
+            foreground.onStop(owner)
+            runCurrent()
+        }
+        assertEquals(0, signIns)
+        assertTrue("schedule" !in planned, "$planned")
+    }
+
+    @Test
+    fun aPhoneThatNeverJoined_buildsNoHolder_andPlansNothing() = runTest {
         val foreground = foreground(backgroundScope, joined = false)
         foreground.onStart(owner)
         runCurrent()
@@ -98,22 +127,25 @@ class CommunityForegroundTest {
         runCurrent()
         assertEquals(0, built, "no holder: it would open the community key store")
         assertEquals(0, signIns)
+        assertTrue(planned.isEmpty())
     }
 
     @Test
-    fun leavingAndComingBackBeforeItRan_signsInOnce() = runTest {
+    fun leavingAndComingBackBeforeItRan_plansNothing_andSignsInOnce() = runTest {
         val foreground = foreground(backgroundScope)
         foreground.onStart(owner)
+        runCurrent()
         foreground.onStop(owner)
         foreground.onStart(owner)
         runCurrent()
         assertEquals(1, signIns)
+        assertEquals(listOf("cancel"), planned)
     }
 
     @Test
     fun aFailingSignIn_leavesTheNextTimeWorking() = runTest {
         var fail = true
-        val foreground = CommunityForeground({ true }, { CommunityForeground.Parts(Gates()) { if (fail) error("made-up failure") else signIns++ } }, backgroundScope, EmptyCoroutineContext)
+        val foreground = CommunityForeground({ true }, { CommunityForeground.Parts(Gates()) { if (fail) error("made-up failure") else signIns++ } }, followUps, backgroundScope, EmptyCoroutineContext)
         foreground.onStart(owner)
         runCurrent()
         fail = false
@@ -122,6 +154,7 @@ class CommunityForegroundTest {
         foreground.onStart(owner)
         runCurrent()
         assertEquals(1, signIns)
+        assertEquals(listOf("cancel", "schedule", "cancel"), planned)
     }
 
     @Test
@@ -129,7 +162,7 @@ class CommunityForegroundTest {
         lateinit var foreground: CommunityForeground
         // The holder takes its time (the key store); the app left the screen meanwhile.
         val makeParts = { foreground.onStop(owner); built++; CommunityForeground.Parts(Gates()) { signIns++ } }
-        foreground = CommunityForeground({ true }, makeParts, backgroundScope, EmptyCoroutineContext)
+        foreground = CommunityForeground({ true }, makeParts, followUps, backgroundScope, EmptyCoroutineContext)
         foreground.onStart(owner)
         runCurrent()
         assertEquals(1, built)

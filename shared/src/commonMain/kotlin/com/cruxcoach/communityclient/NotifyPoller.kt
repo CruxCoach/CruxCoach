@@ -45,8 +45,13 @@ data class NotifyState(
     val posted: Map<String, List<NotifyPosted>> = emptyMap(),
     /** The rooms the user is in, as the app last loaded them; null before it did. */
     val rooms: List<NotifyRoom>? = null,
-    /** When a check last connected (unix seconds), answered or not. */
+    /** When a regular check (every 15 minutes) last connected (unix seconds), answered or not. */
     val asked: Long? = null,
+    /**
+     * When one of the follow-up checks after the app left the screen last connected: kept apart,
+     * so that they never hold back a regular check for long ([AskGap]).
+     */
+    val followUpAsked: Long? = null,
     /** The relay's own key as the app learned it (NIP-11 `self`): only notices it signed count. */
     val relayKey: String? = null,
     /** DMs whose messages a check could not read yet (a new DM's first ones): asked again from where they were left. */
@@ -92,8 +97,14 @@ data class RoomNotice(
     val threadRoot: String?,
 )
 
+/**
+ * How long after earlier checks a run may connect, in seconds: [afterRegular] after the last
+ * regular one, [afterFollowUp] after the last follow-up. [followUp]: the run is a follow-up.
+ */
+data class AskGap(val afterRegular: Long, val afterFollowUp: Long, val followUp: Boolean = false)
+
 /** How a run ended, for the log (no content). */
-enum class NotifyOutcome { FIRST_RUN, NO_ROOMS, NO_ANSWER, NOT_MEMBER, CHECKED }
+enum class NotifyOutcome { FIRST_RUN, NO_ROOMS, TOO_SOON, NO_ANSWER, NOT_MEMBER, CHECKED }
 
 /** What a run changes on the phone: notifications to show (or update) and rooms whose notification goes. */
 data class NotifyPlan(
@@ -128,16 +139,42 @@ class CommunityNotifyPoller(private val store: NotifyStateStore, private val clo
         }
     }
 
-    /** No check connected in the last [gapSeconds] (a clock that went back counts as none). */
-    fun mayAsk(gapSeconds: Long): Boolean {
-        val asked = store.load().asked ?: return true
+    /** No check of either kind connected in the last [gapSeconds] (a clock that went back counts as none). */
+    fun mayAsk(gapSeconds: Long): Boolean = mayAsk(AskGap(gapSeconds, gapSeconds))
+
+    /** No check connected too recently for [gap] (a clock that went back counts as none). */
+    fun mayAsk(gap: AskGap): Boolean = mayAsk(store.load(), gap)
+
+    private fun mayAsk(state: NotifyState, gap: AskGap): Boolean {
         val now = clock.nowSeconds()
-        return now < asked || now - asked >= gapSeconds
+        fun past(at: Long?, seconds: Long) = at == null || now < at || now - at >= seconds
+        return past(state.asked, gap.afterRegular) && past(state.followUpAsked, gap.afterFollowUp)
+    }
+
+    /**
+     * Takes the turn to connect, in one step with the gate: of two runs that passed [mayAsk]
+     * together (follow-ups released at once, with the worker), only one asks. Without a [gap]
+     * the run always may, as a regular one.
+     */
+    private fun claim(gap: AskGap?): Boolean {
+        var claimed = false
+        store.update { state ->
+            claimed = gap == null || mayAsk(state, gap)
+            val now = clock.nowSeconds()
+            when {
+                !claimed -> state
+                gap?.followUp == true -> state.copy(followUpAsked = now)
+                else -> state.copy(asked = now)
+            }
+        }
+        return claimed
     }
 
     /**
      * One run with [check]; [muted], [hidden] and [choices] (rooms on "all", threads followed or
-     * quiet) as the user set them on this device, [localMarks] as the room list has them.
+     * quiet) as the user set them on this device, [localMarks] as the room list has them. With a
+     * [gap] it connects only when no check did too recently, also one that started together with
+     * it ([NotifyOutcome.TOO_SOON]).
      */
     suspend fun poll(
         check: CommunityNotifyCheck,
@@ -145,6 +182,7 @@ class CommunityNotifyPoller(private val store: NotifyStateStore, private val clo
         hidden: Set<String>,
         localMarks: Map<String, Long>,
         choices: NotifyChoices = NotifyChoices(),
+        gap: AskGap? = null,
     ): NotifyPlan {
         val state = store.load()
         val rooms = state.rooms?.takeIf { it.isNotEmpty() } ?: return NotifyPlan(NotifyOutcome.NO_ROOMS)
@@ -167,7 +205,7 @@ class CommunityNotifyPoller(private val store: NotifyStateStore, private val clo
             catchUp = state.catchUp.filterValues { it.from >= (state.startedAt ?: Long.MIN_VALUE) }.mapValues { it.value.from },
             choices = choices,
         )
-        store.update { it.copy(asked = clock.nowSeconds()) }
+        if (!claim(gap)) return NotifyPlan(NotifyOutcome.TOO_SOON)
         val found = when (val result = check.run(ask)) {
             is NotifyCheckResult.Found -> result.findings
             NotifyCheckResult.NoAnswer -> return NotifyPlan(NotifyOutcome.NO_ANSWER)
