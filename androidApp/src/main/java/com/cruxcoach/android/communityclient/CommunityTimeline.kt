@@ -192,7 +192,7 @@ internal fun Timeline(state: RoomScreenState, actions: RoomActions, listState: L
             // Few rows sit at the bottom, above the composer, as in every chat.
             verticalArrangement = Arrangement.Bottom,
         ) {
-            items(items, key = { it.key }, contentType = { it.javaClass }) { item ->
+            items(items, key = { it.key }, contentType = ::rowType) { item ->
                 Column(Modifier.fillMaxWidth()) {
                     // A thread's head draws its day below its room chip.
                     if (item !is TimelineItem.Head) item.day?.let { DayRow(it, state.today) }
@@ -221,23 +221,8 @@ internal fun Timeline(state: RoomScreenState, actions: RoomActions, listState: L
 @Composable
 private fun TimelineRow(item: TimelineItem, state: RoomScreenState, actions: RoomActions, member: Boolean, writer: Boolean) {
     when (item) {
-        is TimelineItem.Message -> {
-            val message = item.message
-            MessageRow(
-                message = message,
-                people = state.people,
-                me = state.me,
-                thread = item.thread,
-                // A reply also sent to the room belongs to its thread: open that thread. On the thread screen it is there.
-                onOpenThread = if (item.inThread) null else ({ actions.onOpenThread(message.thread?.rootId ?: message.id) }),
-                showHeader = item.showHeader,
-                mentionsMe = item.mentionsMe,
-                alsoInRoom = item.inThread && message.isBroadcast,
-                onMenu = if (member) ({ actions.onMenu(message) }) else null,
-                onToggleReaction = if (writer) ({ emoji: String -> actions.onToggleReaction(message, emoji) }) else null,
-                onShowReactors = { emoji -> actions.onShowReactors(message, emoji) },
-            )
-        }
+        // One branch for both: the relay's copy of an own message takes the row of the message on its way.
+        is TimelineItem.Message, is TimelineItem.Outgoing -> TimelineMessage(item, state, actions, member, writer)
         is TimelineItem.Head -> ThreadHeadRow(item, state, actions, member, writer)
         is TimelineItem.Hidden -> HiddenRow(
             onShow = { actions.onShowPerson(item.author) },
@@ -246,11 +231,6 @@ private fun TimelineRow(item: TimelineItem, state: RoomScreenState, actions: Roo
         )
         is TimelineItem.Notice -> NoticeRow(item.message.notice!!, item.message.createdAt, state.people, state.me)
         is TimelineItem.Joins -> JoinsRow(item.count, item.expanded) { actions.onToggleJoins(item.id) }
-        is TimelineItem.Outgoing -> OutgoingRow(
-            item.outgoing, item.showHeader, state.people, state.me, online = state.connection == null,
-            onResend = { actions.onResend(item.outgoing.localId) },
-            onRestore = { actions.onRestore(item.outgoing.localId) },
-        )
     }
 }
 

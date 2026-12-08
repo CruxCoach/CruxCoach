@@ -64,7 +64,6 @@ import com.cruxcoach.android.ui.theme.OrangeAccent
 import com.cruxcoach.communityclient.CommunityMessage
 import com.cruxcoach.communityclient.Npub
 import com.cruxcoach.communityclient.OutgoingMessage
-import com.cruxcoach.communityclient.OutgoingState
 import com.cruxcoach.communityclient.SystemNotice
 import com.cruxcoach.communityclient.ThreadSummary
 import com.halilibo.richtext.ui.RichTextStyle
@@ -83,7 +82,8 @@ private val AVATAR = 32.dp
  * A message: initials, name (with a short key where two share one), role and agent chips and
  * time where a run of one author starts; then the text, the attachments, the reactions and "↩ 3" for a thread. A
  * tap opens the thread, a long press the action sheet, a long press on a reaction who reacted.
- * A message that names the user has an orange edge and tint.
+ * A message that names the user has an orange edge and tint. The user's own message on its way
+ * is drawn here too ([onTheWay]), so the relay's copy changes the row instead of replacing it.
  */
 @Composable
 internal fun MessageRow(
@@ -102,6 +102,14 @@ internal fun MessageRow(
     onToggleReaction: ((String) -> Unit)? = null,
     /** Long press on a reaction: who reacted with it. */
     onShowReactors: ((String) -> Unit)? = null,
+    /**
+     * An own row of a timeline: the clock or tick at its end ([SendMark]). Its place is kept from
+     * the first frame, also while empty, so the text keeps its width when the mark changes. Null:
+     * someone else's row, or not in a timeline.
+     */
+    mark: SendMark? = null,
+    /** The user's message on its way: its pictures and files from this phone and, failed, the line with "Retry" and "×". */
+    onTheWay: (@Composable () -> Unit)? = null,
 ) {
     val accent = OrangeAccent
     Row(
@@ -111,14 +119,23 @@ internal fun MessageRow(
                     Modifier.background(accent.copy(alpha = 0.10f)).drawBehind { drawRect(accent, size = Size(3.dp.toPx(), size.height)) }
                 } else Modifier,
             )
-            .combinedClickable(
-                enabled = onOpenThread != null || onMenu != null,
-                onClickLabel = stringResource(R.string.community_client_reply_action),
-                onClick = { onOpenThread?.invoke() },
-                onLongClick = onMenu,
+            // On its way it is not a message yet: nothing to open or act on.
+            .then(
+                if (onTheWay != null) Modifier else Modifier.combinedClickable(
+                    enabled = onOpenThread != null || onMenu != null,
+                    onClickLabel = stringResource(R.string.community_client_reply_action),
+                    onClick = { onOpenThread?.invoke() },
+                    onLongClick = onMenu,
+                ),
             )
-            .padding(start = if (indent) 32.dp else 12.dp, end = 12.dp, top = if (showHeader) 8.dp else 1.dp, bottom = 3.dp)
-            .testTag(if (mentionsMe) "community_message_mention" else "community_message"),
+            .padding(start = if (indent) 32.dp else 12.dp, end = if (mark != null) 4.dp else 12.dp, top = if (showHeader) 8.dp else 1.dp, bottom = 3.dp)
+            .testTag(
+                when {
+                    onTheWay != null -> "community_outgoing"
+                    mentionsMe -> "community_message_mention"
+                    else -> "community_message"
+                },
+            ),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (showHeader) Avatar(message.author, people) else Spacer(Modifier.width(AVATAR))
@@ -140,13 +157,31 @@ internal fun MessageRow(
                 val shown = remember(media, message.displayContent, message.carriedTags) { media?.store?.media(message.displayContent, message.carriedTags) }
                 val text = shown?.text ?: message.displayContent
                 val attachments = shown?.attachments.orEmpty()
-                if (text.isNotBlank() || attachments.isEmpty()) RichText(style = linkStyle()) { CommunityMarkdown(text) }
+                if (text.isNotBlank() || (attachments.isEmpty() && onTheWay == null)) RichText(style = linkStyle()) { CommunityMarkdown(text) }
                 if (media != null && attachments.isNotEmpty()) MessageAttachments(attachments, media)
+                onTheWay?.invoke()
                 ReactionChips(message, me, onToggleReaction, onShowReactors)
             }
             val replies = thread?.let { maxOf(it.replyCount, it.descendantCount) } ?: 0
             if (replies > 0 && onOpenThread != null) ThreadChip(replies, onOpenThread)
             if (alsoInRoom) AlsoInRoomChip()
+        }
+        if (mark != null) SendMarkSlot(mark, Modifier.align(Alignment.Bottom))
+    }
+}
+
+/** The clock while an own message goes, the tick once the server stored it; nothing else in the mark's place. */
+@Composable
+private fun SendMarkSlot(mark: SendMark, modifier: Modifier) {
+    Box(modifier.size(16.dp)) {
+        when (mark) {
+            SendMark.SENDING -> Icon(
+                Icons.Outlined.Schedule,
+                contentDescription = stringResource(R.string.community_room_sending),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp).testTag("community_outgoing_pending"),
+            )
+            SendMark.NONE -> Unit
         }
     }
 }
@@ -248,44 +283,6 @@ internal fun ThreadChip(count: Int, onOpen: () -> Unit) {
         Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Icon(Icons.AutoMirrored.Outlined.Reply, null, modifier = Modifier.size(16.dp))
             Text(count.toString(), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1)
-        }
-    }
-}
-
-/**
- * An own message on its way: a clock until the relay takes it; refused, the reason and "Again"
- * in one line ([online]: the session is connected, see [FailedLine]).
- */
-@Composable
-internal fun OutgoingRow(
-    item: OutgoingMessage,
-    showHeader: Boolean,
-    people: RoomPeople,
-    me: String,
-    online: Boolean,
-    onResend: () -> Unit,
-    onRestore: () -> Unit,
-) {
-    Row(
-        Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = if (showHeader) 8.dp else 1.dp, bottom = 3.dp).testTag("community_outgoing"),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        if (showHeader) Avatar(me, people) else Spacer(Modifier.width(AVATAR))
-        Column(Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            if (showHeader) HeaderLine(authorName(me, people, me), people.suffix(me), rememberTimeFormat().ofSeconds(item.createdAt), own = true, edited = false)
-            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Box(Modifier.weight(1f)) { if (item.text.isNotEmpty()) RichText(style = linkStyle()) { CommunityMarkdown(item.text) } }
-                if (item.state == OutgoingState.SENDING) {
-                    Icon(
-                        Icons.Outlined.Schedule,
-                        contentDescription = stringResource(R.string.community_room_sending),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp).testTag("community_outgoing_pending"),
-                    )
-                }
-            }
-            OutgoingAttachments(item)
-            if (item.state == OutgoingState.FAILED) FailedLine(item, online, onResend, onRestore)
         }
     }
 }
