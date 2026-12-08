@@ -24,7 +24,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
@@ -165,10 +164,14 @@ class CommunityThreadViewModel @Inject constructor(
                 roomNames = list.associate { it.channel.id to it.channel.name },
                 members = members.map { it.pubkey },
             )
-            ThreadScreenState(timeline, rootId, isTopic)
-        }.combine(actions.feedback) { s, feedback -> s.copy(timeline = s.timeline.copy(feedback = feedback)) }
+            BuiltState(ThreadScreenState(timeline, rootId, isTopic), own = t.replies.filter { it.author == c.me })
+        }.combine(actions.feedback) { built, feedback -> BuiltState(built.state.copy(timeline = built.state.timeline.copy(feedback = feedback)), built.own) }
             // Built in the background: the steps read only their inputs and the view model's fixed values.
-            .flowOn(Dispatchers.Default)
+            // Own replies the thread shows are done once a state with them is made; put-back ones it shows went out after all.
+            .shownThen(Dispatchers.Default) { own ->
+                c.outbox.delivered(channelId, own.mapTo(HashSet()) { it.id })
+                mirror?.shown(own)
+            }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ThreadScreenState(RoomScreenState(channelId = channelId, me = c.me), rootId, isTopic))
     }
 
@@ -181,9 +184,6 @@ class CommunityThreadViewModel @Inject constructor(
             val mark = openMark(c.readState.readAt.value, System.currentTimeMillis() / 1000)
             local.update { if (it.readMark == null) it.copy(readMark = mark) else it }
         }
-        // Own replies the thread now shows are done.
-        c.outbox.delivered(channelId, thread.replies.mapTo(HashSet()) { it.id })
-        mirror?.shown(thread.replies)
     }
 
     /** The thread's mark as it opens: the topic card's handed mark, else the room and thread marks. */

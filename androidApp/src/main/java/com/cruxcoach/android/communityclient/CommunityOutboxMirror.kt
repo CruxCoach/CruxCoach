@@ -8,7 +8,11 @@ import com.cruxcoach.communityclient.OutgoingAttachment
 import com.cruxcoach.communityclient.OutgoingMedia
 import com.cruxcoach.communityclient.OutgoingMessage
 import com.cruxcoach.communityclient.OutgoingState
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 
 /**
@@ -104,6 +108,25 @@ internal class OutboxMirror(
  */
 internal fun OutboxMirror.takeBackInto(attach: AttachmentDraft?, localId: String): RestoredDraft? =
     takeBack(localId) { attachments -> attach?.putBack(attachments) ?: attachments.isEmpty() }
+
+/** A screen's state, and the own messages of the relay's content it was built from. */
+internal class BuiltState<S>(val state: S, val own: List<CommunityMessage>)
+
+/**
+ * The states, built on [building], each handed on first; then [shown] gets its own messages, and
+ * these leave the outbox ([com.cruxcoach.communityclient.RoomOutbox.delivered]) only once a state
+ * that has them as rows was emitted. Taken out earlier, while the content on its way had not
+ * reached the build, a state would show such a message neither as a row nor on its way.
+ */
+internal fun <S> Flow<BuiltState<S>>.shownThen(building: CoroutineDispatcher, shown: (List<CommunityMessage>) -> Unit): Flow<S> {
+    val built = flowOn(building)
+    return flow {
+        built.collect {
+            emit(it.state)
+            shown(it.own)
+        }
+    }
+}
 
 /** How far the relay's time of an own message may be before the phone's time when it was written. */
 private const val CLOCK_SLACK_SECONDS = 60L
