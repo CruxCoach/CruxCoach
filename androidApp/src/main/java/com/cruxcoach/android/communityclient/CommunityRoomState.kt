@@ -28,6 +28,8 @@ sealed interface TimelineItem {
      * A message; [showHeader] is false inside a run of the same author (name and time once).
      * [newLine]: the first message that was unread when the room opened, with the "New" line above it.
      * [inThread]: a reply on a thread screen (a broadcast one carries "also in the room").
+     * [localKey]: an own message sent from this phone, keyed as it was on its way
+     * ([Outgoing.key]), so the relay's copy keeps its row ([ownRows]).
      */
     data class Message(
         val message: CommunityMessage,
@@ -37,8 +39,9 @@ sealed interface TimelineItem {
         val newLine: Boolean = false,
         override val day: Long? = null,
         val inThread: Boolean = false,
+        val localKey: String? = null,
     ) : TimelineItem {
-        override val key: String get() = message.id
+        override val key: String get() = localKey ?: message.id
     }
 
     /**
@@ -335,7 +338,7 @@ fun firstPageProblem(loading: Boolean, error: String?): ConnectionProblem? =
 /** The row to show first: the message from a link, else the first unread one (with the "New" line), else the newest row. */
 fun initialIndex(items: List<TimelineItem>, focus: String?): Int {
     if (items.isEmpty()) return 0
-    focus?.let { id -> items.indexOfFirst { it.key == id }.takeIf { it >= 0 }?.let { return it } }
+    focus?.let { id -> indexOfMessage(items, id).takeIf { it >= 0 }?.let { return it } }
     val line = items.indexOfFirst { it is TimelineItem.Message && it.newLine }
     return if (line >= 0) line else items.lastIndex
 }

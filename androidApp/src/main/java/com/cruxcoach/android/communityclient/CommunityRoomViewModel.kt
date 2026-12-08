@@ -188,7 +188,7 @@ class CommunityRoomViewModel @Inject constructor(
                     expanded = l.expanded,
                     dayOf = ::dayOf,
                     hidden = hidden,
-                ),
+                ).ownRows(outbox, c.outbox.shownAs, c.me),
                 loading = if (isForum) forum.loading else stream.loading || l.catchingUp,
                 loadingOlder = if (isForum) forum.loadingOlder else stream.loadingOlder,
                 hasMore = if (isForum) forum.hasMore else stream.hasMore,

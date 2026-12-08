@@ -163,8 +163,9 @@ fun CommunityRoomScreen(
                     viewModel.closeInfo()
                     when (val target = viewModel.route(link)) {
                         is LinkTarget.ScrollTo -> scope.launch {
-                            val index = viewModel.state.value.items.indexOfFirst { it.key == target.messageId }
-                            if (index >= 0) scroll.showMessage(listState, index, target.messageId)
+                            val items = viewModel.state.value.items
+                            val index = indexOfMessage(items, target.messageId)
+                            if (index >= 0) scroll.showMessage(listState, index, items[index].key)
                         }
                         is LinkTarget.OpenRoom -> onOpenRoom(target.channelId, target.type, target.focus)
                         is LinkTarget.OpenThread -> onOpenThread(target.channelId, target.type, target.rootId)

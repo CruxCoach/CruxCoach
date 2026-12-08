@@ -175,7 +175,7 @@ class CommunityThreadViewModel @Inject constructor(
                     readMark = l.readMark,
                     hidden = hidden,
                     dayOf = ::dayOf,
-                ),
+                ).ownRows(waiting, c.outbox.shownAs, c.me),
                 loading = t.loading,
                 loadingOlder = t.loadingOlder,
                 hasMore = t.hasOlder,

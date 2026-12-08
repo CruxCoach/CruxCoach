@@ -111,6 +111,16 @@ class RoomOutbox(
     /** Every message on its way, oldest first. */
     val items: StateFlow<List<OutgoingMessage>> = _items.asStateFlow()
 
+    private val _shownAs = MutableStateFlow<Map<String, String>>(emptyMap())
+
+    /**
+     * Event id → local id of the messages that left the outbox because a screen showed them
+     * ([delivered]), the newest [MAX_SHOWN_AS]; every id a message went out as. A screen keys the
+     * relay's copy of such a message as it keyed the message on its way, so the row stays one row.
+     * Ids only. Written before the outbox drops the message: a state built without it finds it here.
+     */
+    val shownAs: Map<String, String> get() = _shownAs.value
+
     /** Deliveries waiting for their turn, per conversation ([conversationOf]), first in line first. */
     private val turns = MutableStateFlow<Map<String, List<Any>>>(emptyMap())
 
@@ -282,6 +292,9 @@ class RoomOutbox(
         // They go first, so nobody sees the message leave the outbox while its files are still there.
         val files = done.flatMap { it.attachments }
         if (files.isNotEmpty()) uploader?.sent(files)
+        // Before the outbox drops them, so no state is built without either.
+        val ids = done.flatMap { item -> (listOfNotNull(item.event?.id) + item.priorIds).map { it to item.localId } }
+        _shownAs.update { known -> (known + ids).let { all -> if (all.size <= MAX_SHOWN_AS) all else all.entries.drop(all.size - MAX_SHOWN_AS).associate { it.toPair() } } }
         _items.update { all -> all.filterNot { it.localId in gone } }
         waiting.update { it - gone }
     }
@@ -434,6 +447,9 @@ class RoomOutbox(
 
     companion object {
         private const val MAX_ITEMS = 200
+
+        /** How many delivered messages [shownAs] remembers. */
+        private const val MAX_SHOWN_AS = 500
 
         private val SENDABLE_KINDS = setOf(CommunityKinds.STREAM_MESSAGE, CommunityKinds.FORUM_POST, CommunityKinds.FORUM_COMMENT)
 

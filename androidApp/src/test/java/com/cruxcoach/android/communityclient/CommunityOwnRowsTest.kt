@@ -1,0 +1,77 @@
+package com.cruxcoach.android.communityclient
+
+import com.cruxcoach.communityclient.CommunityEvent
+import com.cruxcoach.communityclient.CommunityMessage
+import com.cruxcoach.communityclient.OutgoingMessage
+import com.cruxcoach.communityclient.OutgoingState
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+/**
+ * The user's own rows in a timeline: a message on its way and the relay's copy that comes for it
+ * are one row with one key. Invented texts, no network.
+ */
+class CommunityOwnRowsTest {
+    private val room = "9b353519-f4fe-4757-aef4-bec6cc0ae54c"
+    private val me = "b0".repeat(32)
+    private val mira = "a1".repeat(32)
+    private val t0 = 20_000L * 86_400 + 36_000
+
+    private fun hex(n: Int) = n.toString(16).padStart(64, '0')
+
+    private fun msg(id: String, author: String, at: Long, text: String = "m") =
+        CommunityMessage(id, room, author, at, 9, text, thread = null, isBroadcast = false, mentions = emptyList())
+
+    private fun event(id: String, at: Long) = CommunityEvent(id, me, at, 9, listOf(listOf("h", room)), "Bin um 19 Uhr da.", "5a".repeat(64))
+
+    private fun outgoing(state: OutgoingState, eventId: String? = hex(900), priorIds: List<String> = emptyList()) =
+        OutgoingMessage("local-1", room, "Bin um 19 Uhr da.", emptyList(), t0 + 60, eventId?.let { event(it, t0 + 60) }, state, priorIds = priorIds)
+
+    private fun rows(messages: List<CommunityMessage>, outgoing: List<OutgoingMessage>, shownAs: Map<String, String> = emptyMap()) =
+        buildTimeline(messages, emptyMap(), outgoing, me, null, emptySet(), emptySet()) { it / 86_400 }.ownRows(outgoing, shownAs, me)
+
+    /**
+     * On its way, sent, its copy shown while the outbox still has it, and after the outbox let it
+     * go: one key all along. Before, the key changed to the event id with the copy, and the list
+     * made a new row (device test: the row collapsed for a frame).
+     */
+    @Test
+    fun anOwnMessage_keepsItsRowKey_fromItsWayToTheRelaysCopy() {
+        val before = listOf(msg(hex(1), mira, t0, "Wer kommt heute?"))
+        val copy = msg(hex(900), me, t0 + 60, "Bin um 19 Uhr da.")
+        val sending = rows(before, listOf(outgoing(OutgoingState.SENDING, eventId = null)))
+        val sent = rows(before, listOf(outgoing(OutgoingState.SENT)))
+        val shown = rows(before + copy, listOf(outgoing(OutgoingState.SENT)))
+        val left = rows(before + copy, emptyList(), shownAs = mapOf(hex(900) to "local-1"))
+        listOf(sending, sent, shown, left).forEach { assertEquals(listOf(hex(1), "local-1"), it.map(TimelineItem::key)) }
+        assertEquals(copy, (left.last() as TimelineItem.Message).message)
+        // Opened again later, the copy has no local id here: the event id, as for every other row.
+        assertEquals(listOf(hex(1), hex(900)), rows(before + copy, emptyList()).map(TimelineItem::key))
+    }
+
+    /** Sent again after an unknown outcome: the relay's copy of the earlier try keeps the row too. */
+    @Test
+    fun theCopyOfAnEarlierTry_keepsTheRow() {
+        val copy = msg(hex(800), me, t0 + 60, "Bin um 19 Uhr da.")
+        val again = outgoing(OutgoingState.SENT, eventId = hex(900), priorIds = listOf(hex(800)))
+        assertEquals(listOf("local-1"), rows(listOf(copy), listOf(again)).map(TimelineItem::key))
+        assertEquals(listOf("local-1"), rows(listOf(copy), emptyList(), shownAs = mapOf(hex(900) to "local-1", hex(800) to "local-1")).map(TimelineItem::key))
+    }
+
+    /** Only the user's own copies: another person's message keeps its id, whatever the map says. */
+    @Test
+    fun othersRows_keepTheirIds() {
+        val theirs = msg(hex(900), mira, t0 + 60)
+        assertEquals(listOf(hex(900)), rows(listOf(theirs), emptyList(), shownAs = mapOf(hex(900) to "local-1")).map(TimelineItem::key))
+    }
+
+    /** A link or search result names the message by its event id: it finds the row also when it is keyed by its local id. */
+    @Test
+    fun aLinkToAnOwnMessage_findsItsRow() {
+        val items = rows(listOf(msg(hex(1), mira, t0), msg(hex(900), me, t0 + 60), msg(hex(2), mira, t0 + 120)), emptyList(), mapOf(hex(900) to "local-1"))
+        assertEquals(1, indexOfMessage(items, hex(900)))
+        assertEquals(1, indexOfMessage(items, "local-1"))
+        assertEquals(1, initialIndex(items, hex(900)))
+        assertEquals(-1, indexOfMessage(items, hex(3)))
+    }
+}

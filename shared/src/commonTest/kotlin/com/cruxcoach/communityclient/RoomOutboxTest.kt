@@ -414,4 +414,31 @@ class RoomOutboxTest {
         assertEquals(listOf(listOf("h", CHANNEL), listOf("e", root, "", "reply")), relay.sent[1].tags)
         assertEquals(OutgoingState.SENT, box.items.value.single().state)
     }
+
+    /**
+     * A message the timeline showed leaves the outbox, and the outbox remembers which local id it
+     * had under every id it went out as (also an earlier try the relay may have), so a screen
+     * keeps the row it showed on the way. Another room's delivery remembers nothing.
+     */
+    @Test
+    fun delivered_remembersTheLocalIdUnderEveryIdItWentOutAs() = runTest {
+        val relay = Relay()
+        relay.next().complete(false to "timeout: no answer from the relay")
+        val box = outbox(FakeSigner(), relay)
+        val id = box.send(CHANNEL, "went out twice", emptyList())
+        runCurrent()
+        val first = relay.sent.single().id
+        // Past the window: signed again, and this time the relay takes it.
+        now += 20 * 60
+        relay.next().complete(true to "")
+        box.resend(id)
+        runCurrent()
+        val second = relay.sent[1].id
+        box.delivered("other-room", setOf(second))
+        assertTrue(box.shownAs.isEmpty())
+        assertTrue(box.items.value.single().shownIn(setOf(second)))
+        box.delivered(CHANNEL, setOf(second))
+        assertTrue(box.items.value.isEmpty())
+        assertEquals(mapOf(second to id, first to id), box.shownAs)
+    }
 }
