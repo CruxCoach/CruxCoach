@@ -114,6 +114,9 @@ class CommunityThreadViewModel @Inject constructor(
         null
     }
 
+    /** What the composer keeps unsent for this thread or topic, in the community cache ([CommunityDrafts]). */
+    internal val composerDraft = ComposerDraftSlot(holder.draftsOf(client), DraftKey(channelId, rootId))
+
     init {
         client?.let { c ->
             mirror?.start(viewModelScope)
@@ -251,6 +254,7 @@ class CommunityThreadViewModel @Inject constructor(
         if (text.isBlank() && attachments.isEmpty()) return false
         val mentions = Mentions.recipients(text, chosen, state.value.timeline.members.toSet())
         val localId = c.outbox.send(channelId, text, mentions, replyTo = replyTo, kind = replyKind, attachments = attachments)
+        composerDraft.sent()
         mirror?.sent(localId, chosen, mentions)
         return true
     }
@@ -265,7 +269,7 @@ class CommunityThreadViewModel @Inject constructor(
         local.update { it.copy(restored = draft) }
     }
 
-    /** The thread screen is gone for good: pictures and files picked and not sent go with it, as the composer's text does. */
+    /** The thread screen is gone for good: pictures and files picked and not sent go with it (the composer's text stays, as its [composerDraft]). */
     override fun onCleared() {
         attach?.discardAll()
     }

@@ -127,6 +127,9 @@ class CommunityRoomViewModel @Inject constructor(
         null
     }
 
+    /** What the composer keeps unsent for this room or DM, in the community cache ([CommunityDrafts]). */
+    internal val composerDraft = ComposerDraftSlot(holder.draftsOf(client), DraftKey(channelId))
+
     // The catch-up before the list is placed: done, pages asked for, and the count of ended
     // older-page loads when the last one was asked for (its end raises it).
     private var caughtUp = false
@@ -351,6 +354,7 @@ class CommunityRoomViewModel @Inject constructor(
         if (text.isBlank() && attachments.isEmpty()) return false
         val mentions = Mentions.recipients(text, chosen, state.value.members.toSet())
         val localId = c.outbox.send(channelId, text, mentions, kind = outgoingKind, attachments = attachments)
+        composerDraft.sent()
         mirror?.sent(localId, chosen, mentions)
         local.update { it.copy(sendError = null, sentCount = it.sentCount + 1) }
         return true
@@ -366,7 +370,7 @@ class CommunityRoomViewModel @Inject constructor(
         local.update { it.copy(restored = draft) }
     }
 
-    /** The room screen is gone for good: pictures and files picked and not sent go with it, as the composer's text does. */
+    /** The room screen is gone for good: pictures and files picked and not sent go with it (the composer's text stays, as its [composerDraft]). */
     override fun onCleared() {
         attach?.discardAll()
     }

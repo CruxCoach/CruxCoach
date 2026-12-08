@@ -185,8 +185,9 @@ fun CommunityRoomScreen(
         }
         // "+" for pictures and files: in the composer, in a forum in the new-topic sheet.
         // In a DM, "+" says first who can open what is attached.
+        val draft = rememberComposerDraft(viewModel.composerDraft)
         AttachHost(viewModel.attach, note = if (state.dm != null) stringResource(R.string.community_dm_attach_note) else null) { attach ->
-            CommunityRoomContent(state, actions, listState, snackbar, scroll, attach = attach)
+            CommunityRoomContent(state, actions, listState, snackbar, scroll, attach = attach, draft = draft)
         }
     }
 }
@@ -195,7 +196,7 @@ fun CommunityRoomScreen(
  * A room: the header with the room's chips (a tap opens the canvas or description), the
  * timeline and the composer, or the forum's topics with "+" for a new topic (in a sheet whose
  * text [topicDraft] keeps); the join bar or read-only bar where the user cannot write. [attach]:
- * pictures and files for the composer or the new-topic sheet.
+ * pictures and files for the composer or the new-topic sheet; [draft]: the composer's kept text.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -208,6 +209,7 @@ fun CommunityRoomContent(
     forumState: LazyListState = rememberLazyListState(),
     topicDraft: TopicDraft = rememberTopicDraft(),
     attach: AttachUi? = null,
+    draft: ComposerDraftUi? = null,
 ) {
     val handler = remember(state.roomNames, actions.onLink) { BuzzLinkHandler(state.roomNames, actions.onLink) }
     val canPost = state.isForum && state.room?.canWrite == true
@@ -267,7 +269,7 @@ fun CommunityRoomContent(
                     dm?.stranger?.let { StrangerLine(it, state.people, state.me, dm.busy, actions.dm) }
                 }
             },
-            bottomBar = { BottomBar(state, actions, attach) },
+            bottomBar = { BottomBar(state, actions, attach, draft) },
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) {
                 if (state.isForum) ForumList(state, actions, forumState, onNewTopic = if (canPost) ({ topicDraft.open = true }) else null)
@@ -281,7 +283,7 @@ fun CommunityRoomContent(
 }
 
 @Composable
-private fun BottomBar(state: RoomScreenState, actions: RoomActions, attach: AttachUi?) {
+private fun BottomBar(state: RoomScreenState, actions: RoomActions, attach: AttachUi?, draft: ComposerDraftUi?) {
     val room = state.room ?: return
     when {
         !room.isMember && room.channel.isReadOnlyOnJoin -> ReadOnlyBar(onJoin = actions.onJoin, joining = state.joining, error = state.sendError)
@@ -298,6 +300,7 @@ private fun BottomBar(state: RoomScreenState, actions: RoomActions, attach: Atta
             mentionable = mentionCandidates(state.members, state.people, state.me),
             restored = state.restored,
             attach = attach,
+            draft = draft,
         )
     }
 }
