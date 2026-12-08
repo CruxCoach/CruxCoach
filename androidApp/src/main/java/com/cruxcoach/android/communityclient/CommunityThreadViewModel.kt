@@ -140,6 +140,7 @@ class CommunityThreadViewModel @Inject constructor(
         val thread = c.thread(channelId, rootId, older = olderRequests).offMainThread().onEach { onContent(c, it) }
             .stateIn(viewModelScope, SharingStarted.Lazily, null).filterNotNull()
         val connection = c.session.state.map(::connectionProblem).distinctUntilChanged()
+        val opening = ThreadScreenState(RoomScreenState(channelId = channelId, me = c.me), rootId, isTopic)
         // Only this thread's choice and its room's mute: other rooms' and threads' leave the screen alone.
         val choice = holder.roomPrefs.map {
             RoomPrefs(
@@ -201,13 +202,14 @@ class CommunityThreadViewModel @Inject constructor(
             val following = shown.follow.prefs.follows(rootId, mine).takeIf { choosable }
             BuiltState(ThreadScreenState(timeline, rootId, isTopic, following, wroteHere = mine), own = t.replies.filter { it.author == c.me })
         }.combine(actions.feedback) { built, feedback -> BuiltState(built.state.copy(timeline = built.state.timeline.copy(feedback = feedback)), built.own) }
+            .withConnection(opening, connection)
             // Built in the background: the steps read only their inputs and the view model's fixed values.
             // Own replies the thread shows are done once a state with them is made; put-back ones it shows went out after all.
             .shownThen(Dispatchers.Default) { own ->
                 c.outbox.delivered(channelId, own.mapTo(HashSet()) { it.id })
                 mirror?.shown(own)
             }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ThreadScreenState(RoomScreenState(channelId = channelId, me = c.me), rootId, isTopic))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), opening)
     }
 
     private fun dayOf(unixSeconds: Long): Long = Instant.ofEpochSecond(unixSeconds).atZone(zone).toLocalDate().toEpochDay()
@@ -228,6 +230,11 @@ class CommunityThreadViewModel @Inject constructor(
     /** Loads earlier replies when the user scrolls up to the oldest one loaded. */
     fun loadOlder() {
         olderRequests.tryEmit(Unit)
+    }
+
+    /** "Retry" on the connection line: connects now instead of waiting for the next try; the replies follow. */
+    fun retryConnection() {
+        client?.retryNow()
     }
 
     /** The user got down to a row of time [at] (the list settled there): the thread is read up to there. */

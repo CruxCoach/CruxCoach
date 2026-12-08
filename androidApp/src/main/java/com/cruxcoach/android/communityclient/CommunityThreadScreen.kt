@@ -93,6 +93,7 @@ fun CommunityThreadScreen(
                 onBack = onNavigateBack,
                 onLoadOlder = viewModel::loadOlder,
                 onReached = viewModel::reached,
+                onRetryConnection = viewModel::retryConnection,
                 onSend = viewModel::send,
                 onResend = viewModel::resend,
                 onRestore = viewModel::restore,
@@ -161,6 +162,8 @@ fun CommunityThreadContent(
                     )
                     // A DM's thread is the DM too: "Server can read", always.
                     timeline.dm?.let { dm -> DmChips(dm, members = null) { actions.dm.onHonesty(true) } }
+                    // Not connected (the replies may come from the offline cache, or not yet at all): as in the room.
+                    timeline.connection?.let { ConnectionLine(it, actions.onRetryConnection) }
                 }
             },
             bottomBar = { ThreadBottomBar(state, actions, attach) },
