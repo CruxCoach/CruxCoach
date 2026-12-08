@@ -171,17 +171,22 @@ class CommunityNotifyPoller(private val store: NotifyStateStore, private val clo
         val found = when (val result = check.run(ask)) {
             is NotifyCheckResult.Found -> result.findings
             NotifyCheckResult.NoAnswer -> return NotifyPlan(NotifyOutcome.NO_ANSWER)
-            NotifyCheckResult.NotMember -> {
-                // Left or removed: no room list, so no run connects or signs again until the app loads
-                // one (a new membership); that one starts from then, as after joining.
-                var shown = emptySet<String>()
-                store.update { s -> shown = s.posted.keys; s.copy(rooms = null, posted = emptyMap(), cursor = null, startedAt = null, seeded = false, catchUp = emptyMap()) }
-                return NotifyPlan(NotifyOutcome.NOT_MEMBER, cancel = shown)
-            }
+            NotifyCheckResult.NotMember -> return NotifyPlan(NotifyOutcome.NOT_MEMBER, cancel = refused())
         }
         var plan = NotifyPlan(NotifyOutcome.CHECKED)
         store.update { fresh -> commit(fresh, found).also { plan = it.second }.first }
         return plan
+    }
+
+    /**
+     * The relay refused the key (left or removed), to a check or to the open app's session: no room
+     * list, so no run connects or signs again until the app loads one (a new membership); that one
+     * starts from then, as after joining. Returns the rooms whose notification goes.
+     */
+    fun refused(): Set<String> {
+        var shown = emptySet<String>()
+        store.update { s -> shown = s.posted.keys; s.copy(rooms = null, posted = emptyMap(), cursor = null, startedAt = null, seeded = false, catchUp = emptyMap()) }
+        return shown
     }
 
     private fun commit(state: NotifyState, found: NotifyFindings): Pair<NotifyState, NotifyPlan> {

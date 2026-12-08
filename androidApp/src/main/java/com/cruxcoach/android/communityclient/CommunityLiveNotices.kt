@@ -5,6 +5,7 @@ import com.cruxcoach.communityclient.CommunityClient
 import com.cruxcoach.communityclient.CommunityEvent
 import com.cruxcoach.communityclient.CommunityNotifyPoller
 import com.cruxcoach.communityclient.NotifyRoom
+import com.cruxcoach.communityclient.NotifyStateStore
 import com.cruxcoach.communityclient.UnixClock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -69,6 +70,8 @@ internal class CommunityLiveNotices(
     private val port: CommunityNotifyPort,
     private val sink: CommunityNoticeSink,
     private val clock: UnixClock,
+    /** Where what it notifies counts as notified: the session's own ([CommunityNotices.session]). */
+    private val store: NotifyStateStore = port.store(target),
     /** Rooms whose screen shows now. */
     private val onScreen: () -> Set<String>,
 ) {
@@ -92,7 +95,7 @@ internal class CommunityLiveNotices(
         val room = event.channelId ?: return 0
         if (room in onScreen()) return 0
         val prefs = port.roomPrefs(target)
-        val poller = CommunityNotifyPoller(port.store(target), clock)
+        val poller = CommunityNotifyPoller(store, clock)
         val rooms = source.rooms()
         val items = poller.pickLive(listOf(event), source.me, source.ownThreads(), rooms, source.marks(), prefs.muted, prefs.hidden, prefs.notifyChoices)
         if (items.isEmpty() || port.blocked() != null) return 0

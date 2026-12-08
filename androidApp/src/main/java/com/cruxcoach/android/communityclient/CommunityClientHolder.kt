@@ -264,6 +264,9 @@ class CommunityClientHolder @Inject constructor(
     private var foreground = true
     private var pauseJob: Job? = null
 
+    /** Whom the session runs for: one started only for notifications signs in again only while they may come. */
+    private val use = CommunitySessionUse { notifyPort.maySignIn() }
+
     init {
         scope.launch(Dispatchers.Main) {
             ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
@@ -279,7 +282,11 @@ class CommunityClientHolder @Inject constructor(
         pauseJob?.cancel()
         pauseJob = null
         val current = client ?: return
-        if (value) current.resume() else schedulePause(current)
+        if (value) {
+            if (use.onReturn()) current.resume()
+        } else {
+            schedulePause(current)
+        }
     }
 
     private fun schedulePause(target: CommunityClient) {
@@ -501,9 +508,30 @@ class CommunityClientHolder @Inject constructor(
         prefs.getString(KEY_HOST, null)?.let { CommunityMediaStore.wipeDisk(context, CommunityEndpoint(it, prefs.getBoolean(KEY_SECURE, true))) }
     }
 
-    /** The running client for the joined community, created and started on first use. */
+    /**
+     * The running client for the joined community, created and started on first use, for a screen
+     * (or the dot): from now on it resumes on every return to the screen ([CommunitySessionUse]).
+     */
     @Synchronized
     fun client(): CommunityClient? {
+        val resume = use.forScreen()
+        return open()?.also { if (resume) it.resume() }
+    }
+
+    /**
+     * The session for notifications while the app is open, with no screen asking for it
+     * ([CommunityForeground], only while they may come): started, or resumed when a return left it
+     * paused. One started here signs in again on later returns only while they may come.
+     */
+    @Synchronized
+    internal fun signInForNotifications() {
+        val before = client
+        val current = open() ?: return
+        if (use.forNotifications(created = current !== before)) current.resume()
+    }
+
+    /** The client, created and started on first use, and built again when the key or community changed. */
+    private fun open(): CommunityClient? {
         val setup = readSetup()
         val endpoint = setup.joined?.takeIf { setup.enabled } ?: return null.also { closeClient() }
         val key = endpoint to (setup.pubkey ?: return null.also { closeClient() })
@@ -568,16 +596,18 @@ class CommunityClientHolder @Inject constructor(
                 if (!foreground) schedulePause(started)
                 // Notifications: the rooms they name, and the ones that go once read here or on another device.
                 val notifyTarget = NotifyTarget(endpoint, pubkey)
+                // What this client's session writes for them: nothing once they are cleared or wiped or it closes.
+                val notifySession = notices.session(notifyTarget)
                 ownScope.launch(Dispatchers.IO) {
                     val loaded = started.rooms.filter { it.firstListAfterSeconds != null && it.error == null }.map { list -> notifyRoomsOf(list.rooms) }
-                    // With the relay's key: the check trusts its notices of new DMs by it.
-                    combine(loaded, started.relayPubkey) { rooms, key -> rooms to key }
-                        .distinctUntilChanged()
-                        .collect { (rooms, key) -> notices.roomsLoaded(notifyTarget, rooms, key) }
+                    // With the relay's key: the check trusts its notices of new DMs by it. Refused as a
+                    // member (left or removed), nothing signs in for notifications until the session is
+                    // let in again, with the same list or another.
+                    notices.followSession(notifyTarget, started.session.state, loaded, started.relayPubkey, notifySession)
                 }
-                ownScope.launch(Dispatchers.IO) { started.readState.readAt.collect { notices.marksMoved(notifyTarget, it) } }
+                ownScope.launch(Dispatchers.IO) { started.readState.readAt.collect { notices.marksMoved(notifyTarget, it, notifySession) } }
                 // While it runs: messages for rooms not on screen notify at once, as the background check would.
-                val live = CommunityLiveNotices(notifyTarget, notifyPort, notices.sink, clock) { roomsOnScreen.value.toSet() }
+                val live = CommunityLiveNotices(notifyTarget, notifyPort, notices.sink, clock, notifySession) { roomsOnScreen.value.toSet() }
                 ownScope.launch(Dispatchers.IO) { live.follow(ClientLiveSource(started)) }
                 // Time to the first room list, for the spike report (logcat only, no content).
                 ownScope.launch {
@@ -653,6 +683,8 @@ class CommunityClientHolder @Inject constructor(
 
     @Synchronized
     private fun closeClient() {
+        // From here, what the closing client still runs writes no notification state.
+        notices.endSessions()
         media?.close()
         media = null
         client?.stop()
@@ -662,6 +694,7 @@ class CommunityClientHolder @Inject constructor(
         val closing = clientScope
         closing?.launch { delay(CLOSE_GRACE_MS); closing.cancel() }
         client = null
+        use.closed()
         clientScope = null
         clientCache = null
         clientKey = null

@@ -69,6 +69,16 @@ internal fun CommunityNotifyPort.blocked(): NotifyRun? = when {
 }
 
 /**
+ * Whether the session may sign in for notifications alone, with no screen asking for it: a
+ * community joined with the feature on, no gate holds ([blocked]), and its room list known (none
+ * after the relay refused the key, until the app loads one again).
+ */
+internal fun CommunityNotifyPort.maySignIn(): Boolean {
+    val target = target() ?: return false
+    return blocked() == null && !store(target).load().rooms.isNullOrEmpty()
+}
+
+/**
  * The community leg of the notification worker: every 15 minutes, while the app is not on screen,
  * one short check for mentions and replies, and for every message of the rooms the user set to
  * "all" ([CommunityNotifyPoller], [CommunityNotifyCheck]).
