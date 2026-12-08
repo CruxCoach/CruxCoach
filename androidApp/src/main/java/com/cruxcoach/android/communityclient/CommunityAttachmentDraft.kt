@@ -118,21 +118,29 @@ internal class AttachmentDraft(
         return taken
     }
 
+    /** Whether a failed message's attachments fit next to what is picked; if not, the line about the limit shows. */
+    fun fits(attachments: List<OutgoingAttachment>): Boolean {
+        if (attachments.isEmpty() || _state.value.items.size + notPicked(attachments).size <= OutgoingMedia.MAX_ATTACHMENTS) return true
+        _state.update { it.copy(notice = AttachNotice.LIMIT) }
+        return false
+    }
+
     /**
      * A failed message's attachments, back in the composer after its text. False, with the line
-     * about the limit, when they do not fit next to what is picked: then nothing changes.
+     * about the limit, when they do not [fit][fits] next to what is picked: then nothing changes.
      */
     fun putBack(attachments: List<OutgoingAttachment>): Boolean {
         if (attachments.isEmpty()) return true
-        val known = _state.value.ready.mapTo(HashSet()) { it.localName }
-        val back = attachments.filter { it.localName !in known }.map { PickedItem(it.localName, it, it.kind == MediaKind.IMAGE) }
-        if (_state.value.items.size + back.size > OutgoingMedia.MAX_ATTACHMENTS) {
-            _state.update { it.copy(notice = AttachNotice.LIMIT) }
-            return false
-        }
+        if (!fits(attachments)) return false
+        val back = notPicked(attachments).map { PickedItem(it.localName, it, it.kind == MediaKind.IMAGE) }
         _state.update { s -> s.copy(items = s.items + back) }
         save()
         return true
+    }
+
+    private fun notPicked(attachments: List<OutgoingAttachment>): List<OutgoingAttachment> {
+        val known = _state.value.ready.mapTo(HashSet()) { it.localName }
+        return attachments.filter { it.localName !in known }
     }
 
     /** The screen is gone for good: what was picked and not sent goes, files and all. */
