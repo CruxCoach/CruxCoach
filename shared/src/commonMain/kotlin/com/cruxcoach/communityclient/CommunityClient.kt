@@ -113,8 +113,17 @@ class CommunityClient(
     /** Threads the user started or answered: replies there count as unread ([UnreadRules]). */
     private val myThreads = MutableStateFlow<Set<String>>(emptySet())
 
+    /** The same threads, for the thread screen's bell: there the user follows without having asked to. */
+    val ownThreads: StateFlow<Set<String>> = myThreads.asStateFlow()
+
     /** People the user hid on this device; their messages do not count ([setHiddenAuthors]). */
     private val hiddenAuthors = MutableStateFlow<Set<String>>(emptySet())
+
+    /** Threads the user follows without having written there; replies count as in the user's own ([setThreadChoices]). */
+    private val followedThreads = MutableStateFlow<Set<String>>(emptySet())
+
+    /** Threads the user keeps quiet on this device; their replies do not count ([setThreadChoices]). */
+    private val quietThreads = MutableStateFlow<Set<String>>(emptySet())
 
     /** Which DMs the user hid: the relay's snapshot (kind:30622) and what this device did since. */
     private val dmHides = MutableStateFlow(DmHides())
@@ -130,13 +139,13 @@ class CommunityClient(
      * them: top-level messages and topics, mentions of the user, broadcasts, and replies in
      * the user's threads; never those of people the user hid. At most [UNREAD_LIMIT] per room.
      */
-    val unread: StateFlow<Map<String, Long>> = combine(unreadIds, hiddenAuthors) { rooms, hidden ->
-        rooms.mapValues { (_, items) -> UnreadRules.visible(items.values, hidden).size.toLong() }
+    val unread: StateFlow<Map<String, Long>> = combine(unreadIds, hiddenAuthors, quietThreads) { rooms, hidden, quiet ->
+        rooms.mapValues { (_, items) -> UnreadRules.withoutQuiet(UnreadRules.visible(items.values, hidden), quiet).size.toLong() }
     }.stateIn(scope, SharingStarted.Eagerly, emptyMap())
 
     /** The same counts as [unread], each with whether an unread message names the user (the list's `@`). */
-    val unreadRooms: StateFlow<Map<String, RoomUnread>> = combine(unreadIds, hiddenAuthors) { rooms, hidden ->
-        rooms.mapValues { (_, items) -> UnreadRules.summary(UnreadRules.visible(items.values, hidden)) }
+    val unreadRooms: StateFlow<Map<String, RoomUnread>> = combine(unreadIds, hiddenAuthors, quietThreads) { rooms, hidden, quiet ->
+        rooms.mapValues { (_, items) -> UnreadRules.summary(UnreadRules.withoutQuiet(UnreadRules.visible(items.values, hidden), quiet)) }
     }.stateIn(scope, SharingStarted.Eagerly, emptyMap())
 
     /**
@@ -145,6 +154,23 @@ class CommunityClient(
      */
     fun setHiddenAuthors(pubkeys: Set<String>) {
         hiddenAuthors.value = pubkeys
+    }
+
+    /**
+     * The threads and forum topics the user chose on this device: in a [followed] one, replies
+     * that come from now on count as unread like those in the user's own threads; a [quiet] one
+     * leaves [unread] and [unreadRooms] at once, except for a reply that names the user or also
+     * shows in the room. A thread of others that is no longer followed takes the replies counted
+     * for it along. Kept by the app, per key and host.
+     */
+    fun setThreadChoices(followed: Set<String>, quiet: Set<String>) {
+        val left = followedThreads.value - followed - myThreads.value
+        followedThreads.value = followed
+        quietThreads.value = quiet
+        // Counted only because the thread was followed: not the user's own, not naming the user.
+        if (left.isNotEmpty()) {
+            unreadIds.update { all -> all.mapValues { (_, items) -> items.filterValues { it.rootId == null || it.rootId !in left || it.mentionsMe } } }
+        }
     }
 
     val me: String get() = signer.pubkey
@@ -292,7 +318,7 @@ class CommunityClient(
                             val room = event.channelId?.takeIf { it in mine } ?: return@collect
                             if (event.pubkey == me && room in dmWrote.value) dmWrote.update { it + (room to true) }
                             myThreads.update { it + UnreadRules.threadsOf(listOf(event), me) }
-                            val unreadItem = UnreadRules.item(event, me, myThreads.value) ?: return@collect
+                            val unreadItem = UnreadRules.item(event, me, myThreads.value + followedThreads.value) ?: return@collect
                             unreadIds.update { all ->
                                 if (!UnreadRules.isUnread(unreadItem, room, readState.readAt.value, ReadStateBlob.floor(clock.nowSeconds()))) all
                                 else all + (room to (all[room].orEmpty() + (unreadItem.id to unreadItem)).newest())
@@ -414,7 +440,8 @@ class CommunityClient(
                         mine.await()
                         perRoom.map { (id, events) ->
                             myThreads.update { it + UnreadRules.threadsOf(events, me) }
-                            id to events.mapNotNull { UnreadRules.item(it, me, myThreads.value) }
+                            val counted = myThreads.value + followedThreads.value
+                            id to events.mapNotNull { UnreadRules.item(it, me, counted) }
                         }
                     }
                 }

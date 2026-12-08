@@ -135,8 +135,17 @@ class CommunityNotifyPoller(private val store: NotifyStateStore, private val clo
         return now < asked || now - asked >= gapSeconds
     }
 
-    /** One run with [check]; [muted] and [hidden] as the user set them on this device, [localMarks] as the room list has them. */
-    suspend fun poll(check: CommunityNotifyCheck, muted: Set<String>, hidden: Set<String>, localMarks: Map<String, Long>): NotifyPlan {
+    /**
+     * One run with [check]; [muted], [hidden] and [choices] (rooms on "all", threads followed or
+     * quiet) as the user set them on this device, [localMarks] as the room list has them.
+     */
+    suspend fun poll(
+        check: CommunityNotifyCheck,
+        muted: Set<String>,
+        hidden: Set<String>,
+        localMarks: Map<String, Long>,
+        choices: NotifyChoices = NotifyChoices(),
+    ): NotifyPlan {
         val state = store.load()
         val rooms = state.rooms?.takeIf { it.isNotEmpty() } ?: return NotifyPlan(NotifyOutcome.NO_ROOMS)
         val cursor = state.cursor
@@ -156,6 +165,7 @@ class CommunityNotifyPoller(private val store: NotifyStateStore, private val clo
             relayKey = state.relayKey,
             // Never from before notifications started (a check that ended after they were turned off may have kept one).
             catchUp = state.catchUp.filterValues { it.from >= (state.startedAt ?: Long.MIN_VALUE) }.mapValues { it.value.from },
+            choices = choices,
         )
         store.update { it.copy(asked = clock.nowSeconds()) }
         val found = when (val result = check.run(ask)) {

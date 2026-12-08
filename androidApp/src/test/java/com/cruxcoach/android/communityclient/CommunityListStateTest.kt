@@ -90,6 +90,21 @@ class CommunityListStateTest {
         assertEquals("forum", state.forums.first().type)
     }
 
+    /** A row carries the room's notification level; mute wins, and a room the user is not in has none. */
+    @Test
+    fun rows_carryTheNotificationLevel() {
+        val chosen = prefs.copy(loud = setOf("r-beta", "r-zebra", "o-spray"))
+        val state = buildListState(rooms, unread, chosen, SessionState.Ready)
+        val beta = state.rooms.single { it.id == "r-beta" }
+        assertTrue(beta.loud)
+        assertEquals(RoomNotifyLevel.ALL, beta.notifyLevel)
+        val zebra = state.rooms.single { it.id == "r-zebra" }
+        assertFalse(zebra.loud, "muted wins")
+        assertEquals(RoomNotifyLevel.MUTED, zebra.notifyLevel)
+        assertEquals(RoomNotifyLevel.MENTIONS, state.rooms.single { it.id == "r-alpha" }.notifyLevel)
+        assertFalse(state.more.single { it.id == "o-spray" }.loud)
+    }
+
     @Test
     fun unreadFilter_showsOnlyRoomsWithUnread_mutedIncluded_andNoOpenRooms() {
         val state = buildListState(rooms, unread, prefs, SessionState.Ready, RoomListChoices(filter = RoomFilter.UNREAD, moreOpen = true))

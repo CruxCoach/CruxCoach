@@ -11,12 +11,15 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import com.cruxcoach.communityclient.ChannelType
 import com.cruxcoach.communityclient.CommunityChannel
@@ -127,6 +130,22 @@ class CommunityListPaneTest {
         compose.onNodeWithTag("community_menu_leave").assertDoesNotExist()
         compose.runOnIdle { shown = state(listed, choices = RoomListChoices(menuFor = "setters")) }
         compose.onNodeWithTag("community_menu_leave").assertIsDisplayed()
+    }
+
+    /** The menu ticks the room's notification level, and a tap on another one asks for it. */
+    @Test
+    fun theMenu_ticksTheRoomsLevel_andATapChoosesAnother() {
+        var picked: Pair<String, RoomNotifyLevel>? = null
+        shown = buildListState(listed, emptyMap(), RoomPrefs(loud = setOf("setters")), SessionState.Ready, RoomListChoices(menuFor = "setters"))
+        compose.setContent {
+            MaterialTheme { CommunityListScreen(shown, CommunityListActions(onNotifyLevel = { id, level -> picked = id to level }), onNavigateBack = {}) }
+        }
+        compose.onNodeWithText("Alle Nachrichten").assertIsDisplayed()
+        compose.onNodeWithText("Erwähnungen und Antworten").assertIsDisplayed()
+        compose.onNodeWithTag("community_menu_notify_all").assertIsSelected()
+        compose.onNodeWithTag("community_menu_notify_mentions").assertIsNotSelected()
+        compose.onNodeWithTag("community_menu_mute").assertIsNotSelected().performClick()
+        assertEquals("setters" to RoomNotifyLevel.MUTED, picked)
     }
 
     /** "Privat" is spoken with a private room's row, also for a private forum. */

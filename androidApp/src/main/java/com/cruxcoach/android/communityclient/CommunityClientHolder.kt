@@ -179,6 +179,16 @@ class CommunityClientHolder @Inject constructor(
         RoomPrefsStore.scopeOf(_setup.value)?.let { roomPrefsStore.setMuted(it, channelId, on) }
     }
 
+    /** What the room [channelId] notifies for, on this device. */
+    fun setNotifyLevel(channelId: String, level: RoomNotifyLevel) {
+        RoomPrefsStore.scopeOf(_setup.value)?.let { roomPrefsStore.setLevel(it, channelId, level) }
+    }
+
+    /** Follows the thread or forum topic [rootId] on this device, or stops ([RoomPrefsStore.setThreadFollowed]). */
+    fun setThreadFollowed(rootId: String, follow: Boolean, mine: Boolean) {
+        RoomPrefsStore.scopeOf(_setup.value)?.let { roomPrefsStore.setThreadFollowed(it, rootId, follow, mine) }
+    }
+
     /** Hides [pubkey]'s messages in every room on this device ("Hide person"), or shows them again. */
     fun setHidden(pubkey: String, on: Boolean) {
         RoomPrefsStore.scopeOf(_setup.value)?.let { roomPrefsStore.setHidden(it, pubkey, on) }
@@ -524,6 +534,10 @@ class CommunityClientHolder @Inject constructor(
                 // Pages are read and their signatures checked here, never on the main thread.
                 work = Dispatchers.Default,
             ).also { started ->
+                // Whose choices apply: this client's key on this host, whatever the setup says meanwhile.
+                val prefsScope = "${key.second}@${endpoint.host}"
+                // Before the first count: replies in followed threads count from the start.
+                roomPrefsStore.load(prefsScope).let { started.setThreadChoices(it.followed, it.quietThreads) }
                 started.start()
                 // Signed in means let in as a member (the relay refuses others): the own key stays from now on.
                 ownScope.launch {
@@ -531,8 +545,14 @@ class CommunityClientHolder @Inject constructor(
                     runCatching { accounts.confirmMember(pubkey) }
                     _setup.value = readSetup()
                 }
-                // Hidden people never count as unread, in the list and at the dot alike.
-                ownScope.launch { roomPrefs.collect { started.setHiddenAuthors(it.hidden) } }
+                // Hidden people never count as unread, in the list and at the dot alike; nor do quiet threads.
+                ownScope.launch {
+                    roomPrefsStore.changes.collect {
+                        val chosen = roomPrefsStore.load(prefsScope)
+                        started.setHiddenAuthors(chosen.hidden)
+                        started.setThreadChoices(chosen.followed, chosen.quietThreads)
+                    }
+                }
                 if (!foreground) schedulePause(started)
                 // Notifications: the rooms they name, and the ones that go once read here or on another device.
                 val notifyTarget = NotifyTarget(endpoint, pubkey)

@@ -305,6 +305,56 @@ class CommunityClientTest {
         scope.cancel()
     }
 
+    /**
+     * A thread of others the user follows counts its replies like one the user wrote in, from the
+     * next count on, and takes them along when it is no longer followed. A thread the user wrote in
+     * and keeps quiet leaves the counts at once, except for a reply that names the user, and comes
+     * back as it was.
+     */
+    @Test
+    fun followedAndQuietThreads_countAsTheUserChose() = runTest {
+        val carol = "c3".repeat(32)
+        val theirs = message(1, JOINED, now - 900)
+        val joinedIn = message(2, JOINED, now - 800)
+        fun reply(n: Int, to: CommunityEvent, at: Long, by: String = carol, more: List<List<String>> = emptyList()) = CommunityTestEvents.event(
+            CommunityKinds.STREAM_MESSAGE, listOf(listOf("h", JOINED), listOf("e", to.id, "", "reply")) + more, "r$n",
+            pubkey = by, createdAt = at, id = CommunityTestEvents.id(n),
+        )
+        val namesMe = listOf(listOf("p", me))
+        http.messages = listOf(
+            theirs, reply(3, theirs, now - 300), reply(4, theirs, now - 200, more = namesMe),
+            joinedIn, reply(5, joinedIn, now - 700, by = me), reply(6, joinedIn, now - 100), reply(7, joinedIn, now - 50, more = namesMe),
+        )
+        val (client, scope) = startedClient()
+        // Both heads, the two replies in the thread the user wrote in, and the mention in the thread of others.
+        assertEquals(RoomUnread(5, mentioned = true, oldestAt = now - 900), client.unreadRooms.value[JOINED])
+        assertTrue(joinedIn.id in client.ownThreads.value && theirs.id !in client.ownThreads.value)
+
+        client.setThreadChoices(followed = setOf(theirs.id), quiet = emptySet())
+        client.refreshUnread()
+        runCurrent()
+        assertEquals(6L, client.unread.value[JOINED], "followed: its plain reply counts too")
+
+        client.setThreadChoices(followed = setOf(theirs.id), quiet = setOf(joinedIn.id))
+        runCurrent()
+        assertEquals(5L, client.unread.value[JOINED], "quiet: the plain reply goes, the one that names the user stays")
+        assertEquals(true, client.unreadRooms.value[JOINED]?.mentioned)
+        client.setThreadChoices(followed = setOf(theirs.id), quiet = emptySet())
+        runCurrent()
+        assertEquals(6L, client.unread.value[JOINED], "no longer quiet: its unread reply is back")
+
+        // No longer followed, as the app keeps it for a thread of others: no quiet mark.
+        client.setThreadChoices(followed = emptySet(), quiet = emptySet())
+        runCurrent()
+        assertEquals(RoomUnread(5, mentioned = true, oldestAt = now - 900), client.unreadRooms.value[JOINED], "the reply counted for the follow goes with it")
+        client.setThreadChoices(followed = setOf(theirs.id), quiet = emptySet())
+        client.refreshUnread()
+        runCurrent()
+        assertEquals(6L, client.unread.value[JOINED], "followed again: the next count brings it back")
+        client.stop()
+        scope.cancel()
+    }
+
     private companion object {
         const val OWNED = "11111111-0000-4000-8000-000000000001"
         const val SHARED = "11111111-0000-4000-8000-000000000002"

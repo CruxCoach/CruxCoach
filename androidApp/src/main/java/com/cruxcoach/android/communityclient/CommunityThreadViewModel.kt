@@ -35,7 +35,19 @@ import java.time.ZoneId
 import javax.inject.Inject
 
 /** What the thread shows beside its replies: names, hidden people, wording, a connection problem. */
-private data class ThreadLook(val profiles: Map<String, CommunityProfile>, val hidden: Set<String>, val words: PeopleWording, val connection: ConnectionProblem?)
+private data class ThreadLook(
+    val profiles: Map<String, CommunityProfile>,
+    val hidden: Set<String>,
+    val words: PeopleWording,
+    val connection: ConnectionProblem?,
+    val follow: ThreadFollow,
+)
+
+/**
+ * The user's choices for this thread and its room on this device, and whether the client knows the
+ * thread as one the user wrote in ([CommunityClient.ownThreads]): only those does it count by itself.
+ */
+private data class ThreadFollow(val prefs: RoomPrefs, val known: Boolean)
 
 /** What the thread screen keeps besides the client's flows. */
 private data class ThreadVisit(
@@ -128,7 +140,16 @@ class CommunityThreadViewModel @Inject constructor(
         val thread = c.thread(channelId, rootId, older = olderRequests).offMainThread().onEach { onContent(c, it) }
             .stateIn(viewModelScope, SharingStarted.Lazily, null).filterNotNull()
         val connection = c.session.state.map(::connectionProblem).distinctUntilChanged()
-        val view = combine(c.profiles, holder.roomPrefs.map { it.hidden }.distinctUntilChanged(), wording, connection, ::ThreadLook)
+        // Only this thread's choice and its room's mute: other rooms' and threads' leave the screen alone.
+        val choice = holder.roomPrefs.map {
+            RoomPrefs(
+                muted = it.muted.intersect(setOf(channelId)),
+                followed = it.followed.intersect(setOf(rootId)),
+                quietThreads = it.quietThreads.intersect(setOf(rootId)),
+            )
+        }
+        val follow = combine(choice, c.ownThreads.map { rootId in it }, ::ThreadFollow).distinctUntilChanged()
+        val view = combine(c.profiles, holder.roomPrefs.map { it.hidden }.distinctUntilChanged(), wording, connection, follow, ::ThreadLook)
         // Only whether the honesty sheet is open: a thread shows no DM menu, stranger line or picker.
         val honesty = dm.info.map { it?.honestyOpen == true }.distinctUntilChanged()
         combine(thread, rooms, combine(view, honesty) { v, h -> v to h }, local, c.outbox.items) { t, list, (shown, honestyOpen), l, outbox ->
@@ -139,6 +160,7 @@ class CommunityThreadViewModel @Inject constructor(
             val now = System.currentTimeMillis() / 1000
             val members = l.members.orEmpty()
             val messages = listOfNotNull(t.root) + t.replies
+            val waiting = outbox.filter { it.channelId == channelId && it.inThread(rootId) }
             val timeline = RoomScreenState(
                 channelId = channelId,
                 room = room,
@@ -148,7 +170,7 @@ class CommunityThreadViewModel @Inject constructor(
                 items = buildThreadTimeline(
                     root = t.root,
                     replies = t.replies,
-                    outgoing = outbox.filter { it.channelId == channelId && it.inThread(rootId) },
+                    outgoing = waiting,
                     me = c.me,
                     readMark = l.readMark,
                     hidden = hidden,
@@ -170,7 +192,14 @@ class CommunityThreadViewModel @Inject constructor(
                 members = members.map { it.pubkey },
                 connection = problem,
             )
-            BuiltState(ThreadScreenState(timeline, rootId, isTopic), own = t.replies.filter { it.author == c.me })
+            // The bell says what the counts and the background check do: the thread is the user's when
+            // the client knows it as one, not when an old message of the user's happens to be on screen.
+            // No bell where it would change nothing: in a DM every message is for the user, and a
+            // muted room lets only mentions through.
+            val mine = shown.follow.known
+            val choosable = room?.isMember == true && dmLook == null && channelId !in shown.follow.prefs.muted
+            val following = shown.follow.prefs.follows(rootId, mine).takeIf { choosable }
+            BuiltState(ThreadScreenState(timeline, rootId, isTopic, following, wroteHere = mine), own = t.replies.filter { it.author == c.me })
         }.combine(actions.feedback) { built, feedback -> BuiltState(built.state.copy(timeline = built.state.timeline.copy(feedback = feedback)), built.own) }
             // Built in the background: the steps read only their inputs and the view model's fixed values.
             // Own replies the thread shows are done once a state with them is made; put-back ones it shows went out after all.
@@ -244,6 +273,11 @@ class CommunityThreadViewModel @Inject constructor(
     /** "Hide person" from the action sheet, or "Show" on a hidden line: in every room on this device. */
     fun setHidden(pubkey: String, on: Boolean) {
         if (pubkey != client?.me) holder.setHidden(pubkey, on)
+    }
+
+    /** The bell: follow this thread (its replies notify and count as unread), or stop. On this device only. */
+    fun follow(on: Boolean) {
+        holder.setThreadFollowed(rootId, on, mine = state.value.wroteHere)
     }
 
     /** How agents' names read in the app's language; the screen passes it from the resources. */

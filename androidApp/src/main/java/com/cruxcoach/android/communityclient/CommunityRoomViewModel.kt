@@ -38,7 +38,14 @@ import java.time.ZoneId
 import javax.inject.Inject
 
 /** What the room screen shows beside the content: hidden people, wording, read marks, a connection problem. */
-private data class RoomView(val hidden: Set<String>, val words: PeopleWording, val marks: Map<String, Long>, val connection: ConnectionProblem?)
+private data class RoomView(
+    val hidden: Set<String>,
+    val words: PeopleWording,
+    val marks: Map<String, Long>,
+    val connection: ConnectionProblem?,
+    /** What the room notifies for, as chosen on this device. */
+    val level: RoomNotifyLevel,
+)
 
 /** What the room screen keeps besides the client's flows. */
 private data class RoomLocal(
@@ -157,8 +164,9 @@ class CommunityRoomViewModel @Inject constructor(
         val content = source.onEach { (s, f) -> onContent(c, s, f) }.stateIn(viewModelScope, SharingStarted.Lazily, null).filterNotNull()
         val loaded = combine(content, rooms, c.profiles) { pair, list, profiles -> Triple(pair, list, profiles) }
         val connection = c.session.state.map(::connectionProblem).distinctUntilChanged()
-        val view = combine(holder.roomPrefs.map { it.hidden }.distinctUntilChanged(), wording, c.readState.readAt, connection, ::RoomView)
-        combine(loaded, local, actions.feedback, c.outbox.items, view) { (pair, list, profiles), l, feedback, outbox, (hidden, words, marks, problem) ->
+        val chosen = holder.roomPrefs.map { it.hidden to it.levelOf(channelId) }.distinctUntilChanged()
+        val view = combine(chosen, wording, c.readState.readAt, connection) { (hidden, level), words, marks, problem -> RoomView(hidden, words, marks, problem, level) }
+        combine(loaded, local, actions.feedback, c.outbox.items, view) { (pair, list, profiles), l, feedback, outbox, (hidden, words, marks, problem, level) ->
             val (stream, forum) = pair
             val room = list.firstOrNull { it.channel.id == channelId }
             val now = System.currentTimeMillis() / 1000
@@ -206,6 +214,8 @@ class CommunityRoomViewModel @Inject constructor(
                 readUpTo = shownReadUpTo(l.readMark, l.reachedUpTo, marks, channelId, now),
                 restored = l.restored,
                 connection = problem ?: firstPageProblem(stream.loading, stream.error),
+                // A DM notifies for every message; its mute is in the list's menu.
+                notifyLevel = level.takeIf { room?.isMember == true && room.channel.type != ChannelType.DM },
             )
             BuiltState(screen, own = (if (isForum) forum.posts else stream.messages).filter { it.author == c.me })
         }.let { base -> combine(base, dm.info) { built, info -> BuiltState(built.state.copy(dm = info), built.own) } }
@@ -372,6 +382,9 @@ class CommunityRoomViewModel @Inject constructor(
     }
 
     fun toggleJoins(id: String) = local.update { it.copy(expanded = if (id in it.expanded) it.expanded - id else it.expanded + id) }
+
+    /** On this device only: what this room notifies for. */
+    fun setNotifyLevel(level: RoomNotifyLevel) = holder.setNotifyLevel(channelId, level)
 
     fun openInfo() = local.update { it.copy(infoOpen = true) }
 

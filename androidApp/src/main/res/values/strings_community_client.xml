@@ -169,7 +169,14 @@
     <string name="community_list_options">Options</string>
     <string name="community_list_reload">Reload</string>
     <string name="community_list_private">Private</string>
-    <string name="community_list_info">\@ next to a room: someone mentioned you.\n\nCrossed-out bell: muted. The room keeps its count; it lights the dot in Settings only when someone mentions you.\n\nPress and hold a room for Favourite, Mute and Leave. Favourites and muted rooms are kept on this phone only. Pull the list down to load it again.</string>
+    <string name="community_list_info">\@ next to a room: someone mentioned you.\n\nRinging bell: every message of the room notifies. Crossed-out bell: muted. The room keeps its count; it lights the dot in Settings only when someone mentions you.\n\nPress and hold a room for Favourite, notifications and Leave. In a thread, the bell at the top follows it or stops. All of this is kept on this phone only. Pull the list down to load it again.</string>
+    <!-- Notifications per room and per thread -->
+    <string name="community_notify_level">Notifications</string>
+    <string name="community_notify_all">All messages</string>
+    <string name="community_notify_all_short">All</string>
+    <string name="community_notify_mentions">Mentions and replies</string>
+    <string name="community_notify_mentions_short">Mentions</string>
+    <string name="community_thread_follow">Follow</string>
     <!-- The dot at Settings, Community -->
     <string name="community_settings_unread">New messages</string>
 
@@ -278,7 +285,7 @@
 
     <!-- Notifications (slice 11) -->
     <string name="community_notify_channel">Community</string>
-    <string name="community_notify_channel_desc">Mentions and replies in the community</string>
+    <string name="community_notify_channel_desc">Messages from the community</string>
     <string name="community_notify_row">Notifications</string>
     <string name="community_notify_interval">15 min</string>
     <string name="community_notify_interval_spoken">every 15 minutes</string>

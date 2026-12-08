@@ -85,6 +85,8 @@ data class CommunityListActions(
     val onCloseMenu: () -> Unit = {},
     val onFavorite: (String, Boolean) -> Unit = { _, _ -> },
     val onMute: (String, Boolean) -> Unit = { _, _ -> },
+    /** What a room notifies for: all messages, mentions and replies, or muted. */
+    val onNotifyLevel: (String, RoomNotifyLevel) -> Unit = { _, _ -> },
     val onAskLeave: (String) -> Unit = {},
     val onCancelLeave: () -> Unit = {},
     val onLeave: (String) -> Unit = {},
@@ -126,6 +128,7 @@ internal fun rememberListActions(
             onCloseMenu = viewModel::closeMenu,
             onFavorite = viewModel::setFavorite,
             onMute = viewModel::setMuted,
+            onNotifyLevel = viewModel::setNotifyLevel,
             onAskLeave = viewModel::askLeave,
             onCancelLeave = viewModel::cancelLeave,
             onLeave = viewModel::leave,

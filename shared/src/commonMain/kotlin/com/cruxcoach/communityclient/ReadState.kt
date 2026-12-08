@@ -256,6 +256,15 @@ object UnreadRules {
     fun visible(items: Collection<Item>, hidden: Set<String>): Collection<Item> =
         if (hidden.isEmpty()) items else items.filter { it.author !in hidden }
 
+    /**
+     * [items] without the replies in threads the user keeps [quiet] on this device: they neither
+     * count nor light the dot. One that names the user stays, so the room keeps its `@`, and so
+     * does one that also shows in the room (a broadcast carries no thread here). They stay in the
+     * counted set, so a thread followed again brings its unread replies back.
+     */
+    fun withoutQuiet(items: Collection<Item>, quiet: Set<String>): Collection<Item> =
+        if (quiet.isEmpty()) items else items.filter { it.rootId == null || it.rootId !in quiet || it.mentionsMe }
+
     /** What the room list shows for a room's unread [items]: how many, whether one names the user, the oldest. */
     fun summary(items: Collection<Item>): RoomUnread =
         RoomUnread(items.size.toLong(), items.any { it.mentionsMe }, items.minOfOrNull { it.createdAt } ?: 0)
