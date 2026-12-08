@@ -289,7 +289,7 @@
     <string name="community_notify_row">Benach\u00ADrich\u00ADti\u00ADgungen</string>
     <string name="community_notify_interval">15 min</string>
     <string name="community_notify_interval_spoken">alle 15 Minuten</string>
-    <string name="community_notify_amber">Nur bei offener App</string>
+    <string name="community_notify_amber">Nicht mit Amber</string>
     <string name="community_notify_off">Benach\u00ADrich\u00ADti\u00ADgungen aus</string>
     <string name="community_notify_allow">Erlauben</string>
     <string name="community_notify_settings">Einstellungen</string>

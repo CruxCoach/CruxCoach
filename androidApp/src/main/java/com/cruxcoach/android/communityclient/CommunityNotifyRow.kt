@@ -58,7 +58,7 @@ import com.cruxcoach.android.R
 /** The row "Benachrichtigungen" on the account screen. */
 data class NotifyRowState(
     val on: Boolean = true,
-    /** Signatures go through Amber: nothing runs in the background, only while the app is open. */
+    /** Signatures go through Amber: nothing signs in for notifications, so none come, open app or not. */
     val amber: Boolean = false,
     val permission: NotifyPermission = NotifyPermission.ALLOWED,
 ) {
@@ -79,8 +79,8 @@ internal class NotifyActions(
 )
 
 /**
- * "Benachrichtigungen" with its switch, and one chip for what it does: every 15 minutes, or with
- * Amber only while the app is open (the switch then rests). Allowed by the switch but not by the
+ * "Benachrichtigungen" with its switch, and one chip for what it does: every 15 minutes, or "Nicht
+ * mit Amber" (the switch then rests). Allowed by the switch but not by the
  * phone: one red line "Benachrichtigungen aus" with "Erlauben" (the permission) or "Einstellungen"
  * (the channel turned off in the system settings).
  */
@@ -150,7 +150,7 @@ internal fun CommunityNotifyRow(state: NotifyRowState, actions: NotifyActions, m
 
 /**
  * The chip under the label, as [StateChip] looks; at a large font its words wrap instead of being
- * cut ("Nur bei offener App" does not fit beside the switch at 320 dp).
+ * cut (a long chip does not fit beside the switch at 320 dp).
  */
 @Composable
 private fun NotifyChip(icon: ImageVector, text: String, tint: Color) {

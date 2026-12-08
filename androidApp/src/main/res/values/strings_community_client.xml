@@ -289,7 +289,7 @@
     <string name="community_notify_row">Notifications</string>
     <string name="community_notify_interval">15 min</string>
     <string name="community_notify_interval_spoken">every 15 minutes</string>
-    <string name="community_notify_amber">Only while the app is open</string>
+    <string name="community_notify_amber">Not with Amber</string>
     <string name="community_notify_off">Notifications off</string>
     <string name="community_notify_allow">Allow</string>
     <string name="community_notify_settings">Settings</string>

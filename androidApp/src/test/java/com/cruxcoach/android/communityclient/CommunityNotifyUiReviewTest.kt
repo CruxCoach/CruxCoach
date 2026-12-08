@@ -145,7 +145,7 @@ class CommunityNotifyUiReviewTest(
 
     /** With Amber nothing signs in the background: the switch rests, the chip says why. */
     @Test
-    fun amber() = shoot("amber", waitFor = t("Nur bei offener App", "Only while the app is open")) {
+    fun amber() = shoot("amber", waitFor = t("Nicht mit Amber", "Not with Amber")) {
         CommunityAccountScreen(account(NotifyRowState(amber = true)), AccountActions())
     }
 
