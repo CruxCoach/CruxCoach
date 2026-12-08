@@ -73,6 +73,10 @@ class TimelineScroll(positioned: Boolean = false, anchor: String? = null) {
     var ownScrolls by mutableIntStateOf(0)
         private set
 
+    /** Reopened places waiting for their row to reach the place ([restoreOffset]); not scrolls of the screen's own. */
+    var restoring by mutableIntStateOf(0)
+        private set
+
     /** Runs a scroll of the screen's own; a scroll that starts while none runs is the user's. */
     suspend fun own(block: suspend () -> Unit) {
         ownScrolls++
@@ -80,6 +84,16 @@ class TimelineScroll(positioned: Boolean = false, anchor: String? = null) {
             block()
         } finally {
             ownScrolls--
+        }
+    }
+
+    /** Waits for a place to come back, counted in [restoring]; only its scrolls go through [own]. */
+    suspend fun restore(block: suspend () -> Unit) {
+        restoring++
+        try {
+            block()
+        } finally {
+            restoring--
         }
     }
 
@@ -138,7 +152,7 @@ internal fun Timeline(state: RoomScreenState, actions: RoomActions, listState: L
         val (key, offset) = state.place ?: return@LaunchedEffect
         if (items.none { it.key == key } || !cachedOnly || scroll.anchor != BOTTOM) return@LaunchedEffect
         scroll.anchor = key
-        if (offset > 0) scroll.own { restoreOffset(listState, scroll, key, offset) { rows } }
+        if (offset > 0) restoreOffset(listState, scroll, key, offset) { rows }
     }
     LaunchedEffect(state.loading) {
         if (!scroll.positioned && !state.loading) {
@@ -149,7 +163,7 @@ internal fun Timeline(state: RoomScreenState, actions: RoomActions, listState: L
             if (!there) scroll.own { listState.scrollToItem(start.index) }
             scroll.positioned = true
             // Left inside a row: its top goes back above the screen's, once the row reaches that far.
-            if (!there && start.offset > 0) scroll.own { restoreOffset(listState, scroll, start.anchor, start.offset) { rows } }
+            if (!there && start.offset > 0) restoreOffset(listState, scroll, start.anchor, start.offset) { rows }
         }
     }
     LaunchedEffect(listState, scroll) {
@@ -175,7 +189,7 @@ internal fun Timeline(state: RoomScreenState, actions: RoomActions, listState: L
     // counts only once its lower edge is on screen.
     LaunchedEffect(listState, scroll) {
         snapshotFlow {
-            if (!scroll.positioned || listState.isScrollInProgress || scroll.ownScrolls > 0) null
+            if (!scroll.positioned || listState.isScrollInProgress || scroll.ownScrolls > 0 || scroll.restoring > 0) null
             else listState.layoutInfo.let { Reach(lastFullyShown(it), it.visibleItemsInfo.sumOf { row -> row.size }, it.totalItemsCount) }
         }.collectLatest { reach ->
             if (reach == null || reach.index < 0) return@collectLatest
@@ -188,7 +202,7 @@ internal fun Timeline(state: RoomScreenState, actions: RoomActions, listState: L
     // rows: before, the place kept from the last visit stays.
     LaunchedEffect(listState, scroll) {
         snapshotFlow {
-            if (!scroll.chosen || listState.isScrollInProgress || scroll.ownScrolls > 0) null
+            if (!scroll.chosen || listState.isScrollInProgress || scroll.ownScrolls > 0 || scroll.restoring > 0) null
             else Settled(placeOf(listState, scroll, rows))
         }.collectLatest { settled ->
             if (settled == null) return@collectLatest
@@ -198,9 +212,10 @@ internal fun Timeline(state: RoomScreenState, actions: RoomActions, listState: L
     }
     DisposableEffect(listState, scroll) {
         onDispose {
-            // Halfway through a scroll of the screen's own (to the place, to a link's message) the
-            // place kept stays; one to the newest row ("↓", an own message) forgets it.
-            if (scroll.chosen && (scroll.ownScrolls == 0 || scroll.anchor == BOTTOM)) onPlace(placeOf(listState, scroll, rows))
+            // Halfway through a scroll of the screen's own (to the place, to a link's message) or
+            // while a place waits for its row, the place kept stays; a scroll to the newest row
+            // ("↓", an own message) forgets it.
+            if (scroll.chosen && scroll.restoring == 0 && (scroll.ownScrolls == 0 || scroll.anchor == BOTTOM)) onPlace(placeOf(listState, scroll, rows))
         }
     }
     val lastKey = items.last().key
@@ -323,21 +338,23 @@ private fun placeOf(listState: LazyListState, scroll: TimelineScroll, rows: List
  * until the row reaches below [offset]: its top then stays where the user saw it, however the row
  * grows. A hold of the anchor decided on an older layout may still put the row's top back: then
  * once more, [RESTORE_TRIES] times at most. If the row does not get there within [RESTORE_MS], it
- * stays with its top at the list's top. Not after the user scrolled meanwhile.
+ * stays with its top at the list's top. Only the snaps are scrolls of the screen's own: any scroll
+ * by the user while it waits (a drag, TalkBack, a keyboard, a mouse wheel) lets go of the row and
+ * ends the wait.
  */
-private suspend fun restoreOffset(listState: LazyListState, scroll: TimelineScroll, key: String, offset: Int, rows: () -> List<TimelineItem>) {
+private suspend fun restoreOffset(listState: LazyListState, scroll: TimelineScroll, key: String, offset: Int, rows: () -> List<TimelineItem>) = scroll.restore {
     var tries = 0
     withTimeoutOrNull(RESTORE_MS) {
-        // Again on every layout, until the list shows the place or there is nothing to put back.
-        snapshotFlow { listState.layoutInfo }.first { layout ->
+        // Again on every layout and when the anchor changes, until the list shows the place or there is nothing to put back.
+        snapshotFlow { listState.layoutInfo to scroll.anchor }.first { (layout, anchor) ->
             val index = rows().indexOfFirst { it.key == key }
             val size = layout.visibleItemsInfo.firstOrNull { it.key == key }?.size ?: 0
             when {
-                index < 0 || scroll.anchor != key || tries >= RESTORE_TRIES -> true
+                index < 0 || anchor != key || tries >= RESTORE_TRIES -> true
                 listState.firstVisibleItemIndex == index && listState.firstVisibleItemScrollOffset == offset -> true
                 size > offset -> {
                     tries++
-                    listState.snapTo(index, offset)
+                    scroll.own { listState.snapTo(index, offset) }
                     false
                 }
                 else -> false
