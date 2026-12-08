@@ -38,7 +38,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -46,7 +49,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.cruxcoach.android.R
@@ -98,9 +103,16 @@ internal fun PeoplePickerSheet(picker: PeoplePicker, actions: PickerActions) {
                 )
             }
             if (picker.picked.isNotEmpty()) PickedChips(picker.picked, actions.onToggle)
+            // The field keeps what is typed itself: the list comes back from the background a
+            // moment later, and a field fed from it would lose letters typed in between.
+            var query by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(picker.query, TextRange(picker.query.length))) }
             OutlinedTextField(
-                value = picker.query,
-                onValueChange = actions.onQuery,
+                value = query,
+                onValueChange = { value ->
+                    val changed = value.text != query.text
+                    query = value
+                    if (changed) actions.onQuery(value.text)
+                },
                 singleLine = true,
                 leadingIcon = { Icon(Icons.Outlined.Search, null) },
                 placeholder = { Text(stringResource(R.string.community_dm_search), maxLines = 1, overflow = TextOverflow.Ellipsis) },

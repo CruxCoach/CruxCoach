@@ -5,6 +5,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -17,6 +20,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.semantics.SemanticsActions
 import com.cruxcoach.android.communityclient.DmFixtures.JONAS
 import com.cruxcoach.android.communityclient.DmFixtures.ME
@@ -121,6 +126,29 @@ class CommunityDmScreensTest {
         assertEquals(MIRA, toggled)
         compose.onNodeWithTag("community_dm_open").performSemanticsAction(SemanticsActions.OnClick)
         assertEquals(1, done)
+    }
+
+    /**
+     * The list behind the picker is made in the background and comes back a moment after each
+     * letter: the search field keeps what is typed in the meantime, also when an older list with
+     * an earlier search arrives late, and asks for every new search.
+     */
+    @Test
+    fun thePickersSearch_keepsWhatIsTyped_whileTheListCatchesUp() {
+        val all = pickablePeople(ROOMS.people, PROFILES, ME, hidden = emptySet())
+        val asked = mutableListOf<String>()
+        var state by mutableStateOf(list().copy(picker = buildPicker(all, PickerChoices())))
+        compose.setContent { MaterialTheme { CommunityListScreen(state, CommunityListActions(picker = PickerActions(onQuery = { asked += it })), onNavigateBack = {}) } }
+        val field = compose.onNodeWithTag("community_dm_search")
+        field.performTextInput("M")
+        field.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("M")))
+        field.performTextInput("i")
+        field.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("Mi")))
+        // The list for "M" comes only now.
+        state = list().copy(picker = buildPicker(all, PickerChoices(query = "M")))
+        compose.waitForIdle()
+        field.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("Mi")))
+        assertEquals(listOf("M", "Mi"), asked)
     }
 
     @Test
