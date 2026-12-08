@@ -165,11 +165,11 @@ class CommunityNotifyUiReviewTest(
     @Test
     fun startInfo() = shoot(
         "start-info",
-        waitFor = t("alle 15 Minuten", "every 15 minutes"),
+        waitFor = t("1, 3 und 8 Minuten", "1, 3 and 8 minutes"),
         before = {
             compose.onNode(hasContentDescription(t("Beitritt", "Joining"), substring = true)).performClick()
             compose.waitForIdle()
-            compose.onNode(hasText(t("alle 15 Minuten", "every 15 minutes"), substring = true), useUnmergedTree = true).performScrollTo()
+            compose.onNode(hasText(t("1, 3 und 8 Minuten", "1, 3 and 8 minutes"), substring = true), useUnmergedTree = true).performScrollTo()
         },
     ) { CommunityStartScreen(notJoined, StartActions()) }
 }

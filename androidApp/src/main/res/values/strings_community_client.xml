@@ -243,7 +243,7 @@
 
     <!-- Start, joining in one pass, nickname, account (S8) -->
     <string name="community_start_info_title">Joining</string>
-    <string name="community_start_info">Visible to all members\nYour community key and your nickname.\n\nWelcome\nA bot welcomes you by name, with a mention in #welcome-everyone.\n\nTest builds\nYour key, nickname and join time go to the CruxCoach test-build service, so members can share and install test builds.\n\nOperator\nThe operator of the server can read everything.\n\nDeleting\nDeleting only hides a post; it stays on the server.\n\nNotifications\nWith notifications on, the app asks the community server every 15 minutes, signed with your community key.\n\nBefore you tap\nNothing is sent before you tap “Join” or “Already a member?”</string>
+    <string name="community_start_info">Visible to all members\nYour community key and your nickname.\n\nWelcome\nA bot welcomes you by name, with a mention in #welcome-everyone.\n\nTest builds\nYour key, nickname and join time go to the CruxCoach test-build service, so members can share and install test builds.\n\nOperator\nThe operator of the server can read everything.\n\nDeleting\nDeleting only hides a post; it stays on the server.\n\nNotifications\nWith notifications on, the app contacts the community server, signed with your community key: while CruxCoach is open, about 1, 3 and 8 minutes after you leave it, then every 15 minutes.\n\nBefore you tap\nNothing is sent before you tap “Join” or “Already a member?”</string>
     <string name="community_start_point_read">Read the rooms</string>
     <string name="community_start_point_talk">Join in</string>
     <string name="community_start_point_ask">Ask questions</string>
