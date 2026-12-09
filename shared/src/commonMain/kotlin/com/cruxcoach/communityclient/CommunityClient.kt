@@ -205,6 +205,21 @@ class CommunityClient(
     private val _rooms = MutableStateFlow(RoomsState())
     val rooms: StateFlow<RoomsState> = _rooms.asStateFlow()
 
+    private val dmPreviews = DmPreviews(endpoint)
+
+    /**
+     * DM id → its newest message as far as known, for the room list's line and order: from the
+     * cache (set before the cached room list shows), then live, from an open DM and from one
+     * lookup per sign-in ([lookUpDmPreviews]).
+     */
+    val dmLastMessages: StateFlow<Map<String, DmPreview>> = dmPreviews.previews
+
+    /** What [showCached] took from the cache: written back only when it changes ([saveDmPreviews]). */
+    private var cachedPreviews: Map<String, DmPreview> = emptyMap()
+
+    /** The sign-in the lookup of DMs' newest messages counts for, and the DMs asked about since. */
+    private val previewsAsked = MutableStateFlow(-1 to emptySet<String>())
+
     private val _profiles = MutableStateFlow<Map<String, CommunityProfile>>(emptyMap())
 
     /** Profiles fetched so far, by pubkey. Ask for more with [requestProfiles]. */
@@ -240,7 +255,10 @@ class CommunityClient(
         startedAt = elapsedMillis()
         watcher = scope.launch {
             // The room list and names seen last first, before anything is on the network.
-            launch { showCached() }
+            launch {
+                showCached()
+                cache?.let { c -> saveDmPreviews(c) }
+            }
             cache?.let { c -> launch { writeCache(c) } }
             // The relay key comes over HTTP while the socket signs in; relay-only kinds wait for it.
             launch {
@@ -308,6 +326,7 @@ class CommunityClient(
                         if (mine.isEmpty()) return@collectLatest
                         session.subscribe(listOf(UnreadRecount.liveFilter(mine, clock.nowSeconds()))).collect { item ->
                             val event = (item as? SubscriptionItem.Event)?.event ?: return@collect
+                            dmPreviews.live(event, hiddenAuthors.value, ::isDm)
                             if (event.kind == CommunityKinds.DELETION || event.kind == CommunityKinds.GROUP_DELETE_EVENT) {
                                 // A deleted message no longer counts (the relay checked who may delete it).
                                 val gone = event.tagValues("e").toSet()
@@ -477,6 +496,8 @@ class CommunityClient(
         // Taken from the relay before; the relay's key is not known yet.
         dmHides.update { it.withSnapshot(DirectMessages.visibilityOf(events, null, me), signIn = null) }
         val list = withDmFlags(roomListFrom(events))
+        // The DMs' newest messages before their rows: the list shows them in its first frame, in their order.
+        showCachedPreviews(list)
         // The relay's list wins if it was faster, even an empty one.
         _rooms.update { if (it.firstListAfterSeconds == null) it.copy(rooms = list, people = peopleFrom(events)) else it }
     }
@@ -560,6 +581,7 @@ class CommunityClient(
     suspend fun refreshRooms() {
         awaitReady()
         roomsLock.withLock { loadRooms() }
+        scope.launch { lookUpDmPreviews() }
         refreshUnread()
     }
 
@@ -657,6 +679,67 @@ class CommunityClient(
             val wrote = events.filter { it.pubkey == me }.mapNotNullTo(HashSet()) { it.channelId }
             dmWrote.update { known -> known + chunk.associateWith { it in wrote } }
         }
+    }
+
+    private fun isDm(id: String): Boolean = _rooms.value.rooms.any { it.channel.id == id && it.channel.type == ChannelType.DM }
+
+    /** The newest messages of the DMs in [list] the cache holds: each DM's own entry, else what its view kept. */
+    private suspend fun showCachedPreviews(list: List<RoomListItem>) {
+        val c = cache ?: return
+        val dms = list.filter { it.isMember && it.channel.type == ChannelType.DM }.map { it.channel.id }
+        if (dms.isEmpty()) return
+        val views = dms.flatMap { listOf(CacheView.dmLast(it), CacheView.stream(it)) }
+        val held = try {
+            c.newest(views, CACHED_PREVIEW_EVENTS)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return
+        }
+        dmPreviews.seed(dms.associateWith { dm -> held[CacheView.dmLast(dm).key].orEmpty() + held[CacheView.stream(dm).key].orEmpty() }, hiddenAuthors.value)
+        cachedPreviews = dmPreviews.previews.value
+    }
+
+    /** Each DM's newest message, once it changed, into its own view of the cache; one gone takes its view along. */
+    private suspend fun saveDmPreviews(c: CommunityCache) {
+        var saved = cachedPreviews
+        dmPreviews.previews.collect { now ->
+            for (dm in now.keys + saved.keys) {
+                val events = now[dm]?.events.orEmpty()
+                if (events != saved[dm]?.events.orEmpty()) saveToCache { it.replace(CacheView.dmLast(dm), events) }
+            }
+            saved = now
+        }
+    }
+
+    /**
+     * The newest message of up to [MAX_FILTERS_PER_REQ] DMs not asked about since the session
+     * signed in, in one request (`limit` 1 each): DMs with unread messages first, then those
+     * written in last. From then on the live subscription keeps them current.
+     */
+    private suspend fun lookUpDmPreviews() {
+        val signIn = session.signIns
+        val dms = _rooms.value.rooms.filter { it.isMember && it.channel.type == ChannelType.DM && !it.dmHidden }.map { it.channel.id }
+        val unread = unreadIds.value
+        val known = dmPreviews.previews.value
+        var ask = emptyList<String>()
+        previewsAsked.update { (at, asked) ->
+            val before = if (at == signIn) asked else emptySet()
+            ask = dms.filter { it !in before }
+                .sortedWith(compareByDescending<String> { unread[it].orEmpty().isNotEmpty() }.thenByDescending { known[it]?.createdAt ?: 0L })
+                .take(MAX_FILTERS_PER_REQ)
+            signIn to (before + ask)
+        }
+        if (ask.isEmpty()) return
+        val askedAt = clock.nowSeconds()
+        val events = try {
+            session.query(ask.map { CommunityFilters.newestMessage(it) }, DM_LOOKUP_TIMEOUT_MS)
+        } catch (e: CommunityException) {
+            // Asked again with the next list.
+            previewsAsked.update { (at, asked) -> at to (if (at == signIn) asked - ask.toSet() else asked) }
+            return
+        }
+        dmPreviews.answered(ask, events, askedAt, hiddenAuthors.value)
     }
 
     /**
@@ -912,6 +995,9 @@ class CommunityClient(
             state = state.update().copy(messages = buffer.messages(), threads = buffer.threadSummaries(loadedReplies.value[channelId].orEmpty()))
             trySend(state)
             saver.changed { buffer.events() }
+            // An open DM: its newest message, with an edit seen here, is the list's line too (asked each
+            // time: a DM opened from a notification may come before the room list).
+            if (isDm(channelId)) dmPreviews.viewed(channelId, buffer.events(), hiddenAuthors.value)
         }
         try {
             val saved = cached(CacheView.stream(channelId))
@@ -1350,6 +1436,9 @@ private val RESURFACE_WAITS_MS = listOf(0L, 5_000L, 30_000L)
 
 /** One chunk of the lookup whether the user wrote in DMs others opened: short, it only marks "New". */
 private const val DM_LOOKUP_TIMEOUT_MS = 8_000L
+
+/** Events read per DM view at start for its preview: the newest message is among them unless reactions crowd it out. */
+private const val CACHED_PREVIEW_EVENTS = 30
 
 /** Reply ids per aux lookup, to keep one filter small. */
 private const val AUX_LOOKUP_CHUNK = 200

@@ -113,6 +113,12 @@ internal class SqlCommunityCache(
         q.eventsOf(view.key, CachePolicy.MAX_LOAD.toLong()).executeAsList().mapNotNull { CommunityEvent.fromJson(it) }
     }
 
+    /** One task on [io] for all [views], each read only as far as [limit]. */
+    override suspend fun newest(views: List<CacheView>, limit: Int): Map<String, List<CommunityEvent>> = withContext(io) {
+        val q = queries() ?: return@withContext emptyMap()
+        views.associate { view -> view.key to q.eventsOf(view.key, limit.toLong()).executeAsList().mapNotNull { CommunityEvent.fromJson(it) } }
+    }
+
     override suspend fun replace(view: CacheView, events: List<CommunityEvent>) {
         withContext<Unit>(io) {
             val q = queries() ?: return@withContext
