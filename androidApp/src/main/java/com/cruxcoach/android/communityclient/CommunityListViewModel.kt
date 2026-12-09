@@ -45,7 +45,7 @@ class CommunityListViewModel @Inject constructor(
     /** Words for DM names in the user's language ("+2 more"), from the screen. */
     private val wording = MutableStateFlow(PeopleWording())
 
-    val state: StateFlow<CommunityListState> = holder.setup.flatMapLatest {
+    private val built: Flow<CommunityListState> = holder.setup.flatMapLatest {
         val client = holder.client()
         if (client == null) {
             flowOf(CommunityListState(loading = true))
@@ -66,7 +66,25 @@ class CommunityListViewModel @Inject constructor(
     }
         // Built in the background, the client looked up there too: the steps read only their inputs.
         .flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CommunityListState(loading = true))
+
+    /**
+     * The list. Its first state is the client that runs already, as it is now ([listStartState]):
+     * the rooms its cache holds in the screen's first frame, never a spinner. Made at the first
+     * read, which [stateWith] gives the screen's words, so DMs carry their names in the user's
+     * language from that frame on.
+     */
+    val state: StateFlow<CommunityListState> by lazy {
+        roomListState(viewModelScope, built, holder.running.value, holder.setup.value, choices.value, wording.value) {
+            // The scope the list's flow reads them for: the key and community in use.
+            holder.notifyTarget()?.let(holder::roomPrefsOf) ?: RoomPrefs()
+        }
+    }
+
+    /** [state], read first with the screen's [words] ("+2 more" in the user's language). */
+    fun stateWith(words: PeopleWording): StateFlow<CommunityListState> {
+        setWording(words)
+        return state
+    }
 
     fun setFilter(filter: RoomFilter) = choices.update { it.copy(filter = filter) }
 

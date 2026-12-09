@@ -40,7 +40,9 @@ fun CommunityHomeScreen(
             CommunityAccountScreen(account, rememberAccountActions(accountViewModel, onBack = { accountOpen = false }))
         }
         showList -> {
-            val list by listViewModel.state.collectAsStateWithLifecycle()
+            // The first frame already shows the rooms of a client that runs, with DM names in the user's words.
+            val words = rememberPeopleWording()
+            val list by remember(listViewModel) { listViewModel.stateWith(words) }.collectAsStateWithLifecycle()
             CommunityListScreen(
                 state = list,
                 actions = rememberListActions(listViewModel, onOpenRoom, onOpenAccount = { accountOpen = true }, onSearch = onOpenSearch),
