@@ -214,7 +214,10 @@ internal fun isCommunityNavigateTo(raw: String): Boolean = raw == Routes.COMMUNI
 
 /**
  * Opens a notification's room or thread: a fresh screen (the screens read their room once), unless
- * that very room or thread is on top already.
+ * that very room or thread is on top already. Without the room list on the back stack (the app
+ * started from the notification, or showed another screen), the list goes below it, and below a
+ * thread its room: Back walks through the community as if the user had come that way. Only the
+ * screen on top is built; the ones below are built when Back reaches them.
  */
 internal fun openCommunityTarget(navController: NavController, route: String) {
     val top = navController.currentBackStackEntry
@@ -227,5 +230,14 @@ internal fun openCommunityTarget(navController: NavController, route: String) {
         top?.destination?.route == Routes.COMMUNITY_THREAD -> Routes.communityThread(id, type, args?.getString("rootId").orEmpty())
         else -> null
     }
-    if (shown != route) navController.navigate(route)
+    if (shown == route) return
+    if (runCatching { navController.getBackStackEntry(Routes.COMMUNITY) }.isFailure) {
+        navController.navigate(Routes.COMMUNITY)
+        roomOfThread(route)?.let { navController.navigate(it) }
+    }
+    navController.navigate(route)
 }
+
+/** The room of a notification's thread route; null for a room route. */
+private fun roomOfThread(route: String): String? =
+    route.split('/').takeIf { it.size == 4 && it[0] == "community_thread" }?.let { Routes.communityRoom(it[1], it[2]) }
