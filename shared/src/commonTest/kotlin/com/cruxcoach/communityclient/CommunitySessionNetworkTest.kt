@@ -278,6 +278,36 @@ class CommunitySessionNetworkTest {
         assertEquals(2, factory.sockets.size)
     }
 
+    /**
+     * The network came, and the app left the screen before the try on it (at most 750 ms later, or
+     * 5 s after the last one): the try goes with the reports, and the session's own waits plan the
+     * next one, as they would have without the reports. Before, nothing was planned at all.
+     */
+    @Test
+    fun leavingTheScreen_beforeTheTryOnTheNetwork_bringsBackTheOwnWaits() = runTest {
+        val factory = FakeSocketFactory()
+        val signer = FakeSigner()
+        val session = readyOnNetwork(factory, signer)
+        session.network(PhoneNetwork.None)
+        runCurrent()
+        session.network(PhoneNetwork.Up(2, validated = true))
+        runCurrent()
+        advanceTimeBy(100)
+        runCurrent()
+        session.network(PhoneNetwork.Unknown)
+        runCurrent()
+        assertEquals(1L, assertIs<SessionState.Offline>(session.state.value).retryInSeconds, "a try is planned")
+        // The own wait, 1 s less the spread at its most (750 ms); the try on the network does not come too.
+        advanceTimeBy(750)
+        runCurrent()
+        assertEquals(2, factory.sockets.size)
+        signIn(factory, signer)
+        assertEquals(SessionState.Ready, session.state.value)
+        advanceTimeBy(10_000)
+        runCurrent()
+        assertEquals(2, factory.sockets.size)
+    }
+
     /** Stopped (the app in the background a minute): a network report starts nothing; started again, it connects once. */
     @Test
     fun aStoppedSession_ignoresTheNetwork() = runTest {

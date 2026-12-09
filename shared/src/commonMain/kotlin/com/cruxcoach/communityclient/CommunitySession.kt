@@ -420,10 +420,13 @@ class CommunitySession(
                 disconnect("no network")
                 _state.value = SessionState.Offline("no network", null)
             }
-            // Nobody reports any more (the app left the screen): the session's own waits again.
+            // Nobody reports any more (the app left the screen): the session's own waits again. A try on
+            // the network that came goes with the reports; offline with none planned (it waited for a
+            // network, or for that try), the next wait starts now.
             PhoneNetwork.Unknown -> {
+                networkJob?.cancel()
                 val offline = _state.value as? SessionState.Offline
-                if (before == PhoneNetwork.None && offline != null) scheduleRetry(offline.reason)
+                if (offline != null && timerJob?.isActive != true) scheduleRetry(offline.reason)
             }
             is PhoneNetwork.Up -> when (_state.value) {
                 // Back, another network, or this one reaches the internet now.
