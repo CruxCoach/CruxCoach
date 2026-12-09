@@ -13,6 +13,7 @@ import com.cruxcoach.android.nostr.NostrSigner
 import com.cruxcoach.android.nostr.SignerMode
 import com.cruxcoach.android.payment.NostrProfileManager
 import com.cruxcoach.android.payment.PublishedProfileLookup
+import com.cruxcoach.communityclient.CacheView
 import com.cruxcoach.communityclient.CommunityApi
 import com.cruxcoach.communityclient.CommunityClient
 import com.cruxcoach.communityclient.CommunityEndpoint
@@ -367,7 +368,10 @@ class CommunityClientHolder @Inject constructor(
     fun setEnabled(enabled: Boolean) {
         if (!enabled) notices.clear(notifyTarget())
         prefs.edit().putBoolean(KEY_ENABLED, enabled).apply()
-        if (!enabled) closeClient()
+        if (!enabled) {
+            closeClient()
+            dropAhead()
+        }
         _setup.value = readSetup()
     }
 
@@ -429,6 +433,7 @@ class CommunityClientHolder @Inject constructor(
         // And the offline cache of every community key, once the open file closed.
         synchronized(this) {
             closeClient()
+            ahead.drop()
             CommunityLocalData.wipeCaches(context, scope)
         }
         _setup.value = readSetup()
@@ -453,7 +458,8 @@ class CommunityClientHolder @Inject constructor(
         vault.retryNow()
         CommunityLocalData.wipeMedia(context, media)
         closeClient()
-        // The offline cache of every community key goes too, once the open file closed.
+        ahead.drop()
+        // The offline cache of every community key goes too, once the open files closed.
         CommunityLocalData.wipeCaches(context, scope)
         // A mode that only follows from the legacy marker is saved first, so the wipe keeps it.
         runCatching { accounts.mode() }
@@ -467,6 +473,35 @@ class CommunityClientHolder @Inject constructor(
             _setup.value = readSetup()
         }
     }
+
+    /** The cache file [prebuild] opened, until the client for its key and community takes it. */
+    private val ahead = CacheAhead<Pair<CommunityEndpoint, String>, SqlCommunityCache> { it.close(scope) }
+
+    /**
+     * The app came to the screen (MainActivity started): with a community joined and no client
+     * yet, its cache file opens now, off the main thread, and its room list is read once, so the
+     * client a screen or a notification makes next starts from an open file. Local work only: the
+     * setup is read and the file opened with its key; nothing is signed (so never Amber), no
+     * session starts and nothing is sent. Never on the main thread: the key store and the file's
+     * key take 70 to 250 ms.
+     */
+    @Synchronized
+    internal fun prebuild() {
+        if (client != null) return
+        val key = cacheAheadKey(readSetup()) ?: return
+        val (endpoint, pubkey) = key
+        val began = SystemClock.elapsedRealtime()
+        val cache = ahead.offer(key) { SqlCommunityCache(context, pubkey, endpoint.host, clock) { name -> openCacheFile(pubkey, name) } } ?: return
+        scope.launch {
+            // Closed meanwhile (forgotten, removed, turned off): nothing to read any more.
+            runCatching { cache.load(CacheView.ROOMS) }
+                .onSuccess { Log.i(TAG, "event=cache_ahead ms=${SystemClock.elapsedRealtime() - began}") }
+        }
+    }
+
+    /** The file opened ahead closes: the feature is off. */
+    @Synchronized
+    private fun dropAhead() = ahead.drop()
 
     /**
      * The joined community's media on this phone (read token, own media client and image loader,
@@ -513,7 +548,7 @@ class CommunityClientHolder @Inject constructor(
             media = store
             // The room list, profiles and messages seen last: this key's own encrypted file, opened
             // on first use off the main thread. Another key never opens it.
-            val cache = SqlCommunityCache(context, pubkey, endpoint.host, clock) { name -> openCacheFile(pubkey, name) }
+            val cache = ahead.take(key) ?: SqlCommunityCache(context, pubkey, endpoint.host, clock) { name -> openCacheFile(pubkey, name) }
             clientCache = cache
             client = CommunityClient(
                 endpoint = endpoint,
