@@ -182,9 +182,10 @@ class CommunityClientHolder @Inject constructor(
     internal val notifyPort: CommunityNotifyPort by lazy { HolderNotifyPort(this) }
 
     /** Favourites, muted rooms and hidden people of the key and community in use, on this device. */
-    val roomPrefs: Flow<RoomPrefs> = combine(setup, roomPrefsStore.changes) { current, _ ->
-        RoomPrefsStore.scopeOf(current)?.let(roomPrefsStore::load) ?: RoomPrefs()
-    }.distinctUntilChanged()
+    val roomPrefs: Flow<RoomPrefs> = combine(setup, roomPrefsStore.changes) { current, _ -> roomPrefsFor(current) }.distinctUntilChanged()
+
+    /** What [roomPrefs] gives for [setup], read now: for a first state made before the flow ran. */
+    internal fun roomPrefsFor(setup: CommunitySetup): RoomPrefs = RoomPrefsStore.scopeOf(setup)?.let(roomPrefsStore::load) ?: RoomPrefs()
 
     fun setFavorite(channelId: String, on: Boolean) {
         RoomPrefsStore.scopeOf(_setup.value)?.let { roomPrefsStore.setFavorite(it, channelId, on) }

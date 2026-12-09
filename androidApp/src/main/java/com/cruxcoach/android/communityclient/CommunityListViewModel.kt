@@ -74,10 +74,9 @@ class CommunityListViewModel @Inject constructor(
      * language from that frame on.
      */
     val state: StateFlow<CommunityListState> by lazy {
-        roomListState(viewModelScope, built, holder.running.value, holder.setup.value, choices.value, wording.value) {
-            // The scope the list's flow reads them for: the key and community in use.
-            holder.notifyTarget()?.let(holder::roomPrefsOf) ?: RoomPrefs()
-        }
+        val setup = holder.setup.value
+        // The favourites, mutes and hidden people as the background reads them ([CommunityClientHolder.roomPrefs]).
+        roomListState(viewModelScope, built, holder.running.value, setup, choices.value, wording.value) { holder.roomPrefsFor(setup) }
     }
 
     /** [state], read first with the screen's [words] ("+2 more" in the user's language). */

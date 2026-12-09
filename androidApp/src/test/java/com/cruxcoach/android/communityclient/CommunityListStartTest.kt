@@ -108,19 +108,28 @@ class CommunityListStartTest {
         assertFalse(first.listLoaded, "no \"no rooms\" line can show before the relay's list")
     }
 
+    /**
+     * The first state takes the client's values as they are now, with the user's choices, through
+     * the list's own steps ([buildListState], [dmLooks]), which the view model's background path
+     * runs too. That path itself is not run here: it needs the holder, which JVM tests cannot
+     * build; its favourites come from [CommunityClientHolder.roomPrefsFor] like the first state's.
+     */
     @Test
-    fun theFirstState_isWhatTheBackgroundBuildsFromTheSameInputs() = runTest {
+    fun theFirstState_takesTheClientsValuesNow_andTheUsersChoices_throughTheListSteps() = runTest {
         val client = cachedClient()
         val prefs = RoomPrefs(favorites = setOf(forum), muted = setOf(stream))
         val choices = RoomListChoices(moreOpen = true)
 
         val first = roomListState(backgroundScope, notYet, client, setup, choices, PeopleWording()) { prefs }.value
 
-        val built = buildListState(
+        assertEquals(listOf("Ideen"), first.favorites.map { it.name }, "the favourite on top")
+        assertEquals(listOf("Ankündigungen" to false, "Kraftraum" to true), first.rooms.map { it.name to it.muted }, "the mute shows")
+        assertTrue(first.moreOpen, "the open \"more rooms\" stays open")
+        val steps = buildListState(
             client.rooms.value, client.unreadRooms.value, prefs, client.session.state.value, choices,
             dmLooks = dmLooks(client.rooms.value.rooms, client.profiles.value, me),
         )
-        assertEquals(built, first, "no row moves when the background's list replaces the first one")
+        assertEquals(steps, first, "the list's own steps over the client's values now")
     }
 
     @Test
