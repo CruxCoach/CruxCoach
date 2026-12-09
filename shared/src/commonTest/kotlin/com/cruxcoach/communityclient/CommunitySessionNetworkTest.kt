@@ -165,7 +165,10 @@ class CommunitySessionNetworkTest {
         assertEquals(2, session.signIns)
     }
 
-    /** A network first without internet, then validated: the try on the first report failed, the next report tries again. */
+    /**
+     * A network first without internet, then validated: the tries on it fail, and the session's own
+     * waits grow (1 s, 2 s, then 5 s); the report that it reaches the internet now tries at once.
+     */
     @Test
     fun aNetworkThatIsValidatedLater_isTriedAgain() = runTest {
         val factory = FakeSocketFactory()
@@ -175,21 +178,32 @@ class CommunitySessionNetworkTest {
         runCurrent()
         session.network(PhoneNetwork.Up(2, validated = false))
         runCurrent()
-        assertEquals(2, factory.sockets.size)
+        assertEquals(2, factory.sockets.size, "tried on the network that came, validated or not")
         factory.last.listener.onClosed(RuntimeException("no route"))
         runCurrent()
-        assertIs<SessionState.Offline>(session.state.value)
-        session.network(PhoneNetwork.Up(2, validated = true))
-        runCurrent()
-        // The session's own wait (at most 1 s) comes first; the network's try may not come within 5 s of the last.
         advanceTimeBy(1_000)
         runCurrent()
         assertEquals(3, factory.sockets.size)
+        factory.last.listener.onClosed(RuntimeException("no route"))
+        runCurrent()
+        advanceTimeBy(2_000)
+        runCurrent()
+        assertEquals(4, factory.sockets.size)
+        factory.last.listener.onClosed(RuntimeException("no route"))
+        runCurrent()
+        assertEquals(5L, assertIs<SessionState.Offline>(session.state.value).retryInSeconds)
+        // 5.5 s after the first try, 2.5 s before the session's own next one: validated now.
+        advanceTimeBy(2_500)
+        runCurrent()
+        assertEquals(4, factory.sockets.size)
+        session.network(PhoneNetwork.Up(2, validated = true))
+        runCurrent()
+        assertEquals(5, factory.sockets.size, "tried when it reaches the internet, not 2.5 s later")
         signIn(factory, signer)
         assertEquals(SessionState.Ready, session.state.value)
         advanceTimeBy(10_000)
         runCurrent()
-        assertEquals(3, factory.sockets.size, "signed in on this network: the network's try does nothing")
+        assertEquals(5, factory.sockets.size, "signed in on this network: nothing more")
     }
 
     /** Another network took over (Wi-Fi to mobile): the socket on the old one may be dead without a sign, so a new one. */
