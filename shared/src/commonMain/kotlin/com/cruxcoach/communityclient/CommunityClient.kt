@@ -735,14 +735,16 @@ class CommunityClient(
         }
         if (ask.isEmpty()) return
         val askedAt = clock.nowSeconds()
+        fun askAgain() = previewsAsked.update { (at, asked) -> at to (if (at == signIn) asked - ask.toSet() else asked) }
         val events = try {
             session.query(ask.map { CommunityFilters.newestMessage(it) }, DM_LOOKUP_TIMEOUT_MS)
         } catch (e: CommunityException) {
             // Asked again with the next list.
-            previewsAsked.update { (at, asked) -> at to (if (at == signIn) asked - ask.toSet() else asked) }
+            askAgain()
             return
         }
-        dmPreviews.answered(ask, events, askedAt, hiddenAuthors.value)
+        // No message at all is how a failed query ends too: asked again with the next list.
+        if (!dmPreviews.answered(ask, events, askedAt, hiddenAuthors.value)) askAgain()
     }
 
     /**

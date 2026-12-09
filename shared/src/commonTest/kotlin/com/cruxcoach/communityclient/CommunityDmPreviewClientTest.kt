@@ -310,6 +310,31 @@ class CommunityDmPreviewClientTest {
         scope.cancel()
     }
 
+    @Test
+    fun aLookupWithoutAnyMessage_keepsTheLinesAndTheCache_andIsAskedAgain() = runTest {
+        val cache = MemoryCache().apply {
+            put(CacheView.ROOMS, *roomEvents().toTypedArray())
+            put(CacheView.dmLast(DM_A), message(1, DM_A, now - 900, "kept"))
+        }
+        // The relay holds nothing it answers with: how a failed history query ends too (a bare EOSE).
+        val (client, scope) = newClient(cache)
+        client.start()
+        runCurrent()
+        signIn()
+        assertEquals(listOf(2), lookups().map { it.size })
+        runCurrent()
+        assertEquals("kept", client.dmLastMessages.value[DM_A]?.text)
+        assertEquals(setOf(id(1)), cache.ids(CacheView.dmLast(DM_A)), "the cache entry stays")
+        // The next list load asks again for both.
+        scope.launch { client.refreshRooms() }
+        runCurrent()
+        answerRelay()
+        assertEquals(listOf(2, 2), lookups().map { it.size })
+        assertEquals("kept", client.dmLastMessages.value[DM_A]?.text)
+        client.stop()
+        scope.cancel()
+    }
+
     private companion object {
         const val DM_A = "22222222-0000-4000-8000-0000000000a1"
         const val DM_B = "22222222-0000-4000-8000-0000000000b2"

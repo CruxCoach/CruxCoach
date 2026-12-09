@@ -5,6 +5,7 @@ import com.cruxcoach.communityclient.CommunityTestEvents.BOB
 import com.cruxcoach.communityclient.CommunityTestEvents.id
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -150,9 +151,20 @@ class DmPreviewsTest {
         previews.answered(listOf(dmA, dmB), listOf(message(4, dmA, now - 900, "still there"), message(5, dmB, now - 400)), askedAt = now, hidden = emptySet())
         assertEquals("still there", previews.previews.value[dmA]?.text)
         assertEquals(id(3), previews.previews.value[dmB]?.messageId)
-        // Nothing left in a DM: no line.
-        previews.answered(listOf(dmA), emptyList(), askedAt = now + 10, hidden = emptySet())
-        assertNull(previews.previews.value[dmA])
+    }
+
+    @Test
+    fun anAnswerWithoutAnyMessage_isAFailure_andADmWithoutOneKeepsItsLine() {
+        val previews = DmPreviews(endpoint)
+        previews.seed(mapOf(dmA to listOf(message(1, dmA, now - 600, "kept")), dmB to listOf(message(2, dmB, now - 500, "kept too"))), emptySet())
+        val before = previews.previews.value
+        // A failed query ends as empty as one with nothing: nothing changes, and it says so.
+        assertFalse(previews.answered(listOf(dmA, dmB), emptyList(), askedAt = now, hidden = emptySet()))
+        assertEquals(before, previews.previews.value)
+        // One DM answered, the other not: the other keeps its line (it cannot tell why).
+        assertTrue(previews.answered(listOf(dmA, dmB), listOf(message(3, dmB, now - 100, "newer")), askedAt = now, hidden = emptySet()))
+        assertEquals("kept", previews.previews.value[dmA]?.text)
+        assertEquals("newer", previews.previews.value[dmB]?.text)
     }
 
     @Test

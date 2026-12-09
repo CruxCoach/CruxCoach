@@ -91,28 +91,32 @@ internal class DmPreviews(private val endpoint: CommunityEndpoint) {
 
     /**
      * The lookup's answer for [asked], sent at [askedAt]: the relay's newest message in each (it
-     * leaves deleted ones out). A DM whose answer has none loses its preview; one whose preview
-     * came while asking keeps it; the same message keeps the edit or deletion known of it.
+     * leaves deleted ones out). Returns false, changing nothing, when the answer holds no message
+     * at all: a relay whose history query failed ends it just as empty, so it is asked again. A DM
+     * without a message in the answer keeps its preview (gone, or never answered: it cannot tell);
+     * one whose preview came while asking keeps it; the same message keeps the edit or deletion
+     * known of it.
      */
-    fun answered(asked: Collection<String>, events: Collection<CommunityEvent>, askedAt: Long, hidden: Set<String>) {
+    fun answered(asked: Collection<String>, events: Collection<CommunityEvent>, askedAt: Long, hidden: Set<String>): Boolean {
         val byDm = events.filter { it.kind in KINDS }.groupBy { it.channelId }
+        if (asked.none { it in byDm }) return false
         state.update { all ->
             val next = all.toMutableMap()
             for (dm in asked) {
-                val answer = byDm[dm]?.maxWithOrNull(NEWEST)
+                val answer = byDm[dm]?.maxWithOrNull(NEWEST) ?: continue
                 val known = all[dm]
                 when {
-                    known != null && answer != null && known.messageId == answer.id -> Unit
+                    known != null && known.messageId == answer.id -> Unit
                     // Came live while the lookup was out.
-                    known != null && known.createdAt >= askedAt - LIVE_OVERLAP_SECONDS && (answer == null || newer(known, answer)) -> Unit
+                    known != null && known.createdAt >= askedAt - LIVE_OVERLAP_SECONDS && newer(known, answer) -> Unit
                     // A person the user hid wrote last: what was known stays.
-                    answer != null && answer.pubkey in hidden -> Unit
-                    answer == null -> next.remove(dm)
+                    answer.pubkey in hidden -> Unit
                     else -> preview(answer, emptyList())?.let { next[dm] = it }
                 }
             }
             next
         }
+        return true
     }
 
     /** [message] with [changes] applied as a timeline row shows it, as one plain line; null for no message. */
