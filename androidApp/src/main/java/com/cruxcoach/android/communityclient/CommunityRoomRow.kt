@@ -60,6 +60,7 @@ import com.cruxcoach.android.ui.theme.OrangeAccent
  * One room: symbol (a lock for a private room, which TalkBack names), name, and on the right
  * what is new (count, `@`) and whether it is muted or notifies for everything. A room the user is
  * not in has "Join" there instead. Long press opens Favourite, the notification level, Leave.
+ * A DM has its newest message under its name ([RoomRowFrame]).
  */
 @Composable
 internal fun RoomRowItem(row: RoomRow, busy: Boolean, menuOpen: Boolean, actions: CommunityListActions) {
@@ -67,7 +68,8 @@ internal fun RoomRowItem(row: RoomRow, busy: Boolean, menuOpen: Boolean, actions
     val lively = row.isMember && !row.muted && row.unread > 0
     val large = LocalDensity.current.fontScale > COMPACT_FONT_SCALE
     Box {
-        Row(
+        RoomRowFrame(
+            row.dm,
             Modifier.fillMaxWidth().heightIn(min = 56.dp)
                 .combinedClickable(
                     onClick = { actions.onOpenRoom(row.id, row.type) },

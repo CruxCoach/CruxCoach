@@ -1,7 +1,51 @@
 package com.cruxcoach.android.communityclient
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Videocam
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import com.cruxcoach.android.R
 import com.cruxcoach.communityclient.DmPreview
 import com.cruxcoach.communityclient.MediaKind
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 
 /**
  * A DM's newest message as its second line in the room list shows it, made off the main thread
@@ -35,4 +79,127 @@ internal fun lastLineOf(preview: DmPreview, me: String, group: Boolean, hidden: 
         deleted = preview.deleted,
         hidden = hiddenAuthor,
     )
+}
+
+/**
+ * A room's row as it is ([content] in a [Row] with [modifier]); a DM's ([dm] not null) the same on
+ * top and its newest message below ([DmLastLineRow]), in line with the name.
+ */
+@Composable
+internal fun RoomRowFrame(
+    dm: DmLook?,
+    modifier: Modifier,
+    verticalAlignment: Alignment.Vertical,
+    horizontalArrangement: Arrangement.Horizontal,
+    content: @Composable RowScope.() -> Unit,
+) {
+    if (dm == null) {
+        Row(modifier, horizontalArrangement, verticalAlignment, content)
+        return
+    }
+    // Under the name: past the symbol (24 dp, as DmSymbol) and the gap after it; at large font sizes
+    // from the row's start, where the words need the room more than the line its alignment.
+    val large = LocalDensity.current.fontScale > COMPACT_FONT_SCALE
+    Column(modifier, verticalArrangement = Arrangement.Center) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement, verticalAlignment, content)
+        Box(Modifier.padding(start = if (large) 0.dp else 24.dp + horizontalArrangement.spacing)) { DmLastLineRow(dm.last) }
+    }
+}
+
+/**
+ * A DM's second line: "You:" (in a group the sender's name), the message as plain words with its
+ * attachment's symbol, or a symbol and one word for a deleted message or a hidden person's; the time
+ * on the right. Without a known message an empty line, so the row never grows when one comes.
+ * TalkBack reads it as one phrase after the name.
+ */
+@Composable
+internal fun DmLastLineRow(line: DmLastLine?) {
+    val style = MaterialTheme.typography.bodyMedium
+    val color = MaterialTheme.colorScheme.onSurfaceVariant
+    if (line == null) {
+        Text("", style = style, maxLines = 1, modifier = Modifier.testTag("community_dm_last_none"))
+        return
+    }
+    val prefix = when {
+        line.mine -> stringResource(R.string.community_list_preview_from, stringResource(R.string.community_client_you))
+        line.from != null -> stringResource(R.string.community_list_preview_from, line.from)
+        else -> null
+    }
+    val marked = line.deleted || line.hidden
+    val word = when {
+        line.deleted -> stringResource(R.string.community_list_preview_deleted)
+        line.hidden -> stringResource(R.string.community_hidden_run)
+        else -> line.attachment?.let { attachmentWord(it) }
+    }
+    val icon = when {
+        line.deleted -> Icons.Outlined.Delete
+        line.hidden -> Icons.Outlined.VisibilityOff
+        else -> line.attachment?.let(::attachmentIcon)
+    }
+    val body = if (marked) word.orEmpty() else line.text.ifEmpty { word.orEmpty() }
+    val time = lastLineTime(line.at)
+    // The symbol's word is heard where the line shows only the symbol: an attachment with words.
+    val spoken = listOfNotNull(prefix, word.takeIf { !marked && line.text.isNotEmpty() }, body.ifEmpty { null }).joinToString(" ") + ", " + time
+    Row(
+        Modifier.fillMaxWidth().testTag("community_dm_last").clearAndSetSemantics { contentDescription = spoken },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            buildAnnotatedString {
+                if (prefix != null) {
+                    append(prefix)
+                    append(' ')
+                }
+                if (icon != null) {
+                    appendInlineContent(SYMBOL, " ")
+                    append(' ')
+                }
+                if (marked) withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(body) } else append(body)
+            },
+            inlineContent = icon?.let { symbol(it) }.orEmpty(),
+            style = style,
+            color = color,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Text(time, style = MaterialTheme.typography.labelMedium, color = color, maxLines = 1, softWrap = false)
+    }
+}
+
+private const val SYMBOL = "symbol"
+
+private fun symbol(icon: ImageVector): Map<String, InlineTextContent> = mapOf(
+    SYMBOL to InlineTextContent(Placeholder(1.em, 1.em, PlaceholderVerticalAlign.TextCenter)) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.fillMaxSize())
+    },
+)
+
+@Composable
+private fun attachmentWord(kind: MediaKind): String = stringResource(
+    when (kind) {
+        MediaKind.IMAGE -> R.string.community_notify_picture
+        MediaKind.VIDEO -> R.string.community_notify_video
+        MediaKind.VOICE -> R.string.community_notify_voice
+        MediaKind.FILE -> R.string.community_notify_file
+    },
+)
+
+private fun attachmentIcon(kind: MediaKind): ImageVector = when (kind) {
+    MediaKind.IMAGE -> Icons.Outlined.Image
+    MediaKind.VIDEO -> Icons.Outlined.Videocam
+    MediaKind.VOICE -> Icons.Outlined.Mic
+    MediaKind.FILE -> Icons.Outlined.AttachFile
+}
+
+/** [at] as the line shows it: the time of day when it is today here, else the short date, in the app's language. */
+@Composable
+private fun lastLineTime(at: Long): String {
+    val locale = LocalConfiguration.current.locales[0]
+    val hours24 = android.text.format.DateFormat.is24HourFormat(LocalContext.current)
+    val zone = ZoneId.systemDefault()
+    val instant = Instant.ofEpochSecond(at)
+    val today = instant.atZone(zone).toLocalDate() == LocalDate.now(zone)
+    return timeFormat(locale, if (today) (if (hours24) "Hm" else "hm") else "dMMM").format(instant)
 }

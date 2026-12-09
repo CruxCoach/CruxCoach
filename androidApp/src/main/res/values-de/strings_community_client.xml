@@ -387,4 +387,7 @@
     <string name="community_dm_unpick">%1$s entfernen</string>
     <string name="community_dm_failed">%1$s: %2$s</string>
     <string name="community_dm_more">+%1$d weitere</string>
+    <!-- A DM's newest message in the room list: who wrote it ("You:", in a group the name), or that it was deleted. -->
+    <string name="community_list_preview_from">%1$s:</string>
+    <string name="community_list_preview_deleted">Gelöscht</string>
 </resources>
