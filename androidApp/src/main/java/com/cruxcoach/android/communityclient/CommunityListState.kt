@@ -18,8 +18,8 @@ enum class ConnectionProblem { CONNECTING, OFFLINE }
 enum class RoomAction { JOIN, LEAVE, HIDE }
 
 /**
- * One row of the room list. There is no last-message line: the client keeps only ids and times
- * of unread messages, and a preview would need a query per room.
+ * One row of the room list. A DM's row has its newest message as a second line ([DmLook.last], from
+ * [com.cruxcoach.communityclient.CommunityClient.dmLastMessages]); a room's has none.
  */
 data class RoomRow(
     val id: String,
