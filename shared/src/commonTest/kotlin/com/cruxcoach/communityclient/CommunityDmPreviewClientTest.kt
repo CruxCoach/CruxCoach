@@ -278,6 +278,38 @@ class CommunityDmPreviewClientTest {
         scope.cancel()
     }
 
+    @Test
+    fun openingADm_takesItsLineFromTheRelaysPage_notFromWhatTheCacheShowedFirst() = runTest {
+        val cache = MemoryCache().apply {
+            put(CacheView.ROOMS, *roomEvents().toTypedArray())
+            put(CacheView.stream(DM_A), message(1, DM_A, now - 900, "still there"), message(2, DM_A, now - 60, "deleted since"))
+            put(CacheView.dmLast(DM_A), message(1, DM_A, now - 900, "still there"))
+        }
+        stored += message(1, DM_A, now - 900, "still there")
+        val http = PreviewHttp()
+        val (client, scope) = newClient(cache, http)
+        client.start()
+        runCurrent()
+        signIn()
+        val views = mutableListOf<StreamTimeline>()
+        val job = scope.launch { client.streamTimeline(DM_A).collect { views += it } }
+        runCurrent()
+        answerRelay()
+        runCurrent()
+        // The cache's view is on screen, the deleted message in it; the list's line stays.
+        assertTrue(views.isNotEmpty() && views.last().loading && views.last().messages.any { it.id == id(2) })
+        assertEquals("still there", client.dmLastMessages.value[DM_A]?.text)
+        assertEquals(setOf(id(1)), cache.ids(CacheView.dmLast(DM_A)))
+        // The relay's page, without it: the line is its newest message.
+        http.page.complete(listOf(message(1, DM_A, now - 900, "still there"), bounds(43, DM_A)))
+        runCurrent()
+        assertEquals("still there", client.dmLastMessages.value[DM_A]?.text)
+        assertEquals(setOf(id(1)), cache.ids(CacheView.dmLast(DM_A)))
+        job.cancel()
+        client.stop()
+        scope.cancel()
+    }
+
     private companion object {
         const val DM_A = "22222222-0000-4000-8000-0000000000a1"
         const val DM_B = "22222222-0000-4000-8000-0000000000b2"

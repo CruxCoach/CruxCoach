@@ -78,18 +78,54 @@ class DmPreviewsTest {
     fun anOpenDm_bringsItsEdit_andKeepsADeletionSeenLive() {
         val previews = DmPreviews(endpoint)
         previews.live(message(1, dmA, now - 60, "first words"))
-        previews.viewed(dmA, listOf(message(1, dmA, now - 60, "first words"), edit(2, dmA, target = 1, text = "better words")), emptySet())
+        previews.viewed(dmA, listOf(message(1, dmA, now - 60, "first words"), edit(2, dmA, target = 1, text = "better words")), emptySet(), answeredAt = now)
         assertEquals("better words", previews.previews.value[dmA]?.text)
         // An edit by someone else does not count, as in the timeline.
-        previews.viewed(dmA, listOf(message(1, dmA, now - 60, "first words"), edit(3, dmA, target = 1, text = "not theirs", by = BOB, at = now + 1)), emptySet())
+        previews.viewed(dmA, listOf(message(1, dmA, now - 60, "first words"), edit(3, dmA, target = 1, text = "not theirs", by = BOB, at = now + 1)), emptySet(), answeredAt = now)
         assertEquals("better words", previews.previews.value[dmA]?.text)
         previews.live(deletion(4, dmA, target = 1))
         // The view still holds the message without its deletion: it stays deleted.
-        previews.viewed(dmA, listOf(message(1, dmA, now - 60, "first words")), emptySet())
+        previews.viewed(dmA, listOf(message(1, dmA, now - 60, "first words")), emptySet(), answeredAt = now)
         assertTrue(previews.previews.value.getValue(dmA).deleted)
-        // An older message in a view does not replace a newer line.
-        previews.viewed(dmA, listOf(message(5, dmA, now - 600)), emptySet())
-        assertEquals(id(1), previews.previews.value[dmA]?.messageId)
+    }
+
+    @Test
+    fun anOpenDmsTimeline_isTheRelays_aNewerLineItLacksWasDeleted_unlessItCameAfterOrIsAReply() {
+        val previews = DmPreviews(endpoint)
+        // From the cache: the newest message, deleted while the app was closed.
+        previews.seed(mapOf(dmA to listOf(message(1, dmA, now - 60, "regret"))), emptySet())
+        // The relay's page lacks it: its newest message is the line, older as it is.
+        previews.viewed(dmA, listOf(message(2, dmA, now - 600, "still there")), emptySet(), answeredAt = now)
+        assertEquals("still there", previews.previews.value[dmA]?.text)
+        // A message that came live after the page stays until the timeline has it too.
+        previews.live(message(3, dmA, now + 5, "just now"))
+        previews.viewed(dmA, listOf(message(2, dmA, now - 600, "still there")), emptySet(), answeredAt = now)
+        assertEquals("just now", previews.previews.value[dmA]?.text)
+        // A reply in a thread: the timeline (top-level messages) cannot know it.
+        val reply = CommunityTestEvents.event(
+            CommunityKinds.STREAM_MESSAGE, listOf(listOf("h", dmB), listOf("e", id(4), "", "root"), listOf("e", id(4), "", "reply")), "in the thread",
+            pubkey = ALICE, createdAt = now - 30, id = id(5),
+        )
+        previews.live(reply)
+        assertTrue(previews.previews.value.getValue(dmB).inThread)
+        previews.viewed(dmB, listOf(message(4, dmB, now - 300, "the thread's head")), emptySet(), answeredAt = now)
+        assertEquals("in the thread", previews.previews.value[dmB]?.text)
+        // A timeline without a message says nothing (an empty or failed page).
+        previews.viewed(dmA, emptyList(), emptySet(), answeredAt = now + 10)
+        assertEquals("just now", previews.previews.value[dmA]?.text)
+    }
+
+    @Test
+    fun aMissedDeletion_whereAHiddenPersonWroteLast_goesWhenTheDmOpens() {
+        val previews = DmPreviews(endpoint)
+        val hidden = setOf(BOB)
+        previews.seed(mapOf(dmA to listOf(message(1, dmA, now - 60, "deleted since"))), hidden)
+        // The lookup's newest is by the hidden person: what was known stays.
+        previews.answered(listOf(dmA), listOf(message(2, dmA, now - 10, "hidden words", by = BOB)), askedAt = now, hidden = hidden)
+        assertEquals("deleted since", previews.previews.value[dmA]?.text)
+        // The open DM: the newest message not by the hidden person, without the deleted one.
+        previews.viewed(dmA, listOf(message(3, dmA, now - 900, "earlier"), message(2, dmA, now - 10, "hidden words", by = BOB)), hidden, answeredAt = now)
+        assertEquals("earlier", previews.previews.value[dmA]?.text)
     }
 
     @Test

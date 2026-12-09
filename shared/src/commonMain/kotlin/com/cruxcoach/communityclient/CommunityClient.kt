@@ -994,13 +994,16 @@ class CommunityClient(
         val saver = CacheSaver(cache, CacheView.stream(channelId), scope) { CachePolicy.stream(it, clock.nowSeconds()) }
         var buffer = TimelineBuffer(channelId, topLevelOnly = true)
         var state = StreamTimeline()
+        // When the relay's first page came; null while only the cache spoke.
+        var answeredAt: Long? = null
         fun emit(update: StreamTimeline.() -> StreamTimeline = { this }) {
             state = state.update().copy(messages = buffer.messages(), threads = buffer.threadSummaries(loadedReplies.value[channelId].orEmpty()))
             trySend(state)
             saver.changed { buffer.events() }
-            // An open DM: its newest message, with an edit seen here, is the list's line too (asked each
-            // time: a DM opened from a notification may come before the room list).
-            if (isDm(channelId)) dmPreviews.viewed(channelId, buffer.events(), hiddenAuthors.value)
+            // An open DM, once the relay answered: its newest message, with an edit seen here, is the
+            // list's line too (asked each time: a DM opened from a notification may come before the
+            // room list). Never from the cache alone, which may hold a message deleted since.
+            answeredAt?.let { at -> if (isDm(channelId)) dmPreviews.viewed(channelId, buffer.events(), hiddenAuthors.value, at) }
         }
         try {
             val saved = cached(CacheView.stream(channelId))
@@ -1016,6 +1019,7 @@ class CommunityClient(
                 }
                 beforePage.clear()
                 saver.answered()
+                answeredAt = clock.nowSeconds()
             }
             val firstPage = CompletableDeferred<Unit>()
             // Live first, so nothing falls between the stored page and the live stream.

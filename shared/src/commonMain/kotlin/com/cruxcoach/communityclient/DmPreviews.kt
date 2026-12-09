@@ -19,6 +19,8 @@ data class DmPreview(
     /** The kind of the first attachment, if the message carries one; none when [deleted]. */
     val attachment: MediaKind? = null,
     val deleted: Boolean = false,
+    /** A reply in a thread: the DM's timeline, which holds the top-level messages, cannot confirm it. */
+    val inThread: Boolean = false,
     /** The message, its author's newest edit and a deletion of it, as the relay sent them: what the cache keeps. */
     val events: List<CommunityEvent> = emptyList(),
 )
@@ -66,17 +68,22 @@ internal class DmPreviews(private val endpoint: CommunityEndpoint) {
     }
 
     /**
-     * An open DM's events ([TimelineBuffer.events]): its newest message there becomes the preview
-     * when it is newer; the same message takes the view's edit and deletion along.
+     * An open DM's events ([TimelineBuffer.events]) once the relay's first page came, at
+     * [answeredAt] (unix seconds; never with what only the cache showed): the timeline is the
+     * relay's now, so its newest message is the preview with the edit and deletion it holds, also
+     * where the preview was newer (deleted while the app was closed). A newer preview stays only
+     * where the timeline cannot know it: a reply in a thread, or a message that came live after the
+     * page (the timeline gets it too). A timeline without a message of its own says nothing.
      */
-    fun viewed(dm: String, events: Collection<CommunityEvent>, hidden: Set<String>) {
+    fun viewed(dm: String, events: Collection<CommunityEvent>, hidden: Set<String>, answeredAt: Long) {
         val (message, changes) = newestOf(events, hidden) ?: return
         state.update { all ->
             val known = all[dm]
             val merged = when {
-                known == null || newer(message, known) -> preview(message, changes)
+                known == null -> preview(message, changes)
                 known.messageId == message.id -> preview(message, (known.events.drop(1) + changes).distinctBy { it.id })
-                else -> null
+                newer(known, message) && (known.inThread || known.createdAt >= answeredAt - LIVE_OVERLAP_SECONDS) -> null
+                else -> preview(message, changes)
             }
             if (merged == null || merged == known) all else all + (dm to merged)
         }
@@ -120,6 +127,7 @@ internal class DmPreviews(private val endpoint: CommunityEndpoint) {
             text = excerpt?.text.orEmpty(),
             attachment = excerpt?.attachment,
             deleted = shown.isDeleted,
+            inThread = row.thread != null,
             events = listOf(message) + changes,
         )
     }
