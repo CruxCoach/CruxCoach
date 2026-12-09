@@ -93,6 +93,9 @@ class MainActivity : AppCompatActivity() {
     @Inject
     lateinit var updaterRepository: dagger.Lazy<com.cruxcoach.android.updater.UpdaterRepository>
 
+    @Inject
+    lateinit var communityAhead: dagger.Lazy<com.cruxcoach.android.communityclient.CommunityAhead>
+
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -342,6 +345,8 @@ class MainActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         nostrSigner.get().registerAmberForegroundLauncher(amberForegroundCallback)
+        // A joined community's cache file opens in the background, so its rooms show at once.
+        communityAhead.get().onScreen()
     }
 
     override fun onStop() {
