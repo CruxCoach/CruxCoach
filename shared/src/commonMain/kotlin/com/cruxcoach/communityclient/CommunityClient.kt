@@ -696,7 +696,10 @@ class CommunityClient(
         } catch (e: Exception) {
             return
         }
-        dmPreviews.seed(dms.associateWith { dm -> held[CacheView.dmLast(dm).key].orEmpty() + held[CacheView.stream(dm).key].orEmpty() }, hiddenAuthors.value)
+        // A DM's own entry wins: its timeline view keeps what it held when the DM was last open, a
+        // message deleted since included, which the entry may have been corrected for.
+        val events = dms.associateWith { dm -> held[CacheView.dmLast(dm).key].orEmpty().ifEmpty { held[CacheView.stream(dm).key].orEmpty() } }
+        dmPreviews.seed(events, hiddenAuthors.value)
         cachedPreviews = dmPreviews.previews.value
     }
 

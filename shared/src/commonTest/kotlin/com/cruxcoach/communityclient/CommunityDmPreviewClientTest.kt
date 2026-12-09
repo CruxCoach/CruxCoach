@@ -257,6 +257,27 @@ class CommunityDmPreviewClientTest {
         scope.cancel()
     }
 
+    private fun bounds(n: Int, dm: String) = CommunityTestEvents.event(
+        CommunityKinds.WINDOW_BOUNDS, listOf(listOf("d", "$dm:head"), listOf("h", dm)), """{"has_more":false,"next_cursor":null}""",
+        pubkey = RELAY, id = id(n),
+    )
+
+    @Test
+    fun aDmsOwnEntry_winsOverItsTimelineView_whichMayHoldAMessageDeletedSince() = runTest {
+        val cache = MemoryCache().apply {
+            put(CacheView.ROOMS, *roomEvents().toTypedArray())
+            // The view kept what it held when the DM was last open; the entry was corrected since.
+            put(CacheView.stream(DM_A), message(1, DM_A, now - 900, "still there"), message(2, DM_A, now - 60, "deleted since"))
+            put(CacheView.dmLast(DM_A), message(1, DM_A, now - 900, "still there"))
+        }
+        val (client, scope) = newClient(cache, PreviewHttp(silent = true))
+        client.start()
+        runCurrent()
+        assertEquals("still there", client.dmLastMessages.value[DM_A]?.text)
+        client.stop()
+        scope.cancel()
+    }
+
     private companion object {
         const val DM_A = "22222222-0000-4000-8000-0000000000a1"
         const val DM_B = "22222222-0000-4000-8000-0000000000b2"
