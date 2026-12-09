@@ -4,6 +4,7 @@ import com.cruxcoach.communityclient.ChannelMember
 import com.cruxcoach.communityclient.ChannelType
 import com.cruxcoach.communityclient.CommunityProfile
 import com.cruxcoach.communityclient.DirectMessages
+import com.cruxcoach.communityclient.DmPreview
 import com.cruxcoach.communityclient.NotifyRoom
 import com.cruxcoach.communityclient.Npub
 import com.cruxcoach.communityclient.RoomListItem
@@ -24,15 +25,24 @@ data class DmLook(
     val personLabel: String? = null,
     /** Someone else opened it and the user never wrote there: "New". */
     val stranger: Boolean = false,
+    /** Its newest message for the list's second line; null while none is known. */
+    val last: DmLastLine? = null,
+    /** When it was last written in as far as known (else opened; unix seconds): the list's order. */
+    val activityAt: Long = 0,
 )
 
-/** The looks of the DMs in [rooms], by id, with the profiles loaded so far. */
+/**
+ * The looks of the DMs in [rooms], by id, with the profiles loaded so far and each DM's newest
+ * message as far as known ([previews]; nothing of a message by someone in [hidden]).
+ */
 fun dmLooks(
     rooms: List<RoomListItem>,
     profiles: Map<String, CommunityProfile>,
     me: String,
     wording: PeopleWording = PeopleWording(),
     npubOf: (String) -> String = Npub::of,
+    previews: Map<String, DmPreview> = emptyMap(),
+    hidden: Set<String> = emptySet(),
 ): Map<String, DmLook> {
     val dms = rooms.filter { it.channel.type == ChannelType.DM }
     if (dms.isEmpty()) return emptyMap()
@@ -42,7 +52,14 @@ fun dmLooks(
         val group = DirectMessages.isGroup(item.channel)
         val title = DirectMessages.title(item.channel.participants, me, wording.more) { people.name(it) ?: shortNpub(npubOf(it)) }
         val person = DirectMessages.others(item.channel, me).singleOrNull()?.takeIf { !group }
-        item.channel.id to DmLook(title, group, person, person?.let(people::plain), item.dmStranger)
+        // In a group the sender before the words: the first name is enough there.
+        val last = previews[item.channel.id]?.let { preview ->
+            lastLineOf(preview, me, group, hidden) { key ->
+                people.plain(key)?.trim()?.substringBefore(' ')?.takeIf { it.isNotEmpty() } ?: people.name(key) ?: shortNpub(npubOf(key))
+            }
+        }
+        val activity = maxOf(last?.at ?: 0L, item.channel.createdAt ?: 0L)
+        item.channel.id to DmLook(title, group, person, person?.let(people::plain), item.dmStranger, last, activity)
     }
 }
 

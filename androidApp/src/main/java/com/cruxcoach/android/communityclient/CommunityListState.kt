@@ -110,7 +110,8 @@ data class RoomListChoices(
 
 /**
  * Sorts the client's rooms into the list's sections: favourites, rooms, forums, DMs (without the
- * hidden ones, named by [dmLooks]), each by name (case and accents aside), then the open rooms
+ * hidden ones, named by [dmLooks], their newest message first ([DmLook.activityAt])), the others
+ * by name (case and accents aside), then the open rooms
  * the user may join. With the unread filter only rooms with unread messages show, muted ones
  * included (they keep their count). [now]: the device's clock in unix seconds, for messages dated
  * ahead of it.
@@ -144,7 +145,12 @@ internal fun buildListState(
     val favorites = shown.filter { it.favorite && it.dm == null }.sortedWith(byName)
     val roomRows = shown.filter { !it.favorite && !it.isForum && it.dm == null }.sortedWith(byName)
     val forums = shown.filter { !it.favorite && it.isForum && it.dm == null }.sortedWith(byName)
-    val dms = shown.filter { it.dm != null }.sortedWith(byName)
+    // Whoever wrote last is on top; a DM without a known message by when it was opened or its unread
+    // messages began, one dated ahead of the clock as now.
+    val byActivity = compareByDescending<RoomRow> { row ->
+        minOf(maxOf(row.dm?.activityAt ?: 0L, unread[row.id]?.takeIf { it.count > 0 }?.oldestAt ?: 0L), now)
+    }.then(byName)
+    val dms = shown.filter { it.dm != null }.sortedWith(byActivity)
     return CommunityListState(
         favorites = favorites,
         rooms = roomRows,

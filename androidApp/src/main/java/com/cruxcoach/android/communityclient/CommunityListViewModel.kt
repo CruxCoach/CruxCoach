@@ -51,8 +51,15 @@ class CommunityListViewModel @Inject constructor(
             flowOf(CommunityListState(loading = true))
         } else {
             // DMs are named after their people: their profiles are asked for as DMs come in.
-            val looks = combine(client.rooms.onEach { r -> client.requestProfiles(r.rooms.flatMap { it.channel.participants }) }, client.profiles, wording) { rooms, profiles, words ->
-                dmLooks(rooms.rooms, profiles, client.me, words)
+            // Each DM with its newest message, as the client has it from the cache before the first list.
+            val looks = combine(
+                client.rooms.onEach { r -> client.requestProfiles(r.rooms.flatMap { it.channel.participants }) },
+                client.profiles,
+                wording,
+                client.dmLastMessages,
+                holder.roomPrefs.map { it.hidden }.distinctUntilChanged(),
+            ) { rooms, profiles, words, previews, hidden ->
+                dmLooks(rooms.rooms, profiles, client.me, words, previews = previews, hidden = hidden)
             }
             val people = combine(picker, client.rooms.map { it.people }.distinctUntilChanged(), client.profiles, holder.roomPrefs.map { it.hidden }.distinctUntilChanged(), wording) { chosen, keys, profiles, hidden, words ->
                 chosen?.let { buildPicker(pickablePeople(keys, profiles, client.me, hidden, wording = words), it) }
