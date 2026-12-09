@@ -33,11 +33,8 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import com.cruxcoach.android.R
@@ -108,9 +105,10 @@ internal fun RoomRowFrame(
 
 /**
  * A DM's second line: "You:" (in a group the sender's name), the message as plain words with its
- * attachment's symbol, or a symbol and one word for a deleted message or a hidden person's; the time
- * on the right. Without a known message an empty line, so the row never grows when one comes.
- * TalkBack reads it as one phrase after the name.
+ * attachment's symbol, or only a symbol for a deleted message (a bin) or a hidden person's (a
+ * crossed-out eye); the time on the right. Without a known message an empty line, so the row never
+ * grows when one comes. TalkBack reads it as one phrase after the name, with the symbol's word
+ * ("Deleted", "Hidden", "Picture", …) from its own label, not from the text on screen.
  */
 @Composable
 internal fun DmLastLineRow(line: DmLastLine?) {
@@ -125,21 +123,19 @@ internal fun DmLastLineRow(line: DmLastLine?) {
         line.from != null -> stringResource(R.string.community_list_preview_from, line.from)
         else -> null
     }
-    val marked = line.deleted || line.hidden
-    val word = when {
+    // Deleted and hidden: the symbol alone on screen, its word only for TalkBack.
+    val label = when {
         line.deleted -> stringResource(R.string.community_list_preview_deleted)
         line.hidden -> stringResource(R.string.community_hidden_run)
-        else -> line.attachment?.let { attachmentWord(it) }
+        else -> null
     }
     val icon = when {
         line.deleted -> Icons.Outlined.Delete
         line.hidden -> Icons.Outlined.VisibilityOff
         else -> line.attachment?.let(::attachmentIcon)
     }
-    val body = if (marked) word.orEmpty() else line.text.ifEmpty { word.orEmpty() }
     val time = lastLineTime(line.at)
-    // The symbol's word is heard where the line shows only the symbol: an attachment with words.
-    val spoken = listOfNotNull(prefix, word.takeIf { !marked && line.text.isNotEmpty() }, body.ifEmpty { null }).joinToString(" ") + ", " + time
+    val (body, spoken) = dmLineWords(line, prefix, label, line.attachment?.let { attachmentWord(it) }, time)
     Row(
         Modifier.fillMaxWidth().testTag("community_dm_last").clearAndSetSemantics { contentDescription = spoken },
         verticalAlignment = Alignment.CenterVertically,
@@ -153,9 +149,9 @@ internal fun DmLastLineRow(line: DmLastLine?) {
                 }
                 if (icon != null) {
                     appendInlineContent(SYMBOL, " ")
-                    append(' ')
+                    if (body.isNotEmpty()) append(' ')
                 }
-                if (marked) withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(body) } else append(body)
+                append(body)
             },
             inlineContent = icon?.let { symbol(it) }.orEmpty(),
             style = style,
@@ -166,6 +162,18 @@ internal fun DmLastLineRow(line: DmLastLine?) {
         )
         Text(time, style = MaterialTheme.typography.labelMedium, color = color, maxLines = 1, softWrap = false)
     }
+}
+
+/**
+ * What [line] shows beside its symbol (after the [prefix]) and what TalkBack hears of it: a deleted
+ * message or a hidden person's shows no word, its [label] is heard; an attachment shows its word
+ * ([attachment]) only where it comes without words, and is heard before them.
+ */
+internal fun dmLineWords(line: DmLastLine, prefix: String?, label: String?, attachment: String?, time: String): Pair<String, String> {
+    val word = label ?: attachment
+    val shown = if (label != null) "" else line.text.ifEmpty { attachment.orEmpty() }
+    val spoken = listOfNotNull(prefix, word, line.text.takeIf { label == null && it.isNotEmpty() }).joinToString(" ") + ", " + time
+    return shown to spoken
 }
 
 private const val SYMBOL = "symbol"

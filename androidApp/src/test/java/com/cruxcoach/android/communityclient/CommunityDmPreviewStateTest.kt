@@ -109,6 +109,20 @@ class CommunityDmPreviewStateTest {
     }
 
     @Test
+    fun deletedAndHidden_showOnlyTheirSymbol_andAreHeardByTheirWord_anAttachmentAloneShowsItsWord() {
+        fun words(line: DmLastLine, label: String? = null, attachment: String? = null, prefix: String? = null) =
+            dmLineWords(line, prefix, label, attachment, "18:05")
+        assertEquals("" to "Gelöscht, 18:05", words(DmLastLine(now, mine = false, deleted = true), label = "Gelöscht"))
+        assertEquals("" to "Du: Gelöscht, 18:05", words(DmLastLine(now, mine = true, deleted = true), label = "Gelöscht", prefix = "Du:"))
+        assertEquals("" to "Ausgeblendet, 18:05", words(DmLastLine(now, mine = false, hidden = true), label = "Ausgeblendet"))
+        assertEquals("Bild" to "Bild, 18:05", words(DmLastLine(now, mine = false, attachment = MediaKind.IMAGE), attachment = "Bild"))
+        assertEquals(
+            "Bin dabei" to "Jonas: Bild Bin dabei, 18:05",
+            words(DmLastLine(now, mine = false, from = "Jonas", text = "Bin dabei", attachment = MediaKind.IMAGE), attachment = "Bild", prefix = "Jonas:"),
+        )
+    }
+
+    @Test
     fun aHiddenPersonsMessage_showsNothingOfIt_andAHiddenDmStaysOut() {
         val previews = mapOf(TEAM_DM to preview(JONAS, now - 30, "secret"), MIRA_DM to preview(MIRA, now - 10))
         val line = dmLooks(ROOMS.rooms, PROFILES, ME, previews = previews, hidden = setOf(JONAS)).getValue(TEAM_DM).last!!
