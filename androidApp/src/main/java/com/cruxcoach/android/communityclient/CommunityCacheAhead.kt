@@ -1,44 +1,104 @@
 package com.cruxcoach.android.communityclient
 
 import com.cruxcoach.communityclient.CommunityEndpoint
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
- * The cache file the holder opened ahead of its client ([CommunityClientHolder.prebuild]), for one
- * key and community [K], until the client for them takes it or it closes. At most one: a file for
- * another key or community closes as soon as anything asks for another.
+ * The cache file opened ahead of its client ([CommunityClientHolder.prebuild]): at most one, for
+ * one key and community [K], until the client for them takes it ([forClient]) or it closes. It is
+ * opened only while no client runs, and handed over while it opens or once it opened, never after
+ * it did not open: then it closes and the client makes its own, which tries again at first use.
+ * The holder only passes its events on; what happens on each is decided here.
  */
-internal class CacheAhead<K : Any, C : Any>(private val close: (C) -> Unit) {
-    private var entry: Pair<K, C>? = null
+internal class CacheAhead<K : Any, C : Any>(
+    /** Where the file is opened; never the main thread. */
+    private val scope: CoroutineScope,
+    /** A cache for the file of a key and community; opens nothing yet. */
+    private val make: (K) -> C,
+    /** Opens it now, on its own disk thread: false when it cannot be had. */
+    private val open: suspend (C) -> Boolean,
+    /** Closes it once the work asked before is done. */
+    private val close: (C) -> Unit,
+    private val elapsedMillis: () -> Long,
+    /** One line of what happened, never what the file holds. */
+    private val log: (String) -> Unit,
+) {
+    private enum class State { OPENING, OPEN, TAKEN, CLOSED }
+
+    private class Ahead<K, C>(val key: K, val file: C) {
+        var state = State.OPENING
+    }
+
+    /** The file opened ahead and not taken yet. */
+    private var waiting: Ahead<K, C>? = null
 
     /**
-     * Opens one for [key] with [open] and keeps it; null when one for [key] waits already (nothing
-     * is opened then). One for another key closes first.
+     * The app came to the screen: with [key] in use (the key and community a client would run for,
+     * null without one) and no client [running], the file is made and opened in the background.
+     * Nothing when one waits already. The job opening it, if any.
      */
     @Synchronized
-    fun offer(key: K, open: () -> C): C? {
-        entry?.let { (kept, file) ->
-            if (kept == key) return null
-            close(file)
+    fun prebuild(running: Boolean, key: K?): Job? {
+        if (running || key == null || waiting != null) return null
+        val ahead = Ahead(key, make(key))
+        waiting = ahead
+        val began = elapsedMillis()
+        return scope.launch {
+            val opened = try {
+                open(ahead.file)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                false
+            }
+            settle(ahead, opened, elapsedMillis() - began)
         }
-        entry = null
-        return open().also { entry = key to it }
     }
 
-    /** The one for [key], handed over: it is no longer kept here. One for another key closes. */
     @Synchronized
-    fun take(key: K): C? {
-        val (kept, file) = entry ?: return null
-        entry = null
-        if (kept == key) return file
-        close(file)
-        return null
+    private fun settle(ahead: Ahead<K, C>, opened: Boolean, millis: Long) {
+        when {
+            // Closed meanwhile (the app left, the key changed, the community went): nothing to say.
+            ahead.state == State.CLOSED -> Unit
+            opened -> {
+                if (ahead.state == State.OPENING) ahead.state = State.OPEN
+                log("event=cache_ahead ms=$millis")
+            }
+            else -> {
+                log("event=cache_ahead_error type=unusable")
+                // Never handed over from now on: the client makes its own and tries at first use.
+                // One taken while it opened stays with its client, as if the client had opened it.
+                if (waiting === ahead) shut(ahead)
+            }
+        }
     }
 
-    /** Closes the one kept, if any (the community forgotten, removed or turned off). */
+    /** The cache for the client of [key]: the one opened ahead for it, else a new one. One for another key closes. */
+    @Synchronized
+    fun forClient(key: K): C {
+        val ahead = waiting
+        if (ahead != null && ahead.key == key) {
+            waiting = null
+            ahead.state = State.TAKEN
+            return ahead.file
+        }
+        ahead?.let(::shut)
+        return make(key)
+    }
+
+    /** The community is forgotten or removed: the file not taken closes, before the files are deleted. */
     @Synchronized
     fun drop() {
-        entry?.let { close(it.second) }
-        entry = null
+        waiting?.let(::shut)
+    }
+
+    private fun shut(ahead: Ahead<K, C>) {
+        if (waiting === ahead) waiting = null
+        ahead.state = State.CLOSED
+        close(ahead.file)
     }
 }
 

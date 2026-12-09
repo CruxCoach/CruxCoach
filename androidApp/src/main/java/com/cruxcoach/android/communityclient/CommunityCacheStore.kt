@@ -145,6 +145,12 @@ internal class SqlCommunityCache(
         q.viewsMatching(room = room.orEmpty(), pattern = pattern, limit = limit.toLong()) { key, inRoom -> CacheView(key, inRoom) }.executeAsList()
     }
 
+    /**
+     * Opens the file now, on [io] like all its work, unless it is open: false when it cannot be had
+     * (it stays empty for this instance then, as at first use) or was closed. For [CacheAhead].
+     */
+    suspend fun openNow(): Boolean = withContext(io) { !closed && queries() != null }
+
     override suspend fun keepRooms(rooms: Set<String>) {
         withContext<Unit>(io) {
             val q = queries() ?: return@withContext

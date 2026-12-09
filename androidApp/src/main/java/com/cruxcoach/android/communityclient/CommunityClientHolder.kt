@@ -13,7 +13,6 @@ import com.cruxcoach.android.nostr.NostrSigner
 import com.cruxcoach.android.nostr.SignerMode
 import com.cruxcoach.android.payment.NostrProfileManager
 import com.cruxcoach.android.payment.PublishedProfileLookup
-import com.cruxcoach.communityclient.CacheView
 import com.cruxcoach.communityclient.CommunityApi
 import com.cruxcoach.communityclient.CommunityClient
 import com.cruxcoach.communityclient.CommunityEndpoint
@@ -149,6 +148,17 @@ class CommunityClientHolder @Inject constructor(
         modes = PrefsAccountModeStore(prefs, KEY_JOINED_PUBKEY),
         pubkeyOf = { KeyPair(privKey = it).pubKey.toHexKey() },
         randomSecret = { ByteArray(CommunityKeyDerivation.SECRET_BYTES).also(SecureRandom()::nextBytes) },
+    )
+
+    /** The cache file [prebuild] opened, until the client for its key and community takes it. */
+    private val ahead = CacheAhead<Pair<CommunityEndpoint, String>, SqlCommunityCache>(
+        scope = scope,
+        // This key's own encrypted file, as the client opens it.
+        make = { (endpoint, pubkey) -> SqlCommunityCache(context, pubkey, endpoint.host, clock) { name -> openCacheFile(pubkey, name) } },
+        open = { it.openNow() },
+        close = { it.close(scope) },
+        elapsedMillis = { SystemClock.elapsedRealtime() },
+        log = { Log.i(TAG, it) },
     )
 
     /** The signer for the own key, made once per key. */
@@ -474,29 +484,16 @@ class CommunityClientHolder @Inject constructor(
         }
     }
 
-    /** The cache file [prebuild] opened, until the client for its key and community takes it. */
-    private val ahead = CacheAhead<Pair<CommunityEndpoint, String>, SqlCommunityCache> { it.close(scope) }
-
     /**
      * The app came to the screen (MainActivity started): with a community joined and no client
-     * yet, its cache file opens now, off the main thread, and its room list is read once, so the
-     * client a screen or a notification makes next starts from an open file. Local work only: the
-     * setup is read and the file opened with its key; nothing is signed (so never Amber), no
-     * session starts and nothing is sent. Never on the main thread: the key store and the file's
-     * key take 70 to 250 ms.
+     * yet, its cache file opens now, off the main thread, so the client a screen or a notification
+     * makes next starts from an open file ([CacheAhead]). Local work only: the setup is read and the
+     * file opened with its key; nothing is signed (so never Amber), no session starts and nothing is
+     * sent. Never on the main thread: the key store and the file's key take 70 to 250 ms.
      */
     @Synchronized
     internal fun prebuild() {
-        if (client != null) return
-        val key = cacheAheadKey(readSetup()) ?: return
-        val (endpoint, pubkey) = key
-        val began = SystemClock.elapsedRealtime()
-        val cache = ahead.offer(key) { SqlCommunityCache(context, pubkey, endpoint.host, clock) { name -> openCacheFile(pubkey, name) } } ?: return
-        scope.launch {
-            // Closed meanwhile (forgotten, removed, turned off): nothing to read any more.
-            runCatching { cache.load(CacheView.ROOMS) }
-                .onSuccess { Log.i(TAG, "event=cache_ahead ms=${SystemClock.elapsedRealtime() - began}") }
-        }
+        ahead.prebuild(running = client != null, key = cacheAheadKey(readSetup()))
     }
 
     /** The file opened ahead closes: the feature is off. */
@@ -548,7 +545,7 @@ class CommunityClientHolder @Inject constructor(
             media = store
             // The room list, profiles and messages seen last: this key's own encrypted file, opened
             // on first use off the main thread. Another key never opens it.
-            val cache = ahead.take(key) ?: SqlCommunityCache(context, pubkey, endpoint.host, clock) { name -> openCacheFile(pubkey, name) }
+            val cache = ahead.forClient(key)
             clientCache = cache
             client = CommunityClient(
                 endpoint = endpoint,
