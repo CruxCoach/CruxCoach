@@ -30,9 +30,10 @@ import kotlin.test.assertTrue
 /**
  * The cache file opened ahead of its client ([CacheAhead], [cacheAheadKey]), with real cache files
  * (plain SQLite here, as in CommunityCacheStoreTest): opened only for a joined community with the
- * feature on and a community key while no client runs; handed to the client for that key only,
- * once; a file that does not open is said so, closes and never reaches the client, which opens
- * its own; it closes when the community goes. Invented hosts and keys.
+ * feature on and a community key while no client runs, and only when the file is on the phone;
+ * handed to the client for that key only, once; a file that does not open is said so, closes and
+ * never reaches the client, which opens its own; it closes when the app leaves the screen, when
+ * another key is in use and when the community goes. Invented hosts and keys.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
@@ -68,6 +69,7 @@ class CommunityCacheAheadTest {
     private fun ahead(open: suspend (SqlCommunityCache) -> Boolean = { it.openNow() }) =
         CacheAhead<Pair<CommunityEndpoint, String>, SqlCommunityCache>(
             scope = scope,
+            exists = { (_, key) -> file(key).exists() },
             make = { (endpoint, key) -> cacheOf(key, endpoint.host).also { made += it } },
             open = open,
             close = { closed += it; it.close(scope) },
@@ -76,6 +78,8 @@ class CommunityCacheAheadTest {
         )
 
     private val room = CommunityEvent("01".repeat(32), "aa".repeat(32), now - 60, CommunityKinds.GROUP_METADATA, listOf(listOf("d", "raum")), "", "5a".repeat(64))
+
+    private fun file(key: String) = context.getDatabasePath(CommunityCacheFiles.fileName(key))
 
     /** The file the client of [key] saved last time. */
     private fun saved(key: String) = runBlocking {
@@ -99,6 +103,47 @@ class CommunityCacheAheadTest {
         assertNull(ahead.prebuild(running = true, key = community to me), "the client has its file already")
         assertNull(ahead.prebuild(running = false, key = null))
         assertEquals(emptyList(), made)
+    }
+
+    @Test
+    fun withoutAFileOnThePhone_nothingIsOpenedOrMade() {
+        val ahead = ahead()
+
+        assertNull(ahead.prebuild(running = false, key = community to me), "never saved: nothing ahead")
+        assertEquals(emptyList(), made)
+        assertTrue(!file(me).exists(), "and no file is made")
+    }
+
+    @Test
+    fun anotherKeyOrNoneInUse_closesTheFileNotTaken() = runBlocking {
+        saved(me)
+        val ahead = ahead()
+        assertNotNull(ahead.prebuild(running = false, key = community to me)).join()
+
+        ahead.keyInUse(community to me)
+        assertEquals(emptyList(), closed, "the same key: it stays")
+        ahead.keyInUse(community to other)
+        assertEquals(listOf(made.first()), closed, "the identity or the community account was switched")
+
+        assertNotNull(ahead.prebuild(running = false, key = community to me)).join()
+        ahead.keyInUse(null)
+        assertEquals(made, closed, "turned off, or the community is no longer joined with this key")
+
+        assertNotNull(ahead.prebuild(running = false, key = community to me)).join()
+        assertNotNull(ahead.prebuild(running = false, key = CommunityEndpoint("other.example.org") to me)).join()
+        assertEquals(made.take(3), closed, "a start with another community in use closes the old file first")
+    }
+
+    @Test
+    fun leavingTheScreen_closesTheFileNotTaken_andTheNextStartOpensItAgain() = runBlocking {
+        saved(me)
+        val ahead = ahead()
+        assertNotNull(ahead.prebuild(running = false, key = community to me)).join()
+
+        ahead.drop()
+        assertEquals(made, closed)
+        assertNotNull(ahead.prebuild(running = false, key = community to me), "back on screen").join()
+        assertEquals(2, made.size)
     }
 
     @Test

@@ -351,6 +351,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         nostrSigner.get().unregisterAmberForegroundLauncher(amberForegroundCallback)
+        // Off screen (not only turned): a community cache file opened ahead and not taken closes.
+        if (!isChangingConfigurations) communityAhead.get().offScreen()
         super.onStop()
     }
 

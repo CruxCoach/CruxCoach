@@ -8,14 +8,19 @@ import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * The cache file opened ahead of its client ([CommunityClientHolder.prebuild]): at most one, for
- * one key and community [K], until the client for them takes it ([forClient]) or it closes. It is
- * opened only while no client runs, and handed over while it opens or once it opened, never after
- * it did not open: then it closes and the client makes its own, which tries again at first use.
- * The holder only passes its events on; what happens on each is decided here.
+ * one key and community [K], while the app is on screen, until the client for them takes it
+ * ([forClient]) or it closes. Only a file that is on the phone already is opened, and only while
+ * no client runs; it is handed over while it opens or once it opened, never after it did not open:
+ * then it closes and the client makes its own, which tries again at first use. It closes when the
+ * app leaves the screen, when another key or community is in use and when the community is
+ * forgotten, removed or turned off. The holder only passes its events on; what happens on each is
+ * decided here.
  */
 internal class CacheAhead<K : Any, C : Any>(
     /** Where the file is opened; never the main thread. */
     private val scope: CoroutineScope,
+    /** The file of a key and community is on this phone: one the client saved before. */
+    private val exists: (K) -> Boolean,
     /** A cache for the file of a key and community; opens nothing yet. */
     private val make: (K) -> C,
     /** Opens it now, on its own disk thread: false when it cannot be had. */
@@ -37,12 +42,14 @@ internal class CacheAhead<K : Any, C : Any>(
 
     /**
      * The app came to the screen: with [key] in use (the key and community a client would run for,
-     * null without one) and no client [running], the file is made and opened in the background.
-     * Nothing when one waits already. The job opening it, if any.
+     * null without one), no client [running] and its file on the phone, the file is opened in the
+     * background. Nothing when one waits already; a file never saved is not made here. The job
+     * opening it, if any.
      */
     @Synchronized
     fun prebuild(running: Boolean, key: K?): Job? {
-        if (running || key == null || waiting != null) return null
+        keyInUse(key)
+        if (running || key == null || waiting != null || !exists(key)) return null
         val ahead = Ahead(key, make(key))
         waiting = ahead
         val began = elapsedMillis()
@@ -89,7 +96,19 @@ internal class CacheAhead<K : Any, C : Any>(
         return make(key)
     }
 
-    /** The community is forgotten or removed: the file not taken closes, before the files are deleted. */
+    /**
+     * The setup was read: [key] is in use now, null for none (the feature off, the community gone,
+     * another key chosen, the app key changed). A file for another key or community closes.
+     */
+    @Synchronized
+    fun keyInUse(key: K?) {
+        waiting?.takeIf { it.key != key }?.let(::shut)
+    }
+
+    /**
+     * The app left the screen, or the community is forgotten or removed: the file not taken closes
+     * (before the files are deleted). One taken is its client's.
+     */
     @Synchronized
     fun drop() {
         waiting?.let(::shut)

@@ -150,9 +150,13 @@ class CommunityClientHolder @Inject constructor(
         randomSecret = { ByteArray(CommunityKeyDerivation.SECRET_BYTES).also(SecureRandom()::nextBytes) },
     )
 
-    /** The cache file [prebuild] opened, until the client for its key and community takes it. */
+    /**
+     * The cache file [prebuild] opened, until the client for its key and community takes it; before
+     * [_setup], as each read of the setup closes one of another key ([readSetup]).
+     */
     private val ahead = CacheAhead<Pair<CommunityEndpoint, String>, SqlCommunityCache>(
         scope = scope,
+        exists = { (_, pubkey) -> context.getDatabasePath(CommunityCacheFiles.fileName(pubkey)).exists() },
         // This key's own encrypted file, as the client opens it.
         make = { (endpoint, pubkey) -> SqlCommunityCache(context, pubkey, endpoint.host, clock) { name -> openCacheFile(pubkey, name) } },
         open = { it.openNow() },
@@ -378,10 +382,7 @@ class CommunityClientHolder @Inject constructor(
     fun setEnabled(enabled: Boolean) {
         if (!enabled) notices.clear(notifyTarget())
         prefs.edit().putBoolean(KEY_ENABLED, enabled).apply()
-        if (!enabled) {
-            closeClient()
-            dropAhead()
-        }
+        if (!enabled) closeClient()
         _setup.value = readSetup()
     }
 
@@ -496,9 +497,8 @@ class CommunityClientHolder @Inject constructor(
         ahead.prebuild(running = client != null, key = cacheAheadKey(readSetup()))
     }
 
-    /** The file opened ahead closes: the feature is off. */
-    @Synchronized
-    private fun dropAhead() = ahead.drop()
+    /** The app left the screen ([CommunityAhead]): a cache file opened ahead and not taken closes. */
+    internal fun offScreen() = ahead.drop()
 
     /**
      * The joined community's media on this phone (read token, own media client and image loader,
@@ -699,7 +699,10 @@ class CommunityClientHolder @Inject constructor(
         }
     }
 
-    private fun readSetup(): CommunitySetup {
+    /** The setup as stored now. A cache file opened ahead for another key or community closes. */
+    private fun readSetup(): CommunitySetup = storedSetupNow().also { ahead.keyInUse(cacheAheadKey(it)) }
+
+    private fun storedSetupNow(): CommunitySetup {
         // Never used on this phone: nothing more to read, and nothing is made by reading.
         neverUsedSetup(prefs, EncryptedCommunityKeyVault.exists(context)) {
             nostrSigner.getStoredSignerMode() == SignerMode.AMBER
