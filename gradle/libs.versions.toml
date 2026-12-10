@@ -8,7 +8,7 @@ activity-compose = "1.13.0"
 navigation-compose = "2.9.7"
 lifecycle = "2.9.2"
 datastore = "1.2.1"
-workmanager = "2.11.1"
+workmanager = "2.11.2"
 hilt = "2.58"
 hilt-navigation-compose = "1.2.0"
 
