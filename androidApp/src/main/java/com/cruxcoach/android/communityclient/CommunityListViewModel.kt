@@ -45,6 +45,9 @@ class CommunityListViewModel @Inject constructor(
     /** Words for DM names in the user's language ("+2 more"), from the screen. */
     private val wording = MutableStateFlow(PeopleWording())
 
+    /** "Retry" on the connection line: "Connecting…" shows a moment at least. */
+    private val retry = RetryShown(viewModelScope)
+
     private val built: Flow<CommunityListState> = holder.setup.flatMapLatest {
         val client = holder.client()
         if (client == null) {
@@ -67,9 +70,11 @@ class CommunityListViewModel @Inject constructor(
             val dm = combine(looks, people, opened) { l, p, o -> Triple(l, p, o) }
             // Rooms and DMs with unsent text: a pen in their row.
             val drafted = holder.draftsOf(client)?.rooms ?: flowOf(emptySet())
-            val chosen = combine(choices, dm, drafted) { c, d, r -> Triple(c, d, r) }
-            combine(client.rooms, client.unreadRooms, client.session.state, holder.roomPrefs, chosen) { rooms, unread, session, prefs, (choice, d, draftRooms) ->
-                buildListState(rooms, unread, prefs, session, choice, dmLooks = d.first, draftRooms = draftRooms).copy(picker = d.second, openDm = d.third)
+            val chosen = combine(choices, dm, drafted, retry.retrying) { c, d, r, t -> Triple(c, d, r) to t }
+            combine(client.rooms, client.unreadRooms, client.session.state, holder.roomPrefs, chosen) { rooms, unread, session, prefs, (made, retrying) ->
+                val (choice, d, draftRooms) = made
+                val list = buildListState(rooms, unread, prefs, session, choice, dmLooks = d.first, draftRooms = draftRooms)
+                list.copy(picker = d.second, openDm = d.third, connection = shownProblem(list.connection, retrying))
             }
         }
     }
@@ -188,6 +193,7 @@ class CommunityListViewModel @Inject constructor(
 
     /** Offline: connects now instead of waiting for the next try. */
     fun retryConnection() {
+        retry.tapped()
         holder.client()?.retryNow()
     }
 

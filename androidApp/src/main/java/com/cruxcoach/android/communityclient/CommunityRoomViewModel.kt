@@ -46,6 +46,8 @@ private data class RoomView(
     val connection: ConnectionProblem?,
     /** What the room notifies for, as chosen on this device. */
     val level: RoomNotifyLevel,
+    /** "Retry" was tapped a moment ago: the line says "Connecting…" a little longer ([RetryShown]). */
+    val retrying: Boolean = false,
 )
 
 /** What the room screen keeps besides the client's flows. */
@@ -124,6 +126,7 @@ class CommunityRoomViewModel internal constructor(
     private val olderRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     /** "Retry" on the connection line: the first page again, if it has not come. */
     private val firstPageRetries = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private val retry = RetryShown(viewModelScope)
     private val zone: ZoneId = ZoneId.systemDefault()
     private val outgoingKind = if (isForum) CommunityKinds.FORUM_POST else CommunityKinds.STREAM_MESSAGE
     private val mirror: OutboxMirror? = client?.let { c ->
@@ -190,7 +193,9 @@ class CommunityRoomViewModel internal constructor(
         val loaded = combine(content, rooms, c.profiles) { pair, list, profiles -> Triple(pair, list, profiles) }
         val connection = c.session.state.map(::connectionProblem).distinctUntilChanged()
         val chosen = holder.roomPrefs.map { it.hidden to it.levelOf(channelId) }.distinctUntilChanged()
-        val view = combine(chosen, wording, c.readState.readAt, connection) { (hidden, level), words, marks, problem -> RoomView(hidden, words, marks, problem, level) }
+        val view = combine(chosen, wording, c.readState.readAt, connection, retry.retrying) { (hidden, level), words, marks, problem, retrying ->
+            RoomView(hidden, words, marks, problem, level, retrying)
+        }
         // The screen's first frame, made here from what is in memory: the room's title, chips and composer at once.
         val prefs = holder.roomPrefsFor(holder.setup.value)
         val now = RoomView(prefs.hidden, wording.value, c.readState.readAt.value, connectionProblem(c.session.state.value), prefs.levelOf(channelId))
@@ -217,7 +222,7 @@ class CommunityRoomViewModel internal constructor(
         outbox: List<OutgoingMessage>,
         view: RoomView,
     ): BuiltState<RoomScreenState> {
-        val (hidden, words, marks, problem, level) = view
+        val (hidden, words, marks, problem, level, retrying) = view
         val (stream, forum) = pair ?: (StreamTimeline() to ForumView())
         val room = list.firstOrNull { it.channel.id == channelId }
         val now = System.currentTimeMillis() / 1000
@@ -266,7 +271,7 @@ class CommunityRoomViewModel internal constructor(
             // While only the cache shows (no read mark yet): the stored marks, read without moving them.
             readUpTo = shownReadUpTo(l.readMark, l.reachedUpTo, marks, channelId, now),
             restored = l.restored,
-            connection = problem ?: firstPageProblem(stream.loading, stream.error),
+            connection = shownProblem(problem ?: firstPageProblem(stream.loading, stream.error), retrying),
             // A DM notifies for every message; its mute is in the list's menu.
             notifyLevel = level.takeIf { room?.isMember == true && room.channel.type != ChannelType.DM },
             place = openAt,
@@ -337,6 +342,7 @@ class CommunityRoomViewModel internal constructor(
 
     /** Offline: connects now instead of waiting for the next try; a first page that failed is asked for again. */
     fun retryConnection() {
+        retry.tapped()
         client?.retryNow()
         firstPageRetries.tryEmit(Unit)
     }

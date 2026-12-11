@@ -100,6 +100,7 @@ class CommunityThreadViewModel internal constructor(
     /** "Message" on a person's sheet: the DM with them; in a DM's thread also "Server can read" and its sheet. */
     internal val dm = DmControls(holder, client, channelId, viewModelScope, wording = wording)
     private val olderRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private val retry = RetryShown(viewModelScope)
     private val zone: ZoneId = ZoneId.systemDefault()
     private val replyKind = if (isTopic) CommunityKinds.FORUM_COMMENT else CommunityKinds.STREAM_MESSAGE
     private val replyTo = ThreadRef(rootId, rootId)
@@ -160,7 +161,7 @@ class CommunityThreadViewModel internal constructor(
         // its app bar and composer meanwhile, with a spinner.
         val thread = c.thread(channelId, rootId, older = olderRequests).offMainThread().onEach { onContent(c, it) }
             .stateIn(viewModelScope, SharingStarted.Lazily, null)
-        val connection = c.session.state.map(::connectionProblem).distinctUntilChanged()
+        val connection = retry.over(c.session.state.map(::connectionProblem).distinctUntilChanged())
         // Only this thread's choice and its room's mute: other rooms' and threads' leave the screen alone.
         val choice = holder.roomPrefs.map(::choiceOf)
         val follow = combine(choice, c.ownThreads.map { rootId in it }, ::ThreadFollow).distinctUntilChanged()
@@ -280,6 +281,7 @@ class CommunityThreadViewModel internal constructor(
 
     /** "Retry" on the connection line: connects now instead of waiting for the next try; the replies follow. */
     fun retryConnection() {
+        retry.tapped()
         client?.retryNow()
     }
 
