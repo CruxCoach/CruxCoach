@@ -13,6 +13,7 @@ import com.cruxcoach.communityclient.CommunityProfile
 import com.cruxcoach.communityclient.MentionCandidate
 import com.cruxcoach.communityclient.Mentions
 import com.cruxcoach.communityclient.OutgoingMessage
+import com.cruxcoach.communityclient.RoomListItem
 import com.cruxcoach.communityclient.ThreadRef
 import com.cruxcoach.communityclient.ThreadView
 import com.cruxcoach.communityclient.offMainThread
@@ -25,7 +26,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
@@ -67,10 +67,12 @@ private data class ThreadVisit(
  * saved state). The thread's mark moves only as far as the user got ([reached]).
  */
 @HiltViewModel
-class CommunityThreadViewModel @Inject constructor(
-    private val holder: CommunityClientHolder,
+class CommunityThreadViewModel internal constructor(
+    private val holder: CommunityRoomHost,
     savedState: SavedStateHandle,
 ) : ViewModel() {
+    @Inject constructor(holder: CommunityClientHolder, savedState: SavedStateHandle) : this(holder.roomHost(), savedState)
+
     val channelId: String = checkNotNull(savedState["channelId"])
     val rootId: String = checkNotNull(savedState["rootId"])
     private val isTopic: Boolean = savedState.get<String>("type") == ChannelType.FORUM.wire
@@ -154,73 +156,23 @@ class CommunityThreadViewModel @Inject constructor(
         val c = client ?: return@run MutableStateFlow(ThreadScreenState(RoomScreenState(channelId = channelId, loading = false), rootId, isTopic)).asStateFlow()
         val rooms = c.rooms.map { it.rooms }.distinctUntilChanged()
         // Started once and kept until the view model ends, with the earlier pages loaded. Made in
-        // the background; only what it makes comes here.
+        // the background; only what it makes comes here. Null until it first came: the screen has
+        // its app bar and composer meanwhile, with a spinner.
         val thread = c.thread(channelId, rootId, older = olderRequests).offMainThread().onEach { onContent(c, it) }
-            .stateIn(viewModelScope, SharingStarted.Lazily, null).filterNotNull()
+            .stateIn(viewModelScope, SharingStarted.Lazily, null)
         val connection = c.session.state.map(::connectionProblem).distinctUntilChanged()
-        val opening = ThreadScreenState(RoomScreenState(channelId = channelId, me = c.me), rootId, isTopic)
         // Only this thread's choice and its room's mute: other rooms' and threads' leave the screen alone.
-        val choice = holder.roomPrefs.map {
-            RoomPrefs(
-                muted = it.muted.intersect(setOf(channelId)),
-                followed = it.followed.intersect(setOf(rootId)),
-                quietThreads = it.quietThreads.intersect(setOf(rootId)),
-            )
-        }
+        val choice = holder.roomPrefs.map(::choiceOf)
         val follow = combine(choice, c.ownThreads.map { rootId in it }, ::ThreadFollow).distinctUntilChanged()
         val view = combine(c.profiles, holder.roomPrefs.map { it.hidden }.distinctUntilChanged(), wording, connection, follow, ::ThreadLook)
         // Only whether the honesty sheet is open: a thread shows no DM menu, stranger line or picker.
         val honesty = dm.info.map { it?.honestyOpen == true }.distinctUntilChanged()
+        // The screen's first frame, made here from what is in memory: the app bar and the composer at once.
+        val prefs = holder.roomPrefsFor(holder.setup.value)
+        val now = ThreadLook(c.profiles.value, prefs.hidden, wording.value, connectionProblem(c.session.state.value), ThreadFollow(choiceOf(prefs), rootId in c.ownThreads.value))
+        val opening = threadOf(c, null, c.rooms.value.rooms, now, honestyOpen = false, local.value, c.outbox.items.value).state
         combine(thread, rooms, combine(view, honesty) { v, h -> v to h }, local, c.outbox.items) { t, list, (shown, honestyOpen), l, outbox ->
-            val (profiles, hidden, words, problem) = shown
-            val room = list.firstOrNull { it.channel.id == channelId }
-            // A DM's thread: the chip names its people, as the DM's screen does.
-            val dmLook = room?.takeIf { it.channel.type == ChannelType.DM }?.let { dmLooks(listOf(it), profiles, c.me, words)[channelId] }
-            val now = System.currentTimeMillis() / 1000
-            val members = l.members.orEmpty()
-            val messages = listOfNotNull(t.root) + t.replies
-            val waiting = outbox.filter { it.channelId == channelId && it.inThread(rootId) }
-            val timeline = RoomScreenState(
-                channelId = channelId,
-                room = room,
-                isForum = isTopic,
-                header = RoomHeader(name = dmLook?.title ?: room?.channel?.name.orEmpty()),
-                dm = dmLook?.let { DmInfo(it, honestyOpen = honestyOpen) },
-                items = buildThreadTimeline(
-                    root = t.root,
-                    replies = t.replies,
-                    outgoing = waiting,
-                    me = c.me,
-                    readMark = l.readMark,
-                    hidden = hidden,
-                    dayOf = ::dayOf,
-                ).ownRows(waiting, c.outbox.shownAs, c.me),
-                loading = t.loading,
-                loadingOlder = t.loadingOlder,
-                hasMore = t.hasOlder,
-                error = t.error,
-                olderError = t.olderError,
-                people = roomPeople(profiles, members, shownPeople(messages), c.me, words),
-                hidden = hidden,
-                me = c.me,
-                today = dayOf(now),
-                // While only the cache shows (no read mark yet): the stored marks, read without moving them.
-                readUpTo = maxOf(l.readMark ?: openMark(c.readState.readAt.value, now), l.reachedUpTo),
-                restored = l.restored,
-                roomNames = list.associate { it.channel.id to it.channel.name },
-                members = members.map { it.pubkey },
-                connection = problem,
-                place = openAt,
-                firstPage = CommunityFilters.THREAD_PAGE,
-            )
-            // The bell says what the counts and the background check do: the thread is the user's when
-            // the client knows it as one, not when an old message of the user's happens to be on screen.
-            // No bell where it would change nothing: in a DM every message is for the user, and a
-            // muted room lets only mentions through.
-            val mine = shown.follow.known
-            val choosable = room?.isMember == true && dmLook == null && channelId !in shown.follow.prefs.muted
-            val following = shown.follow.prefs.follows(rootId, mine).takeIf { choosable }
-            BuiltState(ThreadScreenState(timeline, rootId, isTopic, following, wroteHere = mine), own = t.replies.filter { it.author == c.me })
+            threadOf(c, t, list, shown, honestyOpen, l, outbox)
         }.combine(actions.feedback) { built, feedback -> BuiltState(built.state.copy(timeline = built.state.timeline.copy(feedback = feedback)), built.own) }
             .withConnection(opening, connection)
             // Built in the background: the steps read only their inputs and the view model's fixed values.
@@ -230,6 +182,80 @@ class CommunityThreadViewModel @Inject constructor(
                 mirror?.shown(own)
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), opening)
+    }
+
+    /** Of the user's choices, this thread's and its room's mute only. */
+    private fun choiceOf(prefs: RoomPrefs) = RoomPrefs(
+        muted = prefs.muted.intersect(setOf(channelId)),
+        followed = prefs.followed.intersect(setOf(rootId)),
+        quietThreads = prefs.quietThreads.intersect(setOf(rootId)),
+    )
+
+    /**
+     * The screen's state from the thread [t] (null before it first came: no rows, the spinner) and
+     * the rest. Reads only its inputs and the view model's fixed values.
+     */
+    private fun threadOf(
+        c: CommunityClient,
+        t: ThreadView?,
+        list: List<RoomListItem>,
+        shown: ThreadLook,
+        honestyOpen: Boolean,
+        l: ThreadVisit,
+        outbox: List<OutgoingMessage>,
+    ): BuiltState<ThreadScreenState> {
+        val (profiles, hidden, words, problem) = shown
+        val room = list.firstOrNull { it.channel.id == channelId }
+        // A DM's thread: the chip names its people, as the DM's screen does.
+        val dmLook = room?.takeIf { it.channel.type == ChannelType.DM }?.let { dmLooks(listOf(it), profiles, c.me, words)[channelId] }
+        val now = System.currentTimeMillis() / 1000
+        val members = l.members.orEmpty()
+        val view = t ?: ThreadView()
+        val messages = listOfNotNull(view.root) + view.replies
+        val waiting = outbox.filter { it.channelId == channelId && it.inThread(rootId) }
+        val timeline = RoomScreenState(
+            channelId = channelId,
+            room = room,
+            isForum = isTopic,
+            header = RoomHeader(name = dmLook?.title ?: room?.channel?.name.orEmpty()),
+            dm = dmLook?.let { DmInfo(it, honestyOpen = honestyOpen) },
+            // Before the thread came, not the own replies on their way alone.
+            items = if (t == null) emptyList() else buildThreadTimeline(
+                root = t.root,
+                replies = t.replies,
+                outgoing = waiting,
+                me = c.me,
+                readMark = l.readMark,
+                hidden = hidden,
+                dayOf = ::dayOf,
+            ).ownRows(waiting, c.outbox.shownAs, c.me),
+            loading = view.loading,
+            loadingOlder = view.loadingOlder,
+            hasMore = view.hasOlder,
+            error = view.error,
+            olderError = view.olderError,
+            people = roomPeople(profiles, members, shownPeople(messages), c.me, words),
+            hidden = hidden,
+            me = c.me,
+            today = dayOf(now),
+            // While only the cache shows (no read mark yet): the stored marks, read without moving them.
+            readUpTo = maxOf(l.readMark ?: openMark(c.readState.readAt.value, now), l.reachedUpTo),
+            restored = l.restored,
+            roomNames = list.associate { it.channel.id to it.channel.name },
+            members = members.map { it.pubkey },
+            connection = problem,
+            place = openAt,
+            firstPage = CommunityFilters.THREAD_PAGE,
+            beforeContent = t == null,
+        )
+        // The bell says what the counts and the background check do: the thread is the user's when
+        // the client knows it as one, not when an old message of the user's happens to be on screen.
+        // No bell where it would change nothing: in a DM every message is for the user, and a
+        // muted room lets only mentions through.
+        val mine = shown.follow.known
+        val choosable = room?.isMember == true && dmLook == null && channelId !in shown.follow.prefs.muted
+        val following = shown.follow.prefs.follows(rootId, mine).takeIf { choosable }
+        return BuiltState(ThreadScreenState(timeline, rootId, isTopic, following, wroteHere = mine), own = view.replies.filter { it.author == c.me })
     }
 
     private fun dayOf(unixSeconds: Long): Long = Instant.ofEpochSecond(unixSeconds).atZone(zone).toLocalDate().toEpochDay()
@@ -273,6 +299,8 @@ class CommunityThreadViewModel @Inject constructor(
      */
     fun send(text: String, chosen: List<MentionCandidate>): Boolean {
         val c = client ?: return false
+        // Before anything of the thread came it would not show (the composer waits too): the text stays.
+        if (state.value.timeline.beforeContent) return false
         // More than a message takes (the line about the limit shows): nothing goes, the text stays.
         val attachments = if (attach == null) emptyList() else attach.take() ?: return false
         if (text.isBlank() && attachments.isEmpty()) return false

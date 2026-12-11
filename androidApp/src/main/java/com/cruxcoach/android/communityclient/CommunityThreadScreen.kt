@@ -198,6 +198,7 @@ private fun ThreadBottomBar(state: ThreadScreenState, actions: RoomActions, atta
             sending = false,
             error = null,
             onSend = actions.onSend,
+            ready = !timeline.beforeContent,
             mentionable = mentionCandidates(timeline.members, timeline.people, timeline.me),
             restored = timeline.restored,
             attach = attach,

@@ -25,8 +25,10 @@ import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -200,6 +202,26 @@ internal fun Timeline(state: RoomScreenState, actions: RoomActions, listState: L
     // Whether the list first showed the cache's rows (not a spinner): when the relay answers, a
     // place they did not show must not move it.
     val openedOnCache = remember { cachedOnly }
+    // The frame the rows first come in already shows them where the effects below place them, or
+    // at the newest row: a lazy list starts at its first row, and the effects run after that frame.
+    // [1]: that frame showed a link's or a search's message, which the effects take as not seen yet.
+    val opened = remember(listState) { booleanArrayOf(false, false) }
+    SideEffect {
+        if (!opened[0]) {
+            opened[0] = true
+            openingPlace(items, state, scroll, cachedOnly)?.let { start ->
+                opened[1] = start.atFocus
+                listState.requestScrollToItem(start.index, start.offset)
+            }
+        }
+    }
+    // A message's Markdown shows a frame after its row came, and the row grows ([LocalMarkdownGrows]):
+    // at the newest row, that frame's layout starts from it, so rows grow upwards and the newest row
+    // stays right above the composer. Too late after the frame: rows pushed off screen come back
+    // empty and grow again, frame after frame.
+    val grows = remember(listState, scroll) {
+        { if (holdsNewest(scroll, listState, cachedOnly)) listState.requestScrollToItem(rows.lastIndex, PAST_LAST_ROW) }
+    }
     // Where the cache's rows were while only they showed: the relay's first page replaces them.
     var cachedView by remember { mutableStateOf<CachedView?>(null) }
     LaunchedEffect(listState) {
@@ -231,11 +253,12 @@ internal fun Timeline(state: RoomScreenState, actions: RoomActions, listState: L
         // The rows the relay brought are not new rows for the list to follow.
         shownLast = now.last().key
         val anchor = scroll.anchor
-        // A link's or a search's message the user has not seen yet comes first, whatever they did.
+        // A link's or a search's message the user has not seen yet comes first, whatever they did;
+        // one the rows' first frame showed counts as not seen (the list showed it, not the user).
         // By the message's id: an own message sent from here has its local id as its row's key (ownRows).
         val unseenFocus = state.focus?.takeIf { focus ->
             val at = indexOfMessage(now, focus)
-            at >= 0 && listState.layoutInfo.visibleItemsInfo.none { it.key == now[at].key }
+            at >= 0 && (opened[1] || listState.layoutInfo.visibleItemsInfo.none { it.key == now[at].key })
         }
         if (unseenFocus == null && scroll.touched) {
             // Where the cache's rows were; after a scroll of the user's across the answer, where it ended.
@@ -357,19 +380,21 @@ internal fun Timeline(state: RoomScreenState, actions: RoomActions, listState: L
     val member = state.room?.isMember == true
     val writer = state.room?.canWrite == true
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(
-            Modifier.fillMaxSize().testTag("community_timeline"),
-            state = listState,
-            contentPadding = PaddingValues(vertical = 8.dp),
-            // Few rows sit at the bottom, above the composer, as in every chat.
-            verticalArrangement = Arrangement.Bottom,
-        ) {
-            items(items, key = { it.key }, contentType = ::rowType) { item ->
-                Column(Modifier.fillMaxWidth()) {
-                    // A thread's head draws its day below its room chip.
-                    if (item !is TimelineItem.Head) item.day?.let { DayRow(it, state.today) }
-                    if (item is TimelineItem.Message && item.newLine) NewLineRow()
-                    TimelineRow(item, state, actions, member, writer)
+        CompositionLocalProvider(LocalMarkdownGrows provides grows) {
+            LazyColumn(
+                Modifier.fillMaxSize().testTag("community_timeline"),
+                state = listState,
+                contentPadding = PaddingValues(vertical = 8.dp),
+                // Few rows sit at the bottom, above the composer, as in every chat.
+                verticalArrangement = Arrangement.Bottom,
+            ) {
+                items(items, key = { it.key }, contentType = ::rowType) { item ->
+                    Column(Modifier.fillMaxWidth()) {
+                        // A thread's head draws its day below its room chip.
+                        if (item !is TimelineItem.Head) item.day?.let { DayRow(it, state.today) }
+                        if (item is TimelineItem.Message && item.newLine) NewLineRow()
+                        TimelineRow(item, state, actions, member, writer)
+                    }
                 }
             }
         }
@@ -418,6 +443,38 @@ private data class ListShape(val anchor: String?, val rows: Int, val height: Int
 
 /** The cache's rows as the user left them: the row on top, and whether the newest row was in view. */
 private data class CachedView(val top: Any?, val atNewest: Boolean)
+
+/** Where the frame the rows first come in shows them ([openingPlace]): row [index], [offset] px past its top; [atFocus]: at a link's or a search's message. */
+private data class Opening(val index: Int, val offset: Int, val atFocus: Boolean = false)
+
+/**
+ * Where the list shows its rows in the frame they first come in, the way the effects of [Timeline]
+ * will place them right after: shown again, at the newest row if it holds that, else where it was;
+ * the cache's rows at the place left ([cachedPlacement]) or the newest row; the relay's rows at a
+ * link's or a search's message, whatever the user did on the cache's rows; after an own message
+ * there at the newest row (the list comes back new after a catch-up); else at the "New" line, the
+ * place left (untouched) or the newest row ([initialPlacement]). Null: where the list state
+ * already is (a place kept for it).
+ */
+private fun openingPlace(items: List<TimelineItem>, state: RoomScreenState, scroll: TimelineScroll, cachedOnly: Boolean): Opening? {
+    if (scroll.positioned) return if (scroll.anchor == BOTTOM) Opening(items.lastIndex, PAST_LAST_ROW) else null
+    if (!cachedOnly) {
+        val focus = state.focus?.takeIf { indexOfMessage(items, it) >= 0 }
+        if (focus == null && scroll.touched && scroll.wrote && scroll.anchor == BOTTOM) return Opening(items.lastIndex, PAST_LAST_ROW)
+        val start = initialPlacement(items, focus, state.place.takeIf { !scroll.touched }, state.me)
+        return if (start.anchor == BOTTOM) Opening(items.lastIndex, PAST_LAST_ROW, focus != null) else Opening(start.index, start.offset, focus != null)
+    }
+    val start = if (!scroll.cachedPlaced && !scroll.touched && scroll.anchor == BOTTOM) cachedPlacement(items, state.place, state.firstPage) else null
+    return when {
+        start != null -> Opening(start.index, start.offset)
+        scroll.anchor == BOTTOM -> Opening(items.lastIndex, PAST_LAST_ROW)
+        else -> null
+    }
+}
+
+/** The list holds the newest row now, and nothing scrolls it: whatever changes, that row stays at the bottom. */
+private fun holdsNewest(scroll: TimelineScroll, listState: LazyListState, cachedOnly: Boolean): Boolean =
+    scroll.anchor == BOTTOM && (scroll.positioned || cachedOnly) && !listState.isScrollInProgress
 
 /** Where the list is now ([CachedView]). */
 private fun viewOf(listState: LazyListState): CachedView =

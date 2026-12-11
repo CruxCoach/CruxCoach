@@ -701,6 +701,15 @@ class CommunityClientHolder @Inject constructor(
     /** Turns community notifications on or off for this key and community. */
     fun setNotify(on: Boolean) = notices.setSwitch(on, notifyTarget())
 
+    /**
+     * The name the background check knows [channelId] by ([roomNameIn]): a room opened before the
+     * client has its room list (a cold start from a notification) shows its title at once.
+     */
+    internal fun knownRoomName(channelId: String): String? {
+        val target = notifyTarget() ?: return null
+        return roomNameIn(notices.store(target).load(), channelId)
+    }
+
     /** A room (or a thread in it) is on screen: its notification goes. */
     fun roomOpened(channelId: String) {
         val target = notifyTarget() ?: return

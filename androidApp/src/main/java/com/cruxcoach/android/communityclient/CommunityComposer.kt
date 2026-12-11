@@ -63,6 +63,7 @@ import kotlinx.coroutines.launch
  * [draft]: the text and mentions kept unsent for this room, DM, thread or topic. They go in once,
  * only while the field is empty, and never again once the user changed the field (also to empty);
  * every change of the field after that is reported, so the draft follows it.
+ * Not [ready] (nothing of the timeline came yet): the field takes text, the send button waits.
  */
 @Composable
 internal fun Composer(
@@ -76,6 +77,7 @@ internal fun Composer(
     restored: RestoredDraft? = null,
     attach: AttachUi? = null,
     draft: ComposerDraftUi? = null,
+    ready: Boolean = true,
 ) {
     // A draft known as the composer first shows is its start: no frame with an empty field.
     val start = remember { draft?.takeIf { it.ready }?.current() }
@@ -162,7 +164,7 @@ internal fun Composer(
                         onClick = {
                             if (onSend(value.text.trim(), chosen)) change(TextFieldValue(""), emptyList())
                         },
-                        enabled = canSend,
+                        enabled = canSend && ready,
                         colors = IconButtonDefaults.filledIconButtonColors(
                             containerColor = OrangeAccent,
                             contentColor = CruxCoachDesign.colors.onBrandAccent,

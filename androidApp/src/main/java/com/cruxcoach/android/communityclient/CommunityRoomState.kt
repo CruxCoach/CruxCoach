@@ -6,6 +6,7 @@ import com.cruxcoach.communityclient.CommunityMessage
 import com.cruxcoach.communityclient.CommunityProfile
 import com.cruxcoach.communityclient.ForumView
 import com.cruxcoach.communityclient.MentionCandidate
+import com.cruxcoach.communityclient.NotifyState
 import com.cruxcoach.communityclient.OutgoingMessage
 import com.cruxcoach.communityclient.ReadStateBlob
 import com.cruxcoach.communityclient.RoomListItem
@@ -187,6 +188,11 @@ data class RoomScreenState(
     val place: TimelinePlace? = null,
     /** How many rows the relay's first page has (a room's, a thread's): the cache's rows open at [place] only that near the newest ([cachedPlacement]). */
     val firstPage: Int = ROOM_FIRST_PAGE,
+    /**
+     * Nothing of the timeline came yet, neither the cache's rows nor the relay's: the composer takes
+     * text but does not send, and a forum offers no new topic, since what went now would not show.
+     */
+    val beforeContent: Boolean = false,
 )
 
 /** Messages of one author within this many seconds share one name and time, as in the phone app. */
@@ -342,6 +348,13 @@ fun shownReadUpTo(readMark: Long?, reachedUpTo: Long, marks: Map<String, Long>, 
  */
 fun firstPageProblem(loading: Boolean, error: String?): ConnectionProblem? =
     if (loading && error != null) ConnectionProblem.OFFLINE else null
+
+/**
+ * The name of room [channelId] in the notification state ([NotifyState.rooms], kept with the room
+ * list the app loaded last); null for a DM (kept without one) or a room it does not know.
+ */
+fun roomNameIn(state: NotifyState, channelId: String): String? =
+    state.rooms?.firstOrNull { it.id == channelId }?.name?.takeIf { it.isNotBlank() }
 
 /** The row to show first: the message from a link, else the first unread one (with the "New" line), else the newest row. */
 fun initialIndex(items: List<TimelineItem>, focus: String?): Int {

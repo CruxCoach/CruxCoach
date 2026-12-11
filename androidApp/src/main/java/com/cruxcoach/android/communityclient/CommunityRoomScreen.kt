@@ -228,7 +228,8 @@ fun CommunityRoomContent(
     draft: ComposerDraftUi? = null,
 ) {
     val handler = remember(state.roomNames, actions.onLink) { BuzzLinkHandler(state.roomNames, actions.onLink) }
-    val canPost = state.isForum && state.room?.canWrite == true
+    // Not before the forum's first content: a new topic would not show until then.
+    val canPost = state.isForum && state.room?.canWrite == true && !state.beforeContent
     // An empty forum offers "New topic" in its middle: no second button then.
     val emptyForum = state.topics.isEmpty() && state.pendingTopics.isEmpty() && !state.loading
     if (state.isForum) TopicDraftEffects(topicDraft, state.restored, state.sentCount, limitReached = attach?.state?.notice == AttachNotice.LIMIT)
@@ -313,6 +314,7 @@ private fun BottomBar(state: RoomScreenState, actions: RoomActions, attach: Atta
             sending = false,
             error = state.sendError,
             onSend = actions.onSend,
+            ready = !state.beforeContent,
             mentionable = mentionCandidates(state.members, state.people, state.me),
             restored = state.restored,
             attach = attach,
