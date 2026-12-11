@@ -787,12 +787,16 @@ class CommunityClientHolder @Inject constructor(
     /**
      * Opens [pubkey]'s cache file with its key: the database master key, its own HKDF label and the
      * community key as salt ([SqlCipherKeyManager.getDerivedCommunityKeyForPubkey]). Runs on the
-     * cache's own queue, never on the main thread.
+     * cache's own queue, never on the main thread. Tells how long the key and the file's first
+     * statement took ([CacheOpenTimes]).
      */
-    private fun openCacheFile(pubkey: String, name: String): SqlDriver {
+    private fun CacheOpenTimes.openCacheFile(pubkey: String, name: String): SqlDriver {
+        val began = SystemClock.elapsedRealtime()
         val key = keyManager.get().getDerivedCommunityKeyForPubkey(pubkey)
+        keyMs = SystemClock.elapsedRealtime() - began
         try {
-            return CommunityDriverFactory(context, key).createDriver(name)
+            val factory = CommunityDriverFactory(context, key)
+            return factory.createDriver(name).also { firstStatementMs = factory.firstStatementMs }
         } finally {
             key.fill(0)
         }

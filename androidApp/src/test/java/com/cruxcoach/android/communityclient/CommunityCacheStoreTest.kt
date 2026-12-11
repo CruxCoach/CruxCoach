@@ -133,8 +133,34 @@ class CommunityCacheStoreTest {
 
     private fun assertLogsSayNothingOfTheContent() {
         val ours = ShadowLog.getLogsForTag("CommunityCache").map { it.msg ?: "" }
-        assertTrue(ours.all { it.startsWith("event=cache_recreated attempt=") }, ours.toString())
+        assertTrue(ours.all { it.startsWith("event=cache_recreated attempt=") || OPEN_LINE.matches(it) }, ours.toString())
         assertTrue(ShadowLog.getLogs().none { log -> listOf("Treffpunkt", ROOM, keyA, keyB).any { it in (log.msg ?: "") } })
+    }
+
+    /**
+     * Device round 2, D2-2: offline, the list stayed empty for 2.6 s on a cold start until the
+     * file was open. Each open says in one line where that time went (the key, the file with its
+     * first statement apart, the prepare), in numbers only.
+     */
+    @Test
+    fun eachOpen_logsOneLine_whereItsTimeWent_numbersOnly() = runBlocking {
+        val s = SqlCommunityCache(context, keyA, "community.example", { now }) { name ->
+            keyMs = 7
+            val factory = CommunityDriverFactory.unencryptedForTests(context)
+            factory.createDriver(name).also { firstStatementMs = factory.firstStatementMs }
+        }
+        s.load(CacheView.ROOMS)
+        s.replace(CacheView.stream(ROOM), listOf(event(1, now, text = "Treffpunkt Halle Nord")))
+        s.load(CacheView.stream(ROOM))
+        s.closeAndWait()
+        val lines = ShadowLog.getLogsForTag("CommunityCache")
+        assertEquals(1, lines.size, "one line per open, not per use: ${lines.map { it.msg }}")
+        assertEquals(android.util.Log.INFO, lines.single().type)
+        assertTrue(
+            Regex("""event=cache_open attempt=1 key_ms=7 open_ms=\d+ first_statement_ms=\d+ prepare_ms=\d+ total_ms=\d+""").matches(lines.single().msg),
+            lines.single().msg,
+        )
+        assertLogsSayNothingOfTheContent()
     }
 
     @Test
@@ -440,6 +466,9 @@ class CommunityCacheStoreTest {
 
     private companion object {
         const val ROOM = "6d0f3a52-1c7e-4b9a-9f20-3e5a7c1b2d40"
+
+        /** An open's line: numbers only, -1 for a step the opener did not measure. */
+        val OPEN_LINE = Regex("""event=cache_open attempt=[12] key_ms=-?\d+ open_ms=\d+ first_statement_ms=-?\d+ prepare_ms=\d+ total_ms=\d+""")
         const val OTHER = "3e7b1d95-2a4c-4e8f-a3b6-5d9c1e7f2a64"
     }
 }

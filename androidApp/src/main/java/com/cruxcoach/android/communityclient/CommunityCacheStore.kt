@@ -45,6 +45,16 @@ internal object CommunityCacheFiles {
 }
 
 /**
+ * What the opener of a cache file measured of its own steps, for the one line each open logs: the
+ * key (the key store and its derivation) and, of the file's opening, its first statement (where
+ * SQLCipher reads the file and derives its page key from the passphrase). -1 where not measured.
+ */
+internal class CacheOpenTimes {
+    var keyMs = -1L
+    var firstStatementMs = -1L
+}
+
+/**
  * The community cache (#73) of one community key, in an SQLCipher file of its own
  * ([CommunityCacheFiles.fileName]), keyed from the app's database master key with its own HKDF
  * label and the key as salt ([open]). The file opens on first use; all its work runs on
@@ -59,8 +69,8 @@ internal class SqlCommunityCache(
     private val host: String,
     private val clock: UnixClock,
     private val io: CoroutineDispatcher = CommunityCacheFiles.io,
-    /** Opens the file with its key: SQLCipher in the app, plain SQLite in JVM tests. */
-    private val open: (fileName: String) -> SqlDriver,
+    /** Opens the file with its key: SQLCipher in the app, plain SQLite in JVM tests. It may tell its steps' times. */
+    private val open: CacheOpenTimes.(fileName: String) -> SqlDriver,
 ) : CommunityCache, DraftStore {
     private var driver: SqlDriver? = null
     private var queries: CommunityCacheQueries? = null
@@ -85,9 +95,21 @@ internal class SqlCommunityCache(
         for (attempt in 1..2) {
             var opened: SqlDriver? = null
             try {
-                opened = open(name)
+                val times = CacheOpenTimes()
+                val began = System.nanoTime()
+                opened = times.open(name)
+                val openedAt = System.nanoTime()
                 val q = CommunityDatabase(opened).communityCacheQueries
                 prepare(q)
+                val preparedAt = System.nanoTime()
+                // Where a cold start's seconds go: key, file (its first statement apart), prepare.
+                val openMs = ((openedAt - began) / NANOS_PER_MS - maxOf(times.keyMs, 0)).coerceAtLeast(0)
+                Log.i(
+                    TAG,
+                    "event=cache_open attempt=$attempt key_ms=${times.keyMs} open_ms=$openMs " +
+                        "first_statement_ms=${times.firstStatementMs} prepare_ms=${(preparedAt - openedAt) / NANOS_PER_MS} " +
+                        "total_ms=${(preparedAt - began) / NANOS_PER_MS}",
+                )
                 driver = opened
                 queries = q
                 return q
@@ -243,6 +265,7 @@ internal class SqlCommunityCache(
 
     private companion object {
         const val TAG = "CommunityCache"
+        const val NANOS_PER_MS = 1_000_000L
         const val META_KEY = "pubkey"
         const val META_HOST = "host"
     }
