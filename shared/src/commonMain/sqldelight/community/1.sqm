@@ -1,0 +1,11 @@
+-- 1 -> 2: composer drafts (composer_draft). The cache is not migrated: CommunityDriverFactory
+-- empties a file of another version and makes this schema, so each version-1 file starts empty once.
+
+CREATE TABLE IF NOT EXISTS composer_draft (
+    room TEXT NOT NULL,
+    root TEXT NOT NULL,
+    text TEXT NOT NULL,
+    mentions TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (room, root)
+);

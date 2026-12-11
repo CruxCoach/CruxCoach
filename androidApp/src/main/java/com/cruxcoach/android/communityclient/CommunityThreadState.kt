@@ -3,6 +3,11 @@ package com.cruxcoach.android.communityclient
 import com.cruxcoach.communityclient.CommunityMessage
 import com.cruxcoach.communityclient.OutgoingMessage
 import com.cruxcoach.communityclient.ReadStateBlob
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.onStart
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * What the thread screen shows: [timeline] carries the rows (the head first, then the replies)
@@ -91,3 +96,20 @@ fun openTopicMark(marks: Map<String, Long>, rootId: String, handed: Long, now: L
  */
 fun threadMarkTarget(items: List<TimelineItem>, lastShown: Int, readUpTo: Long): Long? =
     newestReached(items, lastShown)?.takeIf { it > readUpTo }
+
+/**
+ * The thread's states with the connection line from [connection], also before its first rows:
+ * those wait for the sign-in, and offline without a cache they never come. Until they do, the
+ * screen is [opening] (the app bar, a spinner) with the line, "Offline" with "Retry".
+ *
+ * Only before the first rows: built once per view model, the flow remembers that rows came, so a
+ * new collection (the screen back after more than 5 s away) keeps the last state on screen until
+ * the rows are built again, and never goes back to the empty opening (that would drop the composer
+ * and its text).
+ */
+internal fun Flow<BuiltState<ThreadScreenState>>.withConnection(opening: ThreadScreenState, connection: Flow<ConnectionProblem?>): Flow<BuiltState<ThreadScreenState>> {
+    val rowsCame = AtomicBoolean(false)
+    return onEach { rowsCame.set(true) }
+        .onStart { if (!rowsCame.get()) emit(BuiltState(opening, emptyList())) }
+        .combine(connection) { built, problem -> BuiltState(built.state.copy(timeline = built.state.timeline.copy(connection = problem)), built.own) }
+}

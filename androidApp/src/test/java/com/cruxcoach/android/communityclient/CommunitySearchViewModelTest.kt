@@ -219,6 +219,24 @@ class CommunitySearchViewModelTest {
     }
 
     @Test
+    fun offline_resultsAskForNoNames_theSearchOnReconnectDoes() = runTest(main) {
+        port.online.value = false
+        port.fake.cached = listOf(message(1, mira, "Tape mitbringen"), message(2, jonas, "Tape ist da"))
+        port.fake.found = port.fake.cached
+        val vm = model()
+        type(vm, "tape")
+        assertEquals(listOf(mira, jonas), vm.state.value.messages.map { it.author })
+        assertTrue(vm.state.value.offline)
+        assertTrue(port.requested.isEmpty(), "offline nothing is sent, not even a request for the authors' names")
+
+        port.online.value = true
+        runCurrent()
+        assertEquals(listOf("cached:tape:null", "messages:tape:null"), port.fake.calls)
+        assertFalse(vm.state.value.offline)
+        assertEquals(listOf(mira, jonas), port.requested.distinct(), "online, the names of what the server found are asked for")
+    }
+
+    @Test
     fun aFailedSearch_failsInOneLine_andRetryAsksAgain() = runTest(main) {
         port.fake.fail = true
         val vm = model()
@@ -278,6 +296,21 @@ class CommunitySearchViewModelTest {
         vm.setScope(SearchScope.ROOMS)
         runCurrent()
         assertTrue(vm.state.value.query > third)
+    }
+
+    @Test
+    fun eachViewModel_marksItsQueryNumbersAsItsOwn() = runTest(main) {
+        port.fake.found = listOf(message(1, mira, "Tape"))
+        val first = model()
+        val counter = first.state.value.counter
+        assertTrue(counter != 0L, "not the number of a state no view model built")
+        type(first, "tape")
+        assertEquals(counter, first.state.value.counter, "all of a view model's states")
+        // Another view model, as after Android ended the app, counts from 1 again: under its own mark.
+        val second = model()
+        type(second, "tape")
+        assertEquals(first.state.value.query, second.state.value.query)
+        assertTrue(second.state.value.counter != counter)
     }
 
     @Test

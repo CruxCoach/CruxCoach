@@ -1,12 +1,17 @@
 package com.cruxcoach.android.communityclient
 
 import android.app.Application
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import com.cruxcoach.android.data.DarkModeSetting
 import com.cruxcoach.android.ui.theme.CruxCoachTheme
@@ -20,7 +25,9 @@ import kotlin.test.assertEquals
 
 /**
  * The composer's Send: the field empties on the tap, once, and keeps what is written after it; a
- * message the view model does not take keeps its text; the text outlives process death.
+ * message the view model does not take keeps its text; the text outlives process death. Its kept
+ * draft: shown at once, or once read if nothing was written; every change reported, none before;
+ * never shown again once the user changed the field; a failed message still goes in after it.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, qualifiers = "en")
@@ -77,5 +84,129 @@ class CommunityComposerTest {
         compose.onNodeWithTag("community_composer").assert(hasText(text))
         compose.onNodeWithTag("community_send").performClick()
         compose.onNodeWithTag("community_composer").assert(!hasText(text, substring = true))
+    }
+
+    private val anna = MentionCandidate("a7".repeat(32), "Anna")
+
+    /** The drafts as the screen hands them over: [kept] is what memory holds, [ready] once read. */
+    private class Drafts(kept: ComposerDraft? = null, ready: Boolean = true, private val follows: Boolean = true) {
+        var kept: ComposerDraft? = kept
+        var ready by mutableStateOf(ready)
+        val changes = mutableListOf<Pair<String, List<MentionCandidate>>>()
+        val ui: ComposerDraftUi
+            get() = ComposerDraftUi(ready, { kept }) { text, mentions ->
+                changes += text to mentions
+                if (follows) kept = ComposerDraft(text, mentions).takeIf { text.isNotBlank() }
+            }
+    }
+
+    private fun composer(drafts: Drafts, restored: () -> RestoredDraft? = { null }, onSend: (String, List<MentionCandidate>) -> Boolean = { _, _ -> true }) =
+        compose.setContent {
+            CruxCoachTheme(DarkModeSetting.LIGHT) {
+                Composer(hint = "Message", sending = false, error = null, onSend = onSend, mentionable = listOf(anna), restored = restored(), draft = drafts.ui)
+            }
+        }
+
+    @Test
+    fun theDraft_showsAtOnce_withItsMentions_andATakenSendClearsIt() {
+        val drafts = Drafts(ComposerDraft("Hallo @Anna ", listOf(anna)))
+        val sent = mutableListOf<Pair<String, List<MentionCandidate>>>()
+        composer(drafts) { message, chosen -> sent += message to chosen; true }
+        compose.onNodeWithTag("community_composer").assert(hasText("Hallo @Anna "))
+        assertEquals(emptyList(), drafts.changes, "showing the draft reports nothing")
+
+        compose.onNodeWithTag("community_send").performClick()
+        assertEquals(listOf("Hallo @Anna" to listOf(anna)), sent, "its mentions went with it")
+        assertEquals(listOf("" to emptyList<MentionCandidate>()), drafts.changes)
+        compose.onNodeWithTag("community_composer").assert(!hasText("Hallo", substring = true))
+    }
+
+    @Test
+    fun aRefusedSend_keepsTheDraft() {
+        val drafts = Drafts(ComposerDraft("Hat jemand Chalk?"))
+        composer(drafts) { _, _ -> false }
+        compose.onNodeWithTag("community_send").performClick()
+        compose.onNodeWithTag("community_composer").assert(hasText("Hat jemand Chalk?"))
+        assertEquals(emptyList(), drafts.changes)
+        assertEquals("Hat jemand Chalk?", drafts.kept?.text)
+    }
+
+    @Test
+    fun everyChange_isReported_typingAndAPersonPicked() {
+        val drafts = Drafts()
+        composer(drafts)
+        compose.waitForIdle()
+        assertEquals(emptyList(), drafts.changes, "an empty field reports nothing as it shows")
+        compose.onNodeWithTag("community_composer").performTextInput("Hi @An")
+        assertEquals("Hi @An" to emptyList<MentionCandidate>(), drafts.changes.last())
+        compose.onNodeWithText("@Anna").performClick()
+        assertEquals("Hi @Anna " to listOf(anna), drafts.changes.last())
+        compose.onNodeWithTag("community_composer").performTextClearance()
+        assertEquals("", drafts.changes.last().first)
+    }
+
+    @Test
+    fun aDraftReadLater_goesIn_onlyIfNothingWasWritten() {
+        val late = Drafts(ComposerDraft("später gelesen"), ready = false)
+        composer(late)
+        compose.onNodeWithTag("community_composer").assert(!hasText("später", substring = true))
+        late.ready = true
+        compose.waitForIdle()
+        compose.onNodeWithTag("community_composer").assert(hasText("später gelesen"))
+        assertEquals(emptyList(), late.changes)
+    }
+
+    @Test
+    fun aDraftReadLater_doesNotReplaceWhatTheUserTyped() {
+        val late = Drafts(ComposerDraft("aus der Datei"), ready = false, follows = false)
+        composer(late)
+        compose.onNodeWithTag("community_composer").performTextInput("schon getippt")
+        late.ready = true
+        compose.waitForIdle()
+        compose.onNodeWithTag("community_composer").assert(hasText("schon getippt"))
+    }
+
+    @Test
+    fun aFailedMessageTakenBack_stillGoesInAfterTheDraft_andIsReported() {
+        val drafts = Drafts(ComposerDraft("Erst"))
+        var restored by mutableStateOf<RestoredDraft?>(null)
+        composer(drafts, restored = { restored })
+        restored = RestoredDraft("local-1", "Zurück @Anna", listOf(anna))
+        compose.waitForIdle()
+        compose.onNodeWithTag("community_composer").assert(hasText("Erst\n\nZurück @Anna"))
+        assertEquals(listOf("Erst\n\nZurück @Anna" to listOf(anna)), drafts.changes)
+    }
+
+    /** The draft stays where memory has it (another screen of the room); the field the user emptied stays empty. */
+    @Test
+    fun theDraftDoesNotComeBack_afterTheUserClearedTheField_alsoAfterProcessDeath() {
+        val drafts = Drafts(ComposerDraft("alt"), follows = false)
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent {
+            CruxCoachTheme(DarkModeSetting.LIGHT) { Composer(hint = "Message", sending = false, error = null, onSend = { _, _ -> true }, draft = drafts.ui) }
+        }
+        compose.onNodeWithTag("community_composer").assert(hasText("alt"))
+        compose.onNodeWithTag("community_composer").performTextClearance()
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
+        compose.onNodeWithTag("community_composer").assert(!hasText("alt", substring = true))
+    }
+
+    @Test
+    fun afterProcessDeath_theEditedTextStays_andTheOlderDraftDoesNotReplaceIt() {
+        val drafts = Drafts(ComposerDraft("alt", listOf(anna)), follows = false)
+        val sent = mutableListOf<List<MentionCandidate>>()
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent {
+            CruxCoachTheme(DarkModeSetting.LIGHT) {
+                Composer(hint = "Message", sending = false, error = null, onSend = { _, chosen -> sent += chosen; true }, draft = drafts.ui)
+            }
+        }
+        compose.onNodeWithTag("community_composer").performTextInput(" neu")
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
+        compose.onNodeWithTag("community_composer").assert(hasText("alt neu"))
+        compose.onNodeWithTag("community_send").performClick()
+        assertEquals(listOf(listOf(anna)), sent, "the draft's mentions were saved with the text")
     }
 }

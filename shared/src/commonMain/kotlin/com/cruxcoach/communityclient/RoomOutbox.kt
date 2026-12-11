@@ -32,6 +32,13 @@ enum class OutgoingState {
 }
 
 /**
+ * An own message that left the outbox once a screen showed it ([RoomOutbox.delivered]): its
+ * [localId], and the event id of the one copy whose row keeps that local id as its key ([rowId]),
+ * the newest try the screen showed.
+ */
+data class DeliveredAs(val localId: String, val rowId: String)
+
+/**
  * An own message on its way: a room message, a thread reply, a forum topic or a comment on one.
  * The signed [event] is kept while it may still go as it is
  * (see [RoomOutbox.resend]). [error] is the relay's or the connection's reason (NIP-01 prefix);
@@ -63,6 +70,9 @@ data class OutgoingMessage(
 
     /** The timeline shows this message under one of [eventIds]: the current event or one the relay may have stored. */
     fun shownIn(eventIds: Set<String>): Boolean = event?.id in eventIds || priorIds.any { it in eventIds }
+
+    /** Every event id it went out as, the newest try first: the current event, then the earlier ones. */
+    val sentAs: List<String> get() = (listOfNotNull(event?.id) + priorIds.asReversed()).distinct()
 
     /** A row of its room's own timeline: a top-level message, not a reply, topic or comment. */
     val inRoomTimeline: Boolean get() = kind == CommunityKinds.STREAM_MESSAGE && replyTo == null
@@ -110,6 +120,17 @@ class RoomOutbox(
 
     /** Every message on its way, oldest first. */
     val items: StateFlow<List<OutgoingMessage>> = _items.asStateFlow()
+
+    private val _shownAs = MutableStateFlow<Map<String, DeliveredAs>>(emptyMap())
+
+    /**
+     * Event id → local id of the messages that left the outbox because a screen showed them
+     * ([delivered]), the newest [MAX_SHOWN_AS]; every id a message went out as, each with the one
+     * copy whose row keeps the local id ([DeliveredAs.rowId]). A screen keys that copy of such a
+     * message as it keyed the message on its way, so the row stays one row. Ids only. Written
+     * before the outbox drops the message: a state built without it finds it here.
+     */
+    val shownAs: Map<String, DeliveredAs> get() = _shownAs.value
 
     /** Deliveries waiting for their turn, per conversation ([conversationOf]), first in line first. */
     private val turns = MutableStateFlow<Map<String, List<Any>>>(emptyMap())
@@ -282,6 +303,14 @@ class RoomOutbox(
         // They go first, so nobody sees the message leave the outbox while its files are still there.
         val files = done.flatMap { it.attachments }
         if (files.isNotEmpty()) uploader?.sent(files)
+        // Before the outbox drops them, so no state is built without either.
+        // The row keeps the newest try shown: if the relay stored an earlier one as well, that copy is a row of its own.
+        val ids = done.flatMap { item ->
+            val sentAs = item.sentAs
+            val kept = DeliveredAs(item.localId, sentAs.first { it in eventIds })
+            sentAs.map { it to kept }
+        }
+        _shownAs.update { known -> (known + ids).let { all -> if (all.size <= MAX_SHOWN_AS) all else all.entries.drop(all.size - MAX_SHOWN_AS).associate { it.toPair() } } }
         _items.update { all -> all.filterNot { it.localId in gone } }
         waiting.update { it - gone }
     }
@@ -434,6 +463,9 @@ class RoomOutbox(
 
     companion object {
         private const val MAX_ITEMS = 200
+
+        /** How many delivered messages [shownAs] remembers. */
+        private const val MAX_SHOWN_AS = 500
 
         private val SENDABLE_KINDS = setOf(CommunityKinds.STREAM_MESSAGE, CommunityKinds.FORUM_POST, CommunityKinds.FORUM_COMMENT)
 

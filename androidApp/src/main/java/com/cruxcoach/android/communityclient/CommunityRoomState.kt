@@ -28,6 +28,8 @@ sealed interface TimelineItem {
      * A message; [showHeader] is false inside a run of the same author (name and time once).
      * [newLine]: the first message that was unread when the room opened, with the "New" line above it.
      * [inThread]: a reply on a thread screen (a broadcast one carries "also in the room").
+     * [localKey]: an own message sent from this phone, keyed as it was on its way
+     * ([Outgoing.key]), so the relay's copy keeps its row ([ownRows]); [mark]: its clock or tick.
      */
     data class Message(
         val message: CommunityMessage,
@@ -37,8 +39,10 @@ sealed interface TimelineItem {
         val newLine: Boolean = false,
         override val day: Long? = null,
         val inThread: Boolean = false,
+        val localKey: String? = null,
+        val mark: SendMark = SendMark.NONE,
     ) : TimelineItem {
-        override val key: String get() = message.id
+        override val key: String get() = localKey ?: message.id
     }
 
     /**
@@ -65,8 +69,11 @@ sealed interface TimelineItem {
         override val key: String get() = joinsKey(id)
     }
 
-    /** An own message the relay has not shown back yet. */
-    data class Outgoing(val outgoing: OutgoingMessage, val showHeader: Boolean, override val day: Long? = null) : TimelineItem {
+    /**
+     * An own message the relay has not shown back yet. [stored]: the relay took it and it is the
+     * user's last message here, so it carries the tick ([ownRows]).
+     */
+    data class Outgoing(val outgoing: OutgoingMessage, val showHeader: Boolean, override val day: Long? = null, val stored: Boolean = false) : TimelineItem {
         override val key: String get() = outgoing.localId
     }
 
@@ -176,6 +183,10 @@ data class RoomScreenState(
     val dm: DmInfo? = null,
     /** What this room notifies for, as the bell chip under its title shows it; null where there is no choice (not a member, a DM, a thread). */
     val notifyLevel: RoomNotifyLevel? = null,
+    /** Where the user left this timeline before, to open there again ([initialPlacement]); null: none kept, or a link's message shows first. */
+    val place: TimelinePlace? = null,
+    /** How many rows the relay's first page has (a room's, a thread's): the cache's rows open at [place] only that near the newest ([cachedPlacement]). */
+    val firstPage: Int = ROOM_FIRST_PAGE,
 )
 
 /** Messages of one author within this many seconds share one name and time, as in the phone app. */
@@ -335,7 +346,7 @@ fun firstPageProblem(loading: Boolean, error: String?): ConnectionProblem? =
 /** The row to show first: the message from a link, else the first unread one (with the "New" line), else the newest row. */
 fun initialIndex(items: List<TimelineItem>, focus: String?): Int {
     if (items.isEmpty()) return 0
-    focus?.let { id -> items.indexOfFirst { it.key == id }.takeIf { it >= 0 }?.let { return it } }
+    focus?.let { id -> indexOfMessage(items, id).takeIf { it >= 0 }?.let { return it } }
     val line = items.indexOfFirst { it is TimelineItem.Message && it.newLine }
     return if (line >= 0) line else items.lastIndex
 }

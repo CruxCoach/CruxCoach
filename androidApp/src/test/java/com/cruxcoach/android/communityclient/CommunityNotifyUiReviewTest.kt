@@ -145,7 +145,7 @@ class CommunityNotifyUiReviewTest(
 
     /** With Amber nothing signs in the background: the switch rests, the chip says why. */
     @Test
-    fun amber() = shoot("amber", waitFor = t("Nur bei offener App", "Only while the app is open")) {
+    fun amber() = shoot("amber", waitFor = t("Nicht mit Amber", "Not with Amber")) {
         CommunityAccountScreen(account(NotifyRowState(amber = true)), AccountActions())
     }
 
@@ -165,11 +165,11 @@ class CommunityNotifyUiReviewTest(
     @Test
     fun startInfo() = shoot(
         "start-info",
-        waitFor = t("alle 15 Minuten", "every 15 minutes"),
+        waitFor = t("1, 3 und 8 Minuten", "1, 3 and 8 minutes"),
         before = {
             compose.onNode(hasContentDescription(t("Beitritt", "Joining"), substring = true)).performClick()
             compose.waitForIdle()
-            compose.onNode(hasText(t("alle 15 Minuten", "every 15 minutes"), substring = true), useUnmergedTree = true).performScrollTo()
+            compose.onNode(hasText(t("1, 3 und 8 Minuten", "1, 3 and 8 minutes"), substring = true), useUnmergedTree = true).performScrollTo()
         },
     ) { CommunityStartScreen(notJoined, StartActions()) }
 }

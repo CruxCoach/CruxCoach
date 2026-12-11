@@ -7,10 +7,12 @@ import android.os.Looper
 import com.cruxcoach.communityclient.CacheView
 import com.cruxcoach.communityclient.CommunityEvent
 import com.cruxcoach.communityclient.CommunityKinds
+import com.cruxcoach.communityclient.MentionCandidate
 import com.cruxcoach.data.CommunityDriverFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.junit.After
@@ -26,13 +28,15 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
  * The community cache on disk (#73): one file per community key that another key never reads,
  * reopened by the same key; a corrupt file or one of another schema made again instead of a
  * crash; every key's file deleted on removal; the disk work off the main thread; logs that say
- * what happened but not what the file holds.
+ * what happened but not what the file holds. The composer drafts in the same file: kept with
+ * their mentions, within their limits, gone with a room, another key or community, and the file.
  *
  * Robolectric has no SQLCipher library, so the files here are plain SQLite
  * ([CommunityDriverFactory.unencryptedForTests]); the key derivation is checked in
@@ -234,6 +238,204 @@ class CommunityCacheStoreTest {
         s.load(CacheView.ROOMS)
         s.closeAndWait()
         assertEquals(listOf(false), opens, "the file opened once, off the main thread")
+    }
+
+    private fun draft(text: String, at: Long = now, vararg mentions: MentionCandidate) = ComposerDraft(text, mentions.toList(), at)
+
+    @Test
+    fun drafts_comeBackFromTheFile_withTheirMentions_andAnyText() = runBlocking {
+        val anna = MentionCandidate("a7".repeat(32), "Anna Müller")
+        val bot = MentionCandidate("b8".repeat(32), "Ölgötz [bot] \"x\" \\ 🧗")
+        val inRoom = draft("@Anna Müller Grüße aus der Halle 🧗\u200d♀️\nzweite Zeile\t\"zitiert\" \\ مرحبا", now - 5, anna, bot)
+        val inThread = draft("Antwort im Thread", now - 3)
+        val inDm = draft("x", now - 1, MentionCandidate("c9".repeat(32), ""))
+        store(keyA).run {
+            putDraft(DraftKey(ROOM), inRoom)
+            putDraft(DraftKey(ROOM, "f".repeat(64)), inThread)
+            putDraft(DraftKey(OTHER), inDm)
+            closeAndWait()
+        }
+        store(keyA).run {
+            assertEquals(mapOf(DraftKey(ROOM) to inRoom, DraftKey(ROOM, "f".repeat(64)) to inThread, DraftKey(OTHER) to inDm), drafts())
+            // Written again: the newer text replaces the older, one row per composer.
+            putDraft(DraftKey(ROOM), draft("neu", now))
+            assertEquals(draft("neu", now), drafts()[DraftKey(ROOM)])
+            assertEquals(3, drafts().size)
+            closeAndWait()
+        }
+    }
+
+    @Test
+    fun drafts_anotherKeyOrCommunity_findsNone() = runBlocking {
+        store(keyA).run { putDraft(DraftKey(ROOM), draft("geheim")); closeAndWait() }
+        store(keyA, host = "other.example").run {
+            assertTrue(drafts().isEmpty())
+            putDraft(DraftKey(ROOM), draft("dort"))
+            closeAndWait()
+        }
+        store(keyA).run {
+            assertTrue(drafts().isEmpty(), "the first community's draft went with the switch, not kept aside")
+            closeAndWait()
+        }
+        store(keyA.take(16) + "d3".repeat(24)).run {
+            assertTrue(drafts().isEmpty())
+            closeAndWait()
+        }
+    }
+
+    @Test
+    fun drafts_onOpen_theNewest100_ofTheLast30Days_within1000000Characters() = runBlocking {
+        store(keyA).run {
+            // 101 drafts one second apart, and one 31 days old.
+            for (n in 0..100) putDraft(DraftKey("room$n"), draft("t$n", now - 1_000 + n))
+            putDraft(DraftKey(OTHER, "old"), draft("alt", now - 31 * 86_400L))
+            closeAndWait()
+        }
+        store(keyA).run {
+            val kept = drafts()
+            assertEquals(100, kept.size)
+            assertTrue(DraftKey("room0") !in kept, "the oldest of the 101 went")
+            assertTrue(DraftKey(OTHER, "old") !in kept, "older than 30 days")
+            closeAndWait()
+        }
+        CommunityCacheFiles.deleteAll(context)
+        val long = "x".repeat(DraftLimits.MAX_CHARS)
+        store(keyA).run {
+            // Eleven of the longest a draft may be: the ten newest fill 1 000 000 characters.
+            for (n in 0..10) putDraft(DraftKey("room$n"), draft(long, now - 100 + n))
+            closeAndWait()
+        }
+        store(keyA).run {
+            val kept = drafts()
+            assertEquals((1..10).map { DraftKey("room$it") }.toSet(), kept.keys)
+            assertEquals(DraftLimits.MAX_TOTAL_CHARS, kept.values.sumOf { it.text.length.toLong() })
+            closeAndWait()
+        }
+    }
+
+    @Test
+    fun aDraftLongerThan100000Characters_isNotKept_andTakesTheOlderTextAlong() = runBlocking {
+        val s = store(keyA)
+        s.putDraft(DraftKey(ROOM), draft("kurz"))
+        s.putDraft(DraftKey(ROOM), draft("y".repeat(DraftLimits.MAX_CHARS + 1)))
+        assertTrue(s.drafts().isEmpty())
+        s.putDraft(DraftKey(ROOM), draft("y".repeat(DraftLimits.MAX_CHARS)))
+        assertEquals(DraftLimits.MAX_CHARS, s.drafts().getValue(DraftKey(ROOM)).text.length)
+        s.closeAndWait()
+    }
+
+    @Test
+    fun drafts_goWithTheirRoom_withTheRoomsTheUserIsNoLongerIn_andWithTheFile() = runBlocking {
+        val s = store(keyA)
+        s.putDraft(DraftKey(ROOM), draft("a"))
+        s.putDraft(DraftKey(ROOM, "f".repeat(64)), draft("b"))
+        s.putDraft(DraftKey(OTHER), draft("c"))
+        s.putDraft(DraftKey(OTHER, "e".repeat(64)), draft("d"))
+        s.deleteDraft(DraftKey(OTHER, "e".repeat(64)))
+        assertEquals(setOf(DraftKey(ROOM), DraftKey(ROOM, "f".repeat(64)), DraftKey(OTHER)), s.drafts().keys)
+        // Leaving a room: its drafts and those of its threads.
+        s.clearRoomDrafts(ROOM)
+        assertEquals(setOf(DraftKey(OTHER)), s.drafts().keys)
+        // The room list alone takes no draft: an open room it still shows keeps them.
+        s.putDraft(DraftKey(ROOM), draft("e"))
+        s.keepRooms(setOf(ROOM))
+        assertEquals(setOf(DraftKey(ROOM), DraftKey(OTHER)), s.drafts().keys)
+        // The relay's list no longer has the user in OTHER (left on another device, or removed),
+        // though it may still show it as an open room: its drafts go, also with nothing cached.
+        s.putDraft(DraftKey(OTHER, "e".repeat(64)), draft("f"))
+        s.keepMemberRooms(setOf(ROOM))
+        assertEquals(setOf(DraftKey(ROOM)), s.drafts().keys)
+
+        // "Remove from device", "Leave" and forgetting the community delete the file, drafts and all.
+        val scope = CoroutineScope(Job())
+        s.close(scope)
+        CommunityLocalData.wipeCaches(context, scope)
+        withContext(CommunityCacheFiles.io) { }
+        assertFalse(file(keyA).exists())
+        assertTrue(store(keyA).let { again -> again.drafts().also { again.closeAndWait() } }.isEmpty())
+        scope.cancel()
+    }
+
+    /** A draft written on the way out (going to the background, a switch of key) is asked for just before the file closes. */
+    @Test
+    fun aDraftWriteAskedBeforeClose_landsOnDisk_andWorkAskedAfter_fails() = runBlocking {
+        val s = store(keyA)
+        s.drafts()
+        val scope = CoroutineScope(Job())
+        scope.launch(CommunityCacheFiles.io) { s.putDraft(DraftKey(ROOM), draft("noch schnell")) }
+        s.close(scope)
+        val late = runCatching { s.putDraft(DraftKey(OTHER), draft("zu spät")) }
+        assertTrue(late.exceptionOrNull() is IllegalStateException, late.toString())
+        scope.cancel()
+
+        store(keyA).run {
+            assertEquals(mapOf(DraftKey(ROOM) to draft("noch schnell")), drafts())
+            closeAndWait()
+        }
+    }
+
+    /**
+     * The client's drafts on the real file, in the holder's order: read once, rooms the user is no
+     * longer in leave memory too, and on close what waits lands before the file closes.
+     */
+    @Test
+    fun theClientsDrafts_onTheFile_followTheRoomsTheUserIsIn_andLandBeforeTheFileCloses() = runBlocking {
+        val s = store(keyA)
+        s.putDraft(DraftKey(OTHER), draft("vorher"))
+        val scope = CoroutineScope(Job())
+        val memory = CommunityDrafts(s, scope, { now }).also { kept ->
+            s.onMemberRooms = kept::keepMemberRooms
+            kept.load()
+        }
+        withContext(CommunityCacheFiles.io) { }
+        assertEquals("vorher", memory.get(DraftKey(OTHER))?.text)
+        val bea = MentionCandidate(keyB, "Bea")
+        memory.put(DraftKey(ROOM), "auf dem Weg raus @Bea", listOf(bea))
+        // The relay still lists OTHER, but no longer with the user in it.
+        s.keepRooms(setOf(ROOM, OTHER))
+        assertEquals("vorher", memory.get(DraftKey(OTHER))?.text)
+        s.keepMemberRooms(setOf(ROOM))
+        assertNull(memory.get(DraftKey(OTHER)))
+        // closeClient: the drafts first, then the file, well within the 500 ms the write waits.
+        memory.close()
+        s.close(scope)
+        withContext(CommunityCacheFiles.io) { }
+        scope.cancel()
+        store(keyA).run {
+            assertEquals(mapOf(DraftKey(ROOM) to ComposerDraft("auf dem Weg raus @Bea", listOf(bea), now)), drafts())
+            closeAndWait()
+        }
+    }
+
+    @Test
+    fun aVersion1File_opensEmpty_withTheDraftTable() = runBlocking {
+        // A file of the schema before drafts, with a cached message.
+        file(keyA).parentFile?.mkdirs()
+        SQLiteDatabase.openOrCreateDatabase(file(keyA), null).use { db ->
+            db.execSQL("CREATE TABLE cached_event (view_key TEXT NOT NULL, slot TEXT NOT NULL, room TEXT NOT NULL, created_at INTEGER NOT NULL, saved_at INTEGER NOT NULL, json TEXT NOT NULL, PRIMARY KEY (view_key, slot))")
+            db.execSQL("CREATE TABLE cache_meta (meta_key TEXT NOT NULL PRIMARY KEY, meta_value TEXT NOT NULL)")
+            db.execSQL("INSERT INTO cached_event VALUES ('stream:$ROOM', '1', '$ROOM', $now, $now, '${event(1, now).toJson()}')")
+            db.execSQL("INSERT INTO cache_meta VALUES ('pubkey', '$keyA'), ('host', 'community.example')")
+            db.version = 1
+        }
+        val s = store(keyA)
+        assertTrue(s.load(CacheView.stream(ROOM)).isEmpty(), "emptied once by the new schema")
+        assertTrue(s.drafts().isEmpty())
+        s.putDraft(DraftKey(ROOM), draft("geht"))
+        assertEquals(setOf(DraftKey(ROOM)), s.drafts().keys)
+        s.closeAndWait()
+        assertTrue(ShadowLog.getLogsForTag("CommunityCache").none { it.msg?.startsWith("event=cache_recreated") == true }, "upgraded, not deleted")
+    }
+
+    @Test
+    fun drafts_andACorruptFile_theLogsSayNothingOfTheirText() = runBlocking {
+        file(keyA).parentFile?.mkdirs()
+        file(keyA).writeBytes(ByteArray(8192) { (it * 7).toByte() })
+        val s = store(keyA)
+        s.putDraft(DraftKey(ROOM), draft("Treffpunkt Halle Nord", now, MentionCandidate(keyB, "Treffpunkt")))
+        assertEquals(1, s.drafts().size)
+        s.closeAndWait()
+        assertLogsSayNothingOfTheContent()
     }
 
     private companion object {

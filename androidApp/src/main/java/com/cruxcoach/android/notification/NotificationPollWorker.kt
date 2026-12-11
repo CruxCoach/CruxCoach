@@ -1,7 +1,10 @@
 package com.cruxcoach.android.notification
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
 import android.util.Log
+import androidx.core.content.edit
 import androidx.hilt.work.HiltWorker
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
@@ -12,6 +15,7 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import androidx.work.await
 import com.cruxcoach.android.communityclient.CommunityNotifier
 import com.cruxcoach.android.data.AnnouncementRepository
 import com.cruxcoach.android.data.NostrMessageRepository
@@ -28,7 +32,11 @@ import com.vitorpamplona.quartz.nip01Core.crypto.verifySignature
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.TimeUnit
 
@@ -49,6 +57,7 @@ class NotificationPollWorker @AssistedInject constructor(
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result {
+        logPollStart(network, applicationContext.getSystemService(ConnectivityManager::class.java), runAttemptCount)
         val result = try {
             queueManager.cleanupExpired()
             queueManager.drainQueue()
@@ -277,7 +286,40 @@ class NotificationPollWorker @AssistedInject constructor(
         // days in either direction. Compensate when computing `since`.
         private const val NIP59_RANDOM_WINDOW_SECONDS = 2L * 24 * 60 * 60
 
+        /**
+         * Version of the periodic request built in [schedule]. Raise it whenever that request
+         * changes (interval, constraints, backoff, initial delay): the next app start then
+         * replaces the scheduled request once.
+         */
+        internal const val SPEC_VERSION = 1
+        private const val SCHEDULE_PREFS = "notification_poll_schedule"
+        private const val SCHEDULE_SPEC_KEY = "spec"
+
+        /** Waits for WorkManager to apply an UPDATE; never blocks the caller. */
+        private val scheduleScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
         fun schedule(context: Context) {
+            schedule(context, WorkManager.getInstance(context), scheduleScope)
+        }
+
+        /**
+         * Runs in every Application.onCreate, also when JobScheduler starts the process cold for
+         * this very poll. UPDATE on an unchanged request cancels that job needlessly (the work is
+         * not running in the new process yet) and replaces it with a new generation; that is
+         * scheduled again at once, but it opens a race in which the in-process scheduler starts
+         * the new generation and Android's background block stops it before the replacement job
+         * binds. KEEP leaves a scheduled or running poll alone and still enqueues one when none
+         * exists (first start, or the work was cancelled). So UPDATE runs only when
+         * [SPEC_VERSION] differs from the stored version.
+         *
+         * WorkManager applies the enqueue later on its own executor and reports a failure only in
+         * the returned operation, so the version is stored once that operation has succeeded:
+         * after a failure, or a process that died first, the next start updates again.
+         */
+        internal fun schedule(context: Context, workManager: WorkManager, scope: CoroutineScope) {
+            val prefs = context.getSharedPreferences(SCHEDULE_PREFS, Context.MODE_PRIVATE)
+            val policy = pollSchedulePolicy(prefs.getInt(SCHEDULE_SPEC_KEY, 0), SPEC_VERSION)
+
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED)
                 .build()
@@ -290,11 +332,33 @@ class NotificationPollWorker @AssistedInject constructor(
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 5, TimeUnit.MINUTES)
                 .build()
 
-            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-                WORK_NAME,
-                ExistingPeriodicWorkPolicy.UPDATE,
-                request
-            )
+            val operation = workManager.enqueueUniquePeriodicWork(WORK_NAME, policy, request)
+            if (policy != ExistingPeriodicWorkPolicy.UPDATE) return
+            scope.launch {
+                try {
+                    operation.await()
+                } catch (e: Throwable) {
+                    // Also a cancelled operation or an Error, which WorkManager keeps in the
+                    // operation too: nothing escapes here, nothing is stored, the next start updates.
+                    Log.w(TAG, "event=notification_poll_schedule outcome=failed type=${e.javaClass.simpleName}")
+                    return@launch
+                }
+                prefs.edit { putInt(SCHEDULE_SPEC_KEY, SPEC_VERSION) }
+            }
+        }
+
+        /** KEEP while the scheduled request is the current version, UPDATE once after a change. */
+        internal fun pollSchedulePolicy(stored: Int, current: Int): ExistingPeriodicWorkPolicy =
+            if (stored == current) ExistingPeriodicWorkPolicy.KEEP else ExistingPeriodicWorkPolicy.UPDATE
+
+        /**
+         * One line per run for device tests: whether JobScheduler started it with a network
+         * ("job") or the app's own scheduler did ("app"), what network the process sees, and the
+         * attempt. No ids, no content.
+         */
+        internal fun logPollStart(jobNetwork: Network?, cm: ConnectivityManager?, attempt: Int) {
+            val path = if (jobNetwork != null) "job" else "app"
+            Log.i(TAG, "event=notification_poll path=$path net=${appNetwork(cm)} attempt=$attempt")
         }
     }
 }
@@ -316,4 +380,24 @@ internal suspend fun withCommunityLeg(result: ListenableWorker.Result, leg: susp
 
 internal object AnnouncementPollingPolicy {
     fun allowsBackgroundFetch(enabled: Boolean): Boolean = enabled
+}
+
+/**
+ * What this process sees of the network: "blocked" (the app's NetworkInfo reads BLOCKED: Android
+ * holds its network back, e.g. its background block), "ok" (an active network) or "none". The
+ * block is checked first: with a VPN that covers the app, the active network is the VPN's even
+ * while the app is blocked. A SecurityException counts as "ok": it says nothing about a block.
+ */
+@Suppress("DEPRECATION") // NetworkInfo is the only place the blocked state shows for the app itself.
+internal fun appNetwork(cm: ConnectivityManager?): String {
+    if (cm == null) return "none"
+    return try {
+        when {
+            cm.activeNetworkInfo?.detailedState == android.net.NetworkInfo.DetailedState.BLOCKED -> "blocked"
+            cm.activeNetwork != null -> "ok"
+            else -> "none"
+        }
+    } catch (e: SecurityException) {
+        "ok"
+    }
 }

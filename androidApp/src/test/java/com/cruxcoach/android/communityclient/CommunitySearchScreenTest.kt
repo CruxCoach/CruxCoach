@@ -44,9 +44,9 @@ import kotlin.test.assertEquals
 /**
  * The search screen in German: the three chips, the room's chip with its "x", the one line where
  * the search runs, the offline chip, "Nothing found", the failed line with "Erneut"; a result opens
- * its room, thread or person; a new query starts at the top, a page more or coming back keeps the
- * place; with nothing to show yet but more to come, the list pages on; the magnifier in the list's
- * and the room's app bar. Invented names.
+ * its room, thread or person; a new query starts at the top (also a new view model's after Android
+ * ended the app), a page more or coming back keeps the place; with nothing to show yet but more to
+ * come, the list pages on; the magnifier in the list's and the room's app bar. Invented names.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, qualifiers = "de")
@@ -224,6 +224,22 @@ class CommunitySearchScreenTest {
         restoration.emulateSavedInstanceStateRestore()
         shown = results(2, rows(100, 40))
         assertEquals(0, first())
+    }
+
+    @Test
+    fun afterAndroidEndedTheApp_theNewViewModelsResultsStartAtTheTop() {
+        val restoration = StateRestorationTester(compose)
+        shown = results(2, rows(0, 40)).copy(counter = 7)
+        restoration.setContent { MaterialTheme { list = rememberLazyListState(); CommunitySearchContent(shown, actions, list) } }
+        compose.onNodeWithTag("community_search_results").performScrollToIndex(30)
+        // The screen is made again from what it saved, with a new view model that counts from 1
+        // again: the empty field (the term is not saved) is its query 1.
+        shown = SearchScreenState(query = 1, counter = 8)
+        restoration.emulateSavedInstanceStateRestore()
+        assertEquals(30, first(), "the list's saved place, until results come")
+        // Its first term is query 2, the number the screen saved from the other view model.
+        shown = results(2, rows(100, 40)).copy(counter = 8)
+        assertEquals(0, first(), "the new results: from the top")
     }
 
     @Test

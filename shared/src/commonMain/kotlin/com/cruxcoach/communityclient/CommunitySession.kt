@@ -35,8 +35,23 @@ sealed interface SessionState {
     /** The relay knows the key but it is not a member of the community. No retry. */
     data class NotMember(val message: String) : SessionState
 
-    /** Lost or failed; [retryInSeconds] until the next attempt, null if stopped. */
+    /**
+     * Lost or failed; at most [retryInSeconds] until the next attempt, null if none is planned:
+     * stopped, or the phone has no network ([PhoneNetwork.None]) and the session waits for one.
+     */
     data class Offline(val reason: String, val retryInSeconds: Long?) : SessionState
+}
+
+/** The phone's network for the app, as Android reports it ([CommunitySession.network]). */
+sealed interface PhoneNetwork {
+    /** Nothing reports it (the app is not on screen): the session keeps to its own waits. */
+    data object Unknown : PhoneNetwork
+
+    /** No network, or the app may not use it: offline at once, and nothing is tried until one is back. */
+    data object None : PhoneNetwork
+
+    /** The default network [id]; [validated] once Android found that it reaches the internet. */
+    data class Up(val id: Long, val validated: Boolean) : PhoneNetwork
 }
 
 /** What a subscription delivers. */
@@ -77,6 +92,9 @@ class CommunityException(message: String) : Exception(message)
  * - When the relay rate-limits a request (`rate-limited:`), sends it again after the wait the
  *   relay names, a few times. An event is sent again only if that fits in the time its sender
  *   waits; otherwise the sender gets the reason at once, and nothing is sent after it gave up.
+ * - Spreads the waits between tries at random, up to a quarter shorter.
+ * - Follows the phone's network while the app reports it ([network]): offline at once without one,
+ *   connected again moments after one is back.
  *
  * All state lives in one actor coroutine; socket callbacks only post messages to it.
  */
@@ -89,6 +107,10 @@ class CommunitySession(
     private val scope: CoroutineScope,
     private val retryDelaysSeconds: List<Long> = listOf(1, 2, 5, 10, 30, 60),
     private val authChallengeTimeoutMs: Long = 10_000,
+    /** Spreads the waits before a new connection, so phones that lost the relay together do not come back together. */
+    private val random: Random = Random.Default,
+    /** Measures the gap between the tries a network brings on ([NETWORK_TRY_GAP_MS]). */
+    private val timeSource: TimeSource = TimeSource.Monotonic,
 ) {
     private val _state = MutableStateFlow<SessionState>(SessionState.Idle)
     val state: StateFlow<SessionState> = _state.asStateFlow()
@@ -119,6 +141,8 @@ class CommunitySession(
         data class AuthTimeout(val gen: Int) : Msg
         data class Retry(val gen: Int) : Msg
         data object RetryNow : Msg
+        data class Network(val now: PhoneNetwork) : Msg
+        data class NetworkTry(val gen: Int) : Msg
         data class Subscribe(val id: String, val filters: List<RelayFilter>, val out: (SubscriptionItem) -> Unit) : Msg
         data class Unsubscribe(val id: String) : Msg
         data class Publish(val event: CommunityEvent, val result: CompletableDeferred<PublishResult>, val deadline: TimeMark) : Msg
@@ -148,6 +172,13 @@ class CommunitySession(
     private val subRetries = HashMap<String, Int>()
     private var timerJob: Job? = null
 
+    // What Android reported last, the network the socket was opened on (null: not known then), the
+    // try a network brought on, waiting for its moment, and when the last one began.
+    private var network: PhoneNetwork = PhoneNetwork.Unknown
+    private var socketNetwork: Long? = null
+    private var networkJob: Job? = null
+    private var lastNetworkTry: TimeMark? = null
+
     /** Connects and keeps the session up until [stop]. */
     fun start() {
         ensureActor()
@@ -158,6 +189,17 @@ class CommunitySession(
     fun retryNow() {
         ensureActor()
         inbox.trySend(Msg.RetryNow)
+    }
+
+    /**
+     * The phone's network, as Android reports it while the app is on screen. Without one the session
+     * goes offline at once and tries nothing until one is back. Once one is back, or another one took
+     * over, it connects after a short random wait ([NETWORK_SPREAD_MS]), at most once per
+     * [NETWORK_TRY_GAP_MS] however often the network comes and goes.
+     */
+    fun network(now: PhoneNetwork) {
+        ensureActor()
+        inbox.trySend(Msg.Network(now))
     }
 
     /** Disconnects; [start] connects again and resends the open subscriptions. */
@@ -241,6 +283,7 @@ class CommunitySession(
             }
             Msg.Stop -> {
                 running = false
+                networkJob?.cancel()
                 disconnect("stopped")
                 _state.value = SessionState.Idle
             }
@@ -275,6 +318,8 @@ class CommunitySession(
                 attempt = 0
                 connect()
             }
+            is Msg.Network -> onNetwork(msg.now)
+            is Msg.NetworkTry -> if (msg.gen == generation) tryOnNetwork()
             is Msg.Subscribe -> {
                 subs[msg.id] = Sub(msg.filters, msg.out)
                 if (_state.value == SessionState.Ready) socket?.send(ClientFrames.req(msg.id, msg.filters))
@@ -312,6 +357,7 @@ class CommunitySession(
         generation++
         val gen = generation
         authEventId = null
+        socketNetwork = (network as? PhoneNetwork.Up)?.id
         _state.value = SessionState.Connecting
         socket = try {
             socketFactory.open(endpoint.relayUrl, object : CommunitySocketListener {
@@ -345,15 +391,80 @@ class CommunitySession(
     }
 
     private fun scheduleRetry(reason: String) {
+        timerJob?.cancel()
+        // Without a network nothing is tried until one is back ([network]).
+        if (network == PhoneNetwork.None) {
+            _state.value = SessionState.Offline(reason, null)
+            return
+        }
         val delaySeconds = retryDelaysSeconds[minOf(attempt, retryDelaysSeconds.lastIndex)]
         attempt++
         _state.value = SessionState.Offline(reason, delaySeconds)
         val gen = generation
-        timerJob?.cancel()
+        // Up to a quarter shorter, at random, never longer: phones that lost the relay together spread out.
+        val waitMs = delaySeconds * 1000 - random.nextLong(delaySeconds * 1000 / 4 + 1)
         timerJob = scope.launch {
-            delay(delaySeconds * 1000)
+            delay(waitMs)
             inbox.trySend(Msg.Retry(gen))
         }
+    }
+
+    private fun onNetwork(now: PhoneNetwork) {
+        val before = network
+        network = now
+        if (!running || _state.value is SessionState.NotMember) return
+        when (now) {
+            PhoneNetwork.None -> {
+                // The socket cannot reach the relay now, and no try can: offline at once, until a network is back.
+                networkJob?.cancel()
+                disconnect("no network")
+                _state.value = SessionState.Offline("no network", null)
+            }
+            // Nobody reports any more (the app left the screen): the session's own waits again. A try on
+            // the network that came goes with the reports; offline with none planned (it waited for a
+            // network, or for that try), the next wait starts now.
+            PhoneNetwork.Unknown -> {
+                networkJob?.cancel()
+                val offline = _state.value as? SessionState.Offline
+                if (offline != null && timerJob?.isActive != true) scheduleRetry(offline.reason)
+            }
+            is PhoneNetwork.Up -> when (_state.value) {
+                // Back, another network, or this one reaches the internet now.
+                is SessionState.Offline -> if (before != now) tryOnNetworkSoon()
+                // The socket is on the network it was opened on; on another one it may be dead without a sign.
+                SessionState.Connecting, SessionState.Authenticating, SessionState.Ready -> when (socketNetwork) {
+                    null -> socketNetwork = now.id
+                    now.id -> Unit
+                    else -> tryOnNetworkSoon()
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    /** A try on the network that came: after a random moment, not sooner than [NETWORK_TRY_GAP_MS] after the last one. */
+    private fun tryOnNetworkSoon() {
+        if (networkJob?.isActive == true) return
+        val gen = generation
+        val gap = lastNetworkTry?.let { NETWORK_TRY_GAP_MS - it.elapsedNow().inWholeMilliseconds }?.coerceAtLeast(0) ?: 0
+        val waitMs = gap + random.nextLong(NETWORK_SPREAD_MS + 1)
+        networkJob = scope.launch {
+            delay(waitMs)
+            inbox.trySend(Msg.NetworkTry(gen))
+        }
+    }
+
+    private fun tryOnNetwork() {
+        val now = network as? PhoneNetwork.Up ?: return
+        if (!running || _state.value is SessionState.NotMember) return
+        if (_state.value !is SessionState.Offline) {
+            if (socketNetwork == now.id) return
+            disconnect("the phone changed networks")
+        }
+        timerJob?.cancel()
+        lastNetworkTry = timeSource.markNow()
+        attempt = 0
+        connect()
     }
 
     private fun failPending(reason: String) {
@@ -483,3 +594,9 @@ private const val MAX_EVENT_RETRY_WAIT_SECONDS = 5L
 /** Time left for the relay's answer to a resent event before its sender stops waiting. */
 private const val ANSWER_MARGIN_MS = 2_000L
 private val RETRY_IN = Regex("""retry in (\d+)\s*s""")
+
+/** The most a session waits, at random, before it connects on a network that came. */
+internal const val NETWORK_SPREAD_MS = 750L
+
+/** A network that comes and goes brings on at most one try in this time. */
+internal const val NETWORK_TRY_GAP_MS = 5_000L

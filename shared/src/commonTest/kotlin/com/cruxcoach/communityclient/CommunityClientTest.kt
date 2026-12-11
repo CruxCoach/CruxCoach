@@ -8,6 +8,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -351,6 +352,30 @@ class CommunityClientTest {
         client.refreshUnread()
         runCurrent()
         assertEquals(6L, client.unread.value[JOINED], "followed again: the next count brings it back")
+        client.stop()
+        scope.cancel()
+    }
+
+    /** What the live subscription brings goes to the notifications as it comes (3.1b), also what does not count. */
+    @Test
+    fun liveMessages_carryWhatTheLiveSubscriptionBrings() = runTest {
+        val (client, scope) = startedClient()
+        val got = mutableListOf<CommunityEvent>()
+        val collecting = scope.launch { client.liveMessages.collect { got += it } }
+        runCurrent()
+        val liveReq = factory.last.frames("REQ").map { CommunityJson.parseToJsonElement(it).jsonArray }
+            .last { frame -> frame.drop(2).any { "\"limit\":0" in it.toString() } }
+        val sub = liveReq[1].jsonPrimitive.content
+        val message = message(7, JOINED, now)
+        val inOthersThread = CommunityTestEvents.event(
+            CommunityKinds.STREAM_MESSAGE, listOf(listOf("h", JOINED), listOf("e", message.id, "", "reply")), "r8",
+            pubkey = "c3".repeat(32), createdAt = now, id = CommunityTestEvents.id(8),
+        )
+        factory.last.listener.onMessage("""["EVENT","$sub",${message.toJson()}]""")
+        factory.last.listener.onMessage("""["EVENT","$sub",${inOthersThread.toJson()}]""")
+        runCurrent()
+        assertEquals(listOf(message.id, inOthersThread.id), got.map { it.id })
+        collecting.cancel()
         client.stop()
         scope.cancel()
     }

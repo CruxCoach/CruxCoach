@@ -77,6 +77,14 @@ class CommunityListStateTest {
     }
 
     @Test
+    fun aPen_marksTheRoomsWithUnsentText_onlyWhereTheUserIsIn() {
+        val state = buildListState(rooms, unread, prefs, SessionState.Ready, RoomListChoices(moreOpen = true), draftRooms = setOf("r-beta", "r-fav", "o-spray", "gone"))
+        val all = state.favorites + state.rooms + state.forums + state.dms + state.more
+        assertEquals(setOf("r-beta", "r-fav"), all.filter { it.draft }.map { it.id }.toSet())
+        assertTrue(buildListState(rooms, unread, prefs, SessionState.Ready).let { s -> (s.favorites + s.rooms).none { it.draft } })
+    }
+
+    @Test
     fun rows_carryCountMentionAndMute() {
         val state = buildListState(rooms, unread, prefs, SessionState.Ready)
         val zebra = state.rooms.single { it.id == "r-zebra" }

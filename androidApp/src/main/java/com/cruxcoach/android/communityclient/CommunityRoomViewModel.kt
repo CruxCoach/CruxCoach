@@ -98,11 +98,20 @@ class CommunityRoomViewModel @Inject constructor(
     // On screen (also from a notification): the room's notification goes.
     init { holder.roomOpened(channelId) }
 
+    /** The screen shows, or no longer does: while it shows, the room's messages notify nothing. */
+    fun onScreen(shown: Boolean) = holder.roomOnScreen(channelId, shown)
+
     /** The community's media (images, videos, voice notes, files) on this phone. */
     val media: CommunityMediaStore? = holder.media()
     private val local = MutableStateFlow(RoomLocal())
     private val wording = MutableStateFlow(PeopleWording())
     val actions = CommunityMessageActions(client, channelId, viewModelScope)
+
+    /** Where this room's timeline was left, in memory: it opens there again ([initialPlacement]). */
+    private val place = PlaceKeeper(holder.placesOf(client), PlaceKey(channelId))
+
+    /** Taken once, as the room opens: the place it opens at; none with a link's message to show. */
+    private val openAt: TimelinePlace? = place.opening(focus)
 
     /** "Message" on a person's sheet, and a DM's menu, sheets and stranger line. */
     internal val dm = DmControls(holder, client, channelId, viewModelScope, routeDm = savedState.get<String>("type") == ChannelType.DM.wire, wording = wording)
@@ -120,12 +129,20 @@ class CommunityRoomViewModel @Inject constructor(
         )
     }
 
+    /** The room's messages from the tap that sends them until [state] has their rows; not in a forum. */
+    internal val justSent: InstantSends? = client?.takeIf { !isForum }?.let { c ->
+        InstantSends(c.me, ::dayOf).also { sends -> sends.follow(c.outbox.items, viewModelScope) { it.channelId == channelId && it.inRoomTimeline } }
+    }
+
     /** Pictures and files picked for the composer (a forum: the new-topic sheet); null without a client or media. */
     internal val attach: AttachmentDraft? = if (client != null && media != null) {
         AttachmentDraft(media.preparer, media.outgoing, savedState, ATTACH_KEY, viewModelScope)
     } else {
         null
     }
+
+    /** What the composer keeps unsent for this room or DM, in the community cache ([CommunityDrafts]). */
+    internal val composerDraft = ComposerDraftSlot(holder.draftsOf(client), DraftKey(channelId))
 
     // The catch-up before the list is placed: done, pages asked for, and the count of ended
     // older-page loads when the last one was asked for (its end raises it).
@@ -158,7 +175,7 @@ class CommunityRoomViewModel @Inject constructor(
         // Pages, signatures and rows are made in the background; only what they make comes here.
         val source: Flow<Pair<StreamTimeline, ForumView>> =
             if (isForum) c.forum(channelId, older = olderRequests).offMainThread().map { StreamTimeline(loading = false) to it }
-            else c.streamTimeline(channelId, older = olderRequests, retry = firstPageRetries).offMainThread().map { it to ForumView(loading = false) }
+            else c.streamTimeline(channelId, pageSize = ROOM_FIRST_PAGE, older = olderRequests, retry = firstPageRetries).offMainThread().map { it to ForumView(loading = false) }
         // Started once and kept until the view model ends: a restart would load from the newest
         // page again and lose the older pages and the place in the list.
         val content = source.onEach { (s, f) -> onContent(c, s, f) }.stateIn(viewModelScope, SharingStarted.Lazily, null).filterNotNull()
@@ -188,7 +205,7 @@ class CommunityRoomViewModel @Inject constructor(
                     expanded = l.expanded,
                     dayOf = ::dayOf,
                     hidden = hidden,
-                ),
+                ).ownRows(outbox, c.outbox.shownAs, c.me),
                 loading = if (isForum) forum.loading else stream.loading || l.catchingUp,
                 loadingOlder = if (isForum) forum.loadingOlder else stream.loadingOlder,
                 hasMore = if (isForum) forum.hasMore else stream.hasMore,
@@ -216,6 +233,7 @@ class CommunityRoomViewModel @Inject constructor(
                 connection = problem ?: firstPageProblem(stream.loading, stream.error),
                 // A DM notifies for every message; its mute is in the list's menu.
                 notifyLevel = level.takeIf { room?.isMember == true && room.channel.type != ChannelType.DM },
+                place = openAt,
             )
             BuiltState(screen, own = (if (isForum) forum.posts else stream.messages).filter { it.author == c.me })
         }.let { base -> combine(base, dm.info) { built, info -> BuiltState(built.state.copy(dm = info), built.own) } }
@@ -351,10 +369,16 @@ class CommunityRoomViewModel @Inject constructor(
         if (text.isBlank() && attachments.isEmpty()) return false
         val mentions = Mentions.recipients(text, chosen, state.value.members.toSet())
         val localId = c.outbox.send(channelId, text, mentions, kind = outgoingKind, attachments = attachments)
+        composerDraft.sent()
         mirror?.sent(localId, chosen, mentions)
         local.update { it.copy(sendError = null, sentCount = it.sentCount + 1) }
+        // The user wrote: the room opens at the newest next time, also if the screen goes before it followed.
+        place.sent()
         return true
     }
+
+    /** Where the user is in the timeline ([RoomActions.onPlace]): the room opens there next time; null at the newest row. */
+    fun leftAt(at: TimelinePlace?) = place.left(at)
 
     fun resend(localId: String) {
         client?.outbox?.resend(localId)
@@ -366,7 +390,7 @@ class CommunityRoomViewModel @Inject constructor(
         local.update { it.copy(restored = draft) }
     }
 
-    /** The room screen is gone for good: pictures and files picked and not sent go with it, as the composer's text does. */
+    /** The room screen is gone for good: pictures and files picked and not sent go with it (the composer's text stays, as its [composerDraft]). */
     override fun onCleared() {
         attach?.discardAll()
     }

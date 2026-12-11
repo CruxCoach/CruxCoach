@@ -574,7 +574,9 @@ class CommunityServerIntegrationTest {
         println("community-it: search found the DM's message for a member of the DM")
 
         // A third key, let in as the S14b step lets one in, is a member outside the DM: the message,
-        // already found above, comes to it neither everywhere nor when it names the DM (or the relay refuses).
+        // already found above, comes to it neither everywhere nor when it names the DM (or the relay
+        // refuses). Its search must work first: it polls, as the joiner's do, until it finds the open
+        // room's message with the same word, so an empty answer cannot pass for a denial.
         val outsiderSigner = JvmTestSigner()
         val outsiderJoin = CommunityJoin(CommunityApi(endpoint, OkHttpCommunityHttp(http), outsiderSigner, JvmTestVerifier, clock))
         val invite = assertNotNull(CommunityInvite.parse(mintInvite(endpoint, ownerSigner), allowInsecure = true))
@@ -583,12 +585,26 @@ class CommunityServerIntegrationTest {
         outsider.start()
         try {
             withTimeout(30_000) { outsider.session.state.first { it == SessionState.Ready } }
-            val outside = outsider.search.messages(term, null, null).ids
+            val outside = withTimeout(30_000) {
+                var page = outsider.search.messages(term, null, null).ids
+                while (shown.id !in page) {
+                    delay(1_000)
+                    page = outsider.search.messages(term, null, null).ids
+                }
+                page
+            }
             assertTrue(direct.id !in outside, "the relay does not send a DM's message to a member outside it")
             val named: Set<String> = try {
                 outsider.search.messages(term, dmId, null).ids
             } catch (e: CommunityException) {
-                println("community-it: naming the DM, the relay refused: ${e.message.orEmpty().take(80)}")
+                // Only the relay's refusal counts as nothing; a server error, a rate limit or an
+                // unreadable answer proves nothing and fails the check.
+                val reason = e.message.orEmpty().take(80)
+                if (!e.message.orEmpty().startsWith("query: HTTP 403 ")) {
+                    println("community-it: naming the DM, the relay failed instead of refusing: $reason")
+                    throw AssertionError("naming the DM: not a refusal: $reason", e)
+                }
+                println("community-it: naming the DM, the relay refused: $reason")
                 emptySet()
             }
             assertTrue(direct.id !in named, "naming the DM finds nothing for a member outside it")

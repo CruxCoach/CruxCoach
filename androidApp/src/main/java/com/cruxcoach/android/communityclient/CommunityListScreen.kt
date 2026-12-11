@@ -19,7 +19,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -149,11 +151,17 @@ internal fun rememberListActions(
  * unread filter on top and the account at the end. The app bar has the search and the info
  * button with the legend of its marks (the title shortens first at 320 dp and twice the font
  * size); pulling the list down loads the rooms again (for switch and keyboard users, the list's
- * "Reload" action does).
+ * "Reload" action does). [listState] is where the list is scrolled to: the home screen keeps it
+ * while the account shows in place of the list.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun CommunityListScreen(state: CommunityListState, actions: CommunityListActions, onNavigateBack: () -> Unit) {
+fun CommunityListScreen(
+    state: CommunityListState,
+    actions: CommunityListActions,
+    onNavigateBack: () -> Unit,
+    listState: LazyListState = rememberLazyListState(),
+) {
     Scaffold(
         topBar = {
             TopAppBar(
@@ -175,7 +183,7 @@ fun CommunityListScreen(state: CommunityListState, actions: CommunityListActions
             onRefresh = actions.onRefresh,
             modifier = Modifier.fillMaxSize().padding(padding),
         ) {
-            CommunityListPane(state, actions, Modifier.fillMaxSize())
+            CommunityListPane(state, actions, Modifier.fillMaxSize(), listState)
         }
     }
 }
@@ -185,10 +193,15 @@ fun CommunityListScreen(state: CommunityListState, actions: CommunityListActions
  * the list is scrolled to; the rooms scroll under them.
  */
 @Composable
-fun CommunityListPane(state: CommunityListState, actions: CommunityListActions, modifier: Modifier = Modifier) {
+fun CommunityListPane(
+    state: CommunityListState,
+    actions: CommunityListActions,
+    modifier: Modifier = Modifier,
+    listState: LazyListState = rememberLazyListState(),
+) {
     Column(modifier) {
         StatusLines(state, actions)
-        RoomList(state, actions, Modifier.weight(1f).fillMaxWidth())
+        RoomList(state, actions, Modifier.weight(1f).fillMaxWidth(), listState)
     }
     state.confirmLeave?.let { LeaveDialog(it, actions) }
     state.picker?.let { PeoplePickerSheet(it, actions.picker) }
@@ -220,13 +233,14 @@ private fun StatusLines(state: CommunityListState, actions: CommunityListActions
 }
 
 @Composable
-private fun RoomList(state: CommunityListState, actions: CommunityListActions, modifier: Modifier) {
+private fun RoomList(state: CommunityListState, actions: CommunityListActions, modifier: Modifier, listState: LazyListState) {
     val reload = stringResource(R.string.community_list_reload)
     LazyColumn(
         modifier
             .testTag("community_room_list")
             // Pulling down is a gesture only: switch and keyboard users reload with this action.
             .semantics { customActions = listOf(CustomAccessibilityAction(reload) { actions.onRefresh(); true }) },
+        state = listState,
         contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
     ) {
         item(key = "filters") { FilterLine(state.filter, state.anyUnread, actions) }

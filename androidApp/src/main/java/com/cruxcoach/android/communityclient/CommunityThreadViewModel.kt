@@ -7,6 +7,7 @@ import com.cruxcoach.communityclient.BuzzLink
 import com.cruxcoach.communityclient.ChannelMember
 import com.cruxcoach.communityclient.ChannelType
 import com.cruxcoach.communityclient.CommunityClient
+import com.cruxcoach.communityclient.CommunityFilters
 import com.cruxcoach.communityclient.CommunityKinds
 import com.cruxcoach.communityclient.CommunityProfile
 import com.cruxcoach.communityclient.MentionCandidate
@@ -79,11 +80,20 @@ class CommunityThreadViewModel @Inject constructor(
     // On screen (also from a notification): the room's notification goes.
     init { holder.roomOpened(channelId) }
 
+    /** The screen shows, or no longer does: while it shows, the room's messages notify nothing. */
+    fun onScreen(shown: Boolean) = holder.roomOnScreen(channelId, shown)
+
     /** The community's media (images, videos, voice notes, files) on this phone. */
     val media: CommunityMediaStore? = holder.media()
     private val local = MutableStateFlow(ThreadVisit())
     private val wording = MutableStateFlow(PeopleWording())
     val actions = CommunityMessageActions(client, channelId, viewModelScope)
+
+    /** Where this thread or topic was left, in memory: it opens there again ([initialPlacement]). */
+    private val place = PlaceKeeper(holder.placesOf(client), PlaceKey(channelId, rootId))
+
+    /** Taken once, as the thread opens: the place it opens at. */
+    private val openAt: TimelinePlace? = place.opening(focus = null)
 
     /** "Message" on a person's sheet: the DM with them; in a DM's thread also "Server can read" and its sheet. */
     internal val dm = DmControls(holder, client, channelId, viewModelScope, wording = wording)
@@ -107,12 +117,20 @@ class CommunityThreadViewModel @Inject constructor(
         )
     }
 
+    /** The thread's replies from the tap that sends them until [state] has their rows. */
+    internal val justSent: InstantSends? = client?.let { c ->
+        InstantSends(c.me, ::dayOf).also { sends -> sends.follow(c.outbox.items, viewModelScope) { it.channelId == channelId && it.inThread(rootId) } }
+    }
+
     /** Pictures and files picked for the reply (a forum: the comment); null without a client or media. */
     internal val attach: AttachmentDraft? = if (client != null && media != null) {
         AttachmentDraft(media.preparer, media.outgoing, savedState, ATTACH_REPLY_KEY, viewModelScope)
     } else {
         null
     }
+
+    /** What the composer keeps unsent for this thread or topic, in the community cache ([CommunityDrafts]). */
+    internal val composerDraft = ComposerDraftSlot(holder.draftsOf(client), DraftKey(channelId, rootId))
 
     init {
         client?.let { c ->
@@ -140,6 +158,7 @@ class CommunityThreadViewModel @Inject constructor(
         val thread = c.thread(channelId, rootId, older = olderRequests).offMainThread().onEach { onContent(c, it) }
             .stateIn(viewModelScope, SharingStarted.Lazily, null).filterNotNull()
         val connection = c.session.state.map(::connectionProblem).distinctUntilChanged()
+        val opening = ThreadScreenState(RoomScreenState(channelId = channelId, me = c.me), rootId, isTopic)
         // Only this thread's choice and its room's mute: other rooms' and threads' leave the screen alone.
         val choice = holder.roomPrefs.map {
             RoomPrefs(
@@ -175,7 +194,7 @@ class CommunityThreadViewModel @Inject constructor(
                     readMark = l.readMark,
                     hidden = hidden,
                     dayOf = ::dayOf,
-                ),
+                ).ownRows(waiting, c.outbox.shownAs, c.me),
                 loading = t.loading,
                 loadingOlder = t.loadingOlder,
                 hasMore = t.hasOlder,
@@ -191,6 +210,8 @@ class CommunityThreadViewModel @Inject constructor(
                 roomNames = list.associate { it.channel.id to it.channel.name },
                 members = members.map { it.pubkey },
                 connection = problem,
+                place = openAt,
+                firstPage = CommunityFilters.THREAD_PAGE,
             )
             // The bell says what the counts and the background check do: the thread is the user's when
             // the client knows it as one, not when an old message of the user's happens to be on screen.
@@ -201,13 +222,14 @@ class CommunityThreadViewModel @Inject constructor(
             val following = shown.follow.prefs.follows(rootId, mine).takeIf { choosable }
             BuiltState(ThreadScreenState(timeline, rootId, isTopic, following, wroteHere = mine), own = t.replies.filter { it.author == c.me })
         }.combine(actions.feedback) { built, feedback -> BuiltState(built.state.copy(timeline = built.state.timeline.copy(feedback = feedback)), built.own) }
+            .withConnection(opening, connection)
             // Built in the background: the steps read only their inputs and the view model's fixed values.
             // Own replies the thread shows are done once a state with them is made; put-back ones it shows went out after all.
             .shownThen(Dispatchers.Default) { own ->
                 c.outbox.delivered(channelId, own.mapTo(HashSet()) { it.id })
                 mirror?.shown(own)
             }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ThreadScreenState(RoomScreenState(channelId = channelId, me = c.me), rootId, isTopic))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), opening)
     }
 
     private fun dayOf(unixSeconds: Long): Long = Instant.ofEpochSecond(unixSeconds).atZone(zone).toLocalDate().toEpochDay()
@@ -228,6 +250,11 @@ class CommunityThreadViewModel @Inject constructor(
     /** Loads earlier replies when the user scrolls up to the oldest one loaded. */
     fun loadOlder() {
         olderRequests.tryEmit(Unit)
+    }
+
+    /** "Retry" on the connection line: connects now instead of waiting for the next try; the replies follow. */
+    fun retryConnection() {
+        client?.retryNow()
     }
 
     /** The user got down to a row of time [at] (the list settled there): the thread is read up to there. */
@@ -251,9 +278,15 @@ class CommunityThreadViewModel @Inject constructor(
         if (text.isBlank() && attachments.isEmpty()) return false
         val mentions = Mentions.recipients(text, chosen, state.value.timeline.members.toSet())
         val localId = c.outbox.send(channelId, text, mentions, replyTo = replyTo, kind = replyKind, attachments = attachments)
+        composerDraft.sent()
         mirror?.sent(localId, chosen, mentions)
+        // The user wrote: the thread opens at the newest next time, also if the screen goes before it followed.
+        place.sent()
         return true
     }
+
+    /** Where the user is in the thread ([RoomActions.onPlace]): it opens there next time; null at the newest row. */
+    fun leftAt(at: TimelinePlace?) = place.left(at)
 
     fun resend(localId: String) {
         client?.outbox?.resend(localId)
@@ -265,7 +298,7 @@ class CommunityThreadViewModel @Inject constructor(
         local.update { it.copy(restored = draft) }
     }
 
-    /** The thread screen is gone for good: pictures and files picked and not sent go with it, as the composer's text does. */
+    /** The thread screen is gone for good: pictures and files picked and not sent go with it (the composer's text stays, as its [composerDraft]). */
     override fun onCleared() {
         attach?.discardAll()
     }

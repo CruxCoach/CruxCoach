@@ -197,6 +197,12 @@ class CommunityListUiReviewTest(
         ListScreen(buildListState(ROOMS, emptyMap(), PREFS, SessionState.Connecting, RoomListChoices(filter = RoomFilter.UNREAD, failure = failure)))
     }
 
+    /** Unsent text in a favourite, a room with a mention, the muted one and a private one: a pen; none for an open room the user is not in. */
+    @Test
+    fun drafts() = shoot("drafts") {
+        ListScreen(buildListState(ROOMS, UNREAD, PREFS, SessionState.Ready, RoomListChoices(moreOpen = true), draftRooms = setOf("training", "tuesday", "kilter", "setters", "spray")))
+    }
+
     /** Long press on the room with the mention. */
     @Test
     fun menu() = shoot("menu") { ListScreen(state(RoomListChoices(menuFor = "tuesday"))) }

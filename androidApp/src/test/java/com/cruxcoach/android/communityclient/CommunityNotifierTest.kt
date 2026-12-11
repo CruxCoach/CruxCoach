@@ -5,9 +5,12 @@ import android.content.Context
 import android.util.Log
 import androidx.work.ListenableWorker
 import com.cruxcoach.android.notification.withCommunityLeg
+import com.cruxcoach.communityclient.AskGap
 import com.cruxcoach.communityclient.CommunityEndpoint
 import com.cruxcoach.communityclient.CommunityEvent
 import com.cruxcoach.communityclient.CommunityNotifyCheck
+import com.cruxcoach.communityclient.CommunityNotifyPoller
+import com.cruxcoach.communityclient.NotifyOutcome
 import com.cruxcoach.communityclient.CommunitySigner
 import com.cruxcoach.communityclient.CommunitySocket
 import com.cruxcoach.communityclient.CommunitySocketFactory
@@ -316,6 +319,75 @@ class CommunityNotifierTest {
         }
         CommunityNotifier(port, ListSink(), clock).run()
         assertTrue(ShadowLog.getLogsForTag("CommunityNotify").any { "outcome=FAILED" in it.msg })
+    }
+
+    @Test
+    fun onlyAFollowUp_asksWithinTheTenMinutes_andNotWithinAMinute() = runTest {
+        val relay = NotifyTestRelay(listOf(mention(1, t0 + 10), profile))
+        val port = FakePort(relay)
+        val notifier = CommunityNotifier(port, ListSink(), clock)
+        assertEquals(NotifyRun.CHECKED, notifier.runGated())
+
+        now += 30
+        assertEquals(NotifyRun.TOO_SOON, notifier.runGated(followUp = true), "not within a minute of a check")
+        now += 30
+        assertEquals(NotifyRun.CHECKED, notifier.runGated(followUp = true))
+        now += 120
+        assertEquals(NotifyRun.TOO_SOON, notifier.runGated(), "every other run keeps the 10 minutes")
+        assertEquals(NotifyRun.CHECKED, notifier.runGated(followUp = true))
+        assertEquals(3, relay.opened)
+
+        // Back on screen before it ran: it asks nothing.
+        port.screen = true
+        now += 120
+        assertEquals(NotifyRun.ON_SCREEN, notifier.runGated(followUp = true))
+        port.screen = false
+        port.usesAmber = true
+        assertEquals(NotifyRun.AMBER, notifier.runGated(followUp = true))
+        assertEquals(3, relay.opened)
+
+        port.usesAmber = false
+        notifier.run(followUp = true)
+        assertTrue(ShadowLog.getLogsForTag("CommunityNotify").any { "outcome=" in it.msg && "follow_up=true" in it.msg })
+    }
+
+    @Test
+    fun theFollowUps_neverHoldBackTheRegularCheck_andNoTwoChecksComeWithinAMinute() = runTest {
+        val relay = NotifyTestRelay(listOf(mention(1, t0 + 10), profile))
+        val notifier = CommunityNotifier(FakePort(relay), ListSink(), clock)
+        assertEquals(NotifyRun.CHECKED, notifier.runGated())
+
+        // The app is left 15 minutes later: follow-ups at 1, 3 and 8 minutes, the worker at 2 and 17.
+        val left = now + 900
+        now = left + 60
+        assertEquals(NotifyRun.CHECKED, notifier.runGated(followUp = true))
+        now = left + 90
+        assertEquals(NotifyRun.TOO_SOON, notifier.runGated(), "not within a minute of a follow-up")
+        now = left + 120
+        assertEquals(NotifyRun.CHECKED, notifier.runGated(), "a follow-up does not hold the regular check back")
+        now = left + 180
+        assertEquals(NotifyRun.CHECKED, notifier.runGated(followUp = true))
+        now = left + 480
+        assertEquals(NotifyRun.CHECKED, notifier.runGated(followUp = true))
+        now = left + 1_020
+        assertEquals(NotifyRun.CHECKED, notifier.runGated(), "15 minutes after the last regular check, 9 after the last follow-up")
+        assertEquals(6, relay.opened)
+    }
+
+    @Test
+    fun twoRunsThatPassedTheGateTogether_connectOnce() = runTest {
+        val relay = NotifyTestRelay(listOf(mention(1, t0 + 10), profile))
+        val port = FakePort(relay)
+        val target = port.target()!!
+        val gap = AskGap(CommunityNotifier.FOLLOW_UP_GAP_SECONDS, CommunityNotifier.FOLLOW_UP_GAP_SECONDS, followUp = true)
+        // Follow-ups released at once (the network back, a battery-saving window), with the worker.
+        val first = CommunityNotifyPoller(port.state, clock)
+        val second = CommunityNotifyPoller(port.state, clock)
+        assertTrue(first.mayAsk(gap) && second.mayAsk(gap), "both passed the gate")
+
+        assertEquals(NotifyOutcome.CHECKED, first.poll(port.check(target), emptySet(), emptySet(), emptyMap(), gap = gap).outcome)
+        assertEquals(NotifyOutcome.TOO_SOON, second.poll(port.check(target), emptySet(), emptySet(), emptyMap(), gap = gap).outcome)
+        assertEquals(1, relay.opened, "one connection, one sign-in")
     }
 
     @Test
