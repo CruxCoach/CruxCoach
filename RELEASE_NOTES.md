@@ -1,7 +1,35 @@
 # CruxCoach 0.2.6 — 2026-12-01
 
-A fix release for 0.2.5. It also makes logs at different angles count the way the board makers' apps
-count them.
+This release brings the CruxCoach community into the app and shows several routes on a Quantum wall,
+told apart by colour. It also fixes 0.2.5 and makes logs at different angles count the way the board
+makers' apps count them.
+
+## Highlights
+- **The community in the app.** Settings → Community: "Join" leads through the rules and a nickname
+  to the rooms, without a second app. Rooms, forums and threads with reactions, mentions and unread
+  counts, pictures and files, and direct messages with up to eight others. The room list and recent
+  messages show at once, also offline. The community gets an account of its own, separate from your
+  public CruxCoach profile; "Already a member?" takes the key you exported from the Buzz app.
+- **Search and notifications.** Search finds messages, rooms and people. Notifications work without
+  Google services, for mentions, replies and direct messages: in the background the app asks about
+  every 15 minutes, so they can be late, and there are none with Amber. Each room has a level (all
+  messages, mentions and replies, or muted), and a bell follows a thread or keeps it quiet; these
+  choices stay on this phone.
+- **Nothing lost, no waiting.** Rooms and threads open where you left them, and text you did not
+  send stays. A message you send is on screen at once and gets a tick once the server has stored it.
+  The community signs in again moments after the network is back, direct messages show their newest
+  message, and while CruxCoach is open a mention or reply in another room notifies within about a
+  second.
+- **What the community server sees.** Nothing is end-to-end encrypted: the server's operator can
+  read everything, private rooms and direct messages included. Any member with the link to a picture
+  or file can open it. Deleting only hides a message. Message and people search runs on the server,
+  so it sees what you search for.
+- **Quantum: several routes by colour.** Every route on the wall is a dot in its colour at the top
+  of a climb's page; a tap lists them with the time they stay lit. The lamp shows the colour your
+  climb will get, and the plus lights it next to the others, up to four routes. When another route
+  holds a hold your climb needs, or the wall is full, the climb waits and lights by itself once the
+  holds are free, also after you left the page, for up to 30 minutes. Experimental, not yet tried on
+  a real board.
 
 ## Changes
 - **Per angle.** Tried and sent now count per climb and angle. A climb you sent at 40° is no longer
@@ -17,9 +45,9 @@ count them.
 - **All body readings.** "All entries" on the body page lists every reading by month, to correct or
   delete.
 - **Quantum: one route follows you.** The lamp lights your climb and turns it off again. Lighting
-  another climb replaces it, and swiping to the next climb takes the lit route along. Another route on
-  the wall is named at the top of the page; a tap lists them, with "Clear wall" for one somebody left
-  behind. Disconnecting turns your route off. START and TOP are written at the holds.
+  another climb replaces it, and swiping to the next climb takes the lit route along. Other routes
+  on the wall are dots at the top of the page; a tap lists them, with "Clear wall" for one somebody
+  left behind. Disconnecting turns your route off. START and TOP are written at the holds.
 - **Connect and light in one tap.** "Connect" on a climb's page lights the climb once the board is
   connected.
 - **Sort by grade or name** in the board browser.
@@ -52,7 +80,11 @@ count them.
 - The Shiny Wall account import waits for the catalogue instead of skipping entries.
 - Waistline 3.11.1 writes only today's row into its CSV (a Waistline bug); the import says so and
   points to the database backup, which has every day.
+- On Android 15 the background check for notifications could run while Android held the app's
+  network back, and then brought nothing. It now waits for a network.
 
 ## Compatibility
-CruxCoach 0.2.6 requires Android 9 or newer, like 0.2.5, and works without Google services. It updates
-0.2.5 in place, and backups from 0.2.5 restore in 0.2.6.
+CruxCoach 0.2.6 requires Android 9 or newer, like 0.2.5, and works without Google services. It
+updates 0.2.5 in place, and backups from 0.2.5 restore in 0.2.6. The community asks for no new
+permission. With Amber, or with a key brought from the Buzz app, the community account reaches
+another phone only through "Back up community account".
