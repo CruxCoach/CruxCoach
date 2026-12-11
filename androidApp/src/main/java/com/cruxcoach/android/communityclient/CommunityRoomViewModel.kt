@@ -287,8 +287,8 @@ class CommunityRoomViewModel internal constructor(
         val authors = stream.messages.flatMap { it.notice?.pubkeys ?: listOf(it.author) } +
             stream.threads.values.flatMap { it.participants } + forum.posts.map { it.author }
         c.requestProfiles(authors.distinct())
-        val loading = if (isForum) forum.loading else stream.loading
-        if (!loading && local.value.readMark == null) {
+        val answered = if (isForum) !forum.loading else firstPageIn(stream)
+        if (answered && local.value.readMark == null) {
             // Before the screen marks anything read: what was unread when the room opened.
             val mark = openReadMark(c.readState.readAt.value, channelId, System.currentTimeMillis() / 1000)
             local.update { if (it.readMark == null) it.copy(readMark = mark) else it }
@@ -314,7 +314,7 @@ class CommunityRoomViewModel internal constructor(
      * before positioning too (channel_detail_page.dart `_loadDeepLinkEvents`).
      */
     private fun catchUp(stream: StreamTimeline) {
-        if (caughtUp || stream.loading) return
+        if (caughtUp || !firstPageIn(stream)) return
         val mark = local.value.readMark ?: return
         // The page asked for is still on its way (a load that ends, also a failed one, raises the count).
         val asked = catchUpAskedAt

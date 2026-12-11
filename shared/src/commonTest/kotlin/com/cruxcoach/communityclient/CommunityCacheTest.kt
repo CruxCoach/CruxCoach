@@ -82,6 +82,16 @@ private object BrokenCache : CommunityCache {
     override suspend fun keepRooms(rooms: Set<String>) = error("disk broken")
 }
 
+/** [inner] behind a file that still opens (on the phone: 2 to 3 s on a cold start): every read waits for [opened]. */
+private class OpeningCache(val inner: MemoryCache = MemoryCache()) : CommunityCache by inner {
+    val opened = CompletableDeferred<Unit>()
+
+    override suspend fun load(view: CacheView): List<CommunityEvent> {
+        opened.await()
+        return inner.load(view)
+    }
+}
+
 /** Relay info with the relay's key; the window page waits for [page] (or fails with [fail]); other HTTP queries find nothing. */
 private class GatedHttp(private val silent: Boolean = false) : CommunityHttp {
     val page = CompletableDeferred<List<CommunityEvent>>()
@@ -419,6 +429,174 @@ class CommunityCacheTest {
         assertEquals(listOf(id(71), id(73)), thread.replies.map { it.id })
         assertEquals(setOf(id(70), id(71), id(73)), cache.ids(CacheView.thread(CHANNEL, id(70))))
         jobs.forEach(Job::cancel)
+        client.stop()
+        scope.cancel()
+    }
+
+    /**
+     * Device round 3b, D3-2: on a cold start the cache file took 2.2 to 2.6 s to open, and the room's
+     * first page waited for it although the session was ready long before. Now the page comes as
+     * soon as the session is, and what the file brings after it stays out (the relay decides).
+     */
+    @Test
+    fun aCacheStillOpening_doesNotHoldTheFirstPageBack_andWhatItBringsLaterStaysOut() = runTest {
+        val gone = message(90, now - 900)
+        val stays = message(91, now - 800)
+        val cache = OpeningCache().apply { inner.put(CacheView.stream(CHANNEL), gone, stays) }
+        stored += rooms
+        val http = GatedHttp()
+        val (client, scope) = newClient(cache, http)
+        signIn()
+        val views = mutableListOf<StreamTimeline>()
+        val job = scope.launch { client.streamTimeline(CHANNEL).collect { views += it } }
+        runCurrent()
+        answerRelay()
+        http.page.complete(listOf(stays, CommunityTestEvents.windowBounds(hasMore = false, next = null)))
+        runCurrent()
+        assertFalse(cache.opened.isCompleted)
+        assertFalse(views.last().loading, "the relay's page shows while the file still opens")
+        assertEquals(listOf(id(91)), views.last().messages.map { it.id })
+
+        cache.opened.complete(Unit)
+        runCurrent()
+        advanceTimeBy(CacheSaver.WRITE_PAUSE_MS + 1)
+        runCurrent()
+        assertEquals(listOf(id(91)), views.last().messages.map { it.id })
+        assertFalse(views.last().loading)
+        assertTrue(views.none { v -> v.messages.any { it.id == id(90) } }, "the deleted message never came back from the cache")
+        assertEquals(setOf(id(91)), cache.inner.ids(CacheView.stream(CHANNEL)), "the cache follows the page")
+        job.cancel()
+        client.stop()
+        scope.cancel()
+    }
+
+    @Test
+    fun aCacheStillOpening_doesNotHoldTheForumOrTheThreadBack() = runTest {
+        val cache = OpeningCache().apply {
+            inner.put(CacheView.forum(forumId), topic(60, now - 2 * day), topic(61, now - day))
+            inner.put(CacheView.thread(CHANNEL, id(70)), message(70, now - 3 * day), reply(71, 70, now - 2 * day), reply(72, 70, now - day))
+        }
+        stored += rooms + CommunityTestEvents.forumMetadata
+        stored += listOf(topic(61, now - day), topic(64, now - 300))
+        stored += listOf(message(70, now - 3 * day), reply(71, 70, now - 2 * day), reply(73, 70, now - 100))
+        val (client, scope) = newClient(cache, GatedHttp())
+        signIn()
+        val forums = mutableListOf<ForumView>()
+        val threads = mutableListOf<ThreadView>()
+        val jobs = listOf(
+            scope.launch { client.forum(forumId).collect { forums += it } },
+            scope.launch { client.thread(CHANNEL, id(70)).collect { threads += it } },
+        )
+        runCurrent()
+        answerRelay()
+        advanceTimeBy(CacheSaver.WRITE_PAUSE_MS + 1)
+        runCurrent()
+        assertFalse(cache.opened.isCompleted)
+        assertEquals(listOf(id(64), id(61)), forums.last().posts.map { it.id })
+        assertFalse(forums.last().loading)
+        assertEquals(listOf(id(71), id(73)), threads.last().replies.map { it.id })
+        assertFalse(threads.last().loading)
+        val shownForums = forums.size
+        val shownThreads = threads.size
+
+        cache.opened.complete(Unit)
+        runCurrent()
+        assertEquals(shownForums, forums.size, "nothing from the cache after the relay's topics")
+        assertEquals(shownThreads, threads.size, "nothing from the cache after the relay's replies")
+        assertTrue(forums.none { v -> v.posts.any { it.id == id(60) } })
+        assertTrue(threads.none { v -> v.replies.any { it.id == id(72) } })
+        jobs.forEach(Job::cancel)
+        client.stop()
+        scope.cancel()
+    }
+
+    @Test
+    fun offline_aCacheStillOpening_showsItsRowsOnceOpen_stillLoading() = runTest {
+        val cache = OpeningCache().apply {
+            inner.put(CacheView.stream(CHANNEL), message(10, now - 600))
+            inner.put(CacheView.forum(forumId), topic(20, now - 900))
+            inner.put(CacheView.thread(CHANNEL, id(10)), message(10, now - 600), reply(11, 10, now - 500))
+        }
+        val (client, scope) = newClient(cache, GatedHttp(silent = true))
+        val streams = mutableListOf<StreamTimeline>()
+        val forums = mutableListOf<ForumView>()
+        val threads = mutableListOf<ThreadView>()
+        val jobs = listOf(
+            scope.launch { client.streamTimeline(CHANNEL).collect { streams += it } },
+            scope.launch { client.forum(forumId).collect { forums += it } },
+            scope.launch { client.thread(CHANNEL, id(10)).collect { threads += it } },
+        )
+        runCurrent()
+        assertTrue(streams.isEmpty() && forums.isEmpty() && threads.isEmpty())
+
+        cache.opened.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(id(10)), streams.last().messages.map { it.id })
+        assertTrue(streams.last().loading, "only the cache spoke: no read mark moves")
+        assertEquals(listOf(id(20)), forums.last().posts.map { it.id })
+        assertTrue(forums.last().loading)
+        assertEquals(listOf(id(11)), threads.last().replies.map { it.id })
+        assertTrue(threads.last().loading)
+        jobs.forEach(Job::cancel)
+        client.stop()
+        scope.cancel()
+    }
+
+    /**
+     * The first page failed while the cache file still opened: still loading (the screen then moves
+     * no read mark and places nothing) until the file is read, and its rows show as still loading.
+     * Before, the failure said "not loading" with no rows, and the room took its read mark from it.
+     */
+    @Test
+    fun aFirstPageThatFailed_beforeTheCacheOpened_leavesTheCachedRowsStillLoading() = runTest {
+        val cache = OpeningCache().apply { inner.put(CacheView.stream(CHANNEL), message(50, now - 900)) }
+        stored += rooms
+        val http = GatedHttp().apply { fail = true }
+        refuse = { f -> "since" !in f && f["kinds"]?.jsonArray?.any { it.jsonPrimitive.int == CommunityKinds.STREAM_MESSAGE } == true }
+        val (client, scope) = newClient(cache, http)
+        signIn()
+        val views = mutableListOf<StreamTimeline>()
+        val job = scope.launch { client.streamTimeline(CHANNEL).collect { views += it } }
+        http.page.complete(emptyList())
+        runCurrent()
+        answerRelay()
+        assertTrue(views.last().messages.isEmpty() && views.last().error != null)
+        assertTrue(views.last().loading, "the cache file may still bring rows: still loading")
+
+        cache.opened.complete(Unit)
+        runCurrent()
+        val last = views.last()
+        assertEquals(listOf(id(50)), last.messages.map { it.id })
+        assertTrue(last.loading, "the cache's rows: no read mark moves, no \"New\" line")
+        assertTrue(last.error != null)
+        job.cancel()
+        client.stop()
+        scope.cancel()
+    }
+
+    /** The same with a file that holds nothing for the room: once it is read, the failure is no longer loading. */
+    @Test
+    fun aFirstPageThatFailed_beforeAnEmptyCacheOpened_endsLoadingOnceTheFileIsRead() = runTest {
+        val cache = OpeningCache()
+        stored += rooms
+        val http = GatedHttp().apply { fail = true }
+        refuse = { f -> "since" !in f && f["kinds"]?.jsonArray?.any { it.jsonPrimitive.int == CommunityKinds.STREAM_MESSAGE } == true }
+        val (client, scope) = newClient(cache, http)
+        signIn()
+        val views = mutableListOf<StreamTimeline>()
+        val job = scope.launch { client.streamTimeline(CHANNEL).collect { views += it } }
+        http.page.complete(emptyList())
+        runCurrent()
+        answerRelay()
+        assertTrue(views.last().loading && views.last().error != null, "the file is still being read")
+
+        cache.opened.complete(Unit)
+        runCurrent()
+        val last = views.last()
+        assertTrue(last.messages.isEmpty())
+        assertFalse(last.loading, "nothing to show: the failure as it is")
+        assertTrue(last.error != null)
+        job.cancel()
         client.stop()
         scope.cancel()
     }

@@ -1016,7 +1016,9 @@ class CommunityClient(
      * once from the cache, also offline, as still loading; from the first network page on the relay
      * decides what is there (deleted messages and taken-back reactions go), and the cache follows.
      * A first page that fails is asked for again once the session is back after a drop, or at once
-     * on [retry] (the room's "Retry"); until it comes, cached rows stay as still loading.
+     * on [retry] (the room's "Retry"); until it comes, cached rows stay as still loading. The cache
+     * is read next to the network, never before it: a cache file that is slow to open does not hold
+     * the first page back, and rows it brings after that page are left out.
      */
     fun streamTimeline(
         channelId: String,
@@ -1029,6 +1031,10 @@ class CommunityClient(
         var state = StreamTimeline()
         // When the relay's first page came; null while only the cache spoke.
         var answeredAt: Long? = null
+        // The cache's rows show (until the first page replaces them).
+        var cacheShown = false
+        // The first page failed while the cache was still being read: still loading until it is.
+        var failedBeforeCache = false
         fun emit(update: StreamTimeline.() -> StreamTimeline = { this }) {
             state = state.update().copy(messages = buffer.messages(), threads = buffer.threadSummaries(loadedReplies.value[channelId].orEmpty()))
             trySend(state)
@@ -1039,8 +1045,19 @@ class CommunityClient(
             answeredAt?.let { at -> if (isDm(channelId)) dmPreviews.viewed(channelId, buffer.events(), hiddenAuthors.value, at) }
         }
         try {
-            val saved = cached(CacheView.stream(channelId))
-            if (saved.isNotEmpty() && buffer.add(saved)) emit()
+            // Started first, so an open cache still shows before the network; one still opening
+            // shows only while the relay has not answered. Check and show run without a pause.
+            val cacheRead = launch(start = CoroutineStart.UNDISPATCHED) {
+                val saved = cached(CacheView.stream(channelId))
+                if (answeredAt != null) return@launch
+                if (saved.isEmpty()) {
+                    // Nothing to show after all: a first page that failed meanwhile is no longer loading.
+                    if (failedBeforeCache) emit { copy(loading = false) }
+                    return@launch
+                }
+                cacheShown = true
+                if (buffer.add(saved)) emit { copy(loading = true) }
+            }
             awaitReady()
             // Live events until the first page, laid over it: the page replaces what the cache showed.
             val beforePage = ArrayList<CommunityEvent>()
@@ -1103,8 +1120,10 @@ class CommunityClient(
                     session.query(listOf(CommunityFilters.streamHistory(channelId)))
                 } catch (e: Exception) {
                     if (e is kotlinx.coroutines.CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
-                    // What the cache showed stays, still as loading: no read mark moves on it.
-                    emit { copy(loading = saved.isNotEmpty(), error = e.message ?: "loading messages failed") }
+                    // What the cache showed stays, still as loading: no read mark moves on it. A cache
+                    // still being read counts as showing until it is: it may bring rows.
+                    failedBeforeCache = !cacheShown && cacheRead.isActive
+                    emit { copy(loading = cacheShown || failedBeforeCache, error = e.message ?: "loading messages failed") }
                     return false
                 }
                 replaceWith(history)
@@ -1117,6 +1136,7 @@ class CommunityClient(
             while (!firstPageLoaded()) {
                 merge(asked.receiveAsFlow(), flow<Unit> { session.state.first { it != SessionState.Ready }; this.emit(Unit) }).first()
                 awaitReady()
+                failedBeforeCache = false
                 emit { copy(loading = loading || messages.isEmpty(), error = null) }
             }
             retries.cancel()
@@ -1135,7 +1155,7 @@ class CommunityClient(
      * lookup by the replies' ids and from the room's live aux stream. The newest [pageSize]
      * events come first; earlier replies a page of [olderPageSize] at a time on [older]. The
      * replies loaded last show at once from the cache, also offline, as still loading, until the
-     * relay's first page replaces them.
+     * relay's first page replaces them. The cache is read next to the network, never before it.
      */
     fun thread(
         channelId: String,
@@ -1145,14 +1165,20 @@ class CommunityClient(
         olderPageSize: Int = CommunityFilters.THREAD_OLDER_PAGE,
     ): Flow<ThreadView> = channelFlow {
         val saver = CacheSaver(cache, CacheView.thread(channelId, rootId), scope) { CachePolicy.thread(it, rootId, clock.nowSeconds()) }
+        // Every view goes out under it; the relay's first one ends what the cache may show.
+        val lock = Mutex()
+        var relayShown = false
         try {
-            val saved = cached(CacheView.thread(channelId, rootId))
-            if (saved.isNotEmpty()) {
+            launch(start = CoroutineStart.UNDISPATCHED) {
+                val saved = cached(CacheView.thread(channelId, rootId))
+                if (saved.isEmpty()) return@launch
                 val shown = TimelineBuffer(channelId, topLevelOnly = false).apply { add(saved) }.messages()
-                send(ThreadView(shown.firstOrNull { it.id == rootId }, shown.filter { it.id != rootId }, loading = true))
+                lock.withLock {
+                    if (!relayShown) send(ThreadView(shown.firstOrNull { it.id == rootId }, shown.filter { it.id != rootId }, loading = true))
+                }
             }
             awaitReady()
-            threadFromRelay(channelId, rootId, older, pageSize, olderPageSize, saver)
+            threadFromRelay(channelId, rootId, older, pageSize, olderPageSize, saver, lock) { relayShown = true }
         } finally {
             saver.close()
         }
@@ -1165,9 +1191,11 @@ class CommunityClient(
         pageSize: Int,
         olderPageSize: Int,
         saver: CacheSaver,
+        lock: Mutex,
+        /** Told under [lock] right before the first view of the relay goes out. */
+        onShown: () -> Unit,
     ) {
         val buffer = TimelineBuffer(channelId, topLevelOnly = false)
-        val lock = Mutex()
         var repliesLoaded = false
         var rootLoaded = false
         var error: String? = null
@@ -1191,6 +1219,7 @@ class CommunityClient(
                 // Every row of the reply subscription tags the root, so all but the root are replies.
                 val all = buffer.messages()
                 rememberReplies(channelId, all.filter { it.id != rootId })
+                onShown()
                 send(
                     ThreadView(
                         all.firstOrNull { it.id == rootId }, all.filter { it.id != rootId },
@@ -1280,24 +1309,37 @@ class CommunityClient(
      * comments that is older than the loaded pages is looked up by id, so the newest activity is
      * always in the list. Edits and deletions of topics come by the topics' ids and from the
      * room's live aux stream; deleted topics are left out. The topics and comments loaded last show
-     * at once from the cache, also offline, as still loading, until the relay's replace them.
+     * at once from the cache, also offline, as still loading, until the relay's replace them. The
+     * cache is read next to the network, never before it.
      */
     fun forum(channelId: String, pageSize: Int = CommunityFilters.FORUM_PAGE, older: Flow<Unit> = emptyFlow()): Flow<ForumView> = channelFlow {
         val saver = CacheSaver(cache, CacheView.forum(channelId), scope) { CachePolicy.forum(it, clock.nowSeconds()) }
+        // Every view goes out under it; the relay's first one ends what the cache may show.
+        val lock = Mutex()
+        var relayShown = false
         try {
-            val saved = cached(CacheView.forum(channelId))
-            if (saved.isNotEmpty()) {
-                send(ForumBuffer(channelId).apply { addAll(saved) }.view(false, false, null, null, null, loading = true))
+            launch(start = CoroutineStart.UNDISPATCHED) {
+                val saved = cached(CacheView.forum(channelId))
+                if (saved.isEmpty()) return@launch
+                val shown = ForumBuffer(channelId).apply { addAll(saved) }.view(false, false, null, null, null, loading = true)
+                lock.withLock { if (!relayShown) send(shown) }
             }
             awaitReady()
-            forumFromRelay(channelId, pageSize, older, saver)
+            forumFromRelay(channelId, pageSize, older, saver, lock) { relayShown = true }
         } finally {
             saver.close()
         }
     }.conflate()
 
-    private suspend fun ProducerScope<ForumView>.forumFromRelay(channelId: String, pageSize: Int, older: Flow<Unit>, saver: CacheSaver) {
-        val lock = Mutex()
+    /** [onShown] is told under [lock] right before the first view of the relay goes out. */
+    private suspend fun ProducerScope<ForumView>.forumFromRelay(
+        channelId: String,
+        pageSize: Int,
+        older: Flow<Unit>,
+        saver: CacheSaver,
+        lock: Mutex,
+        onShown: () -> Unit,
+    ) {
         val forum = ForumBuffer(channelId)
         val lookedUp = HashSet<String>()
         var topicsLoaded = false
@@ -1320,6 +1362,7 @@ class CommunityClient(
         suspend fun update(change: () -> Boolean) = lock.withLock {
             // The first show waits for topics and comments, so the order by activity does not jump.
             if (change() && topicsLoaded && commentsLoaded) {
+                onShown()
                 send(forum.view(hasMore, loadingOlder, error, olderError, pagedThrough = cursor?.createdAt?.takeIf { hasMore }))
                 saver.changed { forum.events() }
             }

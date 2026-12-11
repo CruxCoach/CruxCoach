@@ -29,6 +29,14 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -37,6 +45,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * The room, forum and thread view models as a room opens, each with a real client whose cache
@@ -352,6 +361,148 @@ class CommunityRoomOpeningViewModelTest {
         assertTrue(vm.state.value.timeline.beforeContent)
         assertFalse(vm.send("Ich auch", emptyList()))
         assertTrue(c.outbox.items.value.isEmpty())
+        vm.viewModelScope.cancel()
+    }
+
+    /**
+     * A relay that lets the key in and answers each REQ from [events] (by kinds, authors, `#` tags
+     * and since), then EOSE. While [refuseHistory], the room's plain history (no `since`) gets
+     * CLOSED, as a relay that cannot read it answers.
+     */
+    private inner class Relay(private val events: List<CommunityEvent>) : CommunitySocketFactory {
+        @Volatile var refuseHistory = true
+
+        override fun open(url: String, listener: CommunitySocketListener): CommunitySocket {
+            listener.onOpen()
+            listener.onMessage("""["AUTH","challenge-1"]""")
+            return object : CommunitySocket {
+                override fun send(text: String): Boolean {
+                    val frame = Json.parseToJsonElement(text).jsonArray
+                    when (frame[0].jsonPrimitive.content) {
+                        "AUTH" -> listener.onMessage("""["OK","${frame[1].jsonObject.getValue("id").jsonPrimitive.content}",true,""]""")
+                        "REQ" -> {
+                            val sub = frame[1].jsonPrimitive.content
+                            val filters = frame.drop(2).map { it.jsonObject }
+                            if (refuseHistory && filters.any(::isHistory)) {
+                                listener.onMessage("""["CLOSED","$sub","error: database error"]""")
+                            } else {
+                                events.filter { e -> filters.any { matches(it, e) } }.forEach { listener.onMessage("""["EVENT","$sub",${it.toJson()}]""") }
+                                listener.onMessage("""["EOSE","$sub"]""")
+                            }
+                        }
+                    }
+                    return true
+                }
+
+                override fun close() = Unit
+            }
+        }
+    }
+
+    private fun values(filter: JsonObject, key: String) = (filter[key] as? JsonArray)?.map { it.jsonPrimitive.content }
+
+    /** The stream room's plain history: its messages, by its `h` tag, without `since`. */
+    private fun isHistory(filter: JsonObject) = "since" !in filter && "ids" !in filter &&
+        values(filter, "#h")?.contains(stream) == true && (filter["kinds"] as? JsonArray)?.any { it.jsonPrimitive.int == 9 } == true
+
+    private fun matches(filter: JsonObject, e: CommunityEvent): Boolean {
+        val kinds = (filter["kinds"] as? JsonArray)?.map { it.jsonPrimitive.int }
+        if (kinds != null && e.kind !in kinds) return false
+        if (values(filter, "ids")?.contains(e.id) == false) return false
+        if (values(filter, "authors")?.contains(e.pubkey) == false) return false
+        filter["since"]?.jsonPrimitive?.long?.let { if (e.createdAt < it) return false }
+        return filter.keys.filter { it.startsWith("#") }.all { key ->
+            val wanted = values(filter, key).orEmpty()
+            e.tags.any { it.size >= 2 && it[0] == key.drop(1) && it[1] in wanted }
+        }
+    }
+
+    /**
+     * The relay's info with its key. The room's first window page fails (HTTP 500) until [page] is
+     * set; an older page ([windows] with a cursor) is asked for and never answers. Other queries
+     * find nothing.
+     */
+    private inner class Http : CommunityHttp {
+        @Volatile var page: List<CommunityEvent>? = null
+        val windows = CopyOnWriteArrayList<String>()
+
+        override suspend fun get(url: String, headers: Map<String, String>) = HttpResult(200, """{"self":"$relayKey"}""")
+
+        override suspend fun post(url: String, body: String, headers: Map<String, String>): HttpResult {
+            if ("top_level" !in body) return HttpResult(200, "[]")
+            windows += body
+            if ("before_id" in body) awaitCancellation()
+            val events = page ?: return HttpResult(500, "down")
+            return HttpResult(200, events.joinToString(",", "[", "]") { it.toJson() })
+        }
+    }
+
+    /** The window page's bounds: more before it, from [oldest] on. */
+    private fun bounds(oldest: CommunityEvent) = CommunityEvent(
+        id(99), relayKey, now, 39006, listOf(listOf("d", "$stream:head"), listOf("h", stream)),
+        """{"has_more":true,"next_cursor":{"created_at":${oldest.createdAt},"id":"${oldest.id}"}}""", "5a".repeat(64),
+    )
+
+    /** "Retry" with the relay's page: three unread rows and more before them, so the room loads an older one before placing its list. */
+    private fun TestScope.retryWithAPageThatNeedsOlderOnes(vm: CommunityRoomViewModel, relay: Relay, http: Http) {
+        val page = listOf(message(20, now - 300), message(21, now - 200), message(22, now - 100))
+        http.page = page + bounds(page.first())
+        relay.refuseHistory = false
+        vm.retryConnection()
+        until("an older page asked for before the list is placed") { http.windows.any { "before_id" in it } }
+        until("the spinner while it loads") { vm.state.value.items.isEmpty() }
+        assertTrue(vm.state.value.loading)
+    }
+
+    /**
+     * Device round 3b review: the first page failed while the cache file still opened (a relay
+     * that refused the history, its window down). The room took that for the relay's answer: it
+     * took its read mark, showed the cache's rows with a "New" line, had no "Retry", and the page
+     * that came after "Retry" placed the list without the older pages before the first unread row.
+     */
+    @Test
+    fun aFirstPageThatFailedBeforeTheCacheOpened_movesNoReadMark_andTheRelaysPageStillCatchesUp() = runTest(main) {
+        val cache = OpeningCache(mapOf(CacheView.ROOMS to roomEvents, CacheView.stream(stream) to listOf(message(10, now - 900), message(11, now - 800))))
+        cache.list.complete(Unit)
+        val relay = Relay(roomEvents)
+        val http = Http()
+        val c = client(cache, relay, http)
+        val vm = CommunityRoomViewModel(holder(c), roomRoute(stream, "stream"))
+        shown(vm)
+
+        until("the first page failed") { vm.state.value.error != null }
+        val failed = vm.state.value
+        assertTrue(failed.loading, "the cache file may still bring rows: still loading")
+        assertEquals(ConnectionProblem.OFFLINE, failed.connection, "the line with \"Retry\"")
+        assertTrue(failed.items.isEmpty())
+
+        cache.rows.complete(Unit)
+        until("the cache's rows") { vm.state.value.items.isNotEmpty() }
+        assertTrue(vm.state.value.loading)
+        assertTrue(vm.state.value.items.none { it is TimelineItem.Message && it.newLine }, "no \"New\" line: only the cache spoke")
+
+        retryWithAPageThatNeedsOlderOnes(vm, relay, http)
+        vm.viewModelScope.cancel()
+    }
+
+    /** The same with a file that holds nothing for the room: the failure shows, and no read mark moves on it. */
+    @Test
+    fun aFirstPageThatFailed_withNothingCached_movesNoReadMark_andTheRelaysPageStillCatchesUp() = runTest(main) {
+        val cache = OpeningCache(mapOf(CacheView.ROOMS to roomEvents))
+        cache.list.complete(Unit)
+        val relay = Relay(roomEvents)
+        val http = Http()
+        val c = client(cache, relay, http)
+        val vm = CommunityRoomViewModel(holder(c), roomRoute(stream, "stream"))
+        shown(vm)
+        until("the first page failed") { vm.state.value.error != null }
+
+        cache.rows.complete(Unit)
+        until("the file was read: nothing in it") { !vm.state.value.loading }
+        assertTrue(vm.state.value.items.isEmpty())
+        assertFalse(vm.state.value.error.isNullOrEmpty())
+
+        retryWithAPageThatNeedsOlderOnes(vm, relay, http)
         vm.viewModelScope.cancel()
     }
 }

@@ -10,6 +10,7 @@ import com.cruxcoach.communityclient.NotifyState
 import com.cruxcoach.communityclient.OutgoingMessage
 import com.cruxcoach.communityclient.ReadStateBlob
 import com.cruxcoach.communityclient.RoomListItem
+import com.cruxcoach.communityclient.StreamTimeline
 import com.cruxcoach.communityclient.SystemNotice
 import com.cruxcoach.communityclient.ThreadSummary
 
@@ -348,6 +349,14 @@ fun shownReadUpTo(readMark: Long?, reachedUpTo: Long, marks: Map<String, Long>, 
  */
 fun firstPageProblem(loading: Boolean, error: String?): ConnectionProblem? =
     if (loading && error != null) ConnectionProblem.OFFLINE else null
+
+/**
+ * Whether the relay's first page of [stream] is in, so the room may take its read mark and place
+ * its list: not while it loads, nor after an error with no rows (then the read mark waits for the
+ * page after "Retry"). A failed first page that live events have since put rows into still counts
+ * as in: a known gap, left for a follow-up.
+ */
+fun firstPageIn(stream: StreamTimeline): Boolean = !stream.loading && !(stream.error != null && stream.messages.isEmpty())
 
 /**
  * The name of room [channelId] in the notification state ([NotifyState.rooms], kept with the room
