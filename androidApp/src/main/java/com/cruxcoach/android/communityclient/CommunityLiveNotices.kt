@@ -9,8 +9,6 @@ import com.cruxcoach.communityclient.NotifyStateStore
 import com.cruxcoach.communityclient.UnixClock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withTimeoutOrNull
 
 /** What the open app's session gives the notifications; nothing of it names a Quartz type, so tests fake it. */
 internal interface LiveNoticeSource {
@@ -39,19 +37,13 @@ internal class ClientLiveSource(private val client: CommunityClient) : LiveNotic
     override fun marks(): Map<String, Long> = client.readState.readAt.value
     override fun rooms(): List<NotifyRoom> = notifyRoomsOf(client.rooms.value.rooms)
 
-    override suspend fun names(pubkeys: Set<String>): Map<String, String> {
-        val missing = pubkeys - client.profiles.value.keys
-        if (missing.isNotEmpty()) {
-            // As the background check does: the sender's profile only for a message that notifies.
-            client.requestProfiles(missing)
-            withTimeoutOrNull(NAME_WAIT_MS) { client.profiles.first { known -> missing.all { it in known } } }
-        }
-        val profiles = client.profiles.value
-        return pubkeys.mapNotNull { key -> profiles[key]?.label?.let { key to it } }.toMap()
-    }
+    // As the background check does: the sender's profile only for a message that notifies. A
+    // sender the relay answered without a profile is not waited for.
+    override suspend fun names(pubkeys: Set<String>): Map<String, String> =
+        client.awaitProfiles(pubkeys, NAME_WAIT_MS).mapNotNull { (key, profile) -> profile.label?.let { key to it } }.toMap()
 
     private companion object {
-        /** A name the session does not know yet is waited for this long; then the notification goes without it. */
+        /** A name still asked for is waited for this long at most; then the notification goes without it. */
         const val NAME_WAIT_MS = 1_000L
     }
 }

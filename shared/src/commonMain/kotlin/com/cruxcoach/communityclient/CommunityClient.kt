@@ -250,6 +250,9 @@ class CommunityClient(
     private val profilesLock = Mutex()
     private val requestedProfiles = HashSet<String>()
 
+    /** Keys the relay answered without a profile, as long as this client runs: nobody waits for their names again. */
+    private val withoutProfile = MutableStateFlow<Set<String>>(emptySet())
+
     /** Search: messages on the relay (offline: in the cache), rooms in the list, people ([CommunitySearch]). */
     val search: CommunitySearch = CommunitySearch(
         find = { api.query(listOf(it)) },
@@ -897,9 +900,30 @@ class CommunityClient(
                     }
                 val shown = events.filter { it.kind == CommunityKinds.PROFILE }
                 saveToCache { it.add(CacheView.PROFILES, shown, CachePolicy.MAX_PROFILES) }
-                mergeProfiles(shown.mapNotNull { CommunityProfile.fromEvent(it, owners) })
+                val found = shown.mapNotNull { CommunityProfile.fromEvent(it, owners) }
+                mergeProfiles(found)
+                val named = found.mapTo(HashSet()) { it.pubkey }
+                val nameless = chunk.filter { it !in named }
+                if (nameless.isNotEmpty()) withoutProfile.update { it + nameless }
             }
         }
+    }
+
+    /**
+     * The profiles of those of [pubkeys] that have one, asked for if need be ([requestProfiles]).
+     * Waits at most [timeoutMs], and only while a query for one of them is still open: a key the
+     * relay answered without a profile is not waited for again.
+     */
+    suspend fun awaitProfiles(pubkeys: Set<String>, timeoutMs: Long): Map<String, CommunityProfile> {
+        val open = pubkeys.filter { it.isHex(64) && it !in _profiles.value && it !in withoutProfile.value }
+        if (open.isNotEmpty()) {
+            requestProfiles(open)
+            withTimeoutOrNull(timeoutMs) {
+                combine(_profiles, withoutProfile) { known, without -> open.all { it in known || it in without } }.first { it }
+            }
+        }
+        val known = _profiles.value
+        return pubkeys.mapNotNull { key -> known[key]?.let { key to it } }.toMap()
     }
 
     /**
