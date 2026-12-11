@@ -35,6 +35,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -58,18 +59,23 @@ class NotificationPollWorker @AssistedInject constructor(
 
     override suspend fun doWork(): Result {
         logPollStart(network, applicationContext.getSystemService(ConnectivityManager::class.java), runAttemptCount)
-        val result = try {
-            queueManager.cleanupExpired()
-            queueManager.drainQueue()
-            pollAnnouncements()
-            pollDmReplies()
-            Result.success()
-        } catch (e: Exception) {
-            Log.e(TAG, "Poll failed", e)
-            Result.retry()
-        }
-        // Community mentions and replies: its own short leg, which never changes the result.
-        return withCommunityLeg(result) { communityNotifier.run() }
+        // Community mentions and replies: their own short leg next to the Nostr legs, so they never
+        // wait for the Nostr relays; it never changes the result.
+        return withCommunityLeg(
+            legs = {
+                try {
+                    queueManager.cleanupExpired()
+                    queueManager.drainQueue()
+                    pollAnnouncements()
+                    pollDmReplies()
+                    Result.success()
+                } catch (e: Exception) {
+                    Log.e(TAG, "Poll failed", e)
+                    Result.retry()
+                }
+            },
+            leg = { communityNotifier.run() },
+        )
     }
 
     private suspend fun pollAnnouncements() {
@@ -364,18 +370,27 @@ class NotificationPollWorker @AssistedInject constructor(
 }
 
 /**
- * Runs [leg] after the worker's own legs and returns [result] as they left it: the community leg
- * never fails the worker and never asks WorkManager for a retry.
+ * Runs the community [leg] next to the worker's own [legs] and returns what [legs] decided: the
+ * community leg never waits for them (their relays connect one after another and may take 30 s
+ * each), never fails the worker and never asks WorkManager for a retry. A worker that is stopped
+ * cancels both; the call ends once both have.
  */
-internal suspend fun withCommunityLeg(result: ListenableWorker.Result, leg: suspend () -> Unit): ListenableWorker.Result {
-    try {
-        leg()
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Log.w("NotificationPollWorker", "event=community_leg_error type=${e.javaClass.simpleName}")
+internal suspend fun withCommunityLeg(
+    legs: suspend () -> ListenableWorker.Result,
+    leg: suspend () -> Unit,
+): ListenableWorker.Result = coroutineScope {
+    val community = launch {
+        try {
+            leg()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("NotificationPollWorker", "event=community_leg_error type=${e.javaClass.simpleName}")
+        }
     }
-    return result
+    val result = legs()
+    community.join()
+    result
 }
 
 internal object AnnouncementPollingPolicy {

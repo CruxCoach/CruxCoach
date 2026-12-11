@@ -299,7 +299,7 @@ class CommunityNotifierTest {
         val notifier = CommunityNotifier(port, ListSink(), clock)
         val started = currentTime
 
-        val result = withCommunityLeg(ListenableWorker.Result.success()) { notifier.run() }
+        val result = withCommunityLeg({ ListenableWorker.Result.success() }) { notifier.run() }
 
         assertEquals(ListenableWorker.Result.success(), result)
         assertTrue(currentTime - started <= CommunityNotifier.LEG_TIMEOUT_MS, "ended after ${currentTime - started} ms")
@@ -311,8 +311,8 @@ class CommunityNotifierTest {
     @Test
     fun aFailingLeg_neverFailsOrRetriesTheWorker() = runTest {
         val retry = ListenableWorker.Result.retry()
-        assertEquals(retry, withCommunityLeg(retry) { error("made-up failure") })
-        assertEquals(ListenableWorker.Result.success(), withCommunityLeg(ListenableWorker.Result.success()) { error("made-up failure") })
+        assertEquals(retry, withCommunityLeg({ retry }) { error("made-up failure") })
+        assertEquals(ListenableWorker.Result.success(), withCommunityLeg({ ListenableWorker.Result.success() }) { error("made-up failure") })
         // The notifier catches what its port throws; the run ends as FAILED.
         val port = object : CommunityNotifyPort by FakePort(NotifyTestRelay()) {
             override fun permission(): NotifyPermission = error("made-up failure")
