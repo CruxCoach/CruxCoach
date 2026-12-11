@@ -42,8 +42,10 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -206,6 +208,9 @@ internal fun Timeline(state: RoomScreenState, actions: RoomActions, listState: L
     // at the newest row: a lazy list starts at its first row, and the effects run after that frame.
     // [1]: that frame showed a link's or a search's message, which the effects take as not seen yet.
     val opened = remember(listState) { booleanArrayOf(false, false) }
+    // Reactions on their way are drawn at once, without a new state (PendingReactions): read here,
+    // so the hold below runs for a chip they add or take away as for a new state.
+    actions.reactionsOnTheWay?.count()
     SideEffect {
         if (!opened[0]) {
             opened[0] = true
@@ -213,6 +218,25 @@ internal fun Timeline(state: RoomScreenState, actions: RoomActions, listState: L
                 opened[1] = start.atFocus
                 listState.requestScrollToItem(start.index, start.offset)
             }
+        } else if (holdsNewest(scroll, listState, cachedOnly)) {
+            // At the newest row, a change (new rows, a reaction's chip, a line above the list) keeps it
+            // right above the composer in this very frame: a lazy list keeps its first row instead.
+            listState.requestScrollToItem(items.lastIndex, PAST_LAST_ROW)
+        }
+    }
+    // The list's height changes (a line above it comes or goes, the composer grows, the keyboard):
+    // at the newest row, that row stays right above the composer in the frame it changes.
+    val resized = remember(listState, scroll) {
+        var height = -1
+        Modifier.layout { measurable, constraints ->
+            val before = height
+            height = constraints.maxHeight
+            // Before the list measures: its layout in this frame starts from the newest row.
+            if (before >= 0 && before != height && Snapshot.withoutReadObservation { holdsNewest(scroll, listState, cachedOnly) }) {
+                listState.requestScrollToItem(Snapshot.withoutReadObservation { rows.lastIndex }, PAST_LAST_ROW)
+            }
+            val placeable = measurable.measure(constraints)
+            layout(placeable.width, placeable.height) { placeable.place(0, 0) }
         }
     }
     // A message's Markdown shows a frame after its row came, and the row grows ([LocalMarkdownGrows]):
@@ -382,7 +406,7 @@ internal fun Timeline(state: RoomScreenState, actions: RoomActions, listState: L
     Box(Modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalMarkdownGrows provides grows) {
             LazyColumn(
-                Modifier.fillMaxSize().testTag("community_timeline"),
+                Modifier.fillMaxSize().then(resized).testTag("community_timeline"),
                 state = listState,
                 contentPadding = PaddingValues(vertical = 8.dp),
                 // Few rows sit at the bottom, above the composer, as in every chat.

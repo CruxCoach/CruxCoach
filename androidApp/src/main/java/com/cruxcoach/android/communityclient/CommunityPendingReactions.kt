@@ -46,6 +46,9 @@ class PendingReactions(
         pending.remove(messageId to emoji)
     }
 
+    /** How many reactions are on their way; read in a composition, it runs again whenever one comes or goes. */
+    fun count(): Int = pending.size
+
     /** [message] as drawn: with the user's reactions on their way. */
     fun on(message: CommunityMessage, me: String): CommunityMessage {
         if (pending.isEmpty()) return message
