@@ -82,17 +82,18 @@ internal val LocalMarkdownGrows = staticCompositionLocalOf<(() -> Unit)?> { null
  * one paragraph of exactly these characters: one line without space at either end, no character
  * that can start Markdown within a line (emphasis, code, links, HTML, entities, escapes, tables,
  * strikethrough), no block mark at its start (heading, quote, list, rule, a number with `.` or
- * `)`), and nothing autolinks turns into a link (`://`, `www.`, an e-mail's `@`). Anything else,
+ * `)`), and nothing autolinks turns into a link (`://`, `www.`, an e-mail's `@`). A mention's `@`
+ * (at the start or after a space: no e-mail has nothing before it) stays plain. Anything else,
  * also what would only look the same ("2.5 Stunden"), goes to Markdown.
  */
 internal fun isPlainParagraph(source: String): Boolean =
     source.isNotEmpty() && !source.first().isWhitespace() && !source.last().isWhitespace() &&
-        source.none { it.isISOControl() || it in MARKDOWN_CHARS } &&
+        source.indices.none { i -> source[i].let { it.isISOControl() || it in MARKDOWN_CHARS || it == '@' && i > 0 && !source[i - 1].isWhitespace() } } &&
         source.first() !in BLOCK_STARTS && !ORDERED_ITEM.containsMatchIn(source) &&
         !source.contains("://") && !source.contains("www.", ignoreCase = true)
 
-/** Characters that can start Markdown anywhere in a line (`>` also opens a quote, `*` a list). */
-private const val MARKDOWN_CHARS = "\\`*_[]<>&~|@"
+/** Characters that can start Markdown anywhere in a line (`>` also opens a quote, `*` a list); `@` see [isPlainParagraph]. */
+private const val MARKDOWN_CHARS = "\\`*_[]<>&~|"
 
 /** Characters that can open a block at the start of a line: heading, list, rule, setext line. */
 private const val BLOCK_STARTS = "#-+="

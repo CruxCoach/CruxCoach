@@ -49,6 +49,10 @@ class CommunityMarkdownFirstFrameTest {
         "C# und F# 😀",
         "\"Zitat\" und 'so', 100 % sicher",
         "Ein langer Satz über das Bouldern an der Wand, der mehr als eine Zeile braucht und deshalb umbricht, wie lange Nachrichten es tun.",
+        // Device round 3c, G3c-2: a mention's row was empty in its first frame, as for Markdown.
+        "@Mira kommst du morgen?",
+        "Bin um 7 da @Jonas Kraft @Mira",
+        "Wer kommt? @Kai.B",
     )
 
     @Test
@@ -61,7 +65,7 @@ class CommunityMarkdownFirstFrameTest {
     fun whatMayBeMarkdown_goesToTheRenderer() {
         listOf(
             "**fett**", "_kursiv_", "a*b", "`code`", "[Link](https://example.org)", "<b>fett</b>", "Tom &amp; Jerry", "a\\b",
-            "~~weg~~", "a|b", "kai@example.org", "https://example.org", "siehe WWW.example.org", "# Titel", "#Titel", "- Punkt",
+            "~~weg~~", "a|b", "kai@example.org", "@Mira kai@example.org", "(@Mira)", "Mail an x@y.de", "@@Mira", "https://example.org", "siehe WWW.example.org", "# Titel", "#Titel", "- Punkt",
             "+ Punkt", "= x", "1. Punkt", "2) Punkt", "2.5 Stunden", "> Zitat", "---", " eingerückt", "Ende ", "zwei\nZeilen",
             "Tab\tTab", "", " ", "x\u0000y", "Bild !⁠[x](y)",
         ).forEach { assertFalse(isPlainParagraph(it), it) }
