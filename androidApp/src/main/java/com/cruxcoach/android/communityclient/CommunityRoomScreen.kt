@@ -254,13 +254,15 @@ fun CommunityRoomContent(
                 bottomBar = { BottomBar(state, actions, attach, draft) },
             ) { padding ->
                 Box(Modifier.fillMaxSize().padding(padding)) {
+                    // The timing marks (switched on for measuring): the forum's first frame with its topics, or why there are none.
+                    CommunityShownMark(CommunityView.Surface.ROOM, ready = !state.loading || state.topics.isNotEmpty())
                     ForumList(state, actions, forumState, onNewTopic = if (canPost) ({ topicDraft.open = true }) else null)
                 }
             }
         } else {
             // A room's timeline has a bar at the bottom once the room is known (the composer, the join or read-only bar).
             TimelineFrame(snackbar, top = { RoomTop(state, actions) }, bottom = if (state.room != null) ({ BottomBar(state, actions, attach, draft) }) else null) {
-                Timeline(state, actions, listState, scroll)
+                Timeline(state, actions, listState, scroll, mark = CommunityView.Surface.ROOM)
             }
         }
         if (state.infoOpen) RoomInfoCard(state.header, actions.onCloseInfo)

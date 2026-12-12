@@ -96,7 +96,11 @@ internal class CommunityLiveNotices(
         // changed (its state may be gone): nothing shows, and nothing is written.
         if (room in onScreen() || port.blocked() != null || port.target() != target) return 0
         val post = poller.live(items, rooms, source.marks(), names)
-        if (post.isNotEmpty()) sink.post(target, post)
+        if (post.isNotEmpty()) {
+            sink.post(target, post)
+            // For measuring delivery on a phone: each one's age and source, silent unless switched on there.
+            CommunityPerf.noticesPosted(post, clock.nowSeconds(), NotifySource.LIVE)
+        }
         Log.i(TAG, "event=community_notify_live posted=${post.size}")
         return post.size
     }

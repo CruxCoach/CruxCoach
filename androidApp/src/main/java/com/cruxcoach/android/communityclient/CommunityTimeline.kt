@@ -176,9 +176,12 @@ fun rememberTimelineScroll(): TimelineScroll =
  * main thread; a line of plain words is drawn at once, see [CommunityMarkdown]), and a lazy list
  * keeps its first row in place, so the start would slide away. The list therefore holds the
  * anchor of [scroll] until the user scrolls.
+ *
+ * [mark]: the screen whose first frame with its rows placed and their Markdown shown (or the reason
+ * there are none) the timing marks wait for ([CommunityShownMark]).
  */
 @Composable
-internal fun Timeline(state: RoomScreenState, actions: RoomActions, listState: LazyListState, scroll: TimelineScroll) {
+internal fun Timeline(state: RoomScreenState, actions: RoomActions, listState: LazyListState, scroll: TimelineScroll, mark: CommunityView.Surface? = null) {
     val sends = actions.justSent
     // A message just sent is drawn in the frame after the tap, before the state has it; the list goes down to it in that frame.
     val items = sends?.rows(state.items) ?: state.items
@@ -193,6 +196,8 @@ internal fun Timeline(state: RoomScreenState, actions: RoomActions, listState: L
         }
     }
     if (items.isEmpty()) {
+        // No rows to place: once the spinner gives way to the reason, that is the content.
+        if (mark != null && !state.loading) CommunityShownMark(mark, ready = true)
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             if (state.loading) CircularProgressIndicator()
             else Text(state.error ?: stringResource(R.string.community_client_no_messages), textAlign = TextAlign.Center, modifier = Modifier.padding(32.dp))
@@ -233,6 +238,9 @@ internal fun Timeline(state: RoomScreenState, actions: RoomActions, listState: L
             listState.requestScrollToItem(items.lastIndex, PAST_LAST_ROW)
         }
     }
+    // The timing marks (switched on for measuring): this frame draws the rows where the opening above
+    // placed them, the next one their Markdown (with rows of plain words only, the line comes a frame late).
+    if (mark != null) CommunityShownMark(mark, ready = true, markdown = true)
     // The list's height changes (a line above it comes or goes, the composer grows, the keyboard):
     // at the newest row, that row stays right above the composer in the frame it changes. So does
     // the place the rows first come in, measured again in their first frame (a window measure takes

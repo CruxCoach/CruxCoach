@@ -400,4 +400,30 @@ class CommunityNotifierTest {
             assertTrue(secret !in logs, "the log names $secret: $logs")
         }
     }
+
+    @Test
+    fun theAgeLine_isSilentUnlessSwitchedOnOnThePhone() = runTest {
+        val sink = ListSink()
+        CommunityNotifier(FakePort(NotifyTestRelay(listOf(mention(1, t0 + 10), profile))), sink, clock).run()
+        assertEquals(1, sink.posted.size)
+        assertEquals(emptyList(), ShadowLog.getLogsForTag(CommunityPerf.TAG).map { it.msg })
+    }
+
+    @Test
+    fun switchedOn_eachNotificationLogsItsAgeAndSource_andNoContent() = runTest {
+        // As `adb shell setprop log.tag.CommunityPerf DEBUG` does on a phone.
+        ShadowLog.setLoggable(CommunityPerf.TAG, Log.DEBUG)
+        try {
+            val sink = ListSink()
+            CommunityNotifier(FakePort(NotifyTestRelay(listOf(mention(1, t0 + 10), profile))), sink, clock).run()
+            assertEquals(1, sink.posted.size)
+            val lines = ShadowLog.getLogsForTag(CommunityPerf.TAG).map { it.msg }
+            assertEquals(listOf("event=community_notify_age age_s=90 source=poll reason=mention count=1"), lines)
+            for (secret in listOf("Treffen", "Fels", "Mira", "Stein", "Boulderhalle", room, alice, me)) {
+                assertTrue(lines.none { secret in it }, "the line names $secret: $lines")
+            }
+        } finally {
+            ShadowLog.setLoggable(CommunityPerf.TAG, Log.INFO)
+        }
+    }
 }

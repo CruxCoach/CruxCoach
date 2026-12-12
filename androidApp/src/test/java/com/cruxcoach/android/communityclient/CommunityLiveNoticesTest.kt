@@ -249,6 +249,35 @@ class CommunityLiveNoticesTest {
     }
 
     @Test
+    fun theAgeLine_isSilentUnlessSwitchedOnOnThePhone() = runTest {
+        val sink = ListSink()
+        assertEquals(1, live(FakePort(), sink).onMessage(FakeSource(), msg(1, tags = listOf(namesMe))))
+        assertEquals(1, sink.posted.size)
+        assertEquals(emptyList(), ShadowLog.getLogsForTag(CommunityPerf.TAG).map { it.msg })
+    }
+
+    @Test
+    fun switchedOn_eachNotificationLogsItsAgeAndTheLiveSource_andNoContent() = runTest {
+        // As `adb shell setprop log.tag.CommunityPerf DEBUG` does on a phone.
+        ShadowLog.setLoggable(CommunityPerf.TAG, Log.DEBUG)
+        try {
+            val sink = ListSink()
+            val notices = live(FakePort(), sink)
+            assertEquals(1, notices.onMessage(FakeSource(), msg(1, tags = listOf(namesMe), at = now - 3)))
+            // A message that notifies nothing logs nothing.
+            assertEquals(0, notices.onMessage(FakeSource(), msg(2)))
+            assertEquals(1, sink.posted.size)
+            val lines = ShadowLog.getLogsForTag(CommunityPerf.TAG).map { it.msg }
+            assertEquals(listOf("event=community_notify_age age_s=3 source=live reason=mention count=1"), lines)
+            for (secret in listOf("Treffen", "Fels", "Mira", "Stein", "Boulderhalle", room, alice, me)) {
+                assertTrue(lines.none { secret in it }, "the line names $secret: $lines")
+            }
+        } finally {
+            ShadowLog.setLoggable(CommunityPerf.TAG, Log.INFO)
+        }
+    }
+
+    @Test
     fun theLog_namesNoMessageNoPersonAndNoRoom() = runTest {
         live(FakePort(), ListSink()).onMessage(FakeSource(), msg(1, tags = listOf(namesMe)))
         val logs = ShadowLog.getLogs().filter { it.type >= Log.DEBUG }.joinToString("\n") { it.msg }
