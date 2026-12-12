@@ -661,6 +661,9 @@ class BoardBrowserViewModel @Inject constructor(
         }
     }
 
+    /** When each climb was last logged at one wall [angle], by canonical uuid: see [ensureLastClimbedLoaded]. */
+    private class LastClimbed(val angle: Int, val byClimb: Map<String, String>)
+
     // Cached user climb status sets of ONE wall angle, reused for client-side
     // filtering. Status is per climb AND angle, like the board makers' apps:
     // browsing another angle loads that angle's sets, and refreshBoardData
@@ -674,6 +677,10 @@ class BoardBrowserViewModel @Inject constructor(
     // The rows' own-log lookup built from the two caches above; reused while its angle is browsed.
     @Volatile
     private var logLookup: ClimbLogLookup? = null
+    // When each climb was last logged at ONE wall angle, for the "last climbed" order. Read only while that
+    // order is chosen; dropped together with statusSets after a new log.
+    @Volatile
+    private var lastClimbedCache: LastClimbed? = null
     // Ignored climbs ("Quatsch" the user never wants suggested). Loaded once
     // like the status sets and applied as an always-on client-side filter to
     // every fetched page (the ignored UUIDs live in the encrypted SecureDB,
@@ -1064,6 +1071,7 @@ class BoardBrowserViewModel @Inject constructor(
         statusSets = null
         sentAnglesByClimb = null
         logLookup = null
+        lastClimbedCache = null
         hiddenLoaded = false
         // Latest-wins: cancel any in-flight refresh so a rapid board switch
         // doesn't stack multiple full query sets on the single DB connection.
@@ -1522,6 +1530,20 @@ class BoardBrowserViewModel @Inject constructor(
         null
     }
 
+    /** When each climb was last logged at [angle] (a send or an attempt), by canonical uuid: cached like the
+     *  status sets, and read anew for another angle or after a log dropped the cache. */
+    private suspend fun ensureLastClimbedLoaded(angle: Int): Map<String, String> {
+        lastClimbedCache?.takeIf { it.angle == angle }?.let { return it.byClimb }
+        val byClimb = PerfLogger.traceQuery("getUserLastClimbedAtAngle") {
+            lastClimbedByCanonicalClimb(
+                personalBoardRepo.getUserLastClimbedAtAngle(angle.toLong()),
+                boardRepository::canonicalizeClimbUuids,
+            )
+        }
+        PerfLogger.milestone("Last-climbed dates loaded (angle=$angle, climbs=${byClimb.size})")
+        return byClimb.also { lastClimbedCache = LastClimbed(angle, it) }
+    }
+
     /** The status sets [f] filters by: those of its angle, read only when a
      *  status is selected (without one, every status filter is a no-op). */
     private suspend fun statusSetsFor(f: BrowserFilterState): StatusSets =
@@ -1772,6 +1794,9 @@ class BoardBrowserViewModel @Inject constructor(
     private suspend fun fetchFiltered(f: BrowserFilterState, dbOffset: Int, pageSize: Int = PAGE_SIZE): Triple<List<ClimbWithStats>, Int, Boolean> {
         // Status buckets of this filter's angle (status is per climb AND angle).
         val status = statusSetsFor(f)
+        // The climber's own log dates, which only the "last climbed" order sorts by.
+        val lastClimbed =
+            if (f.sortField == ClimbSortField.LAST_CLIMBED) ensureLastClimbedLoaded(f.angle) else emptyMap()
         // MY-CLIMBS FILTER: short-circuit the paginated browse path. We pull
         // every climb authored by the local pubkey on this layout in one
         // call and apply remaining filters client-side. Drafts (source=
@@ -1790,7 +1815,7 @@ class BoardBrowserViewModel @Inject constructor(
             val originFiltered = applyQuantumRuleFilter(applyOriginFilter(benchFiltered, f.originFilter), f)
             val sorted = sortInKotlin(
                 applyQuantumOverlapFilter(applyHiddenFilter(originFiltered), f),
-                f.sortField, f.sortDirection,
+                f.sortField, f.sortDirection, lastClimbed,
             )
             return completeBrowseResults(sorted)
         }
@@ -1819,7 +1844,7 @@ class BoardBrowserViewModel @Inject constructor(
                 applyQuantumOverlapFilter(
                     applyHiddenFilter(applyQuantumRuleFilter(benchFiltered, f)), f,
                 ),
-                f.sortField, f.sortDirection,
+                f.sortField, f.sortDirection, lastClimbed,
             )
             return completeBrowseResults(sorted)
         }
@@ -1849,7 +1874,7 @@ class BoardBrowserViewModel @Inject constructor(
                 applyQuantumOverlapFilter(
                     applyHiddenFilter(applyQuantumRuleFilter(benchFiltered, f)), f,
                 ),
-                f.sortField, f.sortDirection,
+                f.sortField, f.sortDirection, lastClimbed,
             )
             return completeBrowseResults(sorted)
         }
@@ -1877,7 +1902,7 @@ class BoardBrowserViewModel @Inject constructor(
             val statusFiltered = applyStatusFilter(holdFiltered, f.statusFilter, status)
             val sorted = sortInKotlin(
                 applyQuantumOverlapFilter(applyHiddenFilter(statusFiltered), f),
-                f.sortField, f.sortDirection,
+                f.sortField, f.sortDirection, lastClimbed,
             )
             // The query intentionally returned the complete official set; do
             // not truncate it and then advertise a continuation that cannot
@@ -1901,7 +1926,7 @@ class BoardBrowserViewModel @Inject constructor(
             val filtered = applyQuantumRuleFilter(applyOriginFilter(applyBenchmarkFilter(applyStatusFilter(all, f.statusFilter, status), f.benchmarkOnly), f.originFilter), f)
             val sorted = sortInKotlin(
                 applyQuantumOverlapFilter(applyHiddenFilter(filtered), f),
-                f.sortField, f.sortDirection,
+                f.sortField, f.sortDirection, lastClimbed,
             )
             return completeBrowseResults(sorted)
         }
@@ -1921,9 +1946,32 @@ class BoardBrowserViewModel @Inject constructor(
             val filtered = applyQuantumRuleFilter(applyOriginFilter(applyBenchmarkFilter(all, f.benchmarkOnly), f.originFilter), f)
             val sorted = sortInKotlin(
                 applyQuantumOverlapFilter(applyHiddenFilter(filtered), f),
-                f.sortField, f.sortDirection,
+                f.sortField, f.sortDirection, lastClimbed,
             )
             return completeBrowseResults(sorted)
+        }
+
+        // LAST CLIMBED: the dates are in the logbook, not in the catalogue, so no query pages in this order.
+        // The list is the logged climbs of the match set (a short uuid query) and the never logged ones,
+        // paged by their sends. Reached with no status selected or with a selection that includes NEW;
+        // the whole-set branches above have sorted theirs already.
+        if (f.sortField == ClimbSortField.LAST_CLIMBED) {
+            val bySends = f.copy(sortField = ClimbSortField.ASCENSIONISTS, sortDirection = SortDirection.DESC)
+            return lastClimbedBrowsePage(
+                dbOffset = dbOffset,
+                pageSize = pageSize,
+                maxScanPages = MAX_STATUS_SCAN_PAGES,
+                direction = f.sortDirection,
+                logged = {
+                    val rows = loggedBrowseMatches(f, lastClimbed.keys)
+                    sortInKotlin(
+                        applyClientFilters(applyStatusFilter(rows, f.statusFilter, status), f),
+                        f.sortField, f.sortDirection, lastClimbed,
+                    )
+                },
+                scanPage = { offset -> fetchPage(bySends, offset, pageSize) },
+                keepNeverLogged = { page -> applyClientFilters(page.filterNot { it.uuid in lastClimbed }, f) },
+            )
         }
 
         // ALLE (empty selection): no client-side status filtering (benchmark/origin only)
@@ -1980,9 +2028,49 @@ class BoardBrowserViewModel @Inject constructor(
         return Triple(collected, currentOffset, false)
     }
 
+    /** The client-side filters every paged row passes besides its status — benchmark, origin, Quantum
+     *  rules, ignored climbs, Quantum overlap — in the order the paged branches apply them. */
+    private suspend fun applyClientFilters(
+        climbs: List<ClimbWithStats>,
+        f: BrowserFilterState,
+    ): List<ClimbWithStats> =
+        applyQuantumOverlapFilter(
+            applyHiddenFilter(
+                applyQuantumRuleFilter(
+                    applyOriginFilter(applyBenchmarkFilter(climbs, f.benchmarkOnly), f.originFilter), f,
+                ),
+            ),
+            f,
+        )
+
+    /** The rows of [f]'s match set that are among [uuids] — the logged climbs — from the query the list
+     *  itself is paged with ([fetchPage]): the name search while a query is typed, the browse filter
+     *  otherwise. */
+    private fun loggedBrowseMatches(f: BrowserFilterState, uuids: Set<String>): List<ClimbWithStats> {
+        if (uuids.isEmpty()) return emptyList()
+        return if (f.searchQuery.isNotBlank()) {
+            PerfLogger.traceQuery("getSearchMatchesAmongUuids(${uuids.size})") {
+                boardRepository.getSearchMatchesAmongUuids(
+                    uuids, f.searchQuery, f.angle, f.layoutId, f.boardBrand, f.climbTypeFilter,
+                    selProductSizeId = selSizeId(), hsmExcludedMask = hsmMask(),
+                )
+            }
+        } else {
+            val gb = gradeBounds(f)
+            PerfLogger.traceQuery("getBrowseMatchesAmongUuids(${uuids.size})") {
+                boardRepository.getBrowseMatchesAmongUuids(
+                    uuids, f.angle, f.layoutId, f.boardBrand, gb.minDiff, gb.maxDiff, f.minAscensionists,
+                    f.climbTypeFilter, selProductSizeId = selSizeId(), hsmExcludedMask = hsmMask(),
+                    showUngraded = gb.showUngraded,
+                )
+            }
+        }
+    }
+
     private fun sortInKotlin(
-        climbs: List<ClimbWithStats>, field: ClimbSortField, dir: SortDirection
-    ): List<ClimbWithStats> = boardBrowserSortInKotlin(climbs, field, dir)
+        climbs: List<ClimbWithStats>, field: ClimbSortField, dir: SortDirection,
+        lastClimbed: Map<String, String> = emptyMap(),
+    ): List<ClimbWithStats> = boardBrowserSortInKotlin(climbs, field, dir, lastClimbed)
 
     // Selected board's product_size_id (0 = none configured → the
     // "fits my board" SQL predicate is inert). Same edge-box rule the

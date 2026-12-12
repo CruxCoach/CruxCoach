@@ -540,6 +540,44 @@ class BoardRepositoryImpl(
         ).executeAsList()
     }
 
+    override fun getBrowseMatchesAmongUuids(
+        uuids: Collection<String>, angle: Int, layoutId: Int, boardBrand: String, minDifficulty: Double,
+        maxDifficulty: Double, minAscensionists: Int, climbType: ClimbTypeFilter, selProductSizeId: Int,
+        hsmExcludedMask: Long, showUngraded: Boolean,
+    ): List<ClimbWithStats> = uuids.distinct().chunked(500).flatMap { chunk ->
+        q.browseMatchesAmongUuids(
+            uuids = chunk,
+            layoutId = layoutId.toLong(),
+            boardBrand = boardBrand,
+            angle = angle.toLong(),
+            minFrames = climbType.minFrames(),
+            maxFrames = climbType.maxFrames(),
+            minDiff = minDifficulty,
+            maxDiff = maxDifficulty,
+            showUngraded = if (showUngraded) 1L else 0L,
+            minAsc = minAscensionists.toLong(),
+            hsmExcludedMask = hsmExcludedMask,
+            selProductSizeId = selProductSizeId.toLong(),
+        ).executeAsList().map { mapBrowse(it) }
+    }
+
+    override fun getSearchMatchesAmongUuids(
+        uuids: Collection<String>, query: String, angle: Int, layoutId: Int, boardBrand: String,
+        climbType: ClimbTypeFilter, selProductSizeId: Int, hsmExcludedMask: Long,
+    ): List<ClimbWithStats> = uuids.distinct().chunked(500).flatMap { chunk ->
+        q.searchMatchesAmongUuids(
+            uuids = chunk,
+            layoutId = layoutId.toLong(),
+            boardBrand = boardBrand,
+            query = query,
+            angle = angle.toLong(),
+            minFrames = climbType.minFrames(),
+            maxFrames = climbType.maxFrames(),
+            hsmExcludedMask = hsmExcludedMask,
+            selProductSizeId = selProductSizeId.toLong(),
+        ).executeAsList().map { mapBrowse(it) }
+    }
+
     override fun searchClimbUuidsByHold(
         holdPattern: String, angle: Int, layoutId: Int, boardBrand: String, minDifficulty: Double,
         maxDifficulty: Double, minAscensionists: Int, climbType: ClimbTypeFilter

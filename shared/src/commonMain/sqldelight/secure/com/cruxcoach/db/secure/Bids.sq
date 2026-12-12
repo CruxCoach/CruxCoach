@@ -73,6 +73,10 @@ SELECT DISTINCT climb_uuid FROM bids WHERE angle = :angle
 EXCEPT
 SELECT DISTINCT climb_uuid FROM ascents WHERE angle = :angle;
 
+-- The latest attempt of each climb at one angle: see ascents.getLastAscentPerClimbAtAngle.
+getLastBidPerClimbAtAngle:
+SELECT climb_uuid, MAX(climbed_at) AS last_climbed_at FROM bids WHERE angle = :angle GROUP BY climb_uuid;
+
 -- ═══ Difficulty queries (for grade pyramid) ═══
 
 getUserBidDifficulties:

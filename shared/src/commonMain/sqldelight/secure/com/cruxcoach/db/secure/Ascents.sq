@@ -77,6 +77,12 @@ WHERE uuid = ?;
 getUserSentClimbUuidsAtAngle:
 SELECT DISTINCT climb_uuid FROM ascents WHERE angle = :angle;
 
+-- The latest send of each climb at one angle, for the browser's "last climbed"
+-- order. climbed_at is TEXT and MAX compares it as text, as the logbook's own
+-- ORDER BY climbed_at does.
+getLastAscentPerClimbAtAngle:
+SELECT climb_uuid, MAX(climbed_at) AS last_climbed_at FROM ascents WHERE angle = :angle GROUP BY climb_uuid;
+
 -- ═══ Logbook queries (denormalized — no JOINs needed) ═══
 
 getUserAscentsAll:

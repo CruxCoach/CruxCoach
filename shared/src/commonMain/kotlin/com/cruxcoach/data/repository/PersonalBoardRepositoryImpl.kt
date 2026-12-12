@@ -194,6 +194,20 @@ class PersonalBoardRepositoryImpl(
         return out
     }
 
+    override fun getUserLastClimbedAtAngle(angle: Long): Map<String, String> {
+        val out = HashMap<String, String>()
+        fun note(climbUuid: String, at: String?) {
+            if (at == null) return
+            val known = out[climbUuid]
+            if (known == null || at > known) out[climbUuid] = at
+        }
+        database.ascentsQueries.getLastAscentPerClimbAtAngle(angle).executeAsList()
+            .forEach { note(it.climb_uuid, it.last_climbed_at) }
+        database.bidsQueries.getLastBidPerClimbAtAngle(angle).executeAsList()
+            .forEach { note(it.climb_uuid, it.last_climbed_at) }
+        return out
+    }
+
     override fun getUserSendDifficulties(since: String): List<Double> {
         return database.ascentsQueries.getUserSendDifficulties(since).executeAsList()
             .mapNotNull { it.difficulty_average }
