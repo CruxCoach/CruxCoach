@@ -27,21 +27,33 @@ import kotlin.coroutines.resumeWithException
 /**
  * OkHttp WebSocket for the community relay. The connection stays open while the
  * app is in the foreground, so it has no read timeout and pings instead.
+ *
+ * The way there has a limit, though: TCP, TLS and the relay's answer to the upgrade
+ * together end within [handshakeTimeoutMs] ([HANDSHAKE_TIMEOUT_MS] in the app), or the
+ * socket fails and the session goes offline and tries again. OkHttp ends this call
+ * timeout at the upgrade, so the open socket keeps no limit.
  */
-internal class OkHttpCommunitySocketFactory(base: OkHttpClient) : CommunitySocketFactory {
+internal class OkHttpCommunitySocketFactory(
+    base: OkHttpClient,
+    handshakeTimeoutMs: Long = HANDSHAKE_TIMEOUT_MS,
+) : CommunitySocketFactory {
     private val client = base.newBuilder()
         .readTimeout(0, TimeUnit.MILLISECONDS)
-        .callTimeout(0, TimeUnit.MILLISECONDS)
+        .callTimeout(handshakeTimeoutMs, TimeUnit.MILLISECONDS)
         .pingInterval(30, TimeUnit.SECONDS)
         .build()
 
     override fun open(url: String, listener: CommunitySocketListener): CommunitySocket {
         val closedOnce = AtomicBoolean(false)
+        val opened = AtomicBoolean(false)
         fun closed(error: Throwable?) {
             if (closedOnce.compareAndSet(false, true)) listener.onClosed(error)
         }
         val ws = client.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
-            override fun onOpen(webSocket: WebSocket, response: Response) = listener.onOpen()
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                opened.set(true)
+                listener.onOpen()
+            }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
                 // Same pre-parse bounds as the app's other relay connections.
@@ -64,9 +76,24 @@ internal class OkHttpCommunitySocketFactory(base: OkHttpClient) : CommunitySocke
         return object : CommunitySocket {
             override fun send(text: String): Boolean = ws.send(text)
             override fun close() {
-                ws.close(1000, "bye")
+                // Before the upgrade a close frame would only wait in OkHttp's queue while the
+                // handshake goes on; a socket given up while connecting ends at once instead.
+                if (opened.get()) ws.close(1000, "bye") else ws.cancel()
             }
         }
+    }
+
+    companion object {
+        /**
+         * How long a new connection may take until the relay answered the upgrade. Without it a
+         * relay that takes the TCP connection but never answers the TLS handshake or the upgrade
+         * keeps the socket connecting for good: OkHttp reads both with the read timeout, and the
+         * open socket must have none. Then the session never goes offline, and a room the cached
+         * list lacks shows its spinner without end. The handshake must end, the open socket must
+         * not: OkHttp's call timeout stops at the upgrade. Twice the app's 10 s connect timeout,
+         * so OkHttp can still try the relay's other addresses.
+         */
+        const val HANDSHAKE_TIMEOUT_MS = 20_000L
     }
 }
 
