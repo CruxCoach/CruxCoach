@@ -77,7 +77,7 @@ private data class RoomLocal(
     val seenTopics: Map<String, Long> = emptyMap(),
     /** A forum: topic → its newest activity when the user opened it on this visit. */
     val seenUpTo: Map<String, Long> = emptyMap(),
-    /** The client's room list came ([roomListCame]): the rows no longer wait for the room. */
+    /** The rows no longer wait for a room the client's list lacks ([roomListCame]). */
     val listCame: Boolean = false,
 )
 
@@ -168,7 +168,7 @@ class CommunityRoomViewModel internal constructor(
             mirror?.start(viewModelScope)
             c.loadAgentOwners(viewModelScope)
             viewModelScope.launch {
-                c.rooms.first { roomListCame(it) }
+                combine(c.rooms, c.session.state) { rooms, session -> roomListCame(rooms, session) }.first { it }
                 local.update { it.copy(listCame = true) }
             }
             viewModelScope.launch {

@@ -11,6 +11,7 @@ import com.cruxcoach.communityclient.OutgoingMessage
 import com.cruxcoach.communityclient.ReadStateBlob
 import com.cruxcoach.communityclient.RoomListItem
 import com.cruxcoach.communityclient.RoomsState
+import com.cruxcoach.communityclient.SessionState
 import com.cruxcoach.communityclient.StreamTimeline
 import com.cruxcoach.communityclient.SystemNotice
 import com.cruxcoach.communityclient.ThreadSummary
@@ -360,11 +361,15 @@ fun firstPageProblem(loading: Boolean, error: String?): ConnectionProblem? =
 fun firstPageIn(stream: StreamTimeline): Boolean = !stream.loading && !(stream.error != null && stream.messages.isEmpty())
 
 /**
- * Whether the client's room list came: the relay's, the cache's, or a load that failed. Until then
- * a room or thread not in it keeps its rows back: without the room there is no composer and no
- * chips yet, and when they come, the rows on screen move up by their height.
+ * Whether a room or thread the client's room list lacks may show its rows: the relay's list came
+ * (without it), its load failed, or no list from the relay comes for now ([session] offline, or not
+ * a member of the community; the cache's list is all there is). Until then its rows wait: without
+ * the room there is no composer and no chips yet, and when they come, the rows on screen move up
+ * by their height. A cached list does not count: a DM or a room joined since it was saved is in
+ * the relay's list only.
  */
-fun roomListCame(rooms: RoomsState): Boolean = rooms.firstListAfterSeconds != null || rooms.rooms.isNotEmpty() || rooms.error != null
+fun roomListCame(rooms: RoomsState, session: SessionState): Boolean =
+    rooms.firstListAfterSeconds != null || rooms.error != null || session is SessionState.Offline || session is SessionState.NotMember
 
 /**
  * The name of room [channelId] in the notification state ([NotifyState.rooms], kept with the room

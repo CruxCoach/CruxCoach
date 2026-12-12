@@ -15,6 +15,7 @@ import com.cruxcoach.communityclient.EventVerifier
 import com.cruxcoach.communityclient.HttpResult
 import com.cruxcoach.communityclient.NotifyRoom
 import com.cruxcoach.communityclient.NotifyState
+import com.cruxcoach.communityclient.PhoneNetwork
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -330,18 +331,26 @@ class CommunityRoomOpeningViewModelTest {
         viewModels.end()
     }
 
-    /** A room the list that came does not have: its rows show without it, as before. */
+    /**
+     * Review of the device round 3c fix (R-compose-1): a room the cached list lacks (a DM, or a room
+     * joined since the list was saved) is in the relay's list only. Its rows wait for that list, so
+     * its composer and chips come with them; offline, where no list comes, they show with the cache's.
+     */
     @Test
-    fun aRoomTheListLacks_showsItsRows_onceTheListCame() = runTest(main) {
+    fun aRoomTheCachedListLacks_waitsForTheRelaysList_andShowsItsRowsOffline() = runTest(main) {
         val cache = OpeningCache(mapOf(CacheView.ROOMS to roomEvents.drop(2), CacheView.stream(stream) to listOf(message(10, now - 600))))
         val c = client(cache)
         val vm = viewModels.made(CommunityRoomViewModel(holder(c), roomRoute(stream, "stream")))
         shown(vm)
         cache.rows.complete(Unit)
-        until("the room's rows came") { !vm.state.value.beforeContent }
-        assertTrue(vm.state.value.items.isEmpty())
-
         cache.list.complete(Unit)
+        until("the room's rows came") { !vm.state.value.beforeContent }
+        settle()
+        assertTrue(c.rooms.value.rooms.isNotEmpty(), "the cached list came")
+        assertTrue(vm.state.value.items.isEmpty(), "no rows while the relay's list may still bring the room")
+        assertTrue(vm.state.value.loading, "the spinner")
+
+        c.session.network(PhoneNetwork.None)
         until("the rows, without the room") { vm.state.value.items.isNotEmpty() }
         assertNull(vm.state.value.room)
         viewModels.end()

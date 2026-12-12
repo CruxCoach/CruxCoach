@@ -60,7 +60,7 @@ private data class ThreadVisit(
     /** The newest row time the user reached on this visit (and marked read). */
     val reachedUpTo: Long = 0,
     val restored: RestoredDraft? = null,
-    /** The client's room list came ([roomListCame]): the rows no longer wait for the room. */
+    /** The rows no longer wait for a room the client's list lacks ([roomListCame]). */
     val listCame: Boolean = false,
 )
 
@@ -143,7 +143,7 @@ class CommunityThreadViewModel internal constructor(
             mirror?.start(viewModelScope)
             c.loadAgentOwners(viewModelScope)
             viewModelScope.launch {
-                c.rooms.first { roomListCame(it) }
+                combine(c.rooms, c.session.state) { rooms, session -> roomListCame(rooms, session) }.first { it }
                 local.update { it.copy(listCame = true) }
             }
             viewModelScope.launch {
