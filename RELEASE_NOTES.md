@@ -8,18 +8,19 @@ makers' apps count them.
 - **The community in the app.** Settings → Community: "Join" leads through the rules and a nickname
   to the rooms, without a second app. Rooms, forums and threads with reactions, mentions and unread
   counts, pictures and files, and direct messages with up to eight others. The room list and recent
-  messages show at once, also offline. The community gets an account of its own, separate from your
-  public CruxCoach profile; "Already a member?" takes the key you exported from the Buzz app.
+  messages are kept on the phone and show offline too. The community gets an account of its own,
+  separate from your public CruxCoach profile; "Already a member?" takes the key you exported from
+  the Buzz app.
 - **Search and notifications.** Search finds messages, rooms and people. Notifications work without
   Google services, for mentions, replies and direct messages: in the background the app asks about
   every 15 minutes, so they can be late, and there are none with Amber. Each room has a level (all
   messages, mentions and replies, or muted), and a bell follows a thread or keeps it quiet; these
   choices stay on this phone.
-- **Nothing lost, no waiting.** Rooms and threads open where you left them, and text you did not
+- **Nothing lost, less waiting.** Rooms and threads open where you left them, and text you did not
   send stays. A message you send is on screen at once and gets a tick once the server has stored it.
   The community signs in again moments after the network is back, direct messages show their newest
-  message, and while CruxCoach is open a mention or reply in another room notifies within about a
-  second.
+  message, and while CruxCoach is open a mention or reply in another room notifies within about two
+  seconds.
 - **What the community server sees.** Nothing is end-to-end encrypted: the server's operator can
   read everything, private rooms and direct messages included. Any member with the link to a picture
   or file can open it. Deleting only hides a message. Message and people search runs on the server,

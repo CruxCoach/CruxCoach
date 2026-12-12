@@ -176,9 +176,9 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
   title. The bell at the top of a thread or forum topic follows it, so its replies notify and count
   as unread, or keeps it quiet, so nothing from it notifies. Threads you wrote in are followed as
   before. These choices are stored on this phone only and are not shared with the Buzz apps.
-- Community: the room list and the recent messages of a room show at once, also offline, from an
-  encrypted file on the phone. A message written offline goes out by itself once the connection is
-  back.
+- Community: the room list and the recent messages of a room are kept in an encrypted file on the
+  phone and show without a connection too. Right after the app starts, opening that file can take a
+  few seconds. A message written offline goes out by itself once the connection is back.
 - Community: what the server sees. Nothing in the community is end-to-end encrypted. The operator of
   the community server can read everything, private rooms and direct messages included. Any member
   who has the link to a picture or file can open it. Deleting hides a message for everyone, but it
@@ -200,14 +200,15 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
   later. A thread shows the connection line with "Retry", as a room does.
 - Community: direct messages show their newest message and its time under the name, and the one
   written in last is on top.
-- Community: the room list opens with its rooms at once instead of a spinner, and Back after a tap
-  on a community notification leads to the room list instead of out of the community.
+- Community: the room list opens with its rooms instead of a spinner once the app has been open for
+  a few seconds, and Back after a tap on a community notification leads to the room list instead of
+  out of the community.
 - Community: notifications while CruxCoach is open. A mention, a reply or a direct message in
-  another room than the one on screen notifies within about a second. After you leave the app, three
-  extra checks at about 1, 3 and 8 minutes bring a reply sooner; then the check every 15 minutes
-  takes over. For this, with notifications on, the app signs in to the community server whenever
-  CruxCoach comes to the screen, also when you do not open the community. Still no notifications
-  with Amber.
+  another room than the one on screen notifies within about two seconds. After you leave the app,
+  three extra checks at about 1, 3 and 8 minutes bring a reply sooner; then the check every 15
+  minutes takes over. For this, with notifications on, the app signs in to the community server
+  whenever CruxCoach comes to the screen, also when you do not open the community. Still no
+  notifications with Amber.
 - Quantum: the lamp no longer refuses. When another route holds a hold your climb needs, or the wall
   already has four routes, the lamp shows a clock and, where the times are known, how long it will
   take. A press lets the climb wait: it keeps the colour the lamp showed and lights by itself once
