@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
@@ -76,6 +77,8 @@ private data class RoomLocal(
     val seenTopics: Map<String, Long> = emptyMap(),
     /** A forum: topic → its newest activity when the user opened it on this visit. */
     val seenUpTo: Map<String, Long> = emptyMap(),
+    /** The client's room list came ([roomListCame]): the rows no longer wait for the room. */
+    val listCame: Boolean = false,
 )
 
 /**
@@ -165,6 +168,10 @@ class CommunityRoomViewModel internal constructor(
             mirror?.start(viewModelScope)
             c.loadAgentOwners(viewModelScope)
             viewModelScope.launch {
+                c.rooms.first { roomListCame(it) }
+                local.update { it.copy(listCame = true) }
+            }
+            viewModelScope.launch {
                 val members = runCatchingNotCancelled { c.roomMembers(channelId) }.orEmpty()
                 c.requestProfiles(members.map { it.pubkey })
                 local.update { it.copy(members = members) }
@@ -225,6 +232,8 @@ class CommunityRoomViewModel internal constructor(
         val (hidden, words, marks, problem, level, retrying) = view
         val (stream, forum) = pair ?: (StreamTimeline() to ForumView())
         val room = list.firstOrNull { it.channel.id == channelId }
+        // Not known before the room list: the spinner, not rows the composer and chips would push up.
+        val roomPending = room == null && !l.listCame
         val now = System.currentTimeMillis() / 1000
         val members = l.members.orEmpty()
         val shown = shownPeople(stream.messages) + stream.threads.values.flatMap { it.participants } + forum.posts.map { it.author }
@@ -236,7 +245,7 @@ class CommunityRoomViewModel internal constructor(
                 .let { h -> if (room == null && knownName != null) h.copy(name = knownName) else h },
             // While the catch-up runs the screen shows its spinner, not rows it would place wrong;
             // before the first content too, not the own messages on their way alone.
-            items = if (pair == null || isForum || l.catchingUp) emptyList() else buildTimeline(
+            items = if (pair == null || isForum || l.catchingUp || roomPending) emptyList() else buildTimeline(
                 messages = stream.messages,
                 threads = stream.threads,
                 outgoing = outbox.filter { it.channelId == channelId && it.inRoomTimeline },
@@ -247,7 +256,7 @@ class CommunityRoomViewModel internal constructor(
                 dayOf = ::dayOf,
                 hidden = hidden,
             ).ownRows(outbox, c.outbox.shownAs, c.me),
-            loading = if (isForum) forum.loading else stream.loading || l.catchingUp,
+            loading = if (isForum) forum.loading else stream.loading || l.catchingUp || roomPending,
             loadingOlder = if (isForum) forum.loadingOlder else stream.loadingOlder,
             hasMore = if (isForum) forum.hasMore else stream.hasMore,
             error = if (isForum) forum.error else stream.error,

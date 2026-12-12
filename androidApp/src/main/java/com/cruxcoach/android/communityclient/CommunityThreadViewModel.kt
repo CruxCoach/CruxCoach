@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
@@ -59,6 +60,8 @@ private data class ThreadVisit(
     /** The newest row time the user reached on this visit (and marked read). */
     val reachedUpTo: Long = 0,
     val restored: RestoredDraft? = null,
+    /** The client's room list came ([roomListCame]): the rows no longer wait for the room. */
+    val listCame: Boolean = false,
 )
 
 /**
@@ -140,6 +143,10 @@ class CommunityThreadViewModel internal constructor(
             mirror?.start(viewModelScope)
             c.loadAgentOwners(viewModelScope)
             viewModelScope.launch {
+                c.rooms.first { roomListCame(it) }
+                local.update { it.copy(listCame = true) }
+            }
+            viewModelScope.launch {
                 val members = try {
                     c.roomMembers(channelId)
                 } catch (e: kotlinx.coroutines.CancellationException) {
@@ -207,6 +214,8 @@ class CommunityThreadViewModel internal constructor(
     ): BuiltState<ThreadScreenState> {
         val (profiles, hidden, words, problem) = shown
         val room = list.firstOrNull { it.channel.id == channelId }
+        // Not known before the room list: the spinner, not rows the composer would push up.
+        val roomPending = room == null && !l.listCame
         // A DM's thread: the chip names its people, as the DM's screen does.
         val dmLook = room?.takeIf { it.channel.type == ChannelType.DM }?.let { dmLooks(listOf(it), profiles, c.me, words)[channelId] }
         val now = System.currentTimeMillis() / 1000
@@ -221,7 +230,7 @@ class CommunityThreadViewModel internal constructor(
             header = RoomHeader(name = dmLook?.title ?: room?.channel?.name.orEmpty()),
             dm = dmLook?.let { DmInfo(it, honestyOpen = honestyOpen) },
             // Before the thread came, not the own replies on their way alone.
-            items = if (t == null) emptyList() else buildThreadTimeline(
+            items = if (t == null || roomPending) emptyList() else buildThreadTimeline(
                 root = t.root,
                 replies = t.replies,
                 outgoing = waiting,
@@ -230,7 +239,7 @@ class CommunityThreadViewModel internal constructor(
                 hidden = hidden,
                 dayOf = ::dayOf,
             ).ownRows(waiting, c.outbox.shownAs, c.me),
-            loading = view.loading,
+            loading = view.loading || roomPending,
             loadingOlder = view.loadingOlder,
             hasMore = view.hasOlder,
             error = view.error,

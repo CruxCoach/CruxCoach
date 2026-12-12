@@ -10,6 +10,7 @@ import com.cruxcoach.communityclient.NotifyState
 import com.cruxcoach.communityclient.OutgoingMessage
 import com.cruxcoach.communityclient.ReadStateBlob
 import com.cruxcoach.communityclient.RoomListItem
+import com.cruxcoach.communityclient.RoomsState
 import com.cruxcoach.communityclient.StreamTimeline
 import com.cruxcoach.communityclient.SystemNotice
 import com.cruxcoach.communityclient.ThreadSummary
@@ -357,6 +358,13 @@ fun firstPageProblem(loading: Boolean, error: String?): ConnectionProblem? =
  * as in: a known gap, left for a follow-up.
  */
 fun firstPageIn(stream: StreamTimeline): Boolean = !stream.loading && !(stream.error != null && stream.messages.isEmpty())
+
+/**
+ * Whether the client's room list came: the relay's, the cache's, or a load that failed. Until then
+ * a room or thread not in it keeps its rows back: without the room there is no composer and no
+ * chips yet, and when they come, the rows on screen move up by their height.
+ */
+fun roomListCame(rooms: RoomsState): Boolean = rooms.firstListAfterSeconds != null || rooms.rooms.isNotEmpty() || rooms.error != null
 
 /**
  * The name of room [channelId] in the notification state ([NotifyState.rooms], kept with the room

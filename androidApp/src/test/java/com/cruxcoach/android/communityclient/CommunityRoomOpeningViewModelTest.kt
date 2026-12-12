@@ -305,6 +305,69 @@ class CommunityRoomOpeningViewModelTest {
         viewModels.end()
     }
 
+    /**
+     * Device round 3c, G3c-1: cold from a notification, the rows came one or two frames before the
+     * room list, so before the composer and the chips; when those came, the rows moved up by their
+     * height. Now the rows wait for the room: the first state with rows has the room as well.
+     */
+    @Test
+    fun rowsThatComeBeforeTheRoomList_waitForTheRoom() = runTest(main) {
+        val cache = OpeningCache(mapOf(CacheView.ROOMS to roomEvents, CacheView.stream(stream) to listOf(message(10, now - 600))))
+        val c = client(cache)
+        val vm = viewModels.made(CommunityRoomViewModel(holder(c, known = mapOf(stream to "Kraftraum")), roomRoute(stream, "stream")))
+        shown(vm)
+        cache.rows.complete(Unit)
+        until("the room's rows came") { !vm.state.value.beforeContent }
+        val before = vm.state.value
+        assertNull(before.room)
+        assertTrue(before.items.isEmpty(), "no rows without the composer")
+        assertTrue(before.loading, "the spinner")
+        assertEquals("Kraftraum", before.header.name)
+
+        cache.list.complete(Unit)
+        until("the room from the list") { vm.state.value.room != null }
+        assertTrue(vm.state.value.items.isNotEmpty(), "the rows come with the room")
+        viewModels.end()
+    }
+
+    /** A room the list that came does not have: its rows show without it, as before. */
+    @Test
+    fun aRoomTheListLacks_showsItsRows_onceTheListCame() = runTest(main) {
+        val cache = OpeningCache(mapOf(CacheView.ROOMS to roomEvents.drop(2), CacheView.stream(stream) to listOf(message(10, now - 600))))
+        val c = client(cache)
+        val vm = viewModels.made(CommunityRoomViewModel(holder(c), roomRoute(stream, "stream")))
+        shown(vm)
+        cache.rows.complete(Unit)
+        until("the room's rows came") { !vm.state.value.beforeContent }
+        assertTrue(vm.state.value.items.isEmpty())
+
+        cache.list.complete(Unit)
+        until("the rows, without the room") { vm.state.value.items.isNotEmpty() }
+        assertNull(vm.state.value.room)
+        viewModels.end()
+    }
+
+    /** The same in a thread opened before the room list: no rows without the composer's room. */
+    @Test
+    fun aThreadsRowsThatComeBeforeTheRoomList_waitForTheRoom() = runTest(main) {
+        val root = message(50, now - 600)
+        val cache = OpeningCache(mapOf(CacheView.ROOMS to roomEvents, CacheView.thread(stream, root.id) to listOf(root)))
+        val c = client(cache)
+        val vm = viewModels.made(CommunityThreadViewModel(holder(c), threadRoute(root.id)))
+        backgroundScope.launch { vm.state.collect {} }
+        cache.rows.complete(Unit)
+        until("the thread came") { !vm.state.value.timeline.beforeContent }
+        val before = vm.state.value.timeline
+        assertNull(before.room)
+        assertTrue(before.items.isEmpty(), "no rows without the composer")
+        assertTrue(before.loading, "the spinner")
+
+        cache.list.complete(Unit)
+        until("the room from the list") { vm.state.value.timeline.room != null }
+        assertTrue(vm.state.value.timeline.items.isNotEmpty(), "the rows come with the room")
+        viewModels.end()
+    }
+
     @Test
     fun theNotificationState_namesItsRooms_butNoDm() {
         val state = NotifyState(rooms = listOf(NotifyRoom(stream, "Kraftraum"), NotifyRoom("dm-1", "", ChannelType.DM.wire)))
