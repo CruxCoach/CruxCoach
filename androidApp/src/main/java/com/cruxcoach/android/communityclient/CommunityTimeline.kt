@@ -372,11 +372,13 @@ internal fun Timeline(state: RoomScreenState, actions: RoomActions, listState: L
     }
     // Where the user is, once the list settled and when the screen goes: where it opens next time
     // (nothing at the newest row). Only once the list was placed or the user scrolled the cache's
-    // rows: before, the place kept from the last visit stays.
+    // rows: before, the place kept from the last visit stays. Again with each new newest row, the
+    // same place too: after an own message the view model keeps a place only once the newest row
+    // was told again (PlaceKeeper), also where the list was at the newest row before it.
     LaunchedEffect(listState, scroll) {
         snapshotFlow {
             if (!scroll.chosen || listState.isScrollInProgress || scroll.ownScrolls > 0 || scroll.restoring > 0) null
-            else Settled(placeOf(listState, scroll, rows))
+            else Settled(placeOf(listState, scroll, rows), rows.lastOrNull()?.key)
         }.collectLatest { settled ->
             if (settled == null) return@collectLatest
             delay(SETTLE_MS)
@@ -534,8 +536,8 @@ private fun showsUpTo(listState: LazyListState, rows: List<TimelineItem>, time: 
 /** [TimelineScroll.readHold] saved as none. */
 private const val NO_HOLD = -1L
 
-/** The place of a list that settled; null as a whole while it moves. */
-private data class Settled(val place: TimelinePlace?)
+/** The place of a list that settled, with its newest row's key; null as a whole while it moves. */
+private data class Settled(val place: TimelinePlace?, val newest: String?)
 
 /** Where the list is now is the user's: it was placed, or the user moved the cache's rows (a scroll, "↓", an own message). */
 private val TimelineScroll.chosen: Boolean get() = positioned || touched
