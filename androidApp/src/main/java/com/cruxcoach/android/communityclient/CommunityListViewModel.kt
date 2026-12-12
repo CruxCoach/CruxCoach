@@ -56,7 +56,8 @@ class CommunityListViewModel @Inject constructor(
             // DMs are named after their people: their profiles are asked for as DMs come in.
             // Each DM with its newest message, as the client has it from the cache before the first list.
             // An own message still in the outbox (offline, sending, not sent) is the DM's newest until the relay's copy comes.
-            val outgoing = client.outbox.items.map(::ownOnItsWay).distinctUntilChanged()
+            // With the session: the clock for one waiting for the connection only while there is none.
+            val outgoing = combine(client.outbox.items, client.session.state) { items, session -> ownOnItsWay(items, session) }.distinctUntilChanged()
             val looks = combine(
                 client.rooms.onEach { r -> client.requestProfiles(r.rooms.flatMap { it.channel.participants }) },
                 client.profiles,

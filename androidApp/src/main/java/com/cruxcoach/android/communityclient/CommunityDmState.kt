@@ -12,6 +12,7 @@ import com.cruxcoach.communityclient.Npub
 import com.cruxcoach.communityclient.OutgoingMessage
 import com.cruxcoach.communityclient.OutgoingState
 import com.cruxcoach.communityclient.RoomListItem
+import com.cruxcoach.communityclient.SessionState
 import java.text.Collator
 import java.text.Normalizer
 import java.util.Locale
@@ -46,20 +47,33 @@ data class OwnOnItsWay(
     val sentAs: List<String>,
 )
 
-/** Per room id, the user's newest message there in [items] (messages and thread replies), from the outbox as it is. */
-internal fun ownOnItsWay(items: List<OutgoingMessage>): Map<String, OwnOnItsWay> =
-    items.filter { it.kind == CommunityKinds.STREAM_MESSAGE }.groupBy { it.channelId }.mapValues { (_, mine) ->
+/**
+ * Per room id, the user's newest message there in [items] (messages and thread replies), from the
+ * outbox as it is, with the [session] as it is now.
+ */
+internal fun ownOnItsWay(items: List<OutgoingMessage>, session: SessionState): Map<String, OwnOnItsWay> {
+    // The rule of the message's row on the DM's screen: "offline" while not connected, else "not sent".
+    val connected = connectionProblem(session) == null
+    return items.filter { it.kind == CommunityKinds.STREAM_MESSAGE }.groupBy { it.channelId }.mapValues { (_, mine) ->
         val newest = mine.maxBy { it.createdAt }
         val line = DmLastLine(
             at = newest.createdAt,
             mine = true,
             text = NotifyText.plain(newest.text),
             attachment = newest.attachments.firstOrNull()?.kind,
-            // Gone out: no symbol while the relay's copy is on its way here.
-            sending = newest.state.takeIf { it != OutgoingState.SENT },
+            // Gone out: no symbol while the relay's copy is on its way here. Failed for want of a
+            // connection, it goes by itself once the session is back: the clock until then. Failed
+            // so while connected (no answer from the relay, the media server down), nothing sends it
+            // until the session signs in again: the warning sign, as its row says "not sent".
+            sending = when {
+                newest.state == OutgoingState.SENT -> null
+                newest.waitsForConnection && !connected -> OutgoingState.SENDING
+                else -> newest.state
+            },
         )
         OwnOnItsWay(line, newest.sentAs)
     }
+}
 
 /**
  * The looks of the DMs in [rooms], by id, with the profiles loaded so far and each DM's newest

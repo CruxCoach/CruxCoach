@@ -67,8 +67,8 @@ class CommunityDmOwnOnItsWayTest {
         state = state, priorIds = priorIds, kind = kind, replyTo = replyTo,
     )
 
-    private fun list(previews: Map<String, DmPreview>, outbox: List<OutgoingMessage>) =
-        buildListState(ROOMS, emptyMap(), RoomPrefs(), SessionState.Ready, now = now, dmLooks = dmLooks(ROOMS.rooms, PROFILES, ME, previews = previews, outgoing = ownOnItsWay(outbox)))
+    private fun list(previews: Map<String, DmPreview>, outbox: List<OutgoingMessage>, session: SessionState = SessionState.Ready) =
+        buildListState(ROOMS, emptyMap(), RoomPrefs(), session, now = now, dmLooks = dmLooks(ROOMS.rooms, PROFILES, ME, previews = previews, outgoing = ownOnItsWay(outbox, session)))
 
     private fun lineOf(state: CommunityListState, dm: String) = state.dms.single { it.id == dm }.dm!!.last!!
 
@@ -94,6 +94,36 @@ class CommunityDmOwnOnItsWayTest {
         val out = lineOf(list(previews, listOf(outgoing(MIRA_DM, now - 5, "raus", OutgoingState.SENT, signedAs = id()))), MIRA_DM)
         assertEquals("raus", out.text)
         assertNull(out.sending)
+    }
+
+    /**
+     * Device round 3c, G3c-6: a DM sent offline stood in the list as "not sent" with the red sign,
+     * though it goes by itself once the connection is back. Waiting for it, it shows the clock;
+     * the sign only for one that will not go by itself.
+     */
+    @Test
+    fun failedForWantOfAConnection_showsTheClock_untilItWillNotGoByItself() {
+        val previews = mapOf(MIRA_DM to preview(MIRA, now - 600))
+        val offline = outgoing(MIRA_DM, now - 5, "dm offline", OutgoingState.FAILED).copy(error = "offline: not sent", waitsForConnection = true)
+        for (session in listOf(SessionState.Offline("offline", 5), SessionState.Connecting, SessionState.Authenticating)) {
+            assertEquals(OutgoingState.SENDING, lineOf(list(previews, listOf(offline), session), MIRA_DM).sending, "$session")
+            assertEquals(OutgoingState.FAILED, lineOf(list(previews, listOf(offline.copy(waitsForConnection = false)), session), MIRA_DM).sending, "$session")
+        }
+    }
+
+    /**
+     * Review of G3c-6: the relay gave no answer in time while the connection stood (or the media
+     * server failed): the message waits for a sign-in that does not come while the session stays
+     * up. Its row on the DM's screen says "not sent" with "Retry"; the list said "Sending" with the
+     * clock for as long as the session stayed up. Connected, the line shows the warning sign too.
+     */
+    @Test
+    fun failedForWantOfAConnection_whileConnected_showsTheWarning_asItsRowSaysNotSent() {
+        val previews = mapOf(MIRA_DM to preview(MIRA, now - 600))
+        val noAnswer = outgoing(MIRA_DM, now - 5, "keine Antwort", OutgoingState.FAILED).copy(error = "timeout: no answer from the relay", waitsForConnection = true)
+        assertEquals(OutgoingState.FAILED, lineOf(list(previews, listOf(noAnswer), SessionState.Ready), MIRA_DM).sending)
+        // The connection drops: now it goes by itself once the session is back.
+        assertEquals(OutgoingState.SENDING, lineOf(list(previews, listOf(noAnswer), SessionState.Offline("closed", 2)), MIRA_DM).sending)
     }
 
     @Test
