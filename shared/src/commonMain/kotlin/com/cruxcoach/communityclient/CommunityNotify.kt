@@ -131,6 +131,32 @@ object NotifyRules {
         .filter { UnreadRules.isUnread(it.unread, it.channelId, marks, floor) }
         .sortedWith(NEWEST_LAST)
         .toList()
+
+    /**
+     * What of [events] the user gets, oldest first, each once: why each one is for the user
+     * ([item]) with the user's choices on this device, then what of that gets through ([select]).
+     * The background check and the open app's session both pick with this. [myThreads]: the
+     * threads the user started or answered (a followed one counts like them); [direct]: the DMs.
+     */
+    fun pick(
+        events: Collection<CommunityEvent>,
+        me: String,
+        myThreads: Set<String>,
+        direct: Set<String>,
+        marks: Map<String, Long>,
+        floor: Long,
+        muted: Set<String>,
+        hidden: Set<String>,
+        notified: Set<String>,
+        choices: NotifyChoices,
+    ): List<NotifyItem> {
+        // A followed thread counts like one the user wrote in.
+        val threads = myThreads + choices.followed
+        // A muted room is never "all": the app keeps one level per room, and mute wins here too.
+        val all = choices.allRooms - muted
+        val candidates = events.mapNotNull { item(it, me, threads, direct, all) }
+        return select(candidates, marks, floor, muted, hidden, notified, choices.quietThreads)
+    }
 }
 
 /** A notification's text: plain words, and what the message carries besides. */
@@ -325,13 +351,8 @@ class CommunityNotifyCheck(
             val root = ThreadRef.of(event)?.rootId ?: event.id
             newThreads[root] = maxOf(newThreads[root] ?: 0, event.createdAt)
         }
-        // A followed thread counts like one the user wrote in.
-        val threads = ask.myThreads + newThreads.keys + ask.choices.followed
         val marks = mergeReadState(ask.localMarks, remoteMarks(events.filter { it.kind == CommunityKinds.APP_DATA }, me))
-        // A muted room is never "all": the app keeps one level per room, and mute wins here too.
-        val all = ask.choices.allRooms - ask.muted
-        val candidates = messages.mapNotNull { NotifyRules.item(it, me, threads, direct + added, all) }
-        val items = NotifyRules.select(candidates, marks, floor, ask.muted, ask.hidden, ask.notified, ask.choices.quietThreads)
+        val items = NotifyRules.pick(messages, me, ask.myThreads + newThreads.keys, direct + added, marks, floor, ask.muted, ask.hidden, ask.notified, ask.choices)
         val failed = answer == FollowUp.Failed
         return NotifyFindings(
             items, marks, newThreads, names(session, items), at,

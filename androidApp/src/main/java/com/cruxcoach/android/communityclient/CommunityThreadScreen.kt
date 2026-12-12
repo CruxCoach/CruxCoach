@@ -45,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cruxcoach.android.R
 import com.cruxcoach.communityclient.ChannelType
@@ -62,6 +63,11 @@ fun CommunityThreadScreen(
     viewModel: CommunityThreadViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    // While it shows, the room's messages notify nothing: they show here.
+    LifecycleStartEffect(viewModel) {
+        viewModel.onScreen(true)
+        onStopOrDispose { viewModel.onScreen(false) }
+    }
     val timeline = state.timeline
     val listState = rememberLazyListState()
     val scroll = rememberTimelineScroll()
@@ -93,14 +99,16 @@ fun CommunityThreadScreen(
                 onBack = onNavigateBack,
                 onLoadOlder = viewModel::loadOlder,
                 onReached = viewModel::reached,
+                onRetryConnection = viewModel::retryConnection,
                 onSend = viewModel::send,
                 onResend = viewModel::resend,
                 onRestore = viewModel::restore,
                 onLink = { link ->
                     when (val target = viewModel.route(link)) {
                         is LinkTarget.ScrollTo -> scope.launch {
-                            val index = viewModel.state.value.timeline.items.indexOfFirst { it.key == target.messageId }
-                            if (index >= 0) scroll.showMessage(listState, index, target.messageId)
+                            val items = viewModel.state.value.timeline.items
+                            val index = indexOfMessage(items, target.messageId)
+                            if (index >= 0) scroll.showMessage(listState, index, items[index].key)
                         }
                         is LinkTarget.OpenRoom -> onOpenRoom(target.channelId, target.type, target.focus)
                         is LinkTarget.OpenThread -> onOpenThread(target.channelId, target.type, target.rootId)
@@ -111,14 +119,18 @@ fun CommunityThreadScreen(
                 onMenu = sheets::openMenu,
                 onToggleReaction = { message, emoji -> viewModel.actions.toggleReaction(message, emoji) },
                 onShowReactors = sheets::openReactors,
+                justSent = viewModel.justSent,
+                reactionsOnTheWay = viewModel.actions.reactions,
                 onShowPerson = { viewModel.setHidden(it, false) },
                 onOpenRoom = { onOpenRoom(viewModel.channelId, viewModel.type, null) },
                 dm = dmActions(viewModel.dm),
                 onFollowThread = viewModel::follow,
+                onPlace = viewModel::leftAt,
             )
         }
+        val draft = rememberComposerDraft(viewModel.composerDraft)
         AttachHost(viewModel.attach, note = if (timeline.dm != null) stringResource(R.string.community_dm_attach_note) else null) { attach ->
-            CommunityThreadContent(state, actions, listState, snackbar, scroll, attach)
+            CommunityThreadContent(state, actions, listState, snackbar, scroll, attach, draft)
         }
     }
 }
@@ -126,8 +138,8 @@ fun CommunityThreadScreen(
 /**
  * A thread on the room's timeline: the head (with its room as a chip), the replies with day
  * labels, runs, reactions and hidden runs, the "New" line, "↓" with the unread count, earlier
- * replies when scrolled to the top, and the composer (with "+" for pictures and files, [attach]),
- * whose replies wait in the list until the relay has them.
+ * replies when scrolled to the top, and the composer (with "+" for pictures and files, [attach],
+ * and its kept text, [draft]), whose replies wait in the list until the relay has them.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -138,6 +150,7 @@ fun CommunityThreadContent(
     snackbar: SnackbarHostState = remember { SnackbarHostState() },
     scroll: TimelineScroll = rememberTimelineScroll(),
     attach: AttachUi? = null,
+    draft: ComposerDraftUi? = null,
 ) {
     val timeline = state.timeline
     val handler = remember(timeline.roomNames, actions.onLink) { BuzzLinkHandler(timeline.roomNames, actions.onLink) }
@@ -161,9 +174,11 @@ fun CommunityThreadContent(
                     )
                     // A DM's thread is the DM too: "Server can read", always.
                     timeline.dm?.let { dm -> DmChips(dm, members = null) { actions.dm.onHonesty(true) } }
+                    // Not connected (the replies may come from the offline cache, or not yet at all): as in the room.
+                    timeline.connection?.let { ConnectionLine(it, actions.onRetryConnection) }
                 }
             },
-            bottomBar = { ThreadBottomBar(state, actions, attach) },
+            bottomBar = { ThreadBottomBar(state, actions, attach, draft) },
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding).testTag("community_thread")) {
                 Timeline(timeline, actions, listState, scroll)
@@ -174,7 +189,7 @@ fun CommunityThreadContent(
 }
 
 @Composable
-private fun ThreadBottomBar(state: ThreadScreenState, actions: RoomActions, attach: AttachUi?) {
+private fun ThreadBottomBar(state: ThreadScreenState, actions: RoomActions, attach: AttachUi?, draft: ComposerDraftUi?) {
     val timeline = state.timeline
     val room = timeline.room ?: return
     when {
@@ -183,9 +198,11 @@ private fun ThreadBottomBar(state: ThreadScreenState, actions: RoomActions, atta
             sending = false,
             error = null,
             onSend = actions.onSend,
+            ready = !timeline.beforeContent,
             mentionable = mentionCandidates(timeline.members, timeline.people, timeline.me),
             restored = timeline.restored,
             attach = attach,
+            draft = draft,
         )
         room.isMember -> ReadOnlyBar(onJoin = null)
         else -> Unit
@@ -203,7 +220,7 @@ internal fun ThreadHeadRow(item: TimelineItem.Head, state: RoomScreenState, acti
             HiddenRow(onShow = { actions.onShowPerson(message.author) })
         } else {
             MessageRow(
-                message = message,
+                message = actions.reactionsOnTheWay?.on(message, state.me) ?: message,
                 people = state.people,
                 me = state.me,
                 thread = null,

@@ -6,18 +6,30 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.core.app.NotificationCompat
 import androidx.test.core.app.ApplicationProvider
 import com.cruxcoach.android.MainActivity
 import com.cruxcoach.android.ui.navigation.Routes
 import com.cruxcoach.communityclient.CommunityEndpoint
+import com.cruxcoach.communityclient.CommunityNotifyCheck
+import com.cruxcoach.communityclient.CommunityNotifyPoller
 import com.cruxcoach.communityclient.NotifyItem
 import com.cruxcoach.communityclient.NotifyReason
 import com.cruxcoach.communityclient.NotifyRoom
 import com.cruxcoach.communityclient.NotifyState
+import com.cruxcoach.communityclient.NotifyStateStore
 import com.cruxcoach.communityclient.RoomNotice
+import com.cruxcoach.communityclient.SessionState
 import com.cruxcoach.communityclient.UnixClock
 import com.cruxcoach.communityclient.UnreadRules
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -215,6 +227,178 @@ class CommunityNotificationsTest {
         assertEquals(NotifyState(), notices.store(target).load(), "the check's state is gone")
         assertTrue(manager.activeNotifications.isEmpty())
         assertTrue(prefs.all.keys.none { it.startsWith("notify") })
+    }
+
+    /**
+     * The open app's session refused (left or removed): as after a refused check, the room list
+     * goes and nothing signs in for notifications. Let in again, the list it has counts again, also
+     * when it is the same as before, and also after a check found the key refused meanwhile.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun aRefusedSession_forgetsTheRooms_untilItIsLetInAgain_alsoWithTheSameList() = runTest {
+        val prefs = context.getSharedPreferences(CommunityClientHolder.PREFS, Context.MODE_PRIVATE)
+        val sink = CommunityNotifications(context)
+        val notices = CommunityNotices(prefs, sink, UnixClock { 1_800_000_000L })
+        val port = object : CommunityNotifyPort {
+            override val usesAmber = false
+            override fun target() = target
+            override fun switchOn() = true
+            override fun permission() = NotifyPermission.ALLOWED
+            override suspend fun onScreen() = true
+            override fun store(target: NotifyTarget) = notices.store(target)
+            override fun roomPrefs(target: NotifyTarget): RoomPrefs = error("not used")
+            override fun localMarks(target: NotifyTarget): Map<String, Long> = error("not used")
+            override fun check(target: NotifyTarget): CommunityNotifyCheck = error("not used")
+        }
+        val states = MutableStateFlow<SessionState>(SessionState.Connecting)
+        val lists = MutableStateFlow(listOf(room))
+        val relayKey = MutableStateFlow<String?>(null)
+        backgroundScope.launch { notices.followSession(target, states, lists, relayKey) }
+        fun session(state: SessionState) {
+            states.value = state
+            runCurrent()
+        }
+        session(SessionState.Ready)
+        assertEquals(listOf(room), notices.store(target).load().rooms)
+        assertTrue(port.maySignIn())
+        sink.post(target, listOf(RoomNotice(room, 1, item(1), null, null)))
+
+        // Removed: the relay refuses the key.
+        session(SessionState.NotMember("restricted: not a relay member"))
+        assertNull(notices.store(target).load().rooms, "no room list: neither a check nor the session signs in")
+        assertNull(notices.store(target).load().cursor, "a new membership starts from then")
+        assertFalse(port.maySignIn())
+        assertTrue(manager.activeNotifications.isEmpty())
+
+        // Added again to the same rooms: signed in as a member, with the very list from before.
+        session(SessionState.Authenticating)
+        session(SessionState.Ready)
+        assertEquals(listOf(room), notices.store(target).load().rooms, "the same list counts again")
+        assertTrue(port.maySignIn())
+
+        // Refused once more; a list while refused waits until the session is let in.
+        session(SessionState.NotMember("restricted: not a relay member"))
+        lists.value = listOf(room, forum)
+        runCurrent()
+        assertNull(notices.store(target).load().rooms)
+        session(SessionState.Ready)
+        assertEquals(listOf(room, forum), notices.store(target).load().rooms)
+
+        // A check found the key refused, the session stayed: the next time it is let in, the list counts again.
+        CommunityNotifyPoller(notices.store(target), UnixClock { 1_800_000_000L }).refused()
+        session(SessionState.Offline("lost", 5))
+        session(SessionState.Ready)
+        assertEquals(listOf(room, forum), notices.store(target).load().rooms)
+    }
+
+    /**
+     * A check found the key refused while the open app's session stayed in: the next list the
+     * session loads counts again, also when it is the very list from before.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun aCheckRefused_whileTheSessionStaysIn_theNextList_countsAgain_alsoTheSameOne() = runTest {
+        val prefs = context.getSharedPreferences(CommunityClientHolder.PREFS, Context.MODE_PRIVATE)
+        val notices = CommunityNotices(prefs, CommunityNotifications(context), UnixClock { 1_800_000_000L })
+        // Like the app's lists: each load emits, also an unchanged one.
+        val lists = MutableSharedFlow<List<NotifyRoom>>(replay = 1)
+        backgroundScope.launch {
+            notices.followSession(target, MutableStateFlow(SessionState.Ready), lists, MutableStateFlow(null))
+        }
+        lists.emit(listOf(room))
+        runCurrent()
+        assertEquals(listOf(room), notices.store(target).load().rooms)
+
+        CommunityNotifyPoller(notices.store(target), UnixClock { 1_800_000_000L }).refused()
+        assertNull(notices.store(target).load().rooms)
+
+        lists.emit(listOf(room))
+        runCurrent()
+        assertEquals(listOf(room), notices.store(target).load().rooms, "the same list counts again")
+    }
+
+    /**
+     * Turned off, the key switched or the community forgotten while the session still runs (its
+     * client closes a moment later): a sign-in and a room list it hears after that write nothing
+     * back into the removed state.
+     */
+    @Test
+    fun aClearedState_staysGone_whenTheClosingSessionIsLetInOrLoadsAList() = runTest {
+        val key = CommunityNotices.KEY_STATE_PREFIX + target.scope
+        assertFalse(lateSessionWrites { prefs, notices -> notices.clear(target); assertFalse(prefs.contains(key)) }.contains(key))
+    }
+
+    /** As above after "Remove from device": nothing of the community's notifications comes back. */
+    @Test
+    fun removedFromDevice_nothingComesBack_whenTheClosingSessionIsLetInOrLoadsAList() = runTest {
+        val written = lateSessionWrites { prefs, notices ->
+            CommunityLocalData.wipe(prefs)
+            notices.wiped()
+        }
+        assertTrue(written.none { it.startsWith(CommunityNotices.KEY_STATE_PREFIX) }, "written back: $written")
+    }
+
+    /**
+     * A session let in with [room]; [remove] takes the state away; then the session signs in again
+     * and loads another list, as one still closing can. The keys in the preferences file after that.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private suspend fun TestScope.lateSessionWrites(remove: (SharedPreferences, CommunityNotices) -> Unit): Set<String> {
+        val prefs = context.getSharedPreferences(CommunityClientHolder.PREFS, Context.MODE_PRIVATE)
+        val notices = CommunityNotices(prefs, CommunityNotifications(context), UnixClock { 1_800_000_000L })
+        val states = MutableStateFlow<SessionState>(SessionState.Ready)
+        val lists = MutableSharedFlow<List<NotifyRoom>>(replay = 1)
+        backgroundScope.launch { notices.followSession(target, states, lists, MutableStateFlow("c1".repeat(32))) }
+        lists.emit(listOf(room))
+        runCurrent()
+        assertEquals(listOf(room), notices.store(target).load().rooms)
+
+        remove(prefs, notices)
+
+        states.value = SessionState.Authenticating
+        runCurrent()
+        states.value = SessionState.Ready
+        runCurrent()
+        lists.emit(listOf(room, forum))
+        runCurrent()
+        return prefs.all.keys
+    }
+
+    /**
+     * What a session's store takes: once its client closed or the state went (cleared or wiped), a
+     * message it would notify shows nothing and nothing is written; the next client's session
+     * notifies again.
+     */
+    @Test
+    fun aSessionsStore_writesNothing_onceItsClientClosed_orTheStateWent() {
+        val prefs = context.getSharedPreferences(CommunityClientHolder.PREFS, Context.MODE_PRIVATE)
+        val clock = UnixClock { 1_800_000_000L }
+        val notices = CommunityNotices(prefs, CommunityNotifications(context), clock)
+        val key = CommunityNotices.KEY_STATE_PREFIX + target.scope
+        fun notify(store: NotifyStateStore) = CommunityNotifyPoller(store, clock).live(listOf(item(1)), listOf(room), emptyMap(), emptyMap())
+
+        val first = notices.session(target)
+        notices.endSessions()
+        assertTrue(notify(first).isEmpty(), "a closed client's session shows nothing")
+        notices.roomsLoaded(target, listOf(room), store = first)
+        notices.marksMoved(target, mapOf(room.id to 1_800_000_000L), first)
+        assertFalse(prefs.contains(key), "and writes nothing")
+
+        val second = notices.session(target)
+        notices.roomsLoaded(target, listOf(room), store = second)
+        assertEquals(1, notify(second).size, "the next client's session notifies")
+        notices.clear(target)
+        assertTrue(notify(second).isEmpty())
+        notices.roomsLoaded(target, listOf(room, forum), store = second)
+        assertFalse(prefs.contains(key), "nothing written back after the state was cleared")
+
+        val third = notices.session(target)
+        notices.roomsLoaded(target, listOf(room), store = third)
+        CommunityLocalData.wipe(prefs)
+        notices.wiped()
+        assertTrue(notify(third).isEmpty())
+        assertTrue(prefs.all.keys.none { it.startsWith(CommunityNotices.KEY_STATE_PREFIX) }, "nothing written back after the wipe")
     }
 
     @Test

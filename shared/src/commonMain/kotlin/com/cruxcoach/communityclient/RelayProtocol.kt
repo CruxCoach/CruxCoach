@@ -140,6 +140,13 @@ object CommunityFilters {
         limit = 1,
     )
 
+    /** The newest message in the DM [channelId] (a reply included), for its line in the room list; the relay leaves deleted ones out. */
+    fun newestMessage(channelId: String): RelayFilter = RelayFilter(
+        kinds = DmPreviews.KINDS.toList(),
+        tags = mapOf('h' to listOf(channelId)),
+        limit = 1,
+    )
+
     /** Live activity of one stream room: new rows plus reactions, edits and deletions. */
     fun streamLive(channelId: String, since: Long): RelayFilter = RelayFilter(
         kinds = CommunityKinds.STREAM_CONTENT + CommunityKinds.AUX,

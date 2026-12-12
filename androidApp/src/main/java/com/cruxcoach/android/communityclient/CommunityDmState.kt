@@ -2,10 +2,15 @@ package com.cruxcoach.android.communityclient
 
 import com.cruxcoach.communityclient.ChannelMember
 import com.cruxcoach.communityclient.ChannelType
+import com.cruxcoach.communityclient.CommunityKinds
 import com.cruxcoach.communityclient.CommunityProfile
 import com.cruxcoach.communityclient.DirectMessages
+import com.cruxcoach.communityclient.DmPreview
 import com.cruxcoach.communityclient.NotifyRoom
+import com.cruxcoach.communityclient.NotifyText
 import com.cruxcoach.communityclient.Npub
+import com.cruxcoach.communityclient.OutgoingMessage
+import com.cruxcoach.communityclient.OutgoingState
 import com.cruxcoach.communityclient.RoomListItem
 import java.text.Collator
 import java.text.Normalizer
@@ -24,15 +29,53 @@ data class DmLook(
     val personLabel: String? = null,
     /** Someone else opened it and the user never wrote there: "New". */
     val stranger: Boolean = false,
+    /** Its newest message for the list's second line; null while none is known. */
+    val last: DmLastLine? = null,
+    /** When it was last written in as far as known (else opened; unix seconds): the list's order. */
+    val activityAt: Long = 0,
 )
 
-/** The looks of the DMs in [rooms], by id, with the profiles loaded so far. */
+/**
+ * The user's newest message to a DM still in the outbox: the DM's line until the relay's copy of it
+ * (or a newer message) is the DM's newest message there.
+ */
+data class OwnOnItsWay(
+    /** As the line shows it: "You:", its words, the clock or the warning sign, when it was written. */
+    val line: DmLastLine,
+    /** The event ids it went out as: a newest message with one of them is its relay copy. */
+    val sentAs: List<String>,
+)
+
+/** Per room id, the user's newest message there in [items] (messages and thread replies), from the outbox as it is. */
+internal fun ownOnItsWay(items: List<OutgoingMessage>): Map<String, OwnOnItsWay> =
+    items.filter { it.kind == CommunityKinds.STREAM_MESSAGE }.groupBy { it.channelId }.mapValues { (_, mine) ->
+        val newest = mine.maxBy { it.createdAt }
+        val line = DmLastLine(
+            at = newest.createdAt,
+            mine = true,
+            text = NotifyText.plain(newest.text),
+            attachment = newest.attachments.firstOrNull()?.kind,
+            // Gone out: no symbol while the relay's copy is on its way here.
+            sending = newest.state.takeIf { it != OutgoingState.SENT },
+        )
+        OwnOnItsWay(line, newest.sentAs)
+    }
+
+/**
+ * The looks of the DMs in [rooms], by id, with the profiles loaded so far and each DM's newest
+ * message as far as known ([previews]; nothing of a message by someone in [hidden]). An own message
+ * still on its way ([outgoing], [ownOnItsWay]) is the newest until the relay's copy of it, or a
+ * newer message, is the preview.
+ */
 fun dmLooks(
     rooms: List<RoomListItem>,
     profiles: Map<String, CommunityProfile>,
     me: String,
     wording: PeopleWording = PeopleWording(),
     npubOf: (String) -> String = Npub::of,
+    previews: Map<String, DmPreview> = emptyMap(),
+    hidden: Set<String> = emptySet(),
+    outgoing: Map<String, OwnOnItsWay> = emptyMap(),
 ): Map<String, DmLook> {
     val dms = rooms.filter { it.channel.type == ChannelType.DM }
     if (dms.isEmpty()) return emptyMap()
@@ -42,7 +85,16 @@ fun dmLooks(
         val group = DirectMessages.isGroup(item.channel)
         val title = DirectMessages.title(item.channel.participants, me, wording.more) { people.name(it) ?: shortNpub(npubOf(it)) }
         val person = DirectMessages.others(item.channel, me).singleOrNull()?.takeIf { !group }
-        item.channel.id to DmLook(title, group, person, person?.let(people::plain), item.dmStranger)
+        // In a group the sender before the words: the first name is enough there.
+        val preview = previews[item.channel.id]
+        val own = outgoing[item.channel.id]?.takeIf { own -> preview == null || (preview.messageId !in own.sentAs && preview.createdAt <= own.line.at) }
+        val last = own?.line ?: preview?.let {
+            lastLineOf(it, me, group, hidden) { key ->
+                people.plain(key)?.trim()?.substringBefore(' ')?.takeIf { it.isNotEmpty() } ?: people.name(key) ?: shortNpub(npubOf(key))
+            }
+        }
+        val activity = maxOf(last?.at ?: 0L, item.channel.createdAt ?: 0L)
+        item.channel.id to DmLook(title, group, person, person?.let(people::plain), item.dmStranger, last, activity)
     }
 }
 

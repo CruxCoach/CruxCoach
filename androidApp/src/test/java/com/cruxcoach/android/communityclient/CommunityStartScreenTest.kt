@@ -154,6 +154,24 @@ class CommunityStartScreenTest {
         assertEquals("Not a member.", app.getString(R.string.community_start_not_member))
     }
 
+    /** The info says when notifications contact the server: while open, after leaving, then every 15 minutes. */
+    @Test
+    fun theInfo_saysWhenNotificationsContactTheServer() {
+        val info = app.getString(R.string.community_start_info)
+        for (part in listOf("solange CruxCoach offen ist", "1, 3 und 8 Minuten nach dem Verlassen", "alle 15 Minuten", "signiert")) {
+            assertTrue(part in info, part)
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "en")
+    fun theInfo_saysWhenNotificationsContactTheServer_english() {
+        val info = app.getString(R.string.community_start_info)
+        for (part in listOf("while CruxCoach is open", "1, 3 and 8 minutes after you leave it", "every 15 minutes", "signed")) {
+            assertTrue(part in info, part)
+        }
+    }
+
     /** The info's last part names both buttons by their labels: either one is the first thing that sends. */
     private fun infoNamesBothButtons() {
         val last = app.getString(R.string.community_start_info).substringAfterLast("\n")

@@ -91,6 +91,9 @@ class CruxCoachApp : Application(), Configuration.Provider {
     @Inject
     lateinit var relayAdapterNameGuard: dagger.Lazy<com.cruxcoach.android.data.RelayAdapterNameGuard>
 
+    @Inject
+    lateinit var communityForeground: dagger.Lazy<com.cruxcoach.android.communityclient.CommunityForeground>
+
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
 
@@ -299,6 +302,10 @@ class CruxCoachApp : Application(), Configuration.Provider {
                 }
             }
         })
+
+        // Community: back on screen its session signs in at once, so messages for other rooms
+        // notify while the app is open. Nothing on a phone that never joined.
+        ProcessLifecycleOwner.get().lifecycle.addObserver(communityForeground.get())
 
         // A send uses the ACTIVE board's LED map. Switching to another board
         // while connected must release the old wall, or the next climb lights

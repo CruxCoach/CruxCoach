@@ -6,9 +6,11 @@ import com.cruxcoach.communityclient.CommunityMessage
 import com.cruxcoach.communityclient.CommunityProfile
 import com.cruxcoach.communityclient.ForumView
 import com.cruxcoach.communityclient.MentionCandidate
+import com.cruxcoach.communityclient.NotifyState
 import com.cruxcoach.communityclient.OutgoingMessage
 import com.cruxcoach.communityclient.ReadStateBlob
 import com.cruxcoach.communityclient.RoomListItem
+import com.cruxcoach.communityclient.StreamTimeline
 import com.cruxcoach.communityclient.SystemNotice
 import com.cruxcoach.communityclient.ThreadSummary
 
@@ -28,6 +30,8 @@ sealed interface TimelineItem {
      * A message; [showHeader] is false inside a run of the same author (name and time once).
      * [newLine]: the first message that was unread when the room opened, with the "New" line above it.
      * [inThread]: a reply on a thread screen (a broadcast one carries "also in the room").
+     * [localKey]: an own message sent from this phone, keyed as it was on its way
+     * ([Outgoing.key]), so the relay's copy keeps its row ([ownRows]); [mark]: its clock or tick.
      */
     data class Message(
         val message: CommunityMessage,
@@ -37,8 +41,10 @@ sealed interface TimelineItem {
         val newLine: Boolean = false,
         override val day: Long? = null,
         val inThread: Boolean = false,
+        val localKey: String? = null,
+        val mark: SendMark = SendMark.NONE,
     ) : TimelineItem {
-        override val key: String get() = message.id
+        override val key: String get() = localKey ?: message.id
     }
 
     /**
@@ -65,8 +71,11 @@ sealed interface TimelineItem {
         override val key: String get() = joinsKey(id)
     }
 
-    /** An own message the relay has not shown back yet. */
-    data class Outgoing(val outgoing: OutgoingMessage, val showHeader: Boolean, override val day: Long? = null) : TimelineItem {
+    /**
+     * An own message the relay has not shown back yet. [stored]: the relay took it and it is the
+     * user's last message here, so it carries the tick ([ownRows]).
+     */
+    data class Outgoing(val outgoing: OutgoingMessage, val showHeader: Boolean, override val day: Long? = null, val stored: Boolean = false) : TimelineItem {
         override val key: String get() = outgoing.localId
     }
 
@@ -176,6 +185,15 @@ data class RoomScreenState(
     val dm: DmInfo? = null,
     /** What this room notifies for, as the bell chip under its title shows it; null where there is no choice (not a member, a DM, a thread). */
     val notifyLevel: RoomNotifyLevel? = null,
+    /** Where the user left this timeline before, to open there again ([initialPlacement]); null: none kept, or a link's message shows first. */
+    val place: TimelinePlace? = null,
+    /** How many rows the relay's first page has (a room's, a thread's): the cache's rows open at [place] only that near the newest ([cachedPlacement]). */
+    val firstPage: Int = ROOM_FIRST_PAGE,
+    /**
+     * Nothing of the timeline came yet, neither the cache's rows nor the relay's: the composer takes
+     * text but does not send, and a forum offers no new topic, since what went now would not show.
+     */
+    val beforeContent: Boolean = false,
 )
 
 /** Messages of one author within this many seconds share one name and time, as in the phone app. */
@@ -332,10 +350,25 @@ fun shownReadUpTo(readMark: Long?, reachedUpTo: Long, marks: Map<String, Long>, 
 fun firstPageProblem(loading: Boolean, error: String?): ConnectionProblem? =
     if (loading && error != null) ConnectionProblem.OFFLINE else null
 
+/**
+ * Whether the relay's first page of [stream] is in, so the room may take its read mark and place
+ * its list: not while it loads, nor after an error with no rows (then the read mark waits for the
+ * page after "Retry"). A failed first page that live events have since put rows into still counts
+ * as in: a known gap, left for a follow-up.
+ */
+fun firstPageIn(stream: StreamTimeline): Boolean = !stream.loading && !(stream.error != null && stream.messages.isEmpty())
+
+/**
+ * The name of room [channelId] in the notification state ([NotifyState.rooms], kept with the room
+ * list the app loaded last); null for a DM (kept without one) or a room it does not know.
+ */
+fun roomNameIn(state: NotifyState, channelId: String): String? =
+    state.rooms?.firstOrNull { it.id == channelId }?.name?.takeIf { it.isNotBlank() }
+
 /** The row to show first: the message from a link, else the first unread one (with the "New" line), else the newest row. */
 fun initialIndex(items: List<TimelineItem>, focus: String?): Int {
     if (items.isEmpty()) return 0
-    focus?.let { id -> items.indexOfFirst { it.key == id }.takeIf { it >= 0 }?.let { return it } }
+    focus?.let { id -> indexOfMessage(items, id).takeIf { it >= 0 }?.let { return it } }
     val line = items.indexOfFirst { it is TimelineItem.Message && it.newLine }
     return if (line >= 0) line else items.lastIndex
 }

@@ -166,6 +166,7 @@
     <string name="community_list_reason_only_owner">alleinige Inhaberschaft</string>
     <string name="community_list_mentioned">Erwähnt dich</string>
     <string name="community_list_muted">Stumm</string>
+    <string name="community_list_draft">Entwurf</string>
     <string name="community_list_options">Optionen</string>
     <string name="community_list_reload">Neu laden</string>
     <string name="community_list_private">Privat</string>
@@ -202,6 +203,8 @@
     </plurals>
     <string name="community_room_to_newest">Zum Neuesten</string>
     <string name="community_room_sending">Wird gesendet</string>
+    <!-- The one tick at the user's last message: the server stored it. Not that anyone got or read it. -->
+    <string name="community_room_stored">Auf dem Server</string>
     <string name="community_room_restore">Zurück ins Eingabefeld</string>
     <!-- A message that failed for want of a connection, once connected again: it waits for "Retry". -->
     <string name="community_room_not_sent">nicht gesendet</string>
@@ -217,6 +220,8 @@
 
     <!-- People: who reacted, role and agent chips, agent names, hidden people -->
     <string name="community_reactors_title">Wer reagiert hat</string>
+    <!-- A reaction drawn at once that the server refused or did not answer: its chip went again. %1$s: why, in a word or two. -->
+    <string name="community_reaction_not_sent">Reaktion nicht gesendet: %1$s</string>
     <string name="community_chip_owner">Inhaber</string>
     <string name="community_chip_admin">Admin</string>
     <string name="community_chip_agent">Agent</string>
@@ -243,7 +248,7 @@
 
     <!-- Start, joining in one pass, nickname, account (S8) -->
     <string name="community_start_info_title">Beitritt</string>
-    <string name="community_start_info">Für alle Mitglieder sichtbar\nDein Community-Schlüssel und dein Spitzname.\n\nBegrüßung\nEin Bot begrüßt dich mit Namen und einer Erwähnung in #welcome-everyone.\n\nTest-Builds\nSchlüssel, Spitzname und Beitrittszeit gehen an den Test-Build-Dienst von CruxCoach, damit Mitglieder Test-Builds teilen und installieren können.\n\nBetreiber\nDer Betreiber des Servers kann alles lesen.\n\nLöschen\nLöschen blendet einen Beitrag nur aus; er bleibt auf dem Server.\n\nBenachrichtigungen\nMit Benachrichtigungen fragt die App alle 15 Minuten beim Community-Server nach, mit deinem Community-Schlüssel signiert.\n\nVor dem Tippen\nBevor du auf „Beitreten“ oder „Schon Mitglied?“ tippst, wird nichts gesendet.</string>
+    <string name="community_start_info">Für alle Mitglieder sichtbar\nDein Community-Schlüssel und dein Spitzname.\n\nBegrüßung\nEin Bot begrüßt dich mit Namen und einer Erwähnung in #welcome-everyone.\n\nTest-Builds\nSchlüssel, Spitzname und Beitrittszeit gehen an den Test-Build-Dienst von CruxCoach, damit Mitglieder Test-Builds teilen und installieren können.\n\nBetreiber\nDer Betreiber des Servers kann alles lesen.\n\nLöschen\nLöschen blendet einen Beitrag nur aus; er bleibt auf dem Server.\n\nBenachrichtigungen\nMit Benachrichtigungen meldet sich die App beim Community-Server, mit deinem Community-Schlüssel signiert: solange CruxCoach offen ist, etwa 1, 3 und 8 Minuten nach dem Verlassen, danach alle 15 Minuten.\n\nVor dem Tippen\nBevor du auf „Beitreten“ oder „Schon Mitglied?“ tippst, wird nichts gesendet.</string>
     <string name="community_start_point_read">Räume lesen</string>
     <string name="community_start_point_talk">Mitreden</string>
     <string name="community_start_point_ask">Fragen stellen</string>
@@ -289,7 +294,7 @@
     <string name="community_notify_row">Benach\u00ADrich\u00ADti\u00ADgungen</string>
     <string name="community_notify_interval">15 min</string>
     <string name="community_notify_interval_spoken">alle 15 Minuten</string>
-    <string name="community_notify_amber">Nur bei offener App</string>
+    <string name="community_notify_amber">Nicht mit Amber</string>
     <string name="community_notify_off">Benach\u00ADrich\u00ADti\u00ADgungen aus</string>
     <string name="community_notify_allow">Erlauben</string>
     <string name="community_notify_settings">Einstellungen</string>
@@ -387,4 +392,7 @@
     <string name="community_dm_unpick">%1$s entfernen</string>
     <string name="community_dm_failed">%1$s: %2$s</string>
     <string name="community_dm_more">+%1$d weitere</string>
+    <!-- A DM's newest message in the room list: who wrote it ("You:", in a group the name); "Deleted" is what TalkBack says for the bin shown for a deleted one. -->
+    <string name="community_list_preview_from">%1$s:</string>
+    <string name="community_list_preview_deleted">Gelöscht</string>
 </resources>

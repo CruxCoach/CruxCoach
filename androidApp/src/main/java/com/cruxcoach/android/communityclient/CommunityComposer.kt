@@ -1,5 +1,7 @@
 package com.cruxcoach.android.communityclient
 
+import android.os.SystemClock
+import android.util.Log
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -31,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -59,6 +62,12 @@ import kotlinx.coroutines.launch
  * [restored] is a failed message taken back from the timeline: its text goes in once, after
  * what is already written (a blank line between), with its mentions. [attach]: "+" for pictures
  * and files, shown above the field; a message may then go without text.
+ * [draft]: the text and mentions kept unsent for this room, DM, thread or topic. They go in once,
+ * only while the field is empty, and never again once the user changed the field (also to empty);
+ * every change of the field after that is reported, so the draft follows it. Until the drafts were
+ * read (a cold start) the field shows, read-only, and Send and a message taken back wait: input
+ * then would hide the kept draft. A tap meanwhile focuses it; the keyboard comes with the draft.
+ * Not [ready] (nothing of the timeline came yet): the field takes text, the send button waits.
  */
 @Composable
 internal fun Composer(
@@ -71,21 +80,60 @@ internal fun Composer(
     mentionable: List<MentionCandidate> = emptyList(),
     restored: RestoredDraft? = null,
     attach: AttachUi? = null,
+    draft: ComposerDraftUi? = null,
+    ready: Boolean = true,
 ) {
-    var value by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
+    // A draft known as the composer first shows is its start: no frame with an empty field.
+    val start = remember { draft?.takeIf { it.ready }?.current() }
+    var value by rememberSaveable(stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(start?.let { TextFieldValue(it.text, selection = TextRange(it.text.length)) } ?: TextFieldValue(""))
+    }
     // People picked from the suggestions; only those still named in the text are tagged.
     // Saved like the text, so a rotation does not send "@Name" without its tag.
-    var chosen by rememberSaveable(stateSaver = mentionsSaver) { mutableStateOf(emptyList<MentionCandidate>()) }
+    var chosen by rememberSaveable(stateSaver = mentionsSaver) { mutableStateOf(start?.mentions.orEmpty()) }
     var restoredId by rememberSaveable { mutableStateOf<String?>(null) }
-    LaunchedEffect(restored?.id) {
-        val draft = restored ?: return@LaunchedEffect
-        if (draft.id == restoredId) return@LaunchedEffect
-        restoredId = draft.id
-        val text = if (value.text.isBlank()) draft.text else value.text.trimEnd() + "\n\n" + draft.text
-        value = TextFieldValue(text, selection = TextRange(text.length))
-        chosen = (chosen + draft.mentions).distinct()
+    // The draft went in, or the user changed the field: no draft goes in after that.
+    var draftTaken by rememberSaveable { mutableStateOf(start != null) }
+    // The drafts were read (warm: at once): the field takes input.
+    var settled by remember { mutableStateOf(draft?.ready != false) }
+    val shownAt = remember { SystemClock.elapsedRealtime() }
+
+    /** Every change of the text or the people picked goes to the draft; the cursor alone does not. */
+    fun change(next: TextFieldValue, mentions: List<MentionCandidate> = chosen) {
+        val changed = next.text != value.text || mentions != chosen
+        value = next
+        chosen = mentions
+        if (changed) {
+            draftTaken = true
+            draft?.onChange?.invoke(next.text, mentions)
+        }
     }
-    val query = if (value.selection.collapsed) Mentions.queryAt(value.text, value.selection.start) else null
+
+    // The drafts were read after the composer showed, or it came back with a field never written
+    // (back stack, process death; the draft may have changed meanwhile): the draft goes in now, if
+    // nothing was written, and with it the field takes input, so no key comes before it.
+    LaunchedEffect(draft?.ready) {
+        if (draft?.ready == false) return@LaunchedEffect
+        val kept = draft?.current()
+        if (kept != null && !draftTaken && value.text.isEmpty()) {
+            draftTaken = true
+            value = TextFieldValue(kept.text, selection = TextRange(kept.text.length))
+            chosen = kept.mentions
+        }
+        if (!settled) {
+            settled = true
+            Log.i(LOG_TAG, "event=composer_editable waited_ms=${SystemClock.elapsedRealtime() - shownAt}")
+        }
+    }
+    // A failed message taken back goes in after the kept draft.
+    LaunchedEffect(restored?.id, settled) {
+        val back = restored ?: return@LaunchedEffect
+        if (!settled || back.id == restoredId) return@LaunchedEffect
+        restoredId = back.id
+        val text = if (value.text.isBlank()) back.text else value.text.trimEnd() + "\n\n" + back.text
+        change(TextFieldValue(text, selection = TextRange(text.length)), (chosen + back.mentions).distinct())
+    }
+    val query = if (settled && value.selection.collapsed) Mentions.queryAt(value.text, value.selection.start) else null
     val suggestions = query?.let { Mentions.candidates(mentionable, it.query) }.orEmpty()
     Surface(tonalElevation = 2.dp, modifier = Modifier.fillMaxWidth().imePadding()) {
         Column(Modifier.fillMaxWidth()) {
@@ -96,8 +144,7 @@ internal fun Composer(
                     val before = value.text.substring(0, query.start)
                     val after = value.text.substring(value.selection.start)
                     val inserted = "@${picked.label} "
-                    value = TextFieldValue(before + inserted + after, selection = TextRange(before.length + inserted.length))
-                    chosen = chosen + picked
+                    change(TextFieldValue(before + inserted + after, selection = TextRange(before.length + inserted.length)), chosen + picked)
                 }
             }
             Row(
@@ -108,10 +155,11 @@ internal fun Composer(
                 attach?.let { AttachButton(it, enabled = !sending) }
                 TextField(
                     value = value,
-                    onValueChange = { value = it },
+                    onValueChange = { change(it) },
                     modifier = Modifier.weight(1f).testTag("community_composer"),
-                    // Read-only, not disabled, while sending: disabling would drop the focus and close the keyboard.
-                    readOnly = sending,
+                    // Read-only, not disabled, while sending or until the drafts were read: disabling would
+                    // drop the focus and close the keyboard (a tap before the drafts keeps it for them).
+                    readOnly = sending || !settled,
                     placeholder = { Text(hint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     shape = RoundedCornerShape(24.dp),
                     colors = TextFieldDefaults.colors(
@@ -131,12 +179,9 @@ internal fun Composer(
                         // The text as it is at the tap, not as the button was drawn: a second tap
                         // before the next frame finds the field empty and sends nothing again.
                         onClick = {
-                            if (onSend(value.text.trim(), chosen)) {
-                                value = TextFieldValue("")
-                                chosen = emptyList()
-                            }
+                            if (onSend(value.text.trim(), chosen)) change(TextFieldValue(""), emptyList())
                         },
-                        enabled = canSend,
+                        enabled = canSend && ready && settled,
                         colors = IconButtonDefaults.filledIconButtonColors(
                             containerColor = OrangeAccent,
                             contentColor = CruxCoachDesign.colors.onBrandAccent,
@@ -150,6 +195,8 @@ internal fun Composer(
         }
     }
 }
+
+private const val LOG_TAG = "CommunityClient"
 
 private val mentionsSaver = androidx.compose.runtime.saveable.listSaver<List<MentionCandidate>, String>(
     save = { list -> list.flatMap { listOf(it.pubkey, it.label) } },
@@ -260,6 +307,7 @@ internal fun ActionFeedbackEffect(feedback: ActionFeedback?, snackbar: SnackbarH
         null -> null
         is ActionFeedback.Failed -> stringResource(R.string.community_client_action_failed, publishErrorText(feedback.reason))
         ActionFeedback.Reported -> stringResource(R.string.community_client_report_sent)
+        is ActionFeedback.ReactionNotSent -> stringResource(R.string.community_reaction_not_sent, shortReason(feedback.reason))
     }
     // The snackbar outlives the key: clearing the feedback must not cancel it.
     val scope = rememberCoroutineScope()

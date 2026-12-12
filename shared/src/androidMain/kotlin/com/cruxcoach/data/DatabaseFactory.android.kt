@@ -201,6 +201,13 @@ class CommunityDriverFactory private constructor(
     private val context: Context,
     private val factory: SupportSQLiteOpenHelper.Factory?,
 ) {
+    /**
+     * Millis the last [createDriver]'s first statement took, -1 before one ran: the file opens
+     * there, and SQLCipher derives the page key from the passphrase there.
+     */
+    var firstStatementMs: Long = -1
+        private set
+
     /** [dbKey] is the SQLCipher key of this file; the caller wipes it after [createDriver]. */
     constructor(context: Context, dbKey: ByteArray) : this(
         context,
@@ -230,7 +237,9 @@ class CommunityDriverFactory private constructor(
             fun pragma(stmt: String) {
                 driver.executeQuery(null, stmt, { cursor -> cursor.next(); QueryResult.Value(Unit) }, 0)
             }
+            val began = System.nanoTime()
             pragma("PRAGMA journal_mode = WAL")
+            firstStatementMs = (System.nanoTime() - began) / 1_000_000
             if (factory != null) pragma("PRAGMA cipher_memory_security = OFF")
             pragma("PRAGMA busy_timeout = 5000")
         } catch (e: Exception) {

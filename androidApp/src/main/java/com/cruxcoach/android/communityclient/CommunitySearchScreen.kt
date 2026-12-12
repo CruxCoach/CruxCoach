@@ -216,20 +216,26 @@ fun CommunitySearchContent(
  * A new query's results start at the top: the list would keep the last query's place, open the new
  * results in the middle or at their end and page on unasked. Once they are in, not while the last
  * results still show. The query seen last is kept across a result opened on top and rotation, so
- * coming back does not jump. Runs in composition, so the next measure applies it.
+ * coming back does not jump; with the view model that counted it, so after Android ended the app,
+ * the new view model's results (counted from 1 again) start at the top too. Runs in composition, so
+ * the next measure applies it.
  */
 @Composable
 private fun NewResultsAtTheTop(state: SearchScreenState, listState: LazyListState) {
-    val seen = rememberSaveable(saver = SeenQuery.Saver) { SeenQuery(state.query) }
-    if (state.phase == SearchPhase.RESULTS && !state.refreshing && state.query != seen.query) {
+    val seen = rememberSaveable(saver = SeenQuery.Saver) { SeenQuery(state.counter, state.query) }
+    if (state.phase == SearchPhase.RESULTS && !state.refreshing && (state.counter != seen.counter || state.query != seen.query)) {
         listState.requestScrollToItem(0)
+        seen.counter = state.counter
         seen.query = state.query
     }
 }
 
-private class SeenQuery(var query: Int) {
+private class SeenQuery(var counter: Long, var query: Int) {
     companion object {
-        val Saver = Saver<SeenQuery, Int>(save = { it.query }, restore = { SeenQuery(it) })
+        val Saver = Saver<SeenQuery, LongArray>(
+            save = { longArrayOf(it.counter, it.query.toLong()) },
+            restore = { SeenQuery(it[0], it[1].toInt()) },
+        )
     }
 }
 

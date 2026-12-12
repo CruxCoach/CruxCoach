@@ -2,9 +2,11 @@ package com.cruxcoach.android.communityclient
 
 import com.cruxcoach.communityclient.ChannelType
 import com.cruxcoach.communityclient.CommunityClient
+import com.cruxcoach.communityclient.CommunityProfile
 import com.cruxcoach.communityclient.DirectMessages
 import com.cruxcoach.communityclient.DmOpened
 import com.cruxcoach.communityclient.PublishResult
+import com.cruxcoach.communityclient.RoomsState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,7 +37,7 @@ internal suspend fun openDmOrError(block: suspend () -> DmOpened): Pair<String?,
  * [hidePerson] is the room screen's "Hide person".
  */
 internal class DmControls(
-    private val holder: CommunityClientHolder,
+    private val holder: CommunityRoomHost,
     private val client: CommunityClient?,
     private val channelId: String,
     private val scope: CoroutineScope,
@@ -57,27 +59,34 @@ internal class DmControls(
     /** The DM screen's part of the state; null in a room. */
     val info: Flow<DmInfo?> = client?.let { c ->
         val hidden = holder.roomPrefs.map { it.hidden }.distinctUntilChanged()
-        combine(c.rooms, c.profiles, hidden, choices, wording) { rooms, profiles, gone, chosen, words ->
-            val known = rooms.rooms.firstOrNull { it.channel.id == channelId }
-            val room = known?.takeIf { it.channel.type == ChannelType.DM }
-            when {
-                room != null -> {
-                    val look = dmLooks(listOf(room), profiles, c.me, words)[channelId]
-                    val pickable = if (chosen.picker == null) emptyList() else pickablePeople(rooms.people, profiles, c.me, gone, exclude = room.channel.participants.toSet(), wording = words)
-                    buildDmInfo(room, look, chosen, pickable)
-                }
-                // Not in the list yet (just opened): the user's taps still count until it comes.
-                known == null && routeDm -> DmInfo(
-                    DmLook("", group = false),
-                    menuOpen = chosen.menuOpen,
-                    honestyOpen = chosen.honestyOpen,
-                    busy = chosen.busy,
-                    gone = chosen.gone,
-                )
-                else -> null
-            }
-        }
+        combine(c.rooms, c.profiles, hidden, choices, wording) { rooms, profiles, gone, chosen, words -> infoOf(c, rooms, profiles, gone, chosen, words) }
     } ?: flowOf(null)
+
+    /** [info] as it is now, from what is in memory: for the screen's first frame, with [words] as the screen has them then. */
+    fun infoNow(words: PeopleWording): DmInfo? = client?.let { c ->
+        infoOf(c, c.rooms.value, c.profiles.value, holder.roomPrefsFor(holder.setup.value).hidden, choices.value, words)
+    }
+
+    private fun infoOf(c: CommunityClient, rooms: RoomsState, profiles: Map<String, CommunityProfile>, gone: Set<String>, chosen: DmChoices, words: PeopleWording): DmInfo? {
+        val known = rooms.rooms.firstOrNull { it.channel.id == channelId }
+        val room = known?.takeIf { it.channel.type == ChannelType.DM }
+        return when {
+            room != null -> {
+                val look = dmLooks(listOf(room), profiles, c.me, words)[channelId]
+                val pickable = if (chosen.picker == null) emptyList() else pickablePeople(rooms.people, profiles, c.me, gone, exclude = room.channel.participants.toSet(), wording = words)
+                buildDmInfo(room, look, chosen, pickable)
+            }
+            // Not in the list yet (just opened): the user's taps still count until it comes.
+            known == null && routeDm -> DmInfo(
+                DmLook("", group = false),
+                menuOpen = chosen.menuOpen,
+                honestyOpen = chosen.honestyOpen,
+                busy = chosen.busy,
+                gone = chosen.gone,
+            )
+            else -> null
+        }
+    }
 
     fun setMenu(open: Boolean) = choices.update { it.copy(menuOpen = open) }
 

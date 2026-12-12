@@ -57,6 +57,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cruxcoach.android.R
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
@@ -89,6 +90,10 @@ data class RoomActions(
     val onToggleReaction: (CommunityMessage, String) -> Unit = { _, _ -> },
     /** Long press on a reaction: who reacted with it. */
     val onShowReactors: (CommunityMessage, String) -> Unit = { _, _ -> },
+    /** The user's messages sent since the state was built, drawn at once; null: only the state's rows. */
+    val justSent: InstantSends? = null,
+    /** The user's reactions on their way, drawn at once; null: only the state's. */
+    val reactionsOnTheWay: PendingReactions? = null,
     /** "Show" on a hidden person's line: shows the person again everywhere. */
     val onShowPerson: (String) -> Unit = {},
     /** The room chip on a thread's head: back to its room. */
@@ -107,6 +112,8 @@ data class RoomActions(
     val onNotifyLevel: (RoomNotifyLevel) -> Unit = {},
     /** The bell in a thread's app bar: follow it, or stop. */
     val onFollowThread: (Boolean) -> Unit = {},
+    /** Where the user is in the timeline, once it settled and when the screen goes; null at the newest row. */
+    val onPlace: (TimelinePlace?) -> Unit = {},
 )
 
 /** The room screen with its view model: navigation, the message menu and where links go. */
@@ -119,6 +126,11 @@ fun CommunityRoomScreen(
     viewModel: CommunityRoomViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    // While it shows, the room's messages notify nothing: they show here.
+    LifecycleStartEffect(viewModel) {
+        viewModel.onScreen(true)
+        onStopOrDispose { viewModel.onScreen(false) }
+    }
     val type = when {
         state.isForum -> ChannelType.FORUM.wire
         state.dm != null -> ChannelType.DM.wire
@@ -163,8 +175,9 @@ fun CommunityRoomScreen(
                     viewModel.closeInfo()
                     when (val target = viewModel.route(link)) {
                         is LinkTarget.ScrollTo -> scope.launch {
-                            val index = viewModel.state.value.items.indexOfFirst { it.key == target.messageId }
-                            if (index >= 0) scroll.showMessage(listState, index, target.messageId)
+                            val items = viewModel.state.value.items
+                            val index = indexOfMessage(items, target.messageId)
+                            if (index >= 0) scroll.showMessage(listState, index, items[index].key)
                         }
                         is LinkTarget.OpenRoom -> onOpenRoom(target.channelId, target.type, target.focus)
                         is LinkTarget.OpenThread -> onOpenThread(target.channelId, target.type, target.rootId)
@@ -175,18 +188,22 @@ fun CommunityRoomScreen(
                 onMenu = sheets::openMenu,
                 onToggleReaction = { message, emoji -> viewModel.actions.toggleReaction(message, emoji) },
                 onShowReactors = sheets::openReactors,
+                justSent = viewModel.justSent,
+                reactionsOnTheWay = viewModel.actions.reactions,
                 onShowPerson = { viewModel.setHidden(it, false) },
                 onSort = viewModel::setSort,
                 onSeenTopics = viewModel::seenTopics,
                 onRetryConnection = viewModel::retryConnection,
                 dm = dmActions(viewModel.dm),
                 onSearch = { onOpenSearch(viewModel.channelId) },
+                onPlace = viewModel::leftAt,
             )
         }
         // "+" for pictures and files: in the composer, in a forum in the new-topic sheet.
         // In a DM, "+" says first who can open what is attached.
+        val draft = rememberComposerDraft(viewModel.composerDraft)
         AttachHost(viewModel.attach, note = if (state.dm != null) stringResource(R.string.community_dm_attach_note) else null) { attach ->
-            CommunityRoomContent(state, actions, listState, snackbar, scroll, attach = attach)
+            CommunityRoomContent(state, actions, listState, snackbar, scroll, attach = attach, draft = draft)
         }
     }
 }
@@ -195,7 +212,7 @@ fun CommunityRoomScreen(
  * A room: the header with the room's chips (a tap opens the canvas or description), the
  * timeline and the composer, or the forum's topics with "+" for a new topic (in a sheet whose
  * text [topicDraft] keeps); the join bar or read-only bar where the user cannot write. [attach]:
- * pictures and files for the composer or the new-topic sheet.
+ * pictures and files for the composer or the new-topic sheet; [draft]: the composer's kept text.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -208,9 +225,11 @@ fun CommunityRoomContent(
     forumState: LazyListState = rememberLazyListState(),
     topicDraft: TopicDraft = rememberTopicDraft(),
     attach: AttachUi? = null,
+    draft: ComposerDraftUi? = null,
 ) {
     val handler = remember(state.roomNames, actions.onLink) { BuzzLinkHandler(state.roomNames, actions.onLink) }
-    val canPost = state.isForum && state.room?.canWrite == true
+    // Not before the forum's first content: a new topic would not show until then.
+    val canPost = state.isForum && state.room?.canWrite == true && !state.beforeContent
     // An empty forum offers "New topic" in its middle: no second button then.
     val emptyForum = state.topics.isEmpty() && state.pendingTopics.isEmpty() && !state.loading
     if (state.isForum) TopicDraftEffects(topicDraft, state.restored, state.sentCount, limitReached = attach?.state?.notice == AttachNotice.LIMIT)
@@ -267,7 +286,7 @@ fun CommunityRoomContent(
                     dm?.stranger?.let { StrangerLine(it, state.people, state.me, dm.busy, actions.dm) }
                 }
             },
-            bottomBar = { BottomBar(state, actions, attach) },
+            bottomBar = { BottomBar(state, actions, attach, draft) },
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) {
                 if (state.isForum) ForumList(state, actions, forumState, onNewTopic = if (canPost) ({ topicDraft.open = true }) else null)
@@ -281,7 +300,7 @@ fun CommunityRoomContent(
 }
 
 @Composable
-private fun BottomBar(state: RoomScreenState, actions: RoomActions, attach: AttachUi?) {
+private fun BottomBar(state: RoomScreenState, actions: RoomActions, attach: AttachUi?, draft: ComposerDraftUi?) {
     val room = state.room ?: return
     when {
         !room.isMember && room.channel.isReadOnlyOnJoin -> ReadOnlyBar(onJoin = actions.onJoin, joining = state.joining, error = state.sendError)
@@ -295,9 +314,11 @@ private fun BottomBar(state: RoomScreenState, actions: RoomActions, attach: Atta
             sending = false,
             error = state.sendError,
             onSend = actions.onSend,
+            ready = !state.beforeContent,
             mentionable = mentionCandidates(state.members, state.people, state.me),
             restored = state.restored,
             attach = attach,
+            draft = draft,
         )
     }
 }

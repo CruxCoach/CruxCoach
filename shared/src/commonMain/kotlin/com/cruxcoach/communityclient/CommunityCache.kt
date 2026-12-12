@@ -7,8 +7,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * One view the cache keeps events for: the room list, the profiles, a stream room, a forum or a
- * thread. [room] ties a room's views to it, so a room the relay no longer shows takes them along.
+ * One view the cache keeps events for: the room list, the profiles, a stream room, a forum, a
+ * thread or a DM's newest message. [room] ties a room's views to it, so a room the relay no longer shows takes them along.
  */
 data class CacheView(val key: String, val room: String) {
     /** Where [event] goes in this view: one row per event, in the profiles one per person (the newest). */
@@ -21,6 +21,9 @@ data class CacheView(val key: String, val room: String) {
         fun stream(room: String) = CacheView("stream:$room", room)
         fun forum(room: String) = CacheView("forum:$room", room)
         fun thread(room: String, root: String) = CacheView("thread:$room:$root", room)
+
+        /** A DM's newest message with its edit and deletion ([DmPreview]), also for a DM never opened. */
+        fun dmLast(room: String) = CacheView("last:$room", room)
     }
 }
 
@@ -34,6 +37,10 @@ interface CommunityCache {
     /** What [view] holds, newest first. */
     suspend fun load(view: CacheView): List<CommunityEvent>
 
+    /** The newest [limit] events of each of [views], newest first, by view key: the room list's DM previews. */
+    suspend fun newest(views: List<CacheView>, limit: Int): Map<String, List<CommunityEvent>> =
+        views.associate { it.key to load(it).take(limit) }
+
     /** Replaces what [view] holds with [events], in one transaction. */
     suspend fun replace(view: CacheView, events: List<CommunityEvent>)
 
@@ -42,6 +49,16 @@ interface CommunityCache {
 
     /** The relay shows only [rooms] now: the views of every other room go. */
     suspend fun keepRooms(rooms: Set<String>)
+
+    /**
+     * The relay's room list has the user in [rooms] (rooms and DMs) and in no other: what the cache
+     * keeps only for the user's own rooms goes for the others (on Android, the composer drafts).
+     * Told only with a list the relay answered in full: never with one from the cache, nor when
+     * the relay's answer holds none of the user's memberships (a relay whose query failed may still
+     * end its answer) or as many as were asked for (it may be cut off), nor when the connection
+     * dropped and signed in again before the answer ended (part of it may come from each).
+     */
+    suspend fun keepMemberRooms(rooms: Set<String>) {}
 
     /**
      * Offline search: the room views (in [room] only, when given) holding an event whose stored

@@ -199,8 +199,30 @@ Implementation references: [BackupRepository](androidApp/src/main/java/com/cruxc
   sent them in one SQLCipher file per community key
   (`cruxcoach_community_<16 hex of that key>.db`), keyed from the database
   master key with its own HKDF label and the community key as salt. No media,
-  no outbox, no read state. Private rooms' messages are cached too, because
-  the file is encrypted.
+  no read state, and not the messages on their way (the outbox). Private
+  rooms' messages are cached too, because the file is encrypted.
+- **Unsent drafts.** The same file keeps what the user wrote in a composer
+  and has not sent: one draft per room, DM, thread and forum topic, with its
+  text, the people picked by `@` (their key and name) and when it last
+  changed. Not attachments (pictures and files picked still go when the
+  screen is closed) and not a new forum topic. A change reaches the file
+  within about half a second, and at once when the app goes to the
+  background or the community client closes. A draft goes when Send takes
+  its message, when its field is emptied (or holds only blanks), and when
+  another key or community opens the file. A room's or DM's drafts go, with
+  those of its threads and topics, when the user leaves the room in the app,
+  and when a room list the relay answered no longer has the user in it (left
+  on another device, or removed), also while the room stays listed as open;
+  a room list from the cache (offline) takes none, and neither does one
+  that holds none of the user's memberships (it may come from a relay
+  error), as many as the app asks for (500, it may be cut off), or one
+  whose connection dropped and came back before it ended. When the
+  file opens and with every change, only the newest drafts of the last 30
+  days stay, at most 100 and 1,000,000 characters together. One longer
+  than 100,000 characters is never written: it stays in memory until the
+  app or the community client ends, and its older text leaves the file. A
+  schema change or a corrupt file loses the drafts with the cache. Logs
+  never hold their text.
 - **Search.** Message and people search runs on the community's server,
   which sees the words searched, the room or DM a search is limited to (one
   started from a room's or a DM's magnifier), who searched and when. The term
@@ -219,15 +241,19 @@ Implementation references: [BackupRepository](androidApp/src/main/java/com/cruxc
   device" deletes the community keys (own and earlier), read state,
   favourites, notification levels, followed and quiet threads, hidden people,
   the offline cache of every community
-  key and the joined community on this
+  key (with the unsent drafts) and the joined community on this
   phone; the account on the server stays, and so does the identity choice,
   so a join with the CruxCoach identity does not make a second account.
   Both confirmations say when a key does not come back (random, imported
   or earlier keys without a backup, whatever the mode); the backup is
   offered whenever an own key exists.
 - **Notifications.** With the switch on (default), the notification worker
-  connects every 15 minutes while the app is not on screen and signs in with
-  the community key on this phone (never Amber). It asks for new messages in
+  connects every 15 minutes while the app is not on screen, and once each at
+  about 1, 3 and 8 minutes after the app left the screen, and signs in with
+  the community key on this phone (never Amber). A regular check waits at
+  least 10 minutes after the last regular one and a minute after a follow-up;
+  a follow-up waits a minute after any check. Of two checks that start
+  together, only one connects. It asks for new messages in
   the user's rooms (in muted rooms only those that mention the user), the
   user's read state, and the senders' profile names when something notifies;
   what the user chose per room or thread (a room on "all messages",
@@ -241,12 +267,29 @@ Implementation references: [BackupRepository](androidApp/src/main/java/com/cruxc
   thread;
   on the first check after joining, or after the switch or the permission was
   off, it also reads up to 500 of the user's own messages from the last 30
-  days to learn their threads. A phone locked with a PIN, pattern or
+  days to learn their threads. While the app is open, with the switch on,
+  notifications allowed and the room list known, the community session signs
+  in with the same key as soon as the app comes to the foreground, also when
+  Community is not opened, and stays connected while the app is on screen and
+  for about a minute after. A message it receives then for a room that is not
+  on screen notifies by the same rules and choices, once, whether the session
+  or a check sees it first; the sender's profile name is asked for when the
+  session does not know it yet, as by the check. A session started only for
+  notifications signs in again on a later return only while these conditions
+  hold; once Community or Settings uses it, it resumes on every return, as
+  one they started. A phone locked with a PIN, pattern or
   password shows at most "New message in the community"; once unlocked, a
   notification shows the room, the sender and an excerpt. The worker logs no
-  message, name or room. Off, Amber or not allowed: no connection, no
-  signature. When the relay refuses the key, later runs connect to nothing
-  until the app loads the room list again.
+  message, name or room. Off, Amber or not allowed: no check, no follow-up and
+  no sign-in for notifications. When the relay refuses the key, to a check or
+  to the session, later checks connect to nothing and the app no longer signs
+  in for notifications. A session not connected then signs in again only when
+  the app comes back to the screen; one started only for notifications that
+  neither Community nor Settings has used since waits until one of them is
+  opened. Once it is let in, notifications use the room list it already has
+  (also the one from before the refusal) or else the first one it loads, then
+  each later one; a session that stayed connected through a refused check
+  counts again with the next list it loads.
 - **Direct messages.** Community DMs (kinds 41010-41012 on the Buzz relay)
   are not end-to-end encrypted, unlike the NIP-17 messages above: they are
   NIP-29 messages in a hidden private group, so the relay and its operator
@@ -262,7 +305,7 @@ Implementation references: [BackupRepository](androidApp/src/main/java/com/cruxc
   user opens a DM and when a hidden DM comes back after someone wrote in it
   (as the Buzz phone app does), so each adds such a record. DMs have no
   Leave, as in the Buzz apps. The phone keeps DMs like private rooms
-  (encrypted offline cache, read state on the relay); the notification check
+  (encrypted offline cache and drafts, read state on the relay); the notification check
   asks for DM messages and for the relay's notices of DMs others opened
   with the user (kind 44100), and stores no name. Every DM screen and DM
   thread shows "Server can read".

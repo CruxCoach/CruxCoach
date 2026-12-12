@@ -45,28 +45,61 @@ class CommunityListViewModel @Inject constructor(
     /** Words for DM names in the user's language ("+2 more"), from the screen. */
     private val wording = MutableStateFlow(PeopleWording())
 
-    val state: StateFlow<CommunityListState> = holder.setup.flatMapLatest {
+    /** "Retry" on the connection line: "Connecting…" shows a moment at least. */
+    private val retry = RetryShown(viewModelScope)
+
+    private val built: Flow<CommunityListState> = holder.setup.flatMapLatest {
         val client = holder.client()
         if (client == null) {
             flowOf(CommunityListState(loading = true))
         } else {
             // DMs are named after their people: their profiles are asked for as DMs come in.
-            val looks = combine(client.rooms.onEach { r -> client.requestProfiles(r.rooms.flatMap { it.channel.participants }) }, client.profiles, wording) { rooms, profiles, words ->
-                dmLooks(rooms.rooms, profiles, client.me, words)
+            // Each DM with its newest message, as the client has it from the cache before the first list.
+            // An own message still in the outbox (offline, sending, not sent) is the DM's newest until the relay's copy comes.
+            val outgoing = client.outbox.items.map(::ownOnItsWay).distinctUntilChanged()
+            val looks = combine(
+                client.rooms.onEach { r -> client.requestProfiles(r.rooms.flatMap { it.channel.participants }) },
+                client.profiles,
+                wording,
+                combine(client.dmLastMessages, outgoing) { previews, own -> previews to own },
+                holder.roomPrefs.map { it.hidden }.distinctUntilChanged(),
+            ) { rooms, profiles, words, (previews, own), hidden ->
+                dmLooks(rooms.rooms, profiles, client.me, words, previews = previews, hidden = hidden, outgoing = own)
             }
             val people = combine(picker, client.rooms.map { it.people }.distinctUntilChanged(), client.profiles, holder.roomPrefs.map { it.hidden }.distinctUntilChanged(), wording) { chosen, keys, profiles, hidden, words ->
                 chosen?.let { buildPicker(pickablePeople(keys, profiles, client.me, hidden, wording = words), it) }
             }
             val dm = combine(looks, people, opened) { l, p, o -> Triple(l, p, o) }
-            val chosen = combine(choices, dm) { c, d -> c to d }
-            combine(client.rooms, client.unreadRooms, client.session.state, holder.roomPrefs, chosen) { rooms, unread, session, prefs, (choice, d) ->
-                buildListState(rooms, unread, prefs, session, choice, dmLooks = d.first).copy(picker = d.second, openDm = d.third)
+            // Rooms and DMs with unsent text: a pen in their row.
+            val drafted = holder.draftsOf(client)?.rooms ?: flowOf(emptySet())
+            val chosen = combine(choices, dm, drafted, retry.retrying) { c, d, r, t -> Triple(c, d, r) to t }
+            combine(client.rooms, client.unreadRooms, client.session.state, holder.roomPrefs, chosen) { rooms, unread, session, prefs, (made, retrying) ->
+                val (choice, d, draftRooms) = made
+                val list = buildListState(rooms, unread, prefs, session, choice, dmLooks = d.first, draftRooms = draftRooms)
+                list.copy(picker = d.second, openDm = d.third, connection = shownProblem(list.connection, retrying))
             }
         }
     }
         // Built in the background, the client looked up there too: the steps read only their inputs.
         .flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CommunityListState(loading = true))
+
+    /**
+     * The list. Its first state is the client that runs already, as it is now ([listStartState]):
+     * the rooms its cache holds in the screen's first frame, never a spinner. Made at the first
+     * read, which [stateWith] gives the screen's words, so DMs carry their names in the user's
+     * language from that frame on.
+     */
+    val state: StateFlow<CommunityListState> by lazy {
+        val setup = holder.setup.value
+        // The favourites, mutes and hidden people as the background reads them ([CommunityClientHolder.roomPrefs]).
+        roomListState(viewModelScope, built, holder.running.value, setup, choices.value, wording.value) { holder.roomPrefsFor(setup) }
+    }
+
+    /** [state], read first with the screen's [words] ("+2 more" in the user's language). */
+    fun stateWith(words: PeopleWording): StateFlow<CommunityListState> {
+        setWording(words)
+        return state
+    }
 
     fun setFilter(filter: RoomFilter) = choices.update { it.copy(filter = filter) }
 
@@ -162,6 +195,7 @@ class CommunityListViewModel @Inject constructor(
 
     /** Offline: connects now instead of waiting for the next try. */
     fun retryConnection() {
+        retry.tapped()
         holder.client()?.retryNow()
     }
 

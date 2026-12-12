@@ -1,6 +1,7 @@
 package com.cruxcoach.android.communityclient
 
 import android.util.Log
+import com.cruxcoach.communityclient.AskGap
 import com.cruxcoach.communityclient.CommunityEndpoint
 import com.cruxcoach.communityclient.CommunityNotifyCheck
 import com.cruxcoach.communityclient.CommunityNotifyPoller
@@ -58,6 +59,27 @@ internal interface CommunityNoticeSink {
 internal enum class NotifyRun { OFF, AMBER, SWITCH_OFF, NOT_ALLOWED, ON_SCREEN, TOO_SOON, FIRST_RUN, NO_ROOMS, NO_ANSWER, NOT_MEMBER, CHECKED, TIMEOUT, FAILED }
 
 /**
+ * Why nothing of the community may notify now, whichever way it would: Amber (nothing signs
+ * without the user), the switch off, or notifications not allowed. Null: they may.
+ */
+internal fun CommunityNotifyPort.blocked(): NotifyRun? = when {
+    usesAmber -> NotifyRun.AMBER
+    !switchOn() -> NotifyRun.SWITCH_OFF
+    permission() != NotifyPermission.ALLOWED -> NotifyRun.NOT_ALLOWED
+    else -> null
+}
+
+/**
+ * Whether the session may sign in for notifications alone, with no screen asking for it: a
+ * community joined with the feature on, no gate holds ([blocked]), and its room list known (none
+ * after the relay refused the key, until the app loads one again).
+ */
+internal fun CommunityNotifyPort.maySignIn(): Boolean {
+    val target = target() ?: return false
+    return blocked() == null && !store(target).load().rooms.isNullOrEmpty()
+}
+
+/**
  * The community leg of the notification worker: every 15 minutes, while the app is not on screen,
  * one short check for mentions and replies, and for every message of the rooms the user set to
  * "all" ([CommunityNotifyPoller], [CommunityNotifyCheck]).
@@ -88,11 +110,14 @@ class CommunityNotifier internal constructor(
         { holder.get().let { NotifierParts(it.notifyPort, it.notices.sink, it.unixClock) } },
     )
 
-    /** One run; whatever happens, the worker's own result stays as it is. */
-    suspend fun run() {
+    /**
+     * One run; whatever happens, the worker's own result stays as it is. [followUp]: one of the
+     * checks shortly after the app left the screen ([CommunityFollowUps]).
+     */
+    suspend fun run(followUp: Boolean = false) {
         val started = System.nanoTime()
         val outcome = try {
-            withTimeoutOrNull(legTimeoutMs) { runGated() } ?: NotifyRun.TIMEOUT
+            withTimeoutOrNull(legTimeoutMs) { runGated(followUp) } ?: NotifyRun.TIMEOUT
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -100,22 +125,17 @@ class CommunityNotifier internal constructor(
             Log.w(TAG, "event=community_notify_error type=${e.javaClass.simpleName}")
             NotifyRun.FAILED
         }
-        Log.i(TAG, "event=community_notify outcome=$outcome ms=${(System.nanoTime() - started) / 1_000_000}")
+        Log.i(TAG, "event=community_notify outcome=$outcome ms=${(System.nanoTime() - started) / 1_000_000}" + if (followUp) " follow_up=true" else "")
     }
 
-    internal suspend fun runGated(): NotifyRun {
+    internal suspend fun runGated(followUp: Boolean = false): NotifyRun {
         if (!joined()) return NotifyRun.OFF
         val port = parts.port
         val sink = parts.sink
         val target = port.target() ?: return NotifyRun.OFF
         val clock = parts.clock
         val poller = CommunityNotifyPoller(port.store(target), clock)
-        val blocked = when {
-            port.usesAmber -> NotifyRun.AMBER
-            !port.switchOn() -> NotifyRun.SWITCH_OFF
-            port.permission() != NotifyPermission.ALLOWED -> NotifyRun.NOT_ALLOWED
-            else -> null
-        }
+        val blocked = port.blocked()
         if (blocked != null) {
             // Nothing shows now; the next run that may ask starts from then.
             poller.skip(onScreen = false)
@@ -126,9 +146,10 @@ class CommunityNotifier internal constructor(
             poller.skip(onScreen = true)
             return NotifyRun.ON_SCREEN
         }
-        if (!poller.mayAsk(MIN_GAP_SECONDS)) return NotifyRun.TOO_SOON
+        val gap = if (followUp) AskGap(FOLLOW_UP_GAP_SECONDS, FOLLOW_UP_GAP_SECONDS, followUp = true) else AskGap(MIN_GAP_SECONDS, FOLLOW_UP_GAP_SECONDS)
+        if (!poller.mayAsk(gap)) return NotifyRun.TOO_SOON
         val prefs = port.roomPrefs(target)
-        val plan = poller.poll(port.check(target), prefs.muted, prefs.hidden, port.localMarks(target), prefs.notifyChoices)
+        val plan = poller.poll(port.check(target), prefs.muted, prefs.hidden, port.localMarks(target), prefs.notifyChoices, gap)
         if (plan.outcome == NotifyOutcome.NOT_MEMBER) {
             // The relay refused the key: nothing of that membership shows, and no run asks again
             // until the app loads the room list again.
@@ -141,6 +162,7 @@ class CommunityNotifier internal constructor(
         return when (plan.outcome) {
             NotifyOutcome.FIRST_RUN -> NotifyRun.FIRST_RUN
             NotifyOutcome.NO_ROOMS -> NotifyRun.NO_ROOMS
+            NotifyOutcome.TOO_SOON -> NotifyRun.TOO_SOON
             NotifyOutcome.NO_ANSWER -> NotifyRun.NO_ANSWER
             NotifyOutcome.NOT_MEMBER -> NotifyRun.NOT_MEMBER
             NotifyOutcome.CHECKED -> NotifyRun.CHECKED
@@ -153,7 +175,19 @@ class CommunityNotifier internal constructor(
         /** The whole leg, gates to the last notification; the check itself gives up a little earlier. */
         const val LEG_TIMEOUT_MS = 20_000L
 
-        /** A retry of the worker (its other legs failed) or a second run soon after asks nothing again. */
+        /**
+         * A retry of the worker (its other legs failed) or a second run soon after asks nothing
+         * again: a regular run waits this long after the last regular check.
+         */
         const val MIN_GAP_SECONDS = 10 * 60L
+
+        /**
+         * The one exception to [MIN_GAP_SECONDS]: the three follow-ups after the app left the
+         * screen ([CommunityFollowUps], at about 1, 3 and 8 minutes) ask when no check connected
+         * in the last minute. They are counted apart, so a regular run waits only this long after
+         * a follow-up and keeps its 10 minutes after the last regular check: the follow-ups never
+         * take the place of the next regular check.
+         */
+        const val FOLLOW_UP_GAP_SECONDS = 60L
     }
 }

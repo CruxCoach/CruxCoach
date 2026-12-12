@@ -17,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.AlternateEmail
@@ -57,9 +58,11 @@ import com.cruxcoach.android.ui.theme.CruxCoachDesign
 import com.cruxcoach.android.ui.theme.OrangeAccent
 
 /**
- * One room: symbol (a lock for a private room, which TalkBack names), name, and on the right
+ * One room: symbol (a lock for a private room, which TalkBack names; a pen on it while the composer
+ * keeps unsent text), name, and on the right
  * what is new (count, `@`) and whether it is muted or notifies for everything. A room the user is
  * not in has "Join" there instead. Long press opens Favourite, the notification level, Leave.
+ * A DM has its newest message under its name ([RoomRowFrame]).
  */
 @Composable
 internal fun RoomRowItem(row: RoomRow, busy: Boolean, menuOpen: Boolean, actions: CommunityListActions) {
@@ -67,7 +70,8 @@ internal fun RoomRowItem(row: RoomRow, busy: Boolean, menuOpen: Boolean, actions
     val lively = row.isMember && !row.muted && row.unread > 0
     val large = LocalDensity.current.fontScale > COMPACT_FONT_SCALE
     Box {
-        Row(
+        RoomRowFrame(
+            row.dm,
             Modifier.fillMaxWidth().heightIn(min = 56.dp)
                 .combinedClickable(
                     onClick = { actions.onOpenRoom(row.id, row.type) },
@@ -80,16 +84,24 @@ internal fun RoomRowItem(row: RoomRow, busy: Boolean, menuOpen: Boolean, actions
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             val tint = if (lively) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
-            row.dm?.let { DmSymbol(it, tint) } ?: RoomSymbol(row, tint = tint)
+            Box {
+                row.dm?.let { DmSymbol(it, tint) } ?: RoomSymbol(row, tint = tint)
+                if (row.draft) DraftBadge(Modifier.align(Alignment.TopEnd))
+            }
+            val name = row.name.ifEmpty { stringResource(R.string.community_dm_untitled) }
+            val draft = stringResource(R.string.community_list_draft)
             Text(
-                row.name.ifEmpty { stringResource(R.string.community_dm_untitled) },
+                name,
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = if (lively) FontWeight.SemiBold else FontWeight.Normal,
                 color = if (row.isMember && !row.muted) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                 // At large font sizes a long name gets a second line, so similar names stay apart.
                 maxLines = if (large) 2 else 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
+                // The pen is heard right after the name, on the name: it is always laid out, where the
+                // marks give way to a spinner while the row is busy and take no room without any.
+                modifier = Modifier.weight(1f)
+                    .then(if (row.draft) Modifier.semantics { contentDescription = "$name, $draft" } else Modifier),
             )
             when {
                 busy -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
@@ -99,6 +111,22 @@ internal fun RoomRowItem(row: RoomRow, busy: Boolean, menuOpen: Boolean, actions
         }
         if (row.isMember) RoomMenu(row, expanded = menuOpen, actions)
     }
+}
+
+/**
+ * A small pen on the room's or DM's symbol: its composer keeps text not sent. On the symbol, so the
+ * name keeps its width at large font sizes. TalkBack hears it with the name ([RoomRowItem]).
+ */
+@Composable
+private fun DraftBadge(modifier: Modifier) {
+    Icon(
+        Icons.Filled.Edit,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.onSurface,
+        modifier = modifier.offset(x = 5.dp, y = (-5).dp).size(14.dp)
+            .background(MaterialTheme.colorScheme.surface, CircleShape).padding(1.dp)
+            .testTag("community_room_draft"),
+    )
 }
 
 /**

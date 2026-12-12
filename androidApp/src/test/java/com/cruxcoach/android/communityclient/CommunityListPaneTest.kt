@@ -1,7 +1,10 @@
 package com.cruxcoach.android.communityclient
 
 import android.app.Application
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -32,6 +35,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /** What the room list shows in the states the review found unclear, in German. Invented names only. */
 @RunWith(RobolectricTestRunner::class)
@@ -146,6 +150,35 @@ class CommunityListPaneTest {
         compose.onNodeWithTag("community_menu_notify_mentions").assertIsNotSelected()
         compose.onNodeWithTag("community_menu_mute").assertIsNotSelected().performClick()
         assertEquals("setters" to RoomNotifyLevel.MUTED, picked)
+    }
+
+    /**
+     * The account shows in place of the list, so the list leaves the screen. Its scroll state sits
+     * above both, as on the home screen: back from the account, every row is where it was.
+     */
+    @Test
+    fun backFromTheAccount_theListIsWhereItWas() {
+        shown = state(listed)
+        var account by mutableStateOf(false)
+        lateinit var list: LazyListState
+        compose.setContent {
+            MaterialTheme {
+                list = rememberLazyListState()
+                if (account) Text("Konto") else CommunityListScreen(shown, CommunityListActions(), onNavigateBack = {}, listState = list)
+            }
+        }
+        compose.onNodeWithTag("community_room_list").performScrollToNode(hasTestTag("community_room_wall-14"))
+        compose.waitForIdle()
+        val index = list.firstVisibleItemIndex
+        val offset = list.firstVisibleItemScrollOffset
+        assertTrue(index > 0, "the list scrolled: $index")
+        val before = compose.onNodeWithTag("community_room_wall-14").fetchSemanticsNode().boundsInRoot
+        compose.runOnIdle { account = true }
+        compose.onNodeWithTag("community_room_list").assertDoesNotExist()
+        compose.runOnIdle { account = false }
+        compose.waitForIdle()
+        assertEquals(index to offset, list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset)
+        assertEquals(before, compose.onNodeWithTag("community_room_wall-14").fetchSemanticsNode().boundsInRoot)
     }
 
     /** "Privat" is spoken with a private room's row, also for a private forum. */
