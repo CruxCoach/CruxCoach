@@ -61,6 +61,10 @@ internal fun sortDirectionAfterFieldChange(
     // "Not climbed for long" opens on the never climbed and the longest ago whatever came before: a name
     // list turned to Z must not open this one on yesterday's sends.
     next == ClimbSortField.LAST_CLIMBED && previous != next -> SortDirection.ASC
+    // Leaving it is a change of nature as well. Its "last climbed" end is no Z and no hardest grade, so
+    // the field chosen next starts from its own end.
+    previous == ClimbSortField.LAST_CLIMBED && previous != next ->
+        if (next in ascendingByNature) SortDirection.ASC else SortDirection.DESC
     (next in ascendingByNature) == (previous in ascendingByNature) -> current
     next in ascendingByNature -> SortDirection.ASC
     else -> SortDirection.DESC
@@ -126,7 +130,9 @@ internal fun lastClimbedByCanonicalClimb(
  * Ascending, the never logged climbs come first and [logged] closes the list once the catalogue is through;
  * descending, [logged] opens it. Answers the rows, the catalogue offset to go on from and whether the list
  * is complete: the triple `fetchFiltered` answers with. Like the status scan it gives up after
- * [maxScanPages] pages without a full page of rows and says so by not being complete.
+ * [maxScanPages] pages without a full page of rows and says so by not being complete. A step that has
+ * not found a single row reads on, up to [maxScanPagesWhileEmpty] pages: the browser shows an empty first
+ * step as "no results" and then has nothing to scroll for more.
  */
 internal suspend fun lastClimbedBrowsePage(
     dbOffset: Int,
@@ -136,20 +142,24 @@ internal suspend fun lastClimbedBrowsePage(
     logged: suspend () -> List<ClimbWithStats>,
     scanPage: suspend (offset: Int) -> List<ClimbWithStats>,
     keepNeverLogged: suspend (List<ClimbWithStats>) -> List<ClimbWithStats>,
+    maxScanPagesWhileEmpty: Int = maxScanPages,
 ): Triple<List<ClimbWithStats>, Int, Boolean> {
     val collected = ArrayList<ClimbWithStats>()
     if (direction == SortDirection.DESC && dbOffset == 0) collected += logged()
     var offset = dbOffset
-    repeat(maxScanPages) {
+    var scanned = 0
+    while (true) {
         currentCoroutineContext().ensureActive()
         val page = scanPage(offset)
         offset += page.size
+        scanned++
         collected += keepNeverLogged(page)
         if (page.size < pageSize) {
             if (direction == SortDirection.ASC) collected += logged()
             return Triple(collected, offset, true)
         }
         if (collected.size >= pageSize) return Triple(collected, offset, false)
+        val limit = if (collected.isEmpty()) maxOf(maxScanPages, maxScanPagesWhileEmpty) else maxScanPages
+        if (scanned >= limit) return Triple(collected, offset, false)
     }
-    return Triple(collected, offset, false)
 }

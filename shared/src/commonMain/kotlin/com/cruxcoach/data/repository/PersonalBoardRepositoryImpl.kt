@@ -196,8 +196,8 @@ class PersonalBoardRepositoryImpl(
 
     override fun getUserLastClimbedAtAngle(angle: Long): Map<String, String> {
         val out = HashMap<String, String>()
-        fun note(climbUuid: String, at: String?) {
-            if (at == null) return
+        fun note(climbUuid: String, climbedAt: String?) {
+            val at = sortableLogDate(climbedAt ?: return)
             val known = out[climbUuid]
             if (known == null || at > known) out[climbUuid] = at
         }
@@ -1319,3 +1319,11 @@ class PersonalBoardRepositoryImpl(
         database.transaction { block() }
     }
 }
+
+/**
+ * A logbook date as text that orders by time. The logbook holds "2026-01-02 18:00:00" next to
+ * "2026-01-02T18:00:00Z", and as text a space sorts before every "T": with one separator two logs of a day
+ * order by their clock time. A UTC stamp and a local one are not brought to one zone.
+ */
+private fun sortableLogDate(climbedAt: String): String =
+    if (climbedAt.length > 10 && climbedAt[10] == ' ') climbedAt.replaceRange(10, 11, "T") else climbedAt

@@ -678,9 +678,14 @@ class BoardBrowserViewModel @Inject constructor(
     @Volatile
     private var logLookup: ClimbLogLookup? = null
     // When each climb was last logged at ONE wall angle, for the "last climbed" order. Read only while that
-    // order is chosen; dropped together with statusSets after a new log.
+    // order is chosen.
     @Volatile
     private var lastClimbedCache: LastClimbed? = null
+    // Set where statusSets is dropped: a log may have changed the dates. They are read anew with the first
+    // page of the next list, not in the middle of one. The later pages of a list keep the dates it was
+    // begun with, or a climb whose log changed in between could show twice or not at all.
+    @Volatile
+    private var lastClimbedStale = false
     // Ignored climbs ("Quatsch" the user never wants suggested). Loaded once
     // like the status sets and applied as an always-on client-side filter to
     // every fetched page (the ignored UUIDs live in the encrypted SecureDB,
@@ -1071,7 +1076,7 @@ class BoardBrowserViewModel @Inject constructor(
         statusSets = null
         sentAnglesByClimb = null
         logLookup = null
-        lastClimbedCache = null
+        lastClimbedStale = true
         hiddenLoaded = false
         // Latest-wins: cancel any in-flight refresh so a rapid board switch
         // doesn't stack multiple full query sets on the single DB connection.
@@ -1530,10 +1535,14 @@ class BoardBrowserViewModel @Inject constructor(
         null
     }
 
-    /** When each climb was last logged at [angle] (a send or an attempt), by canonical uuid: cached like the
-     *  status sets, and read anew for another angle or after a log dropped the cache. */
-    private suspend fun ensureLastClimbedLoaded(angle: Int): Map<String, String> {
-        lastClimbedCache?.takeIf { it.angle == angle }?.let { return it.byClimb }
+    /** When each climb was last logged at [angle] (a send or an attempt), by canonical uuid. Read anew for
+     *  another angle, and for the first page of a list once a log may have changed ([lastClimbedStale]);
+     *  the later pages of a list keep the dates its first page was put together with. */
+    private suspend fun ensureLastClimbedLoaded(angle: Int, firstPage: Boolean): Map<String, String> {
+        val cached = lastClimbedCache?.takeIf { it.angle == angle }
+        if (cached != null && !(firstPage && lastClimbedStale)) return cached.byClimb
+        // Cleared before the read: a log that lands while it runs marks the dates stale again.
+        lastClimbedStale = false
         val byClimb = PerfLogger.traceQuery("getUserLastClimbedAtAngle") {
             lastClimbedByCanonicalClimb(
                 personalBoardRepo.getUserLastClimbedAtAngle(angle.toLong()),
@@ -1796,7 +1805,8 @@ class BoardBrowserViewModel @Inject constructor(
         val status = statusSetsFor(f)
         // The climber's own log dates, which only the "last climbed" order sorts by.
         val lastClimbed =
-            if (f.sortField == ClimbSortField.LAST_CLIMBED) ensureLastClimbedLoaded(f.angle) else emptyMap()
+            if (f.sortField == ClimbSortField.LAST_CLIMBED) ensureLastClimbedLoaded(f.angle, firstPage = dbOffset == 0)
+            else emptyMap()
         // MY-CLIMBS FILTER: short-circuit the paginated browse path. We pull
         // every climb authored by the local pubkey on this layout in one
         // call and apply remaining filters client-side. Drafts (source=
@@ -1961,6 +1971,9 @@ class BoardBrowserViewModel @Inject constructor(
                 dbOffset = dbOffset,
                 pageSize = pageSize,
                 maxScanPages = MAX_STATUS_SCAN_PAGES,
+                // The rows this order drops from a scanned page are the logged climbs. Allowing that many
+                // rows more keeps a climber who logged the whole popular end of a filter from an empty step.
+                maxScanPagesWhileEmpty = MAX_STATUS_SCAN_PAGES + (lastClimbed.size + pageSize - 1) / pageSize,
                 direction = f.sortDirection,
                 logged = {
                     val rows = loggedBrowseMatches(f, lastClimbed.keys)

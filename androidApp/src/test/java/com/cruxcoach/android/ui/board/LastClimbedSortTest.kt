@@ -136,6 +136,7 @@ class LastClimbedSortTest {
         logged: Map<String, String>,
         direction: SortDirection,
         maxScanPages: Int = 10,
+        maxScanPagesWhileEmpty: Int = maxScanPages,
         shown: (ClimbWithStats) -> Boolean = { true },
     ): List<List<String>> {
         val steps = ArrayList<List<String>>()
@@ -147,6 +148,7 @@ class LastClimbedSortTest {
                 dbOffset = offset,
                 pageSize = pageSize,
                 maxScanPages = maxScanPages,
+                maxScanPagesWhileEmpty = maxScanPagesWhileEmpty,
                 direction = direction,
                 logged = {
                     logReads++
@@ -226,6 +228,38 @@ class LastClimbedSortTest {
         val steps = steps(catalogue(10), log, SortDirection.ASC, maxScanPages = 2)
         assertEquals(emptyList<String>(), steps.first())
         assertEquals(listOf("c9") + (0..8).map { "c$it" }, steps.flatten())
+    }
+
+    @Test
+    fun `descending a long run of logged climbs ends the step without ending the list`() = runTest {
+        val log = (0..8).associate { "c$it" to "2026-01-%02d".format(it + 1) }
+        assertEquals(
+            listOf((8 downTo 0).map { "c$it" }, emptyList(), listOf("c9", "c10", "c11"), listOf("c12")),
+            steps(catalogue(13), log, SortDirection.DESC, maxScanPages = 2),
+        )
+    }
+
+    @Test
+    fun `a step without a row reads on past the limit`() = runTest {
+        // The browser shows an empty first step as "no results" with nothing to scroll for more: a climber
+        // who logged the whole popular end of a filter must still get a list.
+        val log = (0..8).associate { "c$it" to "2026-01-%02d".format(it + 1) }
+        assertEquals(
+            listOf(listOf("c9", "c10", "c11"), listOf("c12") + (0..8).map { "c$it" }),
+            steps(catalogue(13), log, SortDirection.ASC, maxScanPages = 2, maxScanPagesWhileEmpty = 5),
+        )
+        assertEquals(
+            listOf((8 downTo 0).map { "c$it" }, listOf("c9", "c10", "c11"), listOf("c12")),
+            steps(catalogue(13), log, SortDirection.DESC, maxScanPages = 2, maxScanPagesWhileEmpty = 5),
+        )
+    }
+
+    @Test
+    fun `reading on for a first row has a limit of its own`() = runTest {
+        val log = (0..11).associate { "c$it" to "2026-01-%02d".format(it + 1) }
+        val steps = steps(catalogue(13), log, SortDirection.ASC, maxScanPages = 2, maxScanPagesWhileEmpty = 3)
+        assertEquals(emptyList<String>(), steps.first())
+        assertEquals(listOf("c12") + (0..11).map { "c$it" }, steps.flatten())
     }
 
     @Test

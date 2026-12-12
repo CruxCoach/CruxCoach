@@ -87,4 +87,21 @@ class SortDirectionAfterFieldChangeTest {
             sortDirectionAfterFieldChange(ClimbSortField.LAST_CLIMBED, ClimbSortField.NAME, SortDirection.ASC),
         )
     }
+
+    @Test
+    fun `leaving not climbed for long turned round starts the next field from its own end`() {
+        // Its "last climbed" end is no Z and no hardest grade: a name or a grade chosen next opens ascending.
+        assertEquals(
+            SortDirection.ASC,
+            sortDirectionAfterFieldChange(ClimbSortField.LAST_CLIMBED, ClimbSortField.NAME, SortDirection.DESC),
+        )
+        assertEquals(
+            SortDirection.ASC,
+            sortDirectionAfterFieldChange(ClimbSortField.LAST_CLIMBED, ClimbSortField.DIFFICULTY, SortDirection.DESC),
+        )
+        assertEquals(
+            SortDirection.DESC,
+            sortDirectionAfterFieldChange(ClimbSortField.LAST_CLIMBED, ClimbSortField.ASCENSIONISTS, SortDirection.DESC),
+        )
+    }
 }

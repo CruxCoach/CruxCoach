@@ -59,15 +59,23 @@ class LastClimbedQueryTest {
 
         assertEquals(
             mapOf(
-                "sent-twice" to "2026-02-02 18:00:00",
+                "sent-twice" to "2026-02-02T18:00:00",
                 "sent-then-tried" to "2026-10-10T10:00:00",
-                "tried-then-sent" to "2025-01-02 09:00:00",
-                "only-tried" to "2024-12-24 12:00:00",
+                "tried-then-sent" to "2025-01-02T09:00:00",
+                "only-tried" to "2024-12-24T12:00:00",
             ),
             repo.getUserLastClimbedAtAngle(40),
         )
-        assertEquals(mapOf("other-angle" to "2026-11-11 11:11:11"), repo.getUserLastClimbedAtAngle(25))
+        assertEquals(mapOf("other-angle" to "2026-11-11T11:11:11"), repo.getUserLastClimbedAtAngle(25))
         assertEquals(emptyMap(), repo.getUserLastClimbedAtAngle(0))
+    }
+
+    @Test fun `two logs of one day order by their clock time whatever their separator`() {
+        // As text a space sorts before every "T": left as written, the morning's attempt would be the later log.
+        send("same-day", "2026-12-11 20:15:00")
+        attempt("same-day", "2026-12-11T09:00:00Z")
+
+        assertEquals(mapOf("same-day" to "2026-12-11T20:15:00"), repo.getUserLastClimbedAtAngle(40))
     }
 
     @Test fun `the climbs with a date are the sent and the tried climbs of the angle`() {

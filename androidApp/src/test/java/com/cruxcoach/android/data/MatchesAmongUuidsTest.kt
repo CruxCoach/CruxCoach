@@ -4,7 +4,9 @@ import app.cash.sqldelight.ColumnAdapter
 import app.cash.sqldelight.db.SqlDriver
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import com.cruxcoach.data.repository.BoardRepositoryImpl
+import com.cruxcoach.data.repository.ClimbSortField
 import com.cruxcoach.data.repository.ClimbTypeFilter
+import com.cruxcoach.data.repository.SortDirection
 import com.cruxcoach.db.board.BoardDatabase
 import com.cruxcoach.db.board.Climbs
 import com.cruxcoach.domain.board.FramesBinaryCodec
@@ -21,7 +23,9 @@ import kotlin.test.assertEquals
  * fetches them must answer exactly the rows of the browse (or search) match set that are in the logbook:
  * a row more and a climb shows that the list's filters exclude, a row less and a logged climb is gone
  * from the list. Every case is therefore also held against the match set itself,
- * [BoardRepositoryImpl.getAllBrowseMatchingUuids] / [BoardRepositoryImpl.getAllSearchMatchingUuids].
+ * [BoardRepositoryImpl.getAllBrowseMatchingUuids] / [BoardRepositoryImpl.getAllSearchMatchingUuids], and
+ * against the list as the browser pages it for this order, by sends: the listings share the wording of the
+ * new queries, the page queries are written on their own.
  *
  * Real SQLite (JdbcSqliteDriver), the harness of NewestSortBrowseTest.
  */
@@ -44,6 +48,7 @@ class MatchesAmongUuidsTest {
      *  catalogue does not know. */
     private val logbook = listOf(
         "popular", "rare", "hard", "ungraded", "route", "masked", "other-layout", "other-angle", "gone",
+        "unlisted", "other-brand",
     )
 
     @BeforeTest
@@ -64,6 +69,8 @@ class MatchesAmongUuidsTest {
         climb("other-layout", layout = 7)
         climb("other-angle", statAngle = 25)
         climb("never-logged")
+        climb("unlisted", listed = 0L)
+        climbOfBrand("other-brand", brand = "tension")
     }
 
     @AfterTest
@@ -73,7 +80,8 @@ class MatchesAmongUuidsTest {
         dbFile.parentFile?.delete()
     }
 
-    /** A listed Kilter climb with a stats row at [statAngle]; by default graded 12, 50 sends, a boulder. */
+    /** A Kilter climb with a stats row at [statAngle]; by default listed, graded 12, 50 sends, a boulder and
+     *  without a bounding box ([edges]: left, right, bottom, top). */
     private fun climb(
         uuid: String,
         difficulty: Double? = 12.0,
@@ -83,6 +91,8 @@ class MatchesAmongUuidsTest {
         layout: Int = layoutId,
         statAngle: Int = angle,
         setter: String = "s",
+        listed: Long = 1L,
+        edges: List<Long>? = null,
     ) {
         db.boardQueries.insertClimbRow(
             uuid = uuid,
@@ -91,8 +101,8 @@ class MatchesAmongUuidsTest {
             name = uuid,
             frames = "p100r12p101r14",
             frames_count = framesCount,
-            is_listed = 1L,
-            edge_left = null, edge_right = null, edge_bottom = null, edge_top = null,
+            is_listed = listed,
+            edge_left = edges?.get(0), edge_right = edges?.get(1), edge_bottom = edges?.get(2), edge_top = edges?.get(3),
             created_at = null,
             description = "",
             is_nomatch = 0L,
@@ -109,6 +119,25 @@ class MatchesAmongUuidsTest {
         )
     }
 
+    /** A climb of another board [brand] on the same layout and angle. Only the draft insert takes a brand. */
+    private fun climbOfBrand(uuid: String, brand: String) {
+        db.boardQueries.insertLocalDraft(
+            uuid = uuid, layout_id = layoutId.toLong(), setter_username = "s", name = uuid,
+            frames = "p100r12p101r14",
+            edge_left = null, edge_right = null, edge_bottom = null, edge_top = null,
+            created_at = "2026-06-01T00:00:00Z", description = "", move_count = 1L,
+            hsm = 0L,
+            created_by_pubkey = "pk", frames_hash = "h-$uuid", board_brand = brand,
+        )
+        db.boardQueries.upsertClimbStat(
+            climb_uuid = uuid, angle = angle.toLong(),
+            display_difficulty = 12.0, difficulty_average = 12.0,
+            quality_average = 2.0, ascensionist_count = 50L,
+            benchmark_difficulty = null, fa_username = null, fa_at = null,
+            official_kilter_difficulty = null,
+        )
+    }
+
     private data class Filter(
         val minDiff: Double = 0.0,
         val maxDiff: Double = 100.0,
@@ -118,10 +147,10 @@ class MatchesAmongUuidsTest {
         val showUngraded: Boolean = false,
     )
 
-    private fun among(f: Filter, uuids: Collection<String> = logbook): Set<String> =
+    private fun among(f: Filter, uuids: Collection<String> = logbook, size: Int = 0): Set<String> =
         repo.getBrowseMatchesAmongUuids(
             uuids, angle, layoutId, "kilter", f.minDiff, f.maxDiff, f.minAsc, f.type,
-            selProductSizeId = 0, hsmExcludedMask = f.hsmExcluded, showUngraded = f.showUngraded,
+            selProductSizeId = size, hsmExcludedMask = f.hsmExcluded, showUngraded = f.showUngraded,
         ).map { it.uuid }.toSet()
 
     private fun matchSet(f: Filter): Set<String> = repo.getAllBrowseMatchingUuids(
@@ -129,9 +158,18 @@ class MatchesAmongUuidsTest {
         selProductSizeId = 0, hsmExcludedMask = f.hsmExcluded, showUngraded = f.showUngraded,
     ).toSet()
 
+    /** The list as the browser pages it for this order: the page query by sends, not the uuid listing. */
+    private fun pagedList(f: Filter, size: Int = 0): Set<String> = repo.searchClimbsSorted(
+        angle, layoutId, "kilter", f.minDiff, f.maxDiff, f.minAsc,
+        sortField = ClimbSortField.ASCENSIONISTS, sortDirection = SortDirection.DESC, limit = 500,
+        climbType = f.type, selProductSizeId = size, hsmExcludedMask = f.hsmExcluded,
+        showUngraded = f.showUngraded,
+    ).map { it.uuid }.toSet()
+
     private fun assertLoggedPartOfTheList(f: Filter, expected: Set<String>) {
         assertEquals(expected, among(f), "$f")
         assertEquals(matchSet(f) intersect logbook.toSet(), among(f), "$f, held against the match set")
+        assertEquals(pagedList(f) intersect logbook.toSet(), among(f), "$f, held against the paged list")
     }
 
     @Test
@@ -163,6 +201,45 @@ class MatchesAmongUuidsTest {
         assertLoggedPartOfTheList(Filter(hsmExcluded = 4L), setOf("popular", "rare", "hard", "route"))
 
     @Test
+    fun `an empty grade range with the ungraded switch leaves only the ungraded`() =
+        assertLoggedPartOfTheList(Filter(minDiff = 1.0, maxDiff = 0.0, showUngraded = true), setOf("ungraded"))
+
+    @Test
+    fun `an unlisted climb and a climb of another brand on the layout stay out`() {
+        // Both are in the logbook, on the layout and at the angle, graded and with sends: every list above
+        // would show them if a query forgot the listing or the brand. The other brand's row is a real one,
+        // its own brand finds it.
+        val ofItsBrand = repo.getBrowseMatchesAmongUuids(
+            logbook, angle, layoutId, "tension", 0.0, 100.0, 0, ClimbTypeFilter.ALL,
+        )
+        assertEquals(listOf("other-brand"), ofItsBrand.map { it.uuid })
+        assertEquals(emptySet<String>(), searchAmong("other-brand"))
+        assertEquals(emptySet<String>(), searchAmong("unlisted"))
+    }
+
+    @Test
+    fun `the wall size of the list leaves out the logged climbs that reach past it`() {
+        repo.upsertProductSize(
+            id = 5L, productId = 1L, name = "narrow",
+            edgeLeft = -60L, edgeRight = 60L, edgeBottom = 0L, edgeTop = 120L,
+            imageFilename = null, boardBrand = "kilter",
+        )
+        climb("fits", edges = listOf(-40L, 40L, 4L, 116L))
+        climb("too-wide", edges = listOf(-80L, 80L, 4L, 116L))
+        val log = logbook + listOf("fits", "too-wide")
+        // The climbs of the plain list have no bounding box: they pass every size.
+        val plain = setOf("popular", "rare", "hard", "route", "masked")
+
+        assertEquals(plain + "fits" + "too-wide", among(Filter(), log))
+        assertEquals(plain + "fits", among(Filter(), log, size = 5))
+        assertEquals(pagedList(Filter(), size = 5) intersect log.toSet(), among(Filter(), log, size = 5))
+        assertEquals(setOf("too-wide"), searchAmong("too-wide", uuids = log))
+        assertEquals(emptySet<String>(), searchAmong("too-wide", uuids = log, size = 5))
+        assertEquals(setOf("fits"), searchAmong("fits", uuids = log, size = 5))
+        assertEquals(searchPaged("fits", size = 5) intersect log.toSet(), searchAmong("fits", uuids = log, size = 5))
+    }
+
+    @Test
     fun `a logbook longer than one uuid list is asked in parts and each row comes once`() {
         val long = (1..1200).map { "unknown-$it" } + logbook + logbook
         val rows = repo.getBrowseMatchesAmongUuids(long, angle, layoutId, "kilter", 0.0, 100.0, 0, ClimbTypeFilter.ALL)
@@ -182,8 +259,9 @@ class MatchesAmongUuidsTest {
         type: ClimbTypeFilter = ClimbTypeFilter.ALL,
         hsmExcluded: Long = 0L,
         uuids: Collection<String> = logbook,
+        size: Int = 0,
     ): Set<String> = repo.getSearchMatchesAmongUuids(
-        uuids, query, angle, layoutId, "kilter", type, selProductSizeId = 0, hsmExcludedMask = hsmExcluded,
+        uuids, query, angle, layoutId, "kilter", type, selProductSizeId = size, hsmExcludedMask = hsmExcluded,
     ).map { it.uuid }.toSet()
 
     private fun searchSet(
@@ -193,6 +271,18 @@ class MatchesAmongUuidsTest {
     ): Set<String> = repo.getAllSearchMatchingUuids(
         query, angle, layoutId, "kilter", type, selProductSizeId = 0, hsmExcludedMask = hsmExcluded,
     ).toSet()
+
+    /** The search list as the browser pages it for this order: the page query by sends. */
+    private fun searchPaged(
+        query: String,
+        type: ClimbTypeFilter = ClimbTypeFilter.ALL,
+        hsmExcluded: Long = 0L,
+        size: Int = 0,
+    ): Set<String> = repo.searchClimbsByName(
+        query, angle, layoutId, "kilter",
+        sortField = ClimbSortField.ASCENSIONISTS, sortDirection = SortDirection.DESC, limit = 500,
+        climbType = type, selProductSizeId = size, hsmExcludedMask = hsmExcluded,
+    ).map { it.uuid }.toSet()
 
     private fun assertLoggedPartOfTheSearch(
         query: String,
@@ -205,6 +295,11 @@ class MatchesAmongUuidsTest {
             searchSet(query, type, hsmExcluded) intersect logbook.toSet(),
             searchAmong(query, type, hsmExcluded),
             "$query, held against the match set",
+        )
+        assertEquals(
+            searchPaged(query, type, hsmExcluded) intersect logbook.toSet(),
+            searchAmong(query, type, hsmExcluded),
+            "$query, held against the paged list",
         )
     }
 
