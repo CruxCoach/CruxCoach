@@ -1,7 +1,6 @@
 package com.cruxcoach.android.communityclient
 
 import androidx.lifecycle.SavedStateHandle
-import androidx.lifecycle.viewModelScope
 import com.cruxcoach.communityclient.CacheView
 import com.cruxcoach.communityclient.ChannelType
 import com.cruxcoach.communityclient.CommunityCache
@@ -17,18 +16,14 @@ import com.cruxcoach.communityclient.HttpResult
 import com.cruxcoach.communityclient.NotifyRoom
 import com.cruxcoach.communityclient.NotifyState
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.test.setMain
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -37,8 +32,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
-import org.junit.After
-import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -52,17 +46,16 @@ import java.util.concurrent.CopyOnWriteArrayList
  * file still opens (on the phone 2 to 3 s on a cold start): the first state has the room's title,
  * chips and composer, no rows and the spinner, before anything of the timeline came; a room list
  * that comes only later fills them in, still before the rows. The view models build their states
- * partly on background threads, so the tests wait for them. Invented rooms and words, no network.
+ * partly on background threads, so the tests wait for them, and for their end ([ViewModelMainRule]).
+ * Invented rooms and words, no network.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class CommunityRoomOpeningViewModelTest {
     private val main = StandardTestDispatcher()
 
-    @Before
-    fun setUp() = Dispatchers.setMain(main)
-
-    @After
-    fun tearDown() = Dispatchers.resetMain()
+    /** Main is [main] until the view models made here have ended, their steps on other threads too. */
+    @get:Rule
+    val viewModels = ViewModelMainRule(main)
 
     private val endpoint = CommunityEndpoint("community.example.org")
     private val signer = JvmTestSigner.fromHex("3a1f5c7e9b2d4f6a8c0e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f2a4c6e8b0d1f3a")
@@ -195,7 +188,7 @@ class CommunityRoomOpeningViewModelTest {
         val c = client(cache)
         cache.list.complete(Unit)
         runCurrent()
-        val vm = CommunityRoomViewModel(holder(c), roomRoute(stream, "stream"))
+        val vm = viewModels.made(CommunityRoomViewModel(holder(c), roomRoute(stream, "stream")))
 
         // The first state, before the screen even collects: the room from the list, no rows yet.
         val first = vm.state.value
@@ -216,7 +209,7 @@ class CommunityRoomOpeningViewModelTest {
         cache.rows.complete(Unit)
         until("the cache's rows") { vm.state.value.items.isNotEmpty() }
         assertTrue(vm.state.value.loading)
-        vm.viewModelScope.cancel()
+        viewModels.end()
     }
 
     /** Cold, before the client has its room list: the room comes with the list, still before its rows. */
@@ -224,7 +217,7 @@ class CommunityRoomOpeningViewModelTest {
     fun aRoomOpenedBeforeTheRoomList_getsItsTitle_whenTheListComes_beforeItsRows() = runTest(main) {
         val cache = OpeningCache(mapOf(CacheView.ROOMS to roomEvents))
         val c = client(cache)
-        val vm = CommunityRoomViewModel(holder(c), roomRoute(stream, "stream"))
+        val vm = viewModels.made(CommunityRoomViewModel(holder(c), roomRoute(stream, "stream")))
         assertNull(vm.state.value.room)
         shown(vm)
         settle()
@@ -235,14 +228,14 @@ class CommunityRoomOpeningViewModelTest {
         assertEquals("Kraftraum", state.header.name)
         assertTrue(state.loading, "the spinner: no rows came")
         assertTrue(state.items.isEmpty())
-        vm.viewModelScope.cancel()
+        viewModels.end()
     }
 
     @Test
     fun aForum_opensWithItsTitle_andTheSpinner_beforeAnyTopicCame() = runTest(main) {
         val cache = OpeningCache(mapOf(CacheView.ROOMS to roomEvents))
         val c = client(cache)
-        val vm = CommunityRoomViewModel(holder(c), roomRoute(forum, "forum"))
+        val vm = viewModels.made(CommunityRoomViewModel(holder(c), roomRoute(forum, "forum")))
         shown(vm)
         settle()
         cache.list.complete(Unit)
@@ -252,7 +245,7 @@ class CommunityRoomOpeningViewModelTest {
         assertTrue(state.isForum)
         assertTrue(state.loading)
         assertTrue(state.topics.isEmpty() && state.pendingTopics.isEmpty())
-        vm.viewModelScope.cancel()
+        viewModels.end()
     }
 
     @Test
@@ -261,7 +254,7 @@ class CommunityRoomOpeningViewModelTest {
         val c = client(cache)
         cache.list.complete(Unit)
         runCurrent()
-        val vm = CommunityThreadViewModel(holder(c), threadRoute(id(50)))
+        val vm = viewModels.made(CommunityThreadViewModel(holder(c), threadRoute(id(50))))
 
         val first = vm.state.value.timeline
         assertEquals(stream, first.room?.channel?.id, "the composer's room at once")
@@ -272,14 +265,14 @@ class CommunityRoomOpeningViewModelTest {
         settle()
         assertNotNull(vm.state.value.timeline.room)
         assertTrue(vm.state.value.timeline.loading && vm.state.value.timeline.items.isEmpty())
-        vm.viewModelScope.cancel()
+        viewModels.end()
     }
 
     @Test
     fun aThreadOpenedBeforeTheRoomList_getsItsRoom_whenTheListComes_beforeItsReplies() = runTest(main) {
         val cache = OpeningCache(mapOf(CacheView.ROOMS to roomEvents))
         val c = client(cache)
-        val vm = CommunityThreadViewModel(holder(c), threadRoute(id(50)))
+        val vm = viewModels.made(CommunityThreadViewModel(holder(c), threadRoute(id(50))))
         assertNull(vm.state.value.timeline.room)
         backgroundScope.launch { vm.state.collect {} }
         settle()
@@ -288,7 +281,7 @@ class CommunityRoomOpeningViewModelTest {
         until("the room from the list") { vm.state.value.timeline.room != null }
         assertTrue(vm.state.value.timeline.loading)
         assertTrue(vm.state.value.timeline.items.isEmpty())
-        vm.viewModelScope.cancel()
+        viewModels.end()
     }
 
     /**
@@ -300,7 +293,7 @@ class CommunityRoomOpeningViewModelTest {
     fun aRoomOpenedBeforeTheRoomList_showsTheNameTheNotificationStateKeeps() = runTest(main) {
         val cache = OpeningCache(mapOf(CacheView.ROOMS to roomEvents))
         val c = client(cache)
-        val vm = CommunityRoomViewModel(holder(c, known = mapOf(stream to "Kraftraum")), roomRoute(stream, "stream"))
+        val vm = viewModels.made(CommunityRoomViewModel(holder(c, known = mapOf(stream to "Kraftraum")), roomRoute(stream, "stream")))
         assertEquals("Kraftraum", vm.state.value.header.name)
         assertNull(vm.state.value.room, "chips and composer wait for the room list")
         shown(vm)
@@ -309,7 +302,7 @@ class CommunityRoomOpeningViewModelTest {
         cache.list.complete(Unit)
         until("the room from the list") { vm.state.value.room != null }
         assertEquals("Kraftraum", vm.state.value.header.name)
-        vm.viewModelScope.cancel()
+        viewModels.end()
     }
 
     @Test
@@ -333,7 +326,7 @@ class CommunityRoomOpeningViewModelTest {
         val c = client(cache)
         cache.list.complete(Unit)
         runCurrent()
-        val vm = CommunityRoomViewModel(holder(c), roomRoute(stream, "stream"))
+        val vm = viewModels.made(CommunityRoomViewModel(holder(c), roomRoute(stream, "stream")))
         assertTrue(vm.state.value.beforeContent)
         shown(vm)
         settle()
@@ -345,7 +338,7 @@ class CommunityRoomOpeningViewModelTest {
         until("the cache's rows") { !vm.state.value.beforeContent }
         assertTrue(vm.send("Ich komme um acht", emptyList()))
         until("the own message as a row") { vm.state.value.items.any { it is TimelineItem.Outgoing } }
-        vm.viewModelScope.cancel()
+        viewModels.end()
     }
 
     @Test
@@ -354,14 +347,14 @@ class CommunityRoomOpeningViewModelTest {
         val c = client(cache)
         cache.list.complete(Unit)
         runCurrent()
-        val vm = CommunityThreadViewModel(holder(c), threadRoute(id(50)))
+        val vm = viewModels.made(CommunityThreadViewModel(holder(c), threadRoute(id(50))))
         backgroundScope.launch { vm.state.collect {} }
         settle()
         assertNotNull(vm.state.value.timeline.room)
         assertTrue(vm.state.value.timeline.beforeContent)
         assertFalse(vm.send("Ich auch", emptyList()))
         assertTrue(c.outbox.items.value.isEmpty())
-        vm.viewModelScope.cancel()
+        viewModels.end()
     }
 
     /**
@@ -450,8 +443,9 @@ class CommunityRoomOpeningViewModelTest {
         relay.refuseHistory = false
         vm.retryConnection()
         until("an older page asked for before the list is placed") { http.windows.any { "before_id" in it } }
-        until("the spinner while it loads") { vm.state.value.items.isEmpty() }
-        assertTrue(vm.state.value.loading)
+        // The state is built on other threads and may still be the one from before "Retry", which
+        // without cached rows has no rows either: wait for the one with the older page on its way.
+        until("the spinner while the older page loads") { vm.state.value.let { it.loadingOlder && it.loading && it.items.isEmpty() } }
     }
 
     /**
@@ -467,7 +461,7 @@ class CommunityRoomOpeningViewModelTest {
         val relay = Relay(roomEvents)
         val http = Http()
         val c = client(cache, relay, http)
-        val vm = CommunityRoomViewModel(holder(c), roomRoute(stream, "stream"))
+        val vm = viewModels.made(CommunityRoomViewModel(holder(c), roomRoute(stream, "stream")))
         shown(vm)
 
         until("the first page failed") { vm.state.value.error != null }
@@ -482,7 +476,7 @@ class CommunityRoomOpeningViewModelTest {
         assertTrue(vm.state.value.items.none { it is TimelineItem.Message && it.newLine }, "no \"New\" line: only the cache spoke")
 
         retryWithAPageThatNeedsOlderOnes(vm, relay, http)
-        vm.viewModelScope.cancel()
+        viewModels.end()
     }
 
     /** The same with a file that holds nothing for the room: the failure shows, and no read mark moves on it. */
@@ -493,7 +487,7 @@ class CommunityRoomOpeningViewModelTest {
         val relay = Relay(roomEvents)
         val http = Http()
         val c = client(cache, relay, http)
-        val vm = CommunityRoomViewModel(holder(c), roomRoute(stream, "stream"))
+        val vm = viewModels.made(CommunityRoomViewModel(holder(c), roomRoute(stream, "stream")))
         shown(vm)
         until("the first page failed") { vm.state.value.error != null }
 
@@ -503,6 +497,6 @@ class CommunityRoomOpeningViewModelTest {
         assertFalse(vm.state.value.error.isNullOrEmpty())
 
         retryWithAPageThatNeedsOlderOnes(vm, relay, http)
-        vm.viewModelScope.cancel()
+        viewModels.end()
     }
 }
