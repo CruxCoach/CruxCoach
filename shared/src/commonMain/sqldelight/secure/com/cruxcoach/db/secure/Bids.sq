@@ -74,8 +74,9 @@ EXCEPT
 SELECT DISTINCT climb_uuid FROM ascents WHERE angle = :angle;
 
 -- The latest attempt of each climb at one angle: see ascents.getLastAscentPerClimbAtAngle.
+-- One date-time separator, as in getLastAscentPerClimbAtAngle.
 getLastBidPerClimbAtAngle:
-SELECT climb_uuid, MAX(climbed_at) AS last_climbed_at FROM bids WHERE angle = :angle GROUP BY climb_uuid;
+SELECT climb_uuid, MAX(replace(climbed_at, ' ', 'T')) AS last_climbed_at FROM bids WHERE angle = :angle GROUP BY climb_uuid;
 
 -- ═══ Difficulty queries (for grade pyramid) ═══
 

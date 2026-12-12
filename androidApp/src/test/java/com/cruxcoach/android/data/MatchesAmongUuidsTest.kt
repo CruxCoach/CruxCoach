@@ -1,7 +1,10 @@
 package com.cruxcoach.android.data
 
 import app.cash.sqldelight.ColumnAdapter
+import app.cash.sqldelight.db.QueryResult
+import app.cash.sqldelight.db.SqlCursor
 import app.cash.sqldelight.db.SqlDriver
+import app.cash.sqldelight.db.SqlPreparedStatement
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import com.cruxcoach.data.repository.BoardRepositoryImpl
 import com.cruxcoach.data.repository.ClimbSortField
@@ -15,6 +18,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * The "among uuids" queries behind the board browser's "not climbed for long" order.
@@ -247,6 +251,44 @@ class MatchesAmongUuidsTest {
     }
 
     @Test
+    fun `the uuid list drives both queries on a database without statistics`() {
+        // Asked as plain `uuid IN` on the view, SQLite walked every listed climb once per uuid list; with
+        // the list in front but the layout and the angle left to it, the stats of a whole (layout, angle)
+        // slice: seconds on a large catalogue. Whatever the planner does with the rest, the climbs and
+        // their stats must be looked up by uuid.
+        val recording = Recording(driver)
+        val recorded = BoardRepositoryImpl(
+            BoardDatabase(recording, climbsAdapter = Climbs.Adapter(framesAdapter = framesAdapter)),
+        )
+        val uuids = (1..500).map { "unknown-$it" }
+        recorded.getBrowseMatchesAmongUuids(uuids, angle, layoutId, "kilter", 0.0, 100.0, 0, ClimbTypeFilter.ALL)
+        recorded.getSearchMatchesAmongUuids(uuids, "x", angle, layoutId, "kilter", ClimbTypeFilter.ALL)
+
+        val asked = recording.asked.filter { "picked" in it.sql }
+        assertEquals(2, asked.size)
+        for (query in asked) {
+            val plan = driver.executeQuery(
+                null,
+                "EXPLAIN QUERY PLAN ${query.sql}",
+                { cursor ->
+                    val steps = ArrayList<String>()
+                    while (cursor.next().value) steps += cursor.getString(3).orEmpty()
+                    QueryResult.Value(steps)
+                },
+                query.parameters,
+                query.binders,
+            ).value
+            val walks = plan.filter { step ->
+                val byUuid = "(uuid=?)" in step || "(climb_uuid=?" in step
+                (step.startsWith("SCAN ") && !step.startsWith("SCAN picked")) ||
+                    (step.startsWith("SEARCH ") && !byUuid && !step.startsWith("SEARCH ps "))
+            }
+            assertEquals(emptyList<String>(), walks, "not by uuid, in the plan\n${plan.joinToString("\n")}\n")
+            assertTrue(plan.any { it.startsWith("SEARCH ") && "(uuid=?)" in it }, "no lookup by uuid in $plan")
+        }
+    }
+
+    @Test
     fun `an empty logbook answers nothing`() {
         assertEquals(emptySet<String>(), among(Filter(), emptyList()))
         assertEquals(emptySet<String>(), searchAmong("popular", uuids = emptyList()))
@@ -327,5 +369,23 @@ class MatchesAmongUuidsTest {
         assertLoggedPartOfTheSearch("other", emptySet())
         assertEquals(setOf("never-logged"), searchSet("never-logged"))
         assertLoggedPartOfTheSearch("never-logged", emptySet())
+    }
+
+    /** Passes every query on and keeps what was asked, to ask SQLite afterwards how it runs it. */
+    private class Recording(private val real: SqlDriver) : SqlDriver by real {
+        class Asked(val sql: String, val parameters: Int, val binders: (SqlPreparedStatement.() -> Unit)?)
+
+        val asked = ArrayList<Asked>()
+
+        override fun <R> executeQuery(
+            identifier: Int?,
+            sql: String,
+            mapper: (SqlCursor) -> QueryResult<R>,
+            parameters: Int,
+            binders: (SqlPreparedStatement.() -> Unit)?,
+        ): QueryResult<R> {
+            asked += Asked(sql, parameters, binders)
+            return real.executeQuery(identifier, sql, mapper, parameters, binders)
+        }
     }
 }

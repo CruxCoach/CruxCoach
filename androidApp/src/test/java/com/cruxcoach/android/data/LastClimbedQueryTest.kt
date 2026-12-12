@@ -71,11 +71,22 @@ class LastClimbedQueryTest {
     }
 
     @Test fun `two logs of one day order by their clock time whatever their separator`() {
-        // As text a space sorts before every "T": left as written, the morning's attempt would be the later log.
-        send("same-day", "2026-12-11 20:15:00")
-        attempt("same-day", "2026-12-11T09:00:00Z")
+        // As text a space sorts before every "T": left as written, the morning's log would be the later one.
+        send("send-and-attempt", "2026-12-11 20:15:00")
+        attempt("send-and-attempt", "2026-12-11T09:00:00Z")
+        send("two-sends", "2026-12-11 20:15:00")
+        send("two-sends", "2026-12-11T09:00:00Z")
+        attempt("two-attempts", "2026-12-11T09:00:00Z")
+        attempt("two-attempts", "2026-12-11 20:15:00")
 
-        assertEquals(mapOf("same-day" to "2026-12-11T20:15:00"), repo.getUserLastClimbedAtAngle(40))
+        assertEquals(
+            mapOf(
+                "send-and-attempt" to "2026-12-11T20:15:00",
+                "two-sends" to "2026-12-11T20:15:00",
+                "two-attempts" to "2026-12-11T20:15:00",
+            ),
+            repo.getUserLastClimbedAtAngle(40),
+        )
     }
 
     @Test fun `the climbs with a date are the sent and the tried climbs of the angle`() {
