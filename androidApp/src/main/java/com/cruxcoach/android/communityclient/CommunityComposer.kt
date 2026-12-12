@@ -1,5 +1,7 @@
 package com.cruxcoach.android.communityclient
 
+import android.os.SystemClock
+import android.util.Log
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -62,7 +64,9 @@ import kotlinx.coroutines.launch
  * and files, shown above the field; a message may then go without text.
  * [draft]: the text and mentions kept unsent for this room, DM, thread or topic. They go in once,
  * only while the field is empty, and never again once the user changed the field (also to empty);
- * every change of the field after that is reported, so the draft follows it.
+ * every change of the field after that is reported, so the draft follows it. Until the drafts were
+ * read (a cold start) the field shows, read-only, and Send and a message taken back wait: input
+ * then would hide the kept draft. A tap meanwhile focuses it; the keyboard comes with the draft.
  * Not [ready] (nothing of the timeline came yet): the field takes text, the send button waits.
  */
 @Composable
@@ -90,6 +94,9 @@ internal fun Composer(
     var restoredId by rememberSaveable { mutableStateOf<String?>(null) }
     // The draft went in, or the user changed the field: no draft goes in after that.
     var draftTaken by rememberSaveable { mutableStateOf(start != null) }
+    // The drafts were read (warm: at once): the field takes input.
+    var settled by remember { mutableStateOf(draft?.ready != false) }
+    val shownAt = remember { SystemClock.elapsedRealtime() }
 
     /** Every change of the text or the people picked goes to the draft; the cursor alone does not. */
     fun change(next: TextFieldValue, mentions: List<MentionCandidate> = chosen) {
@@ -102,22 +109,31 @@ internal fun Composer(
         }
     }
 
-    // The drafts were read after the composer showed: the draft goes in now, if nothing was written.
+    // The drafts were read after the composer showed, or it came back with a field never written
+    // (back stack, process death; the draft may have changed meanwhile): the draft goes in now, if
+    // nothing was written, and with it the field takes input, so no key comes before it.
     LaunchedEffect(draft?.ready) {
-        if (draft?.ready != true || draftTaken || value.text.isNotEmpty()) return@LaunchedEffect
-        val kept = draft.current() ?: return@LaunchedEffect
-        draftTaken = true
-        value = TextFieldValue(kept.text, selection = TextRange(kept.text.length))
-        chosen = kept.mentions
+        if (draft?.ready == false) return@LaunchedEffect
+        val kept = draft?.current()
+        if (kept != null && !draftTaken && value.text.isEmpty()) {
+            draftTaken = true
+            value = TextFieldValue(kept.text, selection = TextRange(kept.text.length))
+            chosen = kept.mentions
+        }
+        if (!settled) {
+            settled = true
+            Log.i(LOG_TAG, "event=composer_editable waited_ms=${SystemClock.elapsedRealtime() - shownAt}")
+        }
     }
-    LaunchedEffect(restored?.id) {
+    // A failed message taken back goes in after the kept draft.
+    LaunchedEffect(restored?.id, settled) {
         val back = restored ?: return@LaunchedEffect
-        if (back.id == restoredId) return@LaunchedEffect
+        if (!settled || back.id == restoredId) return@LaunchedEffect
         restoredId = back.id
         val text = if (value.text.isBlank()) back.text else value.text.trimEnd() + "\n\n" + back.text
         change(TextFieldValue(text, selection = TextRange(text.length)), (chosen + back.mentions).distinct())
     }
-    val query = if (value.selection.collapsed) Mentions.queryAt(value.text, value.selection.start) else null
+    val query = if (settled && value.selection.collapsed) Mentions.queryAt(value.text, value.selection.start) else null
     val suggestions = query?.let { Mentions.candidates(mentionable, it.query) }.orEmpty()
     Surface(tonalElevation = 2.dp, modifier = Modifier.fillMaxWidth().imePadding()) {
         Column(Modifier.fillMaxWidth()) {
@@ -141,8 +157,9 @@ internal fun Composer(
                     value = value,
                     onValueChange = { change(it) },
                     modifier = Modifier.weight(1f).testTag("community_composer"),
-                    // Read-only, not disabled, while sending: disabling would drop the focus and close the keyboard.
-                    readOnly = sending,
+                    // Read-only, not disabled, while sending or until the drafts were read: disabling would
+                    // drop the focus and close the keyboard (a tap before the drafts keeps it for them).
+                    readOnly = sending || !settled,
                     placeholder = { Text(hint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     shape = RoundedCornerShape(24.dp),
                     colors = TextFieldDefaults.colors(
@@ -164,7 +181,7 @@ internal fun Composer(
                         onClick = {
                             if (onSend(value.text.trim(), chosen)) change(TextFieldValue(""), emptyList())
                         },
-                        enabled = canSend && ready,
+                        enabled = canSend && ready && settled,
                         colors = IconButtonDefaults.filledIconButtonColors(
                             containerColor = OrangeAccent,
                             contentColor = CruxCoachDesign.colors.onBrandAccent,
@@ -178,6 +195,8 @@ internal fun Composer(
         }
     }
 }
+
+private const val LOG_TAG = "CommunityClient"
 
 private val mentionsSaver = androidx.compose.runtime.saveable.listSaver<List<MentionCandidate>, String>(
     save = { list -> list.flatMap { listOf(it.pubkey, it.label) } },

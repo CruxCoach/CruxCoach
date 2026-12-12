@@ -622,7 +622,13 @@ class CommunityClientHolder @Inject constructor(
             // rooms the user is no longer in take their drafts along.
             drafts = CommunityDrafts(cache, scope, clock).also { kept ->
                 cache.onMemberRooms = kept::keepMemberRooms
+                val began = SystemClock.elapsedRealtime()
                 kept.load()
+                // Until then a composer shown takes no input (logcat only, no content).
+                scope.launch {
+                    kept.loaded.first { it }
+                    Log.i(TAG, "event=drafts_loaded ms=${SystemClock.elapsedRealtime() - began}")
+                }
             }
             client = CommunityClient(
                 endpoint = endpoint,

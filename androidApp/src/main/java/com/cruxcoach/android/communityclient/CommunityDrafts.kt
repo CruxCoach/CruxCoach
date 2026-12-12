@@ -22,8 +22,9 @@ import kotlinx.coroutines.launch
  * dropped, so a late write never brings it back. [flush] writes what waits at once, when the app
  * goes to the background; [close] does too, before the client closes its file.
  *
- * Changes made before the drafts loaded win over what the file had. The limits of [DraftLimits]
- * hold here as in the file. Logs never hold a draft's text.
+ * Before the load nothing replaces or deletes a draft of the file, which the user has not seen yet:
+ * a change goes in after it ([merged]), a clear leaves it, and nothing is written until it was
+ * read. The limits of [DraftLimits] hold here as in the file. Logs never hold a draft's text.
  */
 internal class CommunityDrafts(
     private val store: DraftStore,
@@ -41,8 +42,7 @@ internal class CommunityDrafts(
     /** The write waiting [WRITE_DELAY_MS] for [dirty]. */
     private var writer: Job? = null
 
-    /** Before the load: drafts changed or cleared, and rooms left, here; the file's older rows do not replace them. */
-    private val touched = HashSet<DraftKey>()
+    /** Before the load: rooms left here; the file's rows of them do not come back. */
     private val leftRooms = HashSet<String>()
     private var closed = false
 
@@ -72,12 +72,16 @@ internal class CommunityDrafts(
             }
             synchronized(lock) {
                 for ((key, draft) in stored) {
-                    if (key !in touched && key.room !in leftRooms) memory[key] = draft
+                    if (key.room in leftRooms) continue
+                    // Memory holds only what changed since the start: the file's draft stays with it.
+                    val here = memory[key]
+                    memory[key] = if (here == null) draft else merged(draft, here).also { dirty += key }
                 }
-                touched.clear()
                 leftRooms.clear()
                 publish()
                 _loaded.value = true
+                // What changed before the load reaches the file now, after the file's drafts were read.
+                if (dirty.isNotEmpty()) startWriter()
             }
         }
     }
@@ -89,7 +93,6 @@ internal class CommunityDrafts(
     fun put(key: DraftKey, text: String, mentions: List<MentionCandidate>) {
         if (text.isBlank()) return clear(key)
         synchronized(lock) {
-            if (!_loaded.value) touched += key
             val now = clock.nowSeconds()
             memory[key] = ComposerDraft(text, mentions.map { MentionCandidate(it.pubkey, it.label) }, now)
             // Past the limits, the oldest go, here and from the file; one too long for the file stays here only.
@@ -100,26 +103,22 @@ internal class CommunityDrafts(
             }
             dirty += key
             publish()
-            if (!closed && writer == null) {
-                writer = scope.launch(io) {
-                    delay(WRITE_DELAY_MS)
-                    val me = coroutineContext[Job]
-                    synchronized(lock) { if (writer === me) writer = null }
-                    writeDirty()
-                }
-            }
+            // Before the load nothing is written: the file's draft is read first ([load]).
+            if (_loaded.value) startWriter()
         }
     }
 
-    /** The draft of [key] goes (sent, or the field emptied): from the file at once, with its waiting write. */
+    /**
+     * The draft of [key] goes (sent, or the field emptied): from the file at once, with its waiting
+     * write. Before the load the file's draft stays and comes with the load: the user has not seen it.
+     */
     fun clear(key: DraftKey) {
         synchronized(lock) {
-            if (!_loaded.value) touched += key
             memory.remove(key)
             dirty.remove(key)
             publish()
             dropWriterIfIdle()
-            if (!closed) scope.launch(io) { write { store.deleteDraft(key) } }
+            if (!closed && _loaded.value) scope.launch(io) { write { store.deleteDraft(key) } }
         }
     }
 
@@ -157,7 +156,8 @@ internal class CommunityDrafts(
         synchronized(lock) {
             writer?.cancel()
             writer = null
-            if (closed || dirty.isEmpty()) return
+            // Before the load what waits stays for it ([load] writes it once the file's drafts were read).
+            if (closed || dirty.isEmpty() || !_loaded.value) return
             val work = takeDirty()
             scope.launch(io) { writeAll(work) }
         }
@@ -178,6 +178,25 @@ internal class CommunityDrafts(
     private fun publish() {
         _rooms.value = memory.keys.mapNotNullTo(HashSet()) { key -> key.room.takeIf { key.root.isEmpty() } }
     }
+
+    /** The write of [dirty], [WRITE_DELAY_MS] from now, unless one waits already. Under [lock]. */
+    private fun startWriter() {
+        if (closed || writer != null) return
+        writer = scope.launch(io) {
+            delay(WRITE_DELAY_MS)
+            val me = coroutineContext[Job]
+            synchronized(lock) { if (writer === me) writer = null }
+            writeDirty()
+        }
+    }
+
+    /**
+     * The file's draft of a composer and what was written there before the file was read: the new
+     * text keeps the old one if it goes on from it, else comes after it (a blank line between).
+     */
+    private fun merged(stored: ComposerDraft, here: ComposerDraft): ComposerDraft =
+        if (here.text.startsWith(stored.text)) here
+        else ComposerDraft(stored.text.trimEnd() + "\n\n" + here.text, (stored.mentions + here.mentions).distinct(), here.updatedAt)
 
     private fun dropWriterIfIdle() {
         if (dirty.isNotEmpty()) return

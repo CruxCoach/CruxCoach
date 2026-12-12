@@ -57,11 +57,11 @@ internal class FakeDraftStore(initial: Map<DraftKey, ComposerDraft> = emptyMap()
 }
 
 /**
- * The drafts of one community client: read once, edits before that win, writes 0.5 s later and
- * together, a cleared draft deleted at once and never brought back by a write still waiting,
- * written at once when the app goes to the background and before the file closes, rooms left or
- * gone take their drafts along, the limits held in memory too, and a broken file loses a draft
- * but never the app or a log line with its text.
+ * The drafts of one community client: read once, nothing before that replacing or deleting the
+ * file's drafts, writes 0.5 s later and together, a cleared draft deleted at once and never
+ * brought back by a write still waiting, written at once when the app goes to the background and
+ * before the file closes, rooms left or gone take their drafts along, the limits held in memory
+ * too, and a broken file loses a draft but never the app or a log line with its text.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class CommunityDraftsTest {
@@ -91,30 +91,54 @@ class CommunityDraftsTest {
         assertTrue(store.ops.isEmpty(), "reading writes nothing")
     }
 
+    /**
+     * Device round 3c, G3c-4: a cold start showed the composer before the drafts were read, and a
+     * key pressed then replaced the stored draft for good. Before the load a change goes in after
+     * the file's draft (or keeps it, going on from it), a clear or a send leaves it, nothing reaches
+     * the file until it was read, and a room left still takes its drafts along.
+     */
     @Test
-    fun editsBeforeTheLoad_winOverTheFile() = runTest {
+    fun beforeTheLoad_nothingReplacesOrDeletesTheFilesDraft() = runTest {
+        val topic = DraftKey("6d0f3a52", "e".repeat(64))
+        val bea = MentionCandidate("b8".repeat(32), "Bea")
         val store = FakeDraftStore(
             mapOf(
-                room to ComposerDraft("alt im Raum", updatedAt = now - 60),
+                room to ComposerDraft("alt im Raum @Anna", listOf(MentionCandidate(anna.pubkey, anna.label)), now - 60),
                 thread to ComposerDraft("alt im Thread", updatedAt = now - 60),
                 dm to ComposerDraft("alt in der DM", updatedAt = now - 60),
+                topic to ComposerDraft("alt im Thema", updatedAt = now - 60),
                 DraftKey("left") to ComposerDraft("weg", updatedAt = now - 60),
             ),
         ).apply { gate = CompletableDeferred() }
         val drafts = drafts(store)
         runCurrent()
-        drafts.put(room, "neu", emptyList())
+        drafts.put(room, "neu @Bea", listOf(bea))
+        // Sent, or an empty field sent with pictures only.
         drafts.clear(thread)
+        // Typed and emptied again.
+        drafts.put(dm, "x", emptyList())
+        drafts.put(dm, " ", emptyList())
+        drafts.put(topic, "alt im Thema, weiter", emptyList())
         drafts.forgetRoom("left")
+        // The app goes to the background, and the file takes long to open.
+        drafts.flush()
+        advanceTimeBy(4 * CommunityDrafts.WRITE_DELAY_MS)
+        runCurrent()
+        assertEquals(listOf("clearRoom left"), store.ops, "nothing else reaches the file before it was read")
+
         store.gate?.complete(Unit)
         advanceUntilIdle()
-
-        assertEquals("neu", drafts.get(room)?.text)
-        assertNull(drafts.get(thread))
-        assertNull(drafts.get(DraftKey("left")))
+        val both = ComposerDraft("alt im Raum @Anna\n\nneu @Bea", listOf(MentionCandidate(anna.pubkey, anna.label), MentionCandidate(bea.pubkey, bea.label)), now)
+        assertEquals(both, drafts.get(room))
+        assertEquals("alt im Thread", drafts.get(thread)?.text)
         assertEquals("alt in der DM", drafts.get(dm)?.text)
-        assertEquals(setOf(room, dm), store.held.keys)
-        assertEquals("neu", store.held[room]?.text)
+        assertEquals("alt im Thema, weiter", drafts.get(topic)?.text)
+        assertNull(drafts.get(DraftKey("left")))
+        assertEquals(setOf(dm.room, room.room), drafts.rooms.value)
+        assertEquals(setOf(room, thread, dm, topic), store.held.keys)
+        assertEquals(both, store.held[room])
+        assertEquals("alt im Thema, weiter", store.held[topic]?.text)
+        assertEquals(3, store.ops.size, "the two changed ones, written once after the read")
     }
 
     @Test

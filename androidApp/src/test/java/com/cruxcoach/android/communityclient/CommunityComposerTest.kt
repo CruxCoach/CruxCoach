@@ -3,8 +3,13 @@ package com.cruxcoach.android.communityclient
 import android.app.Application
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -28,6 +33,8 @@ import kotlin.test.assertEquals
  * message the view model does not take keeps its text; the text outlives process death. Its kept
  * draft: shown at once, or once read if nothing was written; every change reported, none before;
  * never shown again once the user changed the field; a failed message still goes in after it.
+ * Until the drafts were read the field takes nothing, and a failed message taken back waits. A
+ * composer back with a field never written (back stack, process death) takes the draft as it is then.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, qualifiers = "en")
@@ -156,14 +163,34 @@ class CommunityComposerTest {
         assertEquals(emptyList(), late.changes)
     }
 
+    /**
+     * Device round 3c, G3c-4: on a cold start the field showed before the drafts were read; what
+     * was typed then replaced the stored draft for good. Now the field is there, read-only, until
+     * they are; then the draft goes in, a message taken back after it, and typing after both.
+     */
     @Test
-    fun aDraftReadLater_doesNotReplaceWhatTheUserTyped() {
-        val late = Drafts(ComposerDraft("aus der Datei"), ready = false, follows = false)
-        composer(late)
-        compose.onNodeWithTag("community_composer").performTextInput("schon getippt")
+    fun beforeTheDraftsAreRead_theFieldTakesNothing_thenShowsTheDraft_andTypingGoesAfterIt() {
+        val late = Drafts(ComposerDraft("aus der Datei"), ready = false)
+        var restored by mutableStateOf<RestoredDraft?>(null)
+        composer(late, restored = { restored })
+        val field = compose.onNodeWithTag("community_composer")
+        field.assertIsDisplayed()
+        field.assert(SemanticsMatcher.expectValue(SemanticsProperties.IsEditable, false))
+        // A tap meanwhile focuses the field; the keyboard comes once it takes input.
+        field.performClick()
+        restored = RestoredDraft("local-1", "Zurück", emptyList())
+        compose.waitForIdle()
+        field.assert(!hasText("Zurück", substring = true))
+        assertEquals(emptyList(), late.changes)
+
         late.ready = true
         compose.waitForIdle()
-        compose.onNodeWithTag("community_composer").assert(hasText("schon getippt"))
+        field.assert(SemanticsMatcher.expectValue(SemanticsProperties.IsEditable, true))
+        field.assertIsFocused()
+        field.assert(hasText("aus der Datei\n\nZurück"))
+        field.performTextInput(" und mehr")
+        field.assert(hasText("aus der Datei\n\nZurück und mehr"))
+        assertEquals("aus der Datei\n\nZurück und mehr", late.changes.last().first)
     }
 
     @Test
@@ -208,5 +235,60 @@ class CommunityComposerTest {
         compose.onNodeWithTag("community_composer").assert(hasText("alt neu"))
         compose.onNodeWithTag("community_send").performClick()
         assertEquals(listOf(listOf(anna)), sent, "the draft's mentions were saved with the text")
+    }
+
+    /**
+     * Review of round 3c: a composer back from the saved state with a field never written (the back
+     * stack, process death) showed it empty while another screen of the room had kept a draft, and
+     * the next key replaced that draft. It takes the draft as it is now; typing goes after it.
+     */
+    @Test
+    fun aComposerBack_withAFieldNeverWritten_takesTheDraftKeptMeanwhile() {
+        val drafts = Drafts()
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent {
+            CruxCoachTheme(DarkModeSetting.LIGHT) { Composer(hint = "Message", sending = false, error = null, onSend = { _, _ -> true }, draft = drafts.ui) }
+        }
+        compose.waitForIdle()
+        drafts.kept = ComposerDraft("von Bildschirm 2")
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
+        val field = compose.onNodeWithTag("community_composer")
+        field.assert(hasText("von Bildschirm 2"))
+        assertEquals(emptyList(), drafts.changes, "showing the draft reports nothing")
+        field.performTextInput(" und mehr")
+        assertEquals("von Bildschirm 2 und mehr", drafts.changes.last().first)
+    }
+
+    /**
+     * Review of round 3c: cold, the user left the room before the drafts were read (a thread, the
+     * search) and came back after; the field never written takes the draft, not the next key.
+     */
+    @Test
+    fun leftBeforeTheDraftsWereRead_andBackAfter_theDraftGoesIn() {
+        val late = Drafts(ComposerDraft("aus der Datei"), ready = false)
+        var shown by mutableStateOf(true)
+        compose.setContent {
+            val entries = rememberSaveableStateHolder()
+            CruxCoachTheme(DarkModeSetting.LIGHT) {
+                if (shown) {
+                    entries.SaveableStateProvider("room") {
+                        Composer(hint = "Message", sending = false, error = null, onSend = { _, _ -> true }, draft = late.ui)
+                    }
+                }
+            }
+        }
+        compose.onNodeWithTag("community_composer").assert(SemanticsMatcher.expectValue(SemanticsProperties.IsEditable, false))
+        shown = false
+        compose.waitForIdle()
+        late.ready = true
+        compose.waitForIdle()
+        shown = true
+        compose.waitForIdle()
+        val field = compose.onNodeWithTag("community_composer")
+        field.assert(hasText("aus der Datei"))
+        assertEquals(emptyList(), late.changes, "showing the draft reports nothing")
+        field.performTextInput(" und mehr")
+        assertEquals("aus der Datei und mehr", late.changes.last().first)
     }
 }
