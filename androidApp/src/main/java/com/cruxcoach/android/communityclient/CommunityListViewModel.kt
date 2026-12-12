@@ -55,14 +55,16 @@ class CommunityListViewModel @Inject constructor(
         } else {
             // DMs are named after their people: their profiles are asked for as DMs come in.
             // Each DM with its newest message, as the client has it from the cache before the first list.
+            // An own message still in the outbox (offline, sending, not sent) is the DM's newest until the relay's copy comes.
+            val outgoing = client.outbox.items.map(::ownOnItsWay).distinctUntilChanged()
             val looks = combine(
                 client.rooms.onEach { r -> client.requestProfiles(r.rooms.flatMap { it.channel.participants }) },
                 client.profiles,
                 wording,
-                client.dmLastMessages,
+                combine(client.dmLastMessages, outgoing) { previews, own -> previews to own },
                 holder.roomPrefs.map { it.hidden }.distinctUntilChanged(),
-            ) { rooms, profiles, words, previews, hidden ->
-                dmLooks(rooms.rooms, profiles, client.me, words, previews = previews, hidden = hidden)
+            ) { rooms, profiles, words, (previews, own), hidden ->
+                dmLooks(rooms.rooms, profiles, client.me, words, previews = previews, hidden = hidden, outgoing = own)
             }
             val people = combine(picker, client.rooms.map { it.people }.distinctUntilChanged(), client.profiles, holder.roomPrefs.map { it.hidden }.distinctUntilChanged(), wording) { chosen, keys, profiles, hidden, words ->
                 chosen?.let { buildPicker(pickablePeople(keys, profiles, client.me, hidden, wording = words), it) }

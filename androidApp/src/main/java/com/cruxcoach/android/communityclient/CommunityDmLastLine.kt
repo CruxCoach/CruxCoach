@@ -8,13 +8,16 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Icon
@@ -40,6 +43,7 @@ import androidx.compose.ui.unit.em
 import com.cruxcoach.android.R
 import com.cruxcoach.communityclient.DmPreview
 import com.cruxcoach.communityclient.MediaKind
+import com.cruxcoach.communityclient.OutgoingState
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -61,6 +65,8 @@ data class DmLastLine(
     val deleted: Boolean = false,
     /** By a person the user hid (since): neither words nor attachment show. */
     val hidden: Boolean = false,
+    /** The user's message still in the outbox: the clock while it goes, the warning sign when it did not; null once out. */
+    val sending: OutgoingState? = null,
 )
 
 /** [preview] as its DM's line for [me]: a sender's [name] only in a [group]; nothing of a [hidden] person's message. */
@@ -135,7 +141,12 @@ internal fun DmLastLineRow(line: DmLastLine?) {
         else -> line.attachment?.let(::attachmentIcon)
     }
     val time = lastLineTime(line.at)
-    val (body, spoken) = dmLineWords(line, prefix, label, line.attachment?.let { attachmentWord(it) }, time)
+    val status = when (line.sending) {
+        OutgoingState.SENDING -> stringResource(R.string.community_room_sending)
+        OutgoingState.FAILED -> stringResource(R.string.community_room_not_sent)
+        else -> null
+    }
+    val (body, spoken) = dmLineWords(line, prefix, label, line.attachment?.let { attachmentWord(it) }, time, status)
     Row(
         Modifier.fillMaxWidth().testTag("community_dm_last").clearAndSetSemantics { contentDescription = spoken },
         verticalAlignment = Alignment.CenterVertically,
@@ -160,19 +171,29 @@ internal fun DmLastLineRow(line: DmLastLine?) {
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        Text(time, style = MaterialTheme.typography.labelMedium, color = color, maxLines = 1, softWrap = false)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            // As the room's own rows: the clock while it goes, the warning sign when it did not; TalkBack hears it with the line.
+            when (line.sending) {
+                OutgoingState.SENDING -> Icon(Icons.Outlined.Schedule, null, Modifier.size(14.dp), tint = color)
+                OutgoingState.FAILED -> Icon(Icons.Outlined.ErrorOutline, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.error)
+                else -> Unit
+            }
+            Text(time, style = MaterialTheme.typography.labelMedium, color = color, maxLines = 1, softWrap = false)
+        }
     }
 }
 
 /**
  * What [line] shows beside its symbol (after the [prefix]) and what TalkBack hears of it: a deleted
  * message or a hidden person's shows no word, its [label] is heard; an attachment shows its word
- * ([attachment]) only where it comes without words, and is heard before them.
+ * ([attachment]) only where it comes without words, and is heard before them. An own message on its
+ * way is heard with its [status] ("Sending", "not sent") before the time.
  */
-internal fun dmLineWords(line: DmLastLine, prefix: String?, label: String?, attachment: String?, time: String): Pair<String, String> {
+internal fun dmLineWords(line: DmLastLine, prefix: String?, label: String?, attachment: String?, time: String, status: String? = null): Pair<String, String> {
     val word = label ?: attachment
     val shown = if (label != null) "" else line.text.ifEmpty { attachment.orEmpty() }
-    val spoken = listOfNotNull(prefix, word, line.text.takeIf { label == null && it.isNotEmpty() }).joinToString(" ") + ", " + time
+    val spoken = listOfNotNull(prefix, word, line.text.takeIf { label == null && it.isNotEmpty() }).joinToString(" ") +
+        status?.let { ", $it" }.orEmpty() + ", " + time
     return shown to spoken
 }
 
