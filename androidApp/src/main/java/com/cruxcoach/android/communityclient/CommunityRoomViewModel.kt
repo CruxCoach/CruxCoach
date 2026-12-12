@@ -212,7 +212,10 @@ class CommunityRoomViewModel internal constructor(
             .let { base -> combine(base, dm.info) { built, info -> BuiltState(built.state.copy(dm = info), built.own) } }
             // Built in the background: the steps read only their inputs and the view model's fixed values.
             .shownThen(Dispatchers.Default) { own -> delivered(c, own) }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), opening)
+            // Made as long as the room's screen is open, also under a thread: back on top, its first
+            // frame has what changed meanwhile (a reply's chip on the newest row), not the state from
+            // before and a frame later the rows moving.
+            .stateIn(viewModelScope, SharingStarted.Lazily, opening)
     }
 
     /**

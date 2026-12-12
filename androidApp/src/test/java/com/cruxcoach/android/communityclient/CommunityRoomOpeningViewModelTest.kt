@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -138,15 +139,19 @@ class CommunityRoomOpeningViewModelTest {
         runCurrent()
     }
 
-    /** The holder as the view models use it: this client, no media, places or drafts, no choices made; [known]: the names the background check keeps. */
-    private fun holder(client: CommunityClient, known: Map<String, String> = emptyMap()): CommunityRoomHost = object : CommunityRoomHost {
+    /** The holder as the view models use it: this client, no media, places or drafts, the choices in [prefs]; [known]: the names the background check keeps. */
+    private fun holder(
+        client: CommunityClient,
+        known: Map<String, String> = emptyMap(),
+        prefs: MutableStateFlow<RoomPrefs> = MutableStateFlow(RoomPrefs()),
+    ): CommunityRoomHost = object : CommunityRoomHost {
         override fun client() = client
         override fun knownRoomName(channelId: String) = known[channelId]
         override fun media(): CommunityMediaStore? = null
         override fun placesOf(running: CommunityClient?): TimelinePlaces? = null
         override fun draftsOf(running: CommunityClient?): CommunityDrafts? = null
         override val setup = MutableStateFlow(CommunitySetup(enabled = true, joined = endpoint, pubkey = me))
-        override val roomPrefs = MutableStateFlow(RoomPrefs())
+        override val roomPrefs = prefs
         override fun roomPrefsFor(setup: CommunitySetup) = RoomPrefs()
         override fun roomOpened(channelId: String) = Unit
         override fun roomOnScreen(channelId: String, shown: Boolean) = Unit
@@ -569,6 +574,36 @@ class CommunityRoomOpeningViewModelTest {
         assertFalse(vm.state.value.error.isNullOrEmpty())
 
         retryWithAPageThatNeedsOlderOnes(vm, relay, http)
+        viewModels.end()
+    }
+
+    /**
+     * Device round 3c, G3c-3: back from a thread whose root is the room's newest row, after a reply
+     * there, the room's first frame lacked the root's new reply chip; it came two frames later and
+     * the rows moved up by its height. The room's state was no longer made while its screen was
+     * away for more than five seconds, so the screen back showed the state from before first. Now
+     * it is made for as long as the room's screen is open, also under another screen: whatever
+     * changed meanwhile (here a person hidden) is in the state the screen reads first.
+     */
+    @Test
+    fun aRoomBackOnTop_afterLongerAway_hasWhatChangedMeanwhile_inItsFirstState() = runTest(main) {
+        val cache = OpeningCache(mapOf(CacheView.ROOMS to roomEvents, CacheView.stream(stream) to listOf(message(10, now - 600))))
+        val c = client(cache)
+        cache.list.complete(Unit)
+        cache.rows.complete(Unit)
+        runCurrent()
+        val prefs = MutableStateFlow(RoomPrefs())
+        val vm = viewModels.made(CommunityRoomViewModel(holder(c, prefs = prefs), roomRoute(stream, "stream")))
+        val screen = shown(vm)
+        until("the room's rows") { vm.state.value.items.any { it is TimelineItem.Message } }
+        // Another screen on top, for a while.
+        screen.cancel()
+        advanceTimeBy(30_000)
+        runCurrent()
+        prefs.value = RoomPrefs(hidden = setOf(other))
+        settle()
+        val first = vm.state.value
+        assertTrue(first.items.none { it is TimelineItem.Message }, "the hidden person's message, as the screen back shows it first: ${first.items.map { it::class.simpleName }}")
         viewModels.end()
     }
 }
