@@ -601,6 +601,47 @@ class CommunityCacheTest {
         scope.cancel()
     }
 
+    /**
+     * A failed first page with nothing cached is not loading, and live messages come in after it:
+     * only [StreamTimeline.answered] tells that the relay's page is not in; it is once it came.
+     */
+    @Test
+    fun liveMessagesAfterAFailedFirstPage_areNotTheRelaysAnswer_untilThePageComes() = runTest {
+        stored += rooms
+        val http = GatedHttp().apply { fail = true }
+        refuse = { f -> "since" !in f && f["kinds"]?.jsonArray?.any { it.jsonPrimitive.int == CommunityKinds.STREAM_MESSAGE } == true }
+        val (client, scope) = newClient(MemoryCache(), http)
+        signIn()
+        val retry = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        val views = mutableListOf<StreamTimeline>()
+        val job = scope.launch { client.streamTimeline(CHANNEL, retry = retry).collect { views += it } }
+        http.page.complete(listOf(message(51, now - 60), CommunityTestEvents.windowBounds(hasMore = false, next = null)))
+        runCurrent()
+        answerRelay()
+        assertTrue(views.last().messages.isEmpty() && !views.last().loading && views.last().error != null)
+        assertFalse(views.last().answered)
+
+        // Someone writes meanwhile: the live subscription brings it.
+        val live = factory.last.frames("REQ").map { CommunityJson.parseToJsonElement(it).jsonArray }.last { parts ->
+            val filter = parts[2].jsonObject
+            "since" in filter && "limit" !in filter && filter["#h"]?.jsonArray?.any { it.jsonPrimitive.content == CHANNEL } == true
+        }
+        factory.last.listener.onMessage("""["EVENT","${live[1].jsonPrimitive.content}",${message(52, now - 1).toJson()}]""")
+        runCurrent()
+        assertEquals(listOf(id(52)), views.last().messages.map { it.id })
+        assertFalse(views.last().loading, "not loading, yet not the relay's page")
+        assertFalse(views.last().answered)
+
+        http.fail = false
+        retry.tryEmit(Unit)
+        runCurrent()
+        assertTrue(views.last().answered)
+        assertEquals(setOf(id(51), id(52)), views.last().messages.map { it.id }.toSet())
+        job.cancel()
+        client.stop()
+        scope.cancel()
+    }
+
     @Test
     fun theRelaysRoomList_replacesTheCachedOne_roomsItNoLongerShowsLeaveTheCache_andNamesAreKept() = runTest {
         val cache = MemoryCache().apply {

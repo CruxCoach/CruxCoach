@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -234,69 +235,78 @@ fun CommunityRoomContent(
     val emptyForum = state.topics.isEmpty() && state.pendingTopics.isEmpty() && !state.loading
     if (state.isForum) TopicDraftEffects(topicDraft, state.restored, state.sentCount, limitReached = attach?.state?.notice == AttachNotice.LIMIT)
     CompositionLocalProvider(LocalBuzzLinks provides handler) {
-        Scaffold(
-            snackbarHost = { SnackbarHost(snackbar) },
-            floatingActionButton = {
-                if (canPost && !emptyForum) {
-                    FloatingActionButton(
-                        onClick = { topicDraft.open = true },
-                        containerColor = OrangeAccent,
-                        contentColor = CruxCoachDesign.colors.onBrandAccent,
-                        modifier = Modifier.testTag("community_new_topic"),
-                    ) {
-                        Icon(Icons.Outlined.Add, stringResource(R.string.community_forum_new_topic))
+        if (state.isForum) {
+            Scaffold(
+                snackbarHost = { SnackbarHost(snackbar) },
+                floatingActionButton = {
+                    if (canPost && !emptyForum) {
+                        FloatingActionButton(
+                            onClick = { topicDraft.open = true },
+                            containerColor = OrangeAccent,
+                            contentColor = CruxCoachDesign.colors.onBrandAccent,
+                            modifier = Modifier.testTag("community_new_topic"),
+                        ) {
+                            Icon(Icons.Outlined.Add, stringResource(R.string.community_forum_new_topic))
+                        }
                     }
+                },
+                topBar = { Column { RoomTop(state, actions) } },
+                bottomBar = { BottomBar(state, actions, attach, draft) },
+            ) { padding ->
+                Box(Modifier.fillMaxSize().padding(padding)) {
+                    ForumList(state, actions, forumState, onNewTopic = if (canPost) ({ topicDraft.open = true }) else null)
                 }
-            },
-            topBar = {
-                Column {
-                    val dm = state.dm
-                    TopAppBar(
-                        title = {
-                            Text(
-                                when {
-                                    dm != null -> dmTitle(dm.look)
-                                    state.header.name.isEmpty() -> ""
-                                    else -> "#" + state.header.name
-                                },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.clickable(onClick = if (dm != null) ({ actions.dm.onHonesty(true) }) else actions.onOpenInfo)
-                                    .testTag("community_room_title"),
-                            )
-                        },
-                        navigationIcon = {
-                            IconButton(onClick = actions.onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.action_back)) }
-                        },
-                        actions = {
-                            SearchButton(actions.onSearch)
-                            if (dm != null) {
-                                DmMenuButton(dm, actions.dm)
-                            } else {
-                                IconButton(onClick = actions.onOpenInfo, modifier = Modifier.testTag("community_room_info_button")) {
-                                    Icon(Icons.Outlined.Info, stringResource(R.string.community_room_info), modifier = Modifier.size(20.dp))
-                                }
-                            }
-                        },
-                    )
-                    if (dm != null) DmChips(dm, state.header.members) { actions.dm.onHonesty(true) }
-                    else RoomChips(state.header, state.notifyLevel, actions.onOpenInfo, actions.onNotifyLevel)
-                    // Not connected (the rows may come from the offline cache): the list's chip, nothing more.
-                    state.connection?.let { ConnectionLine(it, actions.onRetryConnection) }
-                    dm?.stranger?.let { StrangerLine(it, state.people, state.me, dm.busy, actions.dm) }
-                }
-            },
-            bottomBar = { BottomBar(state, actions, attach, draft) },
-        ) { padding ->
-            Box(Modifier.fillMaxSize().padding(padding)) {
-                if (state.isForum) ForumList(state, actions, forumState, onNewTopic = if (canPost) ({ topicDraft.open = true }) else null)
-                else Timeline(state, actions, listState, scroll)
+            }
+        } else {
+            // A room's timeline has a bar at the bottom once the room is known (the composer, the join or read-only bar).
+            TimelineFrame(snackbar, top = { RoomTop(state, actions) }, bottom = if (state.room != null) ({ BottomBar(state, actions, attach, draft) }) else null) {
+                Timeline(state, actions, listState, scroll)
             }
         }
         if (state.infoOpen) RoomInfoCard(state.header, actions.onCloseInfo)
         state.dm?.let { DmOverlays(it, actions.dm) }
         if (canPost) TopicSheet(topicDraft, mentionCandidates(state.members, state.people, state.me), { text, chosen -> actions.onSend(text, chosen) }, attach)
     }
+}
+
+/** The title with search and the room's or DM's menu, the chips under it, the connection line and a DM's stranger line. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ColumnScope.RoomTop(state: RoomScreenState, actions: RoomActions) {
+    val dm = state.dm
+    TopAppBar(
+        title = {
+            Text(
+                when {
+                    dm != null -> dmTitle(dm.look)
+                    state.header.name.isEmpty() -> ""
+                    else -> "#" + state.header.name
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.clickable(onClick = if (dm != null) ({ actions.dm.onHonesty(true) }) else actions.onOpenInfo)
+                    .testTag("community_room_title"),
+            )
+        },
+        navigationIcon = {
+            IconButton(onClick = actions.onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.action_back)) }
+        },
+        actions = {
+            SearchButton(actions.onSearch)
+            if (dm != null) {
+                DmMenuButton(dm, actions.dm)
+            } else {
+                IconButton(onClick = actions.onOpenInfo, modifier = Modifier.testTag("community_room_info_button")) {
+                    Icon(Icons.Outlined.Info, stringResource(R.string.community_room_info), modifier = Modifier.size(20.dp))
+                }
+            }
+        },
+    )
+    if (dm != null) DmChips(dm, state.header.members) { actions.dm.onHonesty(true) }
+    else RoomChips(state.header, state.notifyLevel, actions.onOpenInfo, actions.onNotifyLevel)
+    // Not connected (the rows may come from the offline cache): the list's chip, nothing more.
+    state.connection?.let { ConnectionLine(it, actions.onRetryConnection) }
+    dm?.stranger?.let { StrangerLine(it, state.people, state.me, dm.busy, actions.dm) }
 }
 
 @Composable

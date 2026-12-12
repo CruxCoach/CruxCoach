@@ -8,6 +8,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -51,6 +52,8 @@ class RoomOutboxTest {
         val third = box.send(CHANNEL, "third", emptyList())
         runCurrent()
         assertEquals(List(3) { OutgoingState.FAILED }, box.items.value.map { it.state })
+        // Offline they wait for the connection, on their way; the refused one does not.
+        assertEquals(listOf(true, false, true), box.items.value.map { it.waitsForConnection })
         // Still offline: nothing goes.
         box.reconnected()
         runCurrent()
@@ -68,6 +71,7 @@ class RoomOutboxTest {
         assertEquals(OutgoingState.SENT, box.state(third))
         assertEquals(OutgoingState.FAILED, box.state(refused))
         assertEquals("invalid: refused", box.items.value.single { it.localId == refused }.error)
+        assertTrue(box.items.value.none { it.waitsForConnection })
         // Once: neither this connection again nor the next one sends anything more.
         box.reconnected()
         connected = 2
@@ -110,12 +114,14 @@ class RoomOutboxTest {
         val box = outbox(signer, relay)
         box.send(CHANNEL, "maybe there", emptyList())
         runCurrent()
+        assertTrue(box.items.value.single().waitsForConnection)
         connected = 2
         now += RoomOutbox.SAME_EVENT_SECONDS + 1
         box.reconnected()
         runCurrent()
         assertEquals(1, relay.sent.size)
         assertEquals(OutgoingState.FAILED, box.items.value.single().state)
+        assertFalse(box.items.value.single().waitsForConnection, "it will not go by itself: \"not sent\"")
     }
 
     /** The connection came back before the failure did: the message goes at once. */

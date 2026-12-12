@@ -15,6 +15,8 @@ import com.cruxcoach.communityclient.EventVerifier
 import com.cruxcoach.communityclient.HttpResult
 import com.cruxcoach.communityclient.NotifyRoom
 import com.cruxcoach.communityclient.NotifyState
+import com.cruxcoach.communityclient.PhoneNetwork
+import com.cruxcoach.communityclient.SessionState
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -22,6 +24,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -137,15 +140,19 @@ class CommunityRoomOpeningViewModelTest {
         runCurrent()
     }
 
-    /** The holder as the view models use it: this client, no media, places or drafts, no choices made; [known]: the names the background check keeps. */
-    private fun holder(client: CommunityClient, known: Map<String, String> = emptyMap()): CommunityRoomHost = object : CommunityRoomHost {
+    /** The holder as the view models use it: this client, no media, places or drafts, the choices in [prefs]; [known]: the names the background check keeps. */
+    private fun holder(
+        client: CommunityClient,
+        known: Map<String, String> = emptyMap(),
+        prefs: MutableStateFlow<RoomPrefs> = MutableStateFlow(RoomPrefs()),
+    ): CommunityRoomHost = object : CommunityRoomHost {
         override fun client() = client
         override fun knownRoomName(channelId: String) = known[channelId]
         override fun media(): CommunityMediaStore? = null
         override fun placesOf(running: CommunityClient?): TimelinePlaces? = null
         override fun draftsOf(running: CommunityClient?): CommunityDrafts? = null
         override val setup = MutableStateFlow(CommunitySetup(enabled = true, joined = endpoint, pubkey = me))
-        override val roomPrefs = MutableStateFlow(RoomPrefs())
+        override val roomPrefs = prefs
         override fun roomPrefsFor(setup: CommunitySetup) = RoomPrefs()
         override fun roomOpened(channelId: String) = Unit
         override fun roomOnScreen(channelId: String, shown: Boolean) = Unit
@@ -305,6 +312,77 @@ class CommunityRoomOpeningViewModelTest {
         viewModels.end()
     }
 
+    /**
+     * Device round 3c, G3c-1: cold from a notification, the rows came one or two frames before the
+     * room list, so before the composer and the chips; when those came, the rows moved up by their
+     * height. Now the rows wait for the room: the first state with rows has the room as well.
+     */
+    @Test
+    fun rowsThatComeBeforeTheRoomList_waitForTheRoom() = runTest(main) {
+        val cache = OpeningCache(mapOf(CacheView.ROOMS to roomEvents, CacheView.stream(stream) to listOf(message(10, now - 600))))
+        val c = client(cache)
+        val vm = viewModels.made(CommunityRoomViewModel(holder(c, known = mapOf(stream to "Kraftraum")), roomRoute(stream, "stream")))
+        shown(vm)
+        cache.rows.complete(Unit)
+        until("the room's rows came") { !vm.state.value.beforeContent }
+        val before = vm.state.value
+        assertNull(before.room)
+        assertTrue(before.items.isEmpty(), "no rows without the composer")
+        assertTrue(before.loading, "the spinner")
+        assertEquals("Kraftraum", before.header.name)
+
+        cache.list.complete(Unit)
+        until("the room from the list") { vm.state.value.room != null }
+        assertTrue(vm.state.value.items.isNotEmpty(), "the rows come with the room")
+        viewModels.end()
+    }
+
+    /**
+     * Review of the device round 3c fix (R-compose-1): a room the cached list lacks (a DM, or a room
+     * joined since the list was saved) is in the relay's list only. Its rows wait for that list, so
+     * its composer and chips come with them; offline, where no list comes, they show with the cache's.
+     */
+    @Test
+    fun aRoomTheCachedListLacks_waitsForTheRelaysList_andShowsItsRowsOffline() = runTest(main) {
+        val cache = OpeningCache(mapOf(CacheView.ROOMS to roomEvents.drop(2), CacheView.stream(stream) to listOf(message(10, now - 600))))
+        val c = client(cache)
+        val vm = viewModels.made(CommunityRoomViewModel(holder(c), roomRoute(stream, "stream")))
+        shown(vm)
+        cache.rows.complete(Unit)
+        cache.list.complete(Unit)
+        until("the room's rows came") { !vm.state.value.beforeContent }
+        settle()
+        assertTrue(c.rooms.value.rooms.isNotEmpty(), "the cached list came")
+        assertTrue(vm.state.value.items.isEmpty(), "no rows while the relay's list may still bring the room")
+        assertTrue(vm.state.value.loading, "the spinner")
+
+        c.session.network(PhoneNetwork.None)
+        until("the rows, without the room") { vm.state.value.items.isNotEmpty() }
+        assertNull(vm.state.value.room)
+        viewModels.end()
+    }
+
+    /** The same in a thread opened before the room list: no rows without the composer's room. */
+    @Test
+    fun aThreadsRowsThatComeBeforeTheRoomList_waitForTheRoom() = runTest(main) {
+        val root = message(50, now - 600)
+        val cache = OpeningCache(mapOf(CacheView.ROOMS to roomEvents, CacheView.thread(stream, root.id) to listOf(root)))
+        val c = client(cache)
+        val vm = viewModels.made(CommunityThreadViewModel(holder(c), threadRoute(root.id)))
+        backgroundScope.launch { vm.state.collect {} }
+        cache.rows.complete(Unit)
+        until("the thread came") { !vm.state.value.timeline.beforeContent }
+        val before = vm.state.value.timeline
+        assertNull(before.room)
+        assertTrue(before.items.isEmpty(), "no rows without the composer")
+        assertTrue(before.loading, "the spinner")
+
+        cache.list.complete(Unit)
+        until("the room from the list") { vm.state.value.timeline.room != null }
+        assertTrue(vm.state.value.timeline.items.isNotEmpty(), "the rows come with the room")
+        viewModels.end()
+    }
+
     @Test
     fun theNotificationState_namesItsRooms_butNoDm() {
         val state = NotifyState(rooms = listOf(NotifyRoom(stream, "Kraftraum"), NotifyRoom("dm-1", "", ChannelType.DM.wire)))
@@ -341,6 +419,29 @@ class CommunityRoomOpeningViewModelTest {
         viewModels.end()
     }
 
+    /**
+     * Device round 3d, G3d-2: warm from the list into a room with a draft, Send stayed grey for the
+     * first frames, until the cache's rows were in. Signed in, the room takes a send from its first
+     * state: its content comes with the relay's answer, and the message with it.
+     */
+    @Test
+    fun aRoomOpenedWhileSignedIn_takesASendFromItsFirstState() = runTest(main) {
+        val cache = OpeningCache(mapOf(CacheView.ROOMS to roomEvents, CacheView.stream(stream) to listOf(message(10, now - 600))))
+        cache.list.complete(Unit)
+        val c = client(cache, Relay(roomEvents), Http())
+        until("signed in") { c.session.state.value == SessionState.Ready }
+        val vm = viewModels.made(CommunityRoomViewModel(holder(c), roomRoute(stream, "stream")))
+
+        val first = vm.state.value
+        assertTrue(first.items.isEmpty(), "nothing of the timeline yet")
+        assertFalse(first.beforeContent, "Send takes the draft from the first frame")
+        assertTrue(vm.send("Bin gleich da", emptyList()))
+        shown(vm)
+        cache.rows.complete(Unit)
+        until("the own message as a row") { vm.state.value.items.any { it is TimelineItem.Outgoing } }
+        viewModels.end()
+    }
+
     @Test
     fun beforeTheThreadsFirstContent_noReplyIsSent() = runTest(main) {
         val cache = OpeningCache(mapOf(CacheView.ROOMS to roomEvents))
@@ -365,7 +466,15 @@ class CommunityRoomOpeningViewModelTest {
     private inner class Relay(private val events: List<CommunityEvent>) : CommunitySocketFactory {
         @Volatile var refuseHistory = true
 
+        /** The room's live subscription (its messages since a moment ago), once asked for. */
+        @Volatile var liveSub: String? = null
+        @Volatile private var socket: CommunitySocketListener? = null
+
+        /** Someone writes in the room now: the live subscription brings [event]. */
+        fun live(event: CommunityEvent) = socket!!.onMessage("""["EVENT","${liveSub!!}",${event.toJson()}]""")
+
         override fun open(url: String, listener: CommunitySocketListener): CommunitySocket {
+            socket = listener
             listener.onOpen()
             listener.onMessage("""["AUTH","challenge-1"]""")
             return object : CommunitySocket {
@@ -376,6 +485,7 @@ class CommunityRoomOpeningViewModelTest {
                         "REQ" -> {
                             val sub = frame[1].jsonPrimitive.content
                             val filters = frame.drop(2).map { it.jsonObject }
+                            if (filters.any(::isLive)) liveSub = sub
                             if (refuseHistory && filters.any(::isHistory)) {
                                 listener.onMessage("""["CLOSED","$sub","error: database error"]""")
                             } else {
@@ -393,6 +503,10 @@ class CommunityRoomOpeningViewModelTest {
     }
 
     private fun values(filter: JsonObject, key: String) = (filter[key] as? JsonArray)?.map { it.jsonPrimitive.content }
+
+    /** The stream room's live subscription: its messages by its `h` tag, from a moment ago. */
+    private fun isLive(filter: JsonObject) = "since" in filter && "limit" !in filter && "authors" !in filter && "ids" !in filter && "#e" !in filter &&
+        values(filter, "#h")?.contains(stream) == true && (filter["kinds"] as? JsonArray)?.any { it.jsonPrimitive.int == 9 } == true
 
     /** The stream room's plain history: its messages, by its `h` tag, without `since`. */
     private fun isHistory(filter: JsonObject) = "since" !in filter && "ids" !in filter &&
@@ -495,6 +609,98 @@ class CommunityRoomOpeningViewModelTest {
         until("the file was read: nothing in it") { !vm.state.value.loading }
         assertTrue(vm.state.value.items.isEmpty())
         assertFalse(vm.state.value.error.isNullOrEmpty())
+
+        retryWithAPageThatNeedsOlderOnes(vm, relay, http)
+        viewModels.end()
+    }
+
+    /**
+     * Device round 3c, G3c-3: back from a thread whose root is the room's newest row, after a reply
+     * there, the room's first frame lacked the root's new reply chip; it came two frames later and
+     * the rows moved up by its height. The room's state was no longer made while its screen was
+     * away for more than five seconds, so the screen back showed the state from before first. Now
+     * it is made for as long as the room's screen is open, also under another screen: whatever
+     * changed meanwhile (here a person hidden) is in the state the screen reads first.
+     */
+    @Test
+    fun aRoomBackOnTop_afterLongerAway_hasWhatChangedMeanwhile_inItsFirstState() = runTest(main) {
+        val cache = OpeningCache(mapOf(CacheView.ROOMS to roomEvents, CacheView.stream(stream) to listOf(message(10, now - 600))))
+        val c = client(cache)
+        cache.list.complete(Unit)
+        cache.rows.complete(Unit)
+        runCurrent()
+        val prefs = MutableStateFlow(RoomPrefs())
+        val vm = viewModels.made(CommunityRoomViewModel(holder(c, prefs = prefs), roomRoute(stream, "stream")))
+        val screen = shown(vm)
+        until("the room's rows") { vm.state.value.items.any { it is TimelineItem.Message } }
+        // Another screen on top, for a while.
+        screen.cancel()
+        advanceTimeBy(30_000)
+        runCurrent()
+        prefs.value = RoomPrefs(hidden = setOf(other))
+        settle()
+        val first = vm.state.value
+        assertTrue(first.items.none { it is TimelineItem.Message }, "the hidden person's message, as the screen back shows it first: ${first.items.map { it::class.simpleName }}")
+        viewModels.end()
+    }
+
+    /**
+     * The same, and then someone writes: the live message came without the history. The room took
+     * it for the relay's answer: it took its read mark (a "New" line on the live row), placed its
+     * list, marked read on it, and the page after "Retry" no longer caught up.
+     */
+    @Test
+    fun aFirstPageThatFailed_thenALiveMessage_movesNoReadMark_andTheRelaysPageStillCatchesUp() = runTest(main) {
+        val cache = OpeningCache(mapOf(CacheView.ROOMS to roomEvents))
+        cache.list.complete(Unit)
+        val relay = Relay(roomEvents)
+        val http = Http()
+        val c = client(cache, relay, http)
+        val vm = viewModels.made(CommunityRoomViewModel(holder(c), roomRoute(stream, "stream")))
+        shown(vm)
+        until("the first page failed") { vm.state.value.error != null }
+        cache.rows.complete(Unit)
+        until("the file was read: nothing in it") { !vm.state.value.loading }
+        until("the live subscription") { relay.liveSub != null }
+
+        relay.live(message(30, now - 1))
+        until("the live row") { vm.state.value.items.isNotEmpty() }
+        val live = vm.state.value
+        assertTrue(live.loading, "a live row is not the history: the list is not placed on it")
+        assertTrue(live.items.none { it is TimelineItem.Message && it.newLine }, "no read mark taken")
+        assertEquals(ConnectionProblem.OFFLINE, live.connection, "the line with \"Retry\"")
+        vm.reached(now - 1)
+        settle()
+        assertNull(c.readState.readAt.value[stream], "nothing marked read on it")
+
+        retryWithAPageThatNeedsOlderOnes(vm, relay, http)
+        viewModels.end()
+    }
+
+    /**
+     * Review (D-regress-2, own rows): the same, and the user sends. The own row came without the
+     * history and counted as the relay's answer: the list was placed at it, and once the page
+     * after "Retry" brought unread messages, their "New" line was out of sight and reaching the
+     * newest row read them. Own rows without the page load as live ones do.
+     */
+    @Test
+    fun aFirstPageThatFailed_thenAnOwnMessage_stillLoads_andTheRelaysPageStillCatchesUp() = runTest(main) {
+        val cache = OpeningCache(mapOf(CacheView.ROOMS to roomEvents))
+        cache.list.complete(Unit)
+        val relay = Relay(roomEvents)
+        val http = Http()
+        val c = client(cache, relay, http)
+        val vm = viewModels.made(CommunityRoomViewModel(holder(c), roomRoute(stream, "stream")))
+        shown(vm)
+        until("the first page failed") { vm.state.value.error != null }
+        cache.rows.complete(Unit)
+        until("the file was read: nothing in it") { !vm.state.value.loading }
+
+        assertTrue(vm.send("Bin gleich da", emptyList()))
+        until("the own row") { vm.state.value.items.any { it is TimelineItem.Outgoing } }
+        val own = vm.state.value
+        assertTrue(own.loading, "an own row is not the history: the list is not placed on it")
+        assertEquals(ConnectionProblem.OFFLINE, own.connection, "the line with \"Retry\"")
 
         retryWithAPageThatNeedsOlderOnes(vm, relay, http)
         viewModels.end()

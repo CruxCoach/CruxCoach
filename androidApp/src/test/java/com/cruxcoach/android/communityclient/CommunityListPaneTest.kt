@@ -181,6 +181,37 @@ class CommunityListPaneTest {
         assertEquals(before, compose.onNodeWithTag("community_room_wall-14").fetchSemanticsNode().boundsInRoot)
     }
 
+    /**
+     * Device round 3c, G3c-5: the connection line pushed the rooms down when it came, "Retry"
+     * ("Connecting…", 42 px lower) moved them up and back, and they moved up by its height when it
+     * went. Now it lies over the list: the rooms stay where they are, at the top and scrolled.
+     */
+    @Test
+    fun theConnectionLine_comingChangingAndGoing_leavesTheRoomsWhereTheyAre() {
+        val offline = SessionState.Offline("down", 2)
+        show(state(listed))
+        fun at(tag: String) = compose.waitForIdle().let { compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot }
+        for (row in listOf("community_room_general", "community_room_wall-14")) {
+            if (row != "community_room_general") {
+                compose.runOnIdle { shown = state(listed) }
+                compose.onNodeWithTag("community_room_list").performScrollToNode(hasTestTag(row))
+            }
+            compose.waitForIdle()
+            val before = at(row)
+            compose.runOnIdle { shown = state(listed, offline) }
+            compose.onNodeWithTag("community_connection").assertIsDisplayed()
+            val offlineLine = at("community_connection")
+            assertEquals(before, at(row), "offline: $row")
+            if (row == "community_room_general") assertTrue(at("community_filter_unread").bottom <= offlineLine.top, "the filters stay free")
+            compose.runOnIdle { shown = state(listed, SessionState.Connecting) }
+            assertEquals(offlineLine.height, at("community_connection").height, "\"Connecting…\" as high as \"Offline\" with \"Retry\"")
+            assertEquals(before, at(row), "connecting: $row")
+            compose.runOnIdle { shown = state(listed) }
+            compose.onNodeWithTag("community_connection").assertDoesNotExist()
+            assertEquals(before, at(row), "connected: $row")
+        }
+    }
+
     /** "Privat" is spoken with a private room's row, also for a private forum. */
     @Test
     fun privateRooms_sayPrivate() {

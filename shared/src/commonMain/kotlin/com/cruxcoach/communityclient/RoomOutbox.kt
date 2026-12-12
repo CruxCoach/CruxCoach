@@ -65,6 +65,12 @@ data class OutgoingMessage(
     val attachments: List<OutgoingAttachment> = emptyList(),
     /** 0..1 while its attachments upload, else null. */
     val uploadProgress: Float? = null,
+    /**
+     * Failed only for want of a connection: it goes again by itself once the session is back
+     * ([RoomOutbox.reconnected]), so it is still on its way, not "not sent". False again once it
+     * goes, or when the connection came and it may not go by itself.
+     */
+    val waitsForConnection: Boolean = false,
 ) {
     val signFailed: Boolean get() = state == OutgoingState.FAILED && event == null && error == null
 
@@ -219,7 +225,9 @@ class RoomOutbox(
         _items.update { all ->
             again.clear()
             all.map { item ->
-                if (item.localId !in due || !goesByItself(item, now)) return@map item
+                if (item.localId !in due) return@map item
+                // It could show twice: it waits for "send again" like a refused one.
+                if (!goesByItself(item, now)) return@map item.copy(waitsForConnection = false)
                 again += item.localId to conversationOf(item)
                 retried(item, now)
             }
@@ -237,7 +245,7 @@ class RoomOutbox(
      */
     private fun retried(item: OutgoingMessage, now: Long): OutgoingMessage {
         val same = item.event?.takeIf { (outcomeUnknown(item.error) || it.id in item.priorIds) && now - it.createdAt <= SAME_EVENT_SECONDS }
-        return item.copy(state = OutgoingState.SENDING, error = null, event = same)
+        return item.copy(state = OutgoingState.SENDING, error = null, event = same, waitsForConnection = false)
     }
 
     /**
@@ -265,7 +273,7 @@ class RoomOutbox(
     fun restore(entries: List<OutgoingMessage>) {
         val known = _items.value.mapTo(HashSet()) { it.localId }
         val back = entries.filter { it.localId !in known }
-            .map { it.copy(event = null, state = OutgoingState.FAILED, error = it.error ?: PUBLISH_NOT_SENT, uploadProgress = null) }
+            .map { it.copy(event = null, state = OutgoingState.FAILED, error = it.error ?: PUBLISH_NOT_SENT, uploadProgress = null, waitsForConnection = false) }
         if (back.isNotEmpty()) _items.update { (it + back).capped() }
     }
 
@@ -343,7 +351,7 @@ class RoomOutbox(
         change(localId) {
             val prior = if (mayBeStored && signed.id !in it.priorIds) it.priorIds + signed.id else it.priorIds
             if (taken) it.copy(state = OutgoingState.SENT, error = null, priorIds = prior)
-            else it.copy(state = OutgoingState.FAILED, error = result.message, priorIds = prior)
+            else it.copy(state = OutgoingState.FAILED, error = result.message, priorIds = prior, waitsForConnection = connectionLost(result.message))
         }
         if (!taken && connectionLost(result.message)) waitForConnection(localId, on)
     }
@@ -365,7 +373,7 @@ class RoomOutbox(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            change(localId) { it.copy(state = OutgoingState.FAILED, error = null) }
+            change(localId) { it.copy(state = OutgoingState.FAILED, error = null, waitsForConnection = false) }
             return null
         }
         change(localId) { it.copy(event = signed, createdAt = signed.createdAt) }
@@ -434,7 +442,7 @@ class RoomOutbox(
     }
 
     private fun failUpload(localId: String, reason: String?, on: Int) {
-        change(localId) { it.copy(state = OutgoingState.FAILED, error = reason, uploadProgress = null) }
+        change(localId) { it.copy(state = OutgoingState.FAILED, error = reason, uploadProgress = null, waitsForConnection = connectionLost(reason)) }
         if (connectionLost(reason)) waitForConnection(localId, on)
     }
 

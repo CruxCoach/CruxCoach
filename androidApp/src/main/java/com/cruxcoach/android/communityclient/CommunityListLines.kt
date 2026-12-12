@@ -54,12 +54,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -71,7 +74,11 @@ import com.cruxcoach.android.R
 import com.cruxcoach.android.ui.common.InfoButton
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
 
-/** Only while not connected: "Offline" with "Retry", or "Connecting…" (the list and the room screen). */
+/**
+ * Only while not connected: "Offline" with "Retry", or "Connecting…" (the list and the room screen).
+ * "Connecting…" keeps the button's place (unseen, inert, not read), so both are as high and
+ * "Retry" turning one into the other moves nothing.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ConnectionLine(problem: ConnectionProblem, onRetry: () -> Unit) {
@@ -99,14 +106,15 @@ internal fun ConnectionLine(problem: ConnectionProblem, onRetry: () -> Unit) {
                 )
             }
         }
-        if (offline) {
-            LineButton(
-                stringResource(R.string.community_list_retry),
-                Icons.Outlined.Refresh,
-                onRetry,
-                Modifier.align(Alignment.CenterVertically).testTag("community_connection_retry"),
-            )
-        }
+        LineButton(
+            stringResource(R.string.community_list_retry),
+            Icons.Outlined.Refresh,
+            if (offline) onRetry else ({}),
+            Modifier.align(Alignment.CenterVertically).then(
+                if (offline) Modifier.testTag("community_connection_retry")
+                else Modifier.alpha(0f).focusProperties { canFocus = false }.clearAndSetSemantics {},
+            ),
+        )
     }
 }
 

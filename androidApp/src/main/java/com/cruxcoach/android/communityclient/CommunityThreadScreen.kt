@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -23,8 +22,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -155,34 +152,34 @@ fun CommunityThreadContent(
     val timeline = state.timeline
     val handler = remember(timeline.roomNames, actions.onLink) { BuzzLinkHandler(timeline.roomNames, actions.onLink) }
     CompositionLocalProvider(LocalBuzzLinks provides handler) {
-        Scaffold(
-            snackbarHost = { SnackbarHost(snackbar) },
-            topBar = {
-                Column {
-                    TopAppBar(
-                        title = {
-                            Text(
-                                stringResource(if (state.isTopic) R.string.community_client_post_title else R.string.community_client_thread_title),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        },
-                        navigationIcon = {
-                            IconButton(onClick = actions.onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.action_back)) }
-                        },
-                        actions = { state.following?.let { FollowButton(it, actions.onFollowThread) } },
-                    )
-                    // A DM's thread is the DM too: "Server can read", always.
-                    timeline.dm?.let { dm -> DmChips(dm, members = null) { actions.dm.onHonesty(true) } }
-                    // Not connected (the replies may come from the offline cache, or not yet at all): as in the room.
-                    timeline.connection?.let { ConnectionLine(it, actions.onRetryConnection) }
-                }
+        val room = timeline.room
+        // The composer, or the read-only bar for a member who cannot write; nothing before the room is known.
+        val bar = room != null && (room.canWrite || room.isMember)
+        TimelineFrame(
+            snackbar,
+            top = {
+                TopAppBar(
+                    title = {
+                        Text(
+                            stringResource(if (state.isTopic) R.string.community_client_post_title else R.string.community_client_thread_title),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = actions.onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.action_back)) }
+                    },
+                    actions = { state.following?.let { FollowButton(it, actions.onFollowThread) } },
+                )
+                // A DM's thread is the DM too: "Server can read", always.
+                timeline.dm?.let { dm -> DmChips(dm, members = null) { actions.dm.onHonesty(true) } }
+                // Not connected (the replies may come from the offline cache, or not yet at all): as in the room.
+                timeline.connection?.let { ConnectionLine(it, actions.onRetryConnection) }
             },
-            bottomBar = { ThreadBottomBar(state, actions, attach, draft) },
-        ) { padding ->
-            Box(Modifier.fillMaxSize().padding(padding).testTag("community_thread")) {
-                Timeline(timeline, actions, listState, scroll)
-            }
+            bottom = if (bar) ({ ThreadBottomBar(state, actions, attach, draft) }) else null,
+            modifier = Modifier.testTag("community_thread"),
+        ) {
+            Timeline(timeline, actions, listState, scroll)
         }
         timeline.dm?.let { DmOverlays(it, actions.dm) }
     }

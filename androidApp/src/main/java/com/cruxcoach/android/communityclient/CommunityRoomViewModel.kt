@@ -15,6 +15,7 @@ import com.cruxcoach.communityclient.Mentions
 import com.cruxcoach.communityclient.MentionCandidate
 import com.cruxcoach.communityclient.OutgoingMessage
 import com.cruxcoach.communityclient.RoomListItem
+import com.cruxcoach.communityclient.SessionState
 import com.cruxcoach.communityclient.StreamTimeline
 import com.cruxcoach.communityclient.offMainThread
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -28,6 +29,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
@@ -48,6 +50,8 @@ private data class RoomView(
     val level: RoomNotifyLevel,
     /** "Retry" was tapped a moment ago: the line says "Connecting…" a little longer ([RetryShown]). */
     val retrying: Boolean = false,
+    /** Signed in to the relay: what the room has comes within its answer, also a message sent now. */
+    val ready: Boolean = false,
 )
 
 /** What the room screen keeps besides the client's flows. */
@@ -76,6 +80,8 @@ private data class RoomLocal(
     val seenTopics: Map<String, Long> = emptyMap(),
     /** A forum: topic → its newest activity when the user opened it on this visit. */
     val seenUpTo: Map<String, Long> = emptyMap(),
+    /** The rows no longer wait for a room the client's list lacks ([roomListCame]). */
+    val listCame: Boolean = false,
 )
 
 /**
@@ -165,6 +171,10 @@ class CommunityRoomViewModel internal constructor(
             mirror?.start(viewModelScope)
             c.loadAgentOwners(viewModelScope)
             viewModelScope.launch {
+                combine(c.rooms, c.session.state) { rooms, session -> roomListCame(rooms, session) }.first { it }
+                local.update { it.copy(listCame = true) }
+            }
+            viewModelScope.launch {
                 val members = runCatchingNotCancelled { c.roomMembers(channelId) }.orEmpty()
                 c.requestProfiles(members.map { it.pubkey })
                 local.update { it.copy(members = members) }
@@ -184,28 +194,32 @@ class CommunityRoomViewModel internal constructor(
         // Pages, signatures and rows are made in the background; only what they make comes here.
         val source: Flow<Pair<StreamTimeline, ForumView>> =
             if (isForum) c.forum(channelId, older = olderRequests).offMainThread().map { StreamTimeline(loading = false) to it }
-            else c.streamTimeline(channelId, pageSize = ROOM_FIRST_PAGE, older = olderRequests, retry = firstPageRetries).offMainThread().map { it to ForumView(loading = false) }
+            else c.streamTimeline(channelId, pageSize = ROOM_FIRST_PAGE, older = olderRequests, retry = firstPageRetries).offMainThread().map { shownStream(it) to ForumView(loading = false) }
         // Started once and kept until the view model ends: a restart would load from the newest
         // page again and lose the older pages and the place in the list. Null until its first
         // content (the cache read, the relay asked): the screen shows its title, chips and composer
         // with a spinner meanwhile, not an empty page.
         val content = source.onEach { (s, f) -> onContent(c, s, f) }.stateIn(viewModelScope, SharingStarted.Lazily, null)
         val loaded = combine(content, rooms, c.profiles) { pair, list, profiles -> Triple(pair, list, profiles) }
-        val connection = c.session.state.map(::connectionProblem).distinctUntilChanged()
+        val connection = c.session.state.map { connectionProblem(it) to (it == SessionState.Ready) }.distinctUntilChanged()
         val chosen = holder.roomPrefs.map { it.hidden to it.levelOf(channelId) }.distinctUntilChanged()
-        val view = combine(chosen, wording, c.readState.readAt, connection, retry.retrying) { (hidden, level), words, marks, problem, retrying ->
-            RoomView(hidden, words, marks, problem, level, retrying)
+        val view = combine(chosen, wording, c.readState.readAt, connection, retry.retrying) { (hidden, level), words, marks, (problem, ready), retrying ->
+            RoomView(hidden, words, marks, problem, level, retrying, ready)
         }
         // The screen's first frame, made here from what is in memory: the room's title, chips and composer at once.
         val prefs = holder.roomPrefsFor(holder.setup.value)
-        val now = RoomView(prefs.hidden, wording.value, c.readState.readAt.value, connectionProblem(c.session.state.value), prefs.levelOf(channelId))
+        val session = c.session.state.value
+        val now = RoomView(prefs.hidden, wording.value, c.readState.readAt.value, connectionProblem(session), prefs.levelOf(channelId), ready = session == SessionState.Ready)
         val opening = screenOf(c, null, c.rooms.value.rooms, c.profiles.value, local.value, actions.feedback.value, c.outbox.items.value, now)
             .state.copy(dm = dm.infoNow(wording.value))
         combine(loaded, local, actions.feedback, c.outbox.items, view) { (pair, list, profiles), l, feedback, outbox, v -> screenOf(c, pair, list, profiles, l, feedback, outbox, v) }
             .let { base -> combine(base, dm.info) { built, info -> BuiltState(built.state.copy(dm = info), built.own) } }
             // Built in the background: the steps read only their inputs and the view model's fixed values.
             .shownThen(Dispatchers.Default) { own -> delivered(c, own) }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), opening)
+            // Made as long as the room's screen is open, also under a thread: back on top, its first
+            // frame has what changed meanwhile (a reply's chip on the newest row), not the state from
+            // before and a frame later the rows moving.
+            .stateIn(viewModelScope, SharingStarted.Lazily, opening)
     }
 
     /**
@@ -222,12 +236,16 @@ class CommunityRoomViewModel internal constructor(
         outbox: List<OutgoingMessage>,
         view: RoomView,
     ): BuiltState<RoomScreenState> {
-        val (hidden, words, marks, problem, level, retrying) = view
+        val (hidden, words, marks, problem, level, retrying, ready) = view
         val (stream, forum) = pair ?: (StreamTimeline() to ForumView())
         val room = list.firstOrNull { it.channel.id == channelId }
+        // Not known before the room list: the spinner, not rows the composer and chips would push up.
+        val roomPending = room == null && !l.listCame
         val now = System.currentTimeMillis() / 1000
         val members = l.members.orEmpty()
         val shown = shownPeople(stream.messages) + stream.threads.values.flatMap { it.participants } + forum.posts.map { it.author }
+        // The user's own messages without the relay's first page are no history either ([shownStream]).
+        val firstLoading = if (pair == null || isForum) stream.loading else shownStream(stream, ownRows = outbox.any { it.channelId == channelId && it.inRoomTimeline }).loading
         val screen = RoomScreenState(
             channelId = channelId,
             room = room,
@@ -236,7 +254,7 @@ class CommunityRoomViewModel internal constructor(
                 .let { h -> if (room == null && knownName != null) h.copy(name = knownName) else h },
             // While the catch-up runs the screen shows its spinner, not rows it would place wrong;
             // before the first content too, not the own messages on their way alone.
-            items = if (pair == null || isForum || l.catchingUp) emptyList() else buildTimeline(
+            items = if (pair == null || isForum || l.catchingUp || roomPending) emptyList() else buildTimeline(
                 messages = stream.messages,
                 threads = stream.threads,
                 outgoing = outbox.filter { it.channelId == channelId && it.inRoomTimeline },
@@ -247,7 +265,7 @@ class CommunityRoomViewModel internal constructor(
                 dayOf = ::dayOf,
                 hidden = hidden,
             ).ownRows(outbox, c.outbox.shownAs, c.me),
-            loading = if (isForum) forum.loading else stream.loading || l.catchingUp,
+            loading = if (isForum) forum.loading else firstLoading || l.catchingUp || roomPending,
             loadingOlder = if (isForum) forum.loadingOlder else stream.loadingOlder,
             hasMore = if (isForum) forum.hasMore else stream.hasMore,
             error = if (isForum) forum.error else stream.error,
@@ -271,11 +289,13 @@ class CommunityRoomViewModel internal constructor(
             // While only the cache shows (no read mark yet): the stored marks, read without moving them.
             readUpTo = shownReadUpTo(l.readMark, l.reachedUpTo, marks, channelId, now),
             restored = l.restored,
-            connection = shownProblem(problem ?: firstPageProblem(stream.loading, stream.error), retrying),
+            connection = shownProblem(problem ?: firstPageProblem(firstLoading, stream.error), retrying),
             // A DM notifies for every message; its mute is in the list's menu.
             notifyLevel = level.takeIf { room?.isMember == true && room.channel.type != ChannelType.DM },
             place = openAt,
-            beforeContent = pair == null,
+            // Signed in, a stream room's content comes with the relay's answer, and a message sent
+            // now with it: a room opened from the list takes a send from its first frame.
+            beforeContent = pair == null && (isForum || !ready),
         )
         return BuiltState(screen, own = (if (isForum) forum.posts else stream.messages).filter { it.author == c.me })
     }

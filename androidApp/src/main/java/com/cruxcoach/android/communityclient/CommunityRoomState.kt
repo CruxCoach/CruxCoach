@@ -10,6 +10,8 @@ import com.cruxcoach.communityclient.NotifyState
 import com.cruxcoach.communityclient.OutgoingMessage
 import com.cruxcoach.communityclient.ReadStateBlob
 import com.cruxcoach.communityclient.RoomListItem
+import com.cruxcoach.communityclient.RoomsState
+import com.cruxcoach.communityclient.SessionState
 import com.cruxcoach.communityclient.StreamTimeline
 import com.cruxcoach.communityclient.SystemNotice
 import com.cruxcoach.communityclient.ThreadSummary
@@ -352,11 +354,30 @@ fun firstPageProblem(loading: Boolean, error: String?): ConnectionProblem? =
 
 /**
  * Whether the relay's first page of [stream] is in, so the room may take its read mark and place
- * its list: not while it loads, nor after an error with no rows (then the read mark waits for the
- * page after "Retry"). A failed first page that live events have since put rows into still counts
- * as in: a known gap, left for a follow-up.
+ * its list. Not while only the cache's rows show, nor after the page failed (then the read mark
+ * waits for the page after "Retry"), also when live messages came in since.
  */
-fun firstPageIn(stream: StreamTimeline): Boolean = !stream.loading && !(stream.error != null && stream.messages.isEmpty())
+fun firstPageIn(stream: StreamTimeline): Boolean = stream.answered
+
+/**
+ * [stream] as the room shows it: rows that came without the relay's first page (live messages
+ * after the page failed, with nothing cached, or the user's own on their way: [ownRows]) still
+ * load, as the cache's rows do: the list is not placed on them, nothing is read, and the
+ * connection line offers "Retry".
+ */
+fun shownStream(stream: StreamTimeline, ownRows: Boolean = false): StreamTimeline =
+    if (!stream.answered && !stream.loading && (stream.messages.isNotEmpty() || ownRows)) stream.copy(loading = true) else stream
+
+/**
+ * Whether a room or thread the client's room list lacks may show its rows: the relay's list came
+ * (without it), its load failed, or no list from the relay comes for now ([session] offline, or not
+ * a member of the community; the cache's list is all there is). Until then its rows wait: without
+ * the room there is no composer and no chips yet, and when they come, the rows on screen move up
+ * by their height. A cached list does not count: a DM or a room joined since it was saved is in
+ * the relay's list only.
+ */
+fun roomListCame(rooms: RoomsState, session: SessionState): Boolean =
+    rooms.firstListAfterSeconds != null || rooms.error != null || session is SessionState.Offline || session is SessionState.NotMember
 
 /**
  * The name of room [channelId] in the notification state ([NotifyState.rooms], kept with the room

@@ -45,6 +45,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -182,7 +183,11 @@ internal fun Timeline(state: RoomScreenState, actions: RoomActions, listState: L
     // A message just sent is drawn in the frame after the tap, before the state has it; the list goes down to it in that frame.
     val items = sends?.rows(state.items) ?: state.items
     sends?.Drawn(state.items) {
-        if (scroll.positioned && items.isNotEmpty()) {
+        if (!scroll.positioned) {
+            // Sent before the list was placed (its spinner, or only the cache's rows): the user's own
+            // move, as an own row on the cache's rows is; the rows open at the newest row, at it.
+            scroll.sent()
+        } else if (items.isNotEmpty()) {
             scroll.anchor = BOTTOM
             listState.requestScrollToItem(items.lastIndex, PAST_LAST_ROW)
         }
@@ -208,6 +213,9 @@ internal fun Timeline(state: RoomScreenState, actions: RoomActions, listState: L
     // at the newest row: a lazy list starts at its first row, and the effects run after that frame.
     // [1]: that frame showed a link's or a search's message, which the effects take as not seen yet.
     val opened = remember(listState) { booleanArrayOf(false, false) }
+    // Where that frame shows them, until it was drawn: measured again with another height before
+    // (a bar above or below the list changed in that frame), the list takes it again.
+    val opening = remember(listState) { arrayOfNulls<Opening>(1) }
     // Reactions on their way are drawn at once, without a new state (PendingReactions): read here,
     // so the hold below runs for a chip they add or take away as for a new state.
     actions.reactionsOnTheWay?.count()
@@ -216,6 +224,7 @@ internal fun Timeline(state: RoomScreenState, actions: RoomActions, listState: L
             opened[0] = true
             openingPlace(items, state, scroll, cachedOnly)?.let { start ->
                 opened[1] = start.atFocus
+                opening[0] = start
                 listState.requestScrollToItem(start.index, start.offset)
             }
         } else if (holdsNewest(scroll, listState, cachedOnly)) {
@@ -225,18 +234,28 @@ internal fun Timeline(state: RoomScreenState, actions: RoomActions, listState: L
         }
     }
     // The list's height changes (a line above it comes or goes, the composer grows, the keyboard):
-    // at the newest row, that row stays right above the composer in the frame it changes.
+    // at the newest row, that row stays right above the composer in the frame it changes. So does
+    // the place the rows first come in, measured again in their first frame (a window measure takes
+    // the list before the composer: then once more after it, with the composer's height).
     val resized = remember(listState, scroll) {
         var height = -1
         Modifier.layout { measurable, constraints ->
             val before = height
             height = constraints.maxHeight
             // Before the list measures: its layout in this frame starts from the newest row.
-            if (before >= 0 && before != height && Snapshot.withoutReadObservation { holdsNewest(scroll, listState, cachedOnly) }) {
-                listState.requestScrollToItem(Snapshot.withoutReadObservation { rows.lastIndex }, PAST_LAST_ROW)
+            if (before >= 0 && before != height) {
+                val first = opening[0]
+                if (first != null && !Snapshot.withoutReadObservation { listState.isScrollInProgress }) {
+                    listState.requestScrollToItem(if (first.offset == PAST_LAST_ROW) Snapshot.withoutReadObservation { rows.lastIndex } else first.index, first.offset)
+                } else if (Snapshot.withoutReadObservation { holdsNewest(scroll, listState, cachedOnly) }) {
+                    listState.requestScrollToItem(Snapshot.withoutReadObservation { rows.lastIndex }, PAST_LAST_ROW)
+                }
             }
             val placeable = measurable.measure(constraints)
             layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+        }.drawWithContent {
+            opening[0] = null
+            drawContent()
         }
     }
     // A message's Markdown shows a frame after its row came, and the row grows ([LocalMarkdownGrows]):
@@ -357,11 +376,13 @@ internal fun Timeline(state: RoomScreenState, actions: RoomActions, listState: L
     }
     // Where the user is, once the list settled and when the screen goes: where it opens next time
     // (nothing at the newest row). Only once the list was placed or the user scrolled the cache's
-    // rows: before, the place kept from the last visit stays.
+    // rows: before, the place kept from the last visit stays. Again with each new newest row, the
+    // same place too: after an own message the view model keeps a place only once the newest row
+    // was told again (PlaceKeeper), also where the list was at the newest row before it.
     LaunchedEffect(listState, scroll) {
         snapshotFlow {
             if (!scroll.chosen || listState.isScrollInProgress || scroll.ownScrolls > 0 || scroll.restoring > 0) null
-            else Settled(placeOf(listState, scroll, rows))
+            else Settled(placeOf(listState, scroll, rows), rows.lastOrNull()?.key)
         }.collectLatest { settled ->
             if (settled == null) return@collectLatest
             delay(SETTLE_MS)
@@ -519,8 +540,8 @@ private fun showsUpTo(listState: LazyListState, rows: List<TimelineItem>, time: 
 /** [TimelineScroll.readHold] saved as none. */
 private const val NO_HOLD = -1L
 
-/** The place of a list that settled; null as a whole while it moves. */
-private data class Settled(val place: TimelinePlace?)
+/** The place of a list that settled, with its newest row's key; null as a whole while it moves. */
+private data class Settled(val place: TimelinePlace?, val newest: String?)
 
 /** Where the list is now is the user's: it was placed, or the user moved the cache's rows (a scroll, "↓", an own message). */
 private val TimelineScroll.chosen: Boolean get() = positioned || touched
