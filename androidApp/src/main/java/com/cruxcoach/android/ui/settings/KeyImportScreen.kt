@@ -79,7 +79,8 @@ fun KeyImportScreen(
     }
     state.amberTargetNpub?.let { target ->
         AccountAccessConfirmation(targetNpub = target, sameAccount = state.sameAccount, toAmber = true,
-            onDismiss = viewModel::dismissAmberImport, onConfirm = viewModel::confirmAmberImport)
+            onDismiss = viewModel::dismissAmberImport, onConfirm = viewModel::confirmAmberImport,
+            communityStays = state.communityStays)
     }
     if (amberMissing) {
         AmberNotInstalledDialog(
@@ -289,6 +290,7 @@ fun KeyImportScreen(
                     Text(stringResource(R.string.account_access_to_local))
                     Text(stringResource(R.string.import_key_access_only))
                     if (state.replacesLocalKey) Text(stringResource(R.string.account_import_replaces_local))
+                    if (state.communityStays) CommunityStaysLine()
                 }
             },
             confirmButton = {

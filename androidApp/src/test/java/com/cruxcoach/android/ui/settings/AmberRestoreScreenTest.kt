@@ -57,4 +57,24 @@ class AmberRestoreScreenTest {
         verify(exactly = 0) { vm.startImport() }
     }
 
+    @Test fun `both import confirmations say the community account stays, only with one on the phone`() {
+        val state = MutableStateFlow(KeyImportState(showConfirmDialog = true, derivedNpub = "npub-public-test-account"))
+        val vm = mockk<KeyImportViewModel>(relaxed = true)
+        every { vm.state } returns state
+        compose.setContent { MaterialTheme { KeyImportScreen({}, vm) } }
+        compose.onNodeWithText("npub-public-test-account").assertIsDisplayed()
+        compose.onNodeWithTag("key_dialog_community_stays").assertDoesNotExist()
+        compose.runOnIdle { state.value = state.value.copy(communityStays = true) }
+        compose.onNodeWithTag("key_dialog_community_stays").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Community-Konto bleibt").assertIsDisplayed()
+        // The key from Amber says the same.
+        compose.runOnIdle { state.value = KeyImportState(amberTargetNpub = "npub-amber-test-account", communityStays = true) }
+        compose.onNodeWithText("npub-amber-test-account").assertIsDisplayed()
+        compose.onNodeWithTag("key_dialog_community_stays").performScrollTo().assertIsDisplayed()
+        compose.runOnIdle { state.value = state.value.copy(communityStays = false) }
+        compose.onNodeWithTag("key_dialog_community_stays").assertDoesNotExist()
+        verify(exactly = 0) { vm.confirmImport() }
+        verify(exactly = 0) { vm.confirmAmberImport() }
+    }
+
 }

@@ -10,6 +10,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.cruxcoach.android.R
+import com.cruxcoach.android.communityclient.CommunityClientHolder
 import com.cruxcoach.android.data.NostrMessageRepository
 import com.cruxcoach.android.data.SyncInterval
 import com.cruxcoach.android.data.UserPreferences
@@ -59,7 +60,9 @@ data class KeyManagementState(
     val isWorking: Boolean = false,
     val requireRestart: Boolean = false,
     val error: String? = null,
-    val userMessage: String? = null
+    val userMessage: String? = null,
+    /** A community account is on this phone: the key dialogs say it stays. */
+    val communityStays: Boolean = false,
 )
 
 @HiltViewModel
@@ -71,7 +74,8 @@ class KeyManagementViewModel @Inject constructor(
     private val messageRepository: NostrMessageRepository,
     private val backupPreferences: BackupPreferences,
     private val relayListCache: RelayListCache,
-    @param:ApplicationContext private val context: Context
+    @param:ApplicationContext private val context: Context,
+    private val community: dagger.Lazy<CommunityClientHolder>,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(KeyManagementState())
@@ -117,7 +121,8 @@ class KeyManagementViewModel @Inject constructor(
                         signerMode = mode,
                         isAmberInstalled = amberInstalled,
                         keyBackedUp = backedUp,
-                        isLoading = false
+                        isLoading = false,
+                        communityStays = runCatching { community.get().accountStaysOnKeyChange() }.getOrDefault(false),
                     )
                 } catch (e: Exception) {
                     Log.e(TAG, "Failed to load key info", e)

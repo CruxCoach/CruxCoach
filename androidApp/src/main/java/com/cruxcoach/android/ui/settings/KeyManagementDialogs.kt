@@ -13,7 +13,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -24,6 +30,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -108,18 +115,36 @@ internal fun AmberNotInstalledDialog(
     )
 }
 
+/**
+ * One line in a key dialog: the community account on this phone stays. It has a key of its own,
+ * which importing a key, switching the signer and deleting the local key never touch.
+ */
+@Composable
+internal fun CommunityStaysLine() {
+    Row(Modifier.testTag("key_dialog_community_stays"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Icon(Icons.Outlined.Groups, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 2.dp).size(18.dp))
+        Text(stringResource(R.string.account_community_stays), style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+/** [communityStays]: a community account is on this phone; removing the key copy says it stays. */
 @Composable
 internal fun AmberSuccessDialog(
     onKeepLocalKey: () -> Unit,
     onDeleteLocalKey: () -> Unit,
     hasLocalKey: Boolean = true,
+    communityStays: Boolean = false,
 ) {
     var confirmDelete by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onKeepLocalKey,
         title = { Text(stringResource(if (confirmDelete) R.string.account_delete_copy_title else R.string.key_dialog_amber_success_title)) },
-        text = { Text(stringResource(if (confirmDelete) R.string.account_delete_copy_body else R.string.key_dialog_amber_success_text),
-            modifier = Modifier.verticalScroll(rememberScrollState())) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(stringResource(if (confirmDelete) R.string.account_delete_copy_body else R.string.key_dialog_amber_success_text))
+                if (confirmDelete && communityStays) CommunityStaysLine()
+            }
+        },
         confirmButton = {
             TextButton(onClick = if (confirmDelete) onDeleteLocalKey else onKeepLocalKey) {
                 Text(stringResource(if (confirmDelete) R.string.key_button_delete else if (hasLocalKey) R.string.key_button_keep else R.string.account_continue))
@@ -232,7 +257,10 @@ internal fun truncateKey(key: String): String {
     }
 }
 
-/** A method change is not applied until its public target identity has been confirmed. */
+/**
+ * A method change is not applied until its public target identity has been confirmed.
+ * [communityStays]: a community account is on this phone, and the dialog says it stays.
+ */
 @Composable
 internal fun AccountAccessConfirmation(
     targetNpub: String,
@@ -240,6 +268,7 @@ internal fun AccountAccessConfirmation(
     toAmber: Boolean,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
+    communityStays: Boolean = false,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -249,6 +278,7 @@ internal fun AccountAccessConfirmation(
                 Text(stringResource(if (sameAccount) R.string.account_access_same else R.string.account_access_different))
                 Text(targetNpub, style = MaterialTheme.typography.bodyMedium)
                 Text(stringResource(if (toAmber) R.string.account_access_to_amber else R.string.account_access_to_local))
+                if (communityStays) CommunityStaysLine()
             }
         },
         confirmButton = { TextButton(onClick = onConfirm, enabled = targetNpub.isNotBlank()) {

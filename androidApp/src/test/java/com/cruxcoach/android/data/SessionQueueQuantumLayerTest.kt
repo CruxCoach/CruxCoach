@@ -162,6 +162,8 @@ class SessionQueueQuantumLayerTest {
 
     @Test
     fun `unknown foreign controller route blocks playlist write conservatively`() {
+        // Encodes the 0.2.6 rule "an unknown route blocks"; skipped while the colour model has it off.
+        org.junit.Assume.assumeTrue(com.cruxcoach.android.ble.BoardLayerConflictPolicy.UNKNOWN_OTHER_ROUTE_BLOCKS)
         val foreign = QuantumActivePlayer(
             routeId = "99999999-8888-4777-8666-555555555555",
             userId = "12345678-1234-4234-8234-123456789abc",
@@ -197,6 +199,7 @@ class SessionQueueQuantumLayerTest {
 
     @Test
     fun `a playlist climb the checks refuse leaves this phone's PaintBox picture on`() {
+        // Refused for a hold another climber's known route holds: that does not depend on how unknown routes count.
         val paint = QuantumActivePlayer(
             routeId = "77777777-6666-4555-8444-333333333333",
             userId = layers.paintIdentity(0),
@@ -217,7 +220,10 @@ class SessionQueueQuantumLayerTest {
             )
         every {
             repository.getQuantumClimbByExternalRoute(foreign.routeId, "m", false)
-        } returns null
+        } returns quantumClimb("bbbbbbbb-cccc-4ddd-8eee-ffffffffffff").copy(
+            name = "Known foreign route",
+            frames = "p19100001r12",
+        )
         coEvery { ble.refreshQuantumState() } returns true
 
         queue.loadPlaylist("Local playlist", listOf(QueueItem(climbUuid, 30)))
@@ -225,7 +231,7 @@ class SessionQueueQuantumLayerTest {
         runBlocking {
             withTimeout(2_000) {
                 layers.state.first { state ->
-                    state.externalLayers.singleOrNull()?.routeUuid == foreign.routeId
+                    state.externalLayers.singleOrNull()?.climbName == "Known foreign route"
                 }
             }
         }

@@ -43,6 +43,8 @@ import com.cruxcoach.android.ui.theme.OrangeAccent
 @Composable
 fun FeatureRequestScreen(
     onNavigateBack: () -> Unit,
+    /** "Join" in the hint after a sent request: the in-app Community. */
+    onOpenCommunity: () -> Unit,
     viewModel: DevContactViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -58,6 +60,7 @@ fun FeatureRequestScreen(
         hideForGood = viewModel::hideCommunityHintForGood,
         onResultConsumed = viewModel::dismissSendResult,
         onNavigateBack = onNavigateBack,
+        onOpenCommunity = onOpenCommunity,
     )
 
     Scaffold(

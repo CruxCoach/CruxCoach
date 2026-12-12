@@ -1,0 +1,110 @@
+package com.cruxcoach.android.communityclient
+
+import android.widget.Toast
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import com.cruxcoach.android.R
+import com.cruxcoach.android.ui.common.openUriOrToast
+import com.cruxcoach.communityclient.BuzzLinks
+import com.cruxcoach.communityclient.SafeMarkdown
+import com.halilibo.richtext.markdown.Markdown
+import com.halilibo.richtext.ui.RichTextScope
+import com.halilibo.richtext.ui.string.Text
+import com.halilibo.richtext.ui.string.richTextString
+
+/**
+ * Markdown from other people (messages, posts, canvases, the server's rules): images show as
+ * links and load nothing by themselves; a tap opens only web and mail links, and a phone without
+ * an app for them shows a toast instead of crashing. buzz:// links go to [LocalBuzzLinks] (the
+ * room screen opens the room or message in CruxCoach); elsewhere they show a short note.
+ *
+ * The renderer parses Markdown on the main thread one frame after the row appears, so a row is
+ * empty in its first frame and grows in the next. A line of plain words ([isPlainParagraph]),
+ * which Markdown would show unchanged, skips that: the renderer's own text draws it at once, the
+ * same as Markdown draws a paragraph. The frame Markdown first shows in, and the frame a changed
+ * text's Markdown shows in, is told to [LocalMarkdownGrows] before its layout.
+ */
+@Composable
+internal fun RichTextScope.CommunityMarkdown(content: String) {
+    val uriHandler = LocalUriHandler.current
+    val context = LocalContext.current
+    val links = LocalBuzzLinks.current
+    val names = links?.roomNames.orEmpty()
+    val safe = remember(content, names) { communityMarkdownSource(content, names) }
+    val plain = remember(safe) { if (isPlainParagraph(safe)) richTextString { append(safe) } else null }
+    if (plain != null) {
+        Text(plain)
+    } else {
+        // Flips right before the frame the renderer's Markdown shows in: started first, as its parse.
+        // A new text (an edit) starts over: the renderer shows the old Markdown until it parsed it.
+        LocalMarkdownGrows.current?.let { grows ->
+            var shown by remember(safe) { mutableStateOf(false) }
+            LaunchedEffect(safe) { shown = true }
+            val told = remember(safe) { booleanArrayOf(false) }
+            if (shown && !told[0]) {
+                SideEffect {
+                    told[0] = true
+                    grows()
+                }
+            }
+        }
+        Markdown(
+            content = safe,
+            onLinkClicked = { url ->
+                when {
+                    BuzzLinks.isBuzz(url) && links != null -> links.onLink(BuzzLinks.parse(url))
+                    BuzzLinks.isBuzz(url) -> Toast.makeText(context, R.string.community_room_link_unsupported, Toast.LENGTH_SHORT).show()
+                    SafeMarkdown.isOpenable(url) -> uriHandler.openUriOrToast(context, url)
+                    else -> Toast.makeText(context, R.string.link_open_failed, Toast.LENGTH_SHORT).show()
+                }
+            },
+        )
+    }
+}
+
+/**
+ * Told in the frame a message's Markdown first shows ([CommunityMarkdown]: a frame after its row
+ * came, and the row grows then), and in the frame an edited text's Markdown shows, before that
+ * frame's layout: the timeline keeps its newest row in place. Null outside a timeline.
+ */
+internal val LocalMarkdownGrows = staticCompositionLocalOf<(() -> Unit)?> { null }
+
+/**
+ * Whether CommonMark, with the renderer's tables, strikethrough and autolinks, reads [source] as
+ * one paragraph of exactly these characters: one line without space at either end, no character
+ * that can start Markdown within a line (emphasis, code, links, HTML, entities, escapes, tables,
+ * strikethrough), no block mark at its start (heading, quote, list, rule, a number with `.` or
+ * `)`), and nothing autolinks turns into a link (`://`, `www.`, an e-mail's `@`). A mention's `@`
+ * (at the start or after a space: no e-mail has nothing before it) stays plain. Anything else,
+ * also what would only look the same ("2.5 Stunden"), goes to Markdown.
+ */
+internal fun isPlainParagraph(source: String): Boolean =
+    source.isNotEmpty() && !source.first().isWhitespace() && !source.last().isWhitespace() &&
+        source.indices.none { i -> source[i].let { it.isISOControl() || it in MARKDOWN_CHARS || it == '@' && i > 0 && !source[i - 1].isWhitespace() } } &&
+        source.first() !in BLOCK_STARTS && !ORDERED_ITEM.containsMatchIn(source) &&
+        !source.contains("://") && !source.contains("www.", ignoreCase = true)
+
+/** Characters that can start Markdown anywhere in a line (`>` also opens a quote, `*` a list); `@` see [isPlainParagraph]. */
+private const val MARKDOWN_CHARS = "\\`*_[]<>&~|"
+
+/** Characters that can open a block at the start of a line: heading, list, rule, setext line. */
+private const val BLOCK_STARTS = "#-+="
+
+/** An ordered list item's number at the start of a line. */
+private val ORDERED_ITEM = Regex("""^\d+[.)]""")
+
+/**
+ * The Markdown [CommunityMarkdown] hands to the renderer: bare buzz:// addresses as links named
+ * after their room, then every image turned into a link. Images go last, so nothing the link
+ * step writes can open one.
+ */
+internal fun communityMarkdownSource(content: String, roomNames: Map<String, String>): String =
+    SafeMarkdown.withoutImages(BuzzLinks.linkify(content) { buzzLinkLabel(it, roomNames) })

@@ -3030,6 +3030,19 @@
     <string name="quantum_wall_add_current">Light as well</string>
     <string name="quantum_wall_turn_off_own">All mine off</string>
     <string name="quantum_wall_plan_layers">Plan layers</string>
+    <string name="quantum_wall_unknown_route">Unknown route</string>
+    <string name="quantum_wall_row_waiting">waiting</string>
+    <string name="quantum_wall_lamp_waiting">Waiting</string>
+    <string name="quantum_wall_lamp_theirs">Lit</string>
+    <string name="cd_quantum_wall_lamp_theirs">Someone else has lit this climb</string>
+    <string name="cd_quantum_wall_light_later">Light when the holds are free</string>
+    <string name="cd_quantum_wall_stop_waiting">Stop waiting</string>
+    <string name="cd_quantum_wall_new_colour">New colour</string>
+    <string name="quantum_wall_plus_on">on</string>
+    <string name="quantum_wall_plus_off">off</string>
+    <string name="cd_quantum_wall_open_climb">Open %1$s</string>
+    <string name="cd_quantum_wall_extend">Restart the play time</string>
+    <string name="quantum_wall_clear_sure">All off, others\' too</string>
     <string name="board_layers_menu">Routes on the wall</string>
     <string name="quantum_wall_clear">Clear wall</string>
     <string name="quantum_wall_clear_title">Clear the wall?</string>
@@ -3123,8 +3136,8 @@
     <string name="whatsnew_025_body">• Training &amp; nutrition&#160;– a coach for today’s training, 200+ exercises and food targets.\n• Statistics&#160;– a logbook overview, tries until the send, your boards compared, session recaps.\n• Year in review&#160;– your climbing year as pages to share, in the statistics.\n• Shiny Wall&#160;– choose your Shiny Wall in the board picker, browse its climbs and light them over Bluetooth. Import your Shiny Wall logbook under Settings → Board accounts &amp; imports.\n• Community on Buzz&#160;– talk to the developers and test new builds first (Settings → Community).</string>
     <string name="whatsnew_025_hint">Also: LED effects for Kilter, PaintBox (Settings → Extras), a board size check, your own Bluetooth name back after sharing, and Quantum boards marked experimental.</string>
     <string name="whatsnew_026_title">New in 0.2.6</string>
-    <string name="whatsnew_026_body">• Per angle&#160;– tried and sent count for the angle you set, as in the board makers\' apps. The Try and Top buttons show “this angle · all angles”.\n• Your logs at a glance&#160;– the board browser marks what you sent or tried at the angle you set, and a climb names the other angles you logged it at.\n• Shiny Wall and Quantum&#160;– Shiny Wall routes light in the right colours. On Quantum the lamp turns your climb on and off again, the next one replaces it, and the wall follows when you swipe. Start holds light white and finish holds red while only your climb is lit.\n• Waistline&#160;– the import now brings your food diary too, under Nutrition → ⋮.\n• Body&#160;– all your readings on one page, to correct or delete.\n• Strength comparison&#160;– based on published data, for men and women separately, as a range instead of one grade.</string>
-    <string name="whatsnew_026_hint">Also: sort by grade or name, Shiny Wall shows its angles right after you switch boards, and offline sharing brings Shiny Wall and every gym location along.</string>
+    <string name="whatsnew_026_body">• Community in the app&#160;– rooms, threads, direct messages and search under Settings → Community. Not end-to-end encrypted: the server operator can read everything.\n• Quantum&#160;– several routes on the wall, each in its own colour. If a hold is taken, your climb waits and lights by itself.\n• Per angle&#160;– tried and sent count for the angle you set. Try and Top show “this angle · all angles”.\n• Shiny Wall&#160;– routes light in the right colours.</string>
+    <string name="whatsnew_026_hint">Also: your logs in the board browser, the Waistline food diary, all body readings on one page, strength comparison from published data, and sort by grade or name.</string>
     <string name="board_filter_status_hint">Select one or more statuses. All clears the selection.</string>
     <string name="board_filter_exclude_sent">Exclude sent problems</string>
 
@@ -3155,17 +3168,11 @@
     <string name="settings_summary_support">Report bugs, request features and contact the developer. Configure notifications and automatic crash reports.</string>
     <string name="settings_page_about">About CruxCoach</string>
     <string name="settings_summary_about">Version, licences, privacy notice and source code, or share the app.</string>
-    <!-- Community on Buzz (0.2.5): the link only opens in the browser; nothing is sent. -->
+    <!-- Settings → Community opens the in-app community client. -->
     <string name="settings_page_community">Community</string>
-    <string name="settings_summary_community">Join the CruxCoach community on Buzz: talk to the developers, test new builds first and help shape what comes next.</string>
-    <string name="community_join_title">Join the CruxCoach community</string>
-    <string name="community_point_talk">Talk to the developers</string>
-    <string name="community_point_test">Test new builds first</string>
-    <string name="community_point_shape">Help shape what comes next</string>
-    <string name="community_join_action">Join on Buzz</string>
-    <string name="community_join_note">Buzz is a separate app with its own account. Nothing from CruxCoach is shared.</string>
-    <string name="community_report_hint">Follow your report and test the fix early: join the community on Buzz.</string>
-    <string name="community_report_hint_feature">Talk about your idea and test new builds first: join the community on Buzz.</string>
+    <string name="settings_summary_community">Talk to the developers, test new builds first and help shape what comes next.</string>
+    <string name="community_report_hint">Follow your report and test the fix early in the community (Settings&#160;→ Community).</string>
+    <string name="community_report_hint_feature">Talk about your idea and test new builds first in the community (Settings&#160;→ Community).</string>
     <string name="community_report_hint_join">Join</string>
     <string name="community_report_hint_member">Already a member</string>
     <string name="community_report_hint_later">Not now</string>
@@ -3250,6 +3257,8 @@
     <string name="account_delete_copy_body">Remove this copy only if you have stored the key safely elsewhere. It may belong to a different account than your Amber account. Without it, you cannot return to that account. Your key in Amber is kept.</string>
     <string name="account_remove_local_copy">Remove local key copy…</string>
     <string name="account_import_replaces_local">This replaces a different key stored in CruxCoach. Back it up first to keep access to that account.</string>
+    <!-- Key dialogs, only with a community account on this phone: it has a key of its own, which they never touch. -->
+    <string name="account_community_stays">Community account stays</string>
     <string name="account_import_error">Could not read the key. Check the complete key and, if needed, its password.</string>
     <string name="account_import_checking">Checking key…</string>
     <string name="account_recovery_words">Recovery words</string>

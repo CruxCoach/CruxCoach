@@ -3027,6 +3027,19 @@
     <string name="quantum_wall_add_current">Zusätzlich leuchten</string>
     <string name="quantum_wall_turn_off_own">Alle meine aus</string>
     <string name="quantum_wall_plan_layers">Layer planen</string>
+    <string name="quantum_wall_unknown_route">Unbekannte Route</string>
+    <string name="quantum_wall_row_waiting">wartet</string>
+    <string name="quantum_wall_lamp_waiting">Wartet</string>
+    <string name="quantum_wall_lamp_theirs">Leuchtet</string>
+    <string name="cd_quantum_wall_lamp_theirs">Jemand anderes hat diesen Boulder beleuchtet</string>
+    <string name="cd_quantum_wall_light_later">Leuchten, sobald die Griffe frei sind</string>
+    <string name="cd_quantum_wall_stop_waiting">Nicht mehr warten</string>
+    <string name="cd_quantum_wall_new_colour">Neue Farbe</string>
+    <string name="quantum_wall_plus_on">an</string>
+    <string name="quantum_wall_plus_off">aus</string>
+    <string name="cd_quantum_wall_open_climb">%1$s öffnen</string>
+    <string name="cd_quantum_wall_extend">Zeit verlängern</string>
+    <string name="quantum_wall_clear_sure">Alle aus, auch fremde</string>
     <string name="board_layers_menu">Routen an der Wand</string>
     <string name="quantum_wall_clear">Wand leeren</string>
     <string name="quantum_wall_clear_title">Wand leeren?</string>
@@ -3120,8 +3133,8 @@
     <string name="whatsnew_025_body">• Training &amp; Ernährung&#160;– ein Coach fürs Training heute, über 200 Übungen und Ernährungsziele.\n• Statistiken&#160;– eine Logbuch-Übersicht, Versuche bis zur Begehung, deine Boards im Vergleich, Session-Rückblicke.\n• Jahresrückblick&#160;– dein Kletterjahr als Seiten zum Teilen, in den Statistiken.\n• Shiny Wall&#160;– wähle deine Shiny Wall in der Board-Auswahl, durchsuche ihre Boulder und lass sie per Bluetooth leuchten. Dein Shiny-Wall-Logbuch übernimmst du unter Einstellungen → Board-Konten &amp; Importe.\n• Community auf Buzz&#160;– sprich mit den Entwicklern und teste neue Versionen zuerst (Einstellungen → Community).</string>
     <string name="whatsnew_025_hint">Außerdem: LED-Effekte für Kilter, PaintBox (Einstellungen → Extras), eine Prüfung der Board-Größe, nach dem Teilen wieder dein eigener Bluetooth-Name und Quantum-Boards als experimentell gekennzeichnet.</string>
     <string name="whatsnew_026_title">Neu in 0.2.6</string>
-    <string name="whatsnew_026_body">• Pro Winkel&#160;– Versucht und Geschafft gelten für den eingestellten Winkel, wie in den Hersteller-Apps. Die Knöpfe Versuch und Top zeigen „an diesem Winkel · insgesamt“.\n• Deine Einträge auf einen Blick&#160;– der Board Browser markiert, was du beim eingestellten Winkel geschafft oder versucht hast, und ein Boulder nennt die anderen Winkel, bei denen du ihn eingetragen hast.\n• Shiny Wall und Quantum&#160;– Shiny-Wall-Routen leuchten in den richtigen Farben. Bei Quantum schaltet die Lampe deinen Boulder ein und wieder aus, der nächste ersetzt ihn, und die Wand folgt beim Blättern. Startgriffe leuchten weiß, Topgriffe rot, solange nur dein Boulder leuchtet.\n• Waistline&#160;– der Import holt jetzt auch dein Ernährungstagebuch, zu finden unter Ernährung → ⋮.\n• Körper&#160;– alle Messwerte auf einer Seite, zum Korrigieren und Löschen.\n• Kraftvergleich&#160;– mit veröffentlichten Daten, getrennt nach Männern und Frauen, als Bereich statt als einzelner Grad.</string>
-    <string name="whatsnew_026_hint">Außerdem: Sortieren nach Grad und Name, Shiny Wall zeigt nach dem Board-Wechsel sofort seine Winkel, und Offline-Teilen bringt Shiny Wall und alle Hallen-Standorte mit.</string>
+    <string name="whatsnew_026_body">• Community in der App&#160;– Räume, Threads, Direktnachrichten und Suche unter Einstellungen → Community. Nicht Ende-zu-Ende verschlüsselt: Der Server-Betreiber kann alles lesen.\n• Quantum&#160;– mehrere Routen an der Wand, jede in ihrer Farbe. Ist ein Griff belegt, wartet dein Boulder und leuchtet von selbst.\n• Pro Winkel&#160;– Versucht und Geschafft gelten für den eingestellten Winkel. Versuch und Top zeigen „an diesem Winkel · insgesamt“.\n• Shiny Wall&#160;– Routen leuchten in den richtigen Farben.</string>
+    <string name="whatsnew_026_hint">Außerdem: deine Einträge im Board Browser, das Waistline-Ernährungstagebuch, alle Körper-Messwerte auf einer Seite, der Kraftvergleich mit veröffentlichten Daten und Sortieren nach Grad und Name.</string>
     <string name="board_filter_status_hint">Wähle einen oder mehrere Status. Alle hebt die Auswahl auf.</string>
     <string name="board_filter_exclude_sent">Geschaffte ausschließen</string>
 
@@ -3152,17 +3165,11 @@
     <string name="settings_summary_support">Fehler melden, Funktionen vorschlagen und den Entwickler kontaktieren. Benachrichtigungen und automatische Absturzberichte einstellen.</string>
     <string name="settings_page_about">Über CruxCoach</string>
     <string name="settings_summary_about">Version, Lizenzen, Datenschutz und Quellcode oder die App teilen.</string>
-    <!-- Community auf Buzz (0.2.5): Der Link öffnet nur den Browser; es wird nichts gesendet. -->
+    <!-- Einstellungen → Community öffnet den Community-Client in der App. -->
     <string name="settings_page_community">Community</string>
-    <string name="settings_summary_community">Tritt der CruxCoach-Community auf Buzz bei: Sprich mit den Entwicklern, teste neue Versionen zuerst und bestimme mit, was als Nächstes kommt.</string>
-    <string name="community_join_title">Werde Teil der CruxCoach-Community</string>
-    <string name="community_point_talk">Sprich mit den Entwicklern</string>
-    <string name="community_point_test">Teste neue Versionen zuerst</string>
-    <string name="community_point_shape">Bestimme mit, was als Nächstes kommt</string>
-    <string name="community_join_action">Auf Buzz beitreten</string>
-    <string name="community_join_note">Buzz ist eine separate App mit eigenem Konto. CruxCoach gibt nichts weiter.</string>
-    <string name="community_report_hint">Verfolge deine Meldung und teste die Lösung früh: Tritt der Community auf Buzz bei.</string>
-    <string name="community_report_hint_feature">Sprich über deine Idee und teste neue Versionen zuerst: Tritt der Community auf Buzz bei.</string>
+    <string name="settings_summary_community">Sprich mit den Entwicklern, teste neue Versionen zuerst und bestimme mit, was als Nächstes kommt.</string>
+    <string name="community_report_hint">Verfolge deine Meldung und teste die Lösung früh in der Community (Einstellungen&#160;→ Community).</string>
+    <string name="community_report_hint_feature">Sprich über deine Idee und teste neue Versionen zuerst in der Community (Einstellungen&#160;→ Community).</string>
     <string name="community_report_hint_join">Beitreten</string>
     <string name="community_report_hint_member">Bereits Mitglied</string>
     <string name="community_report_hint_later">Später</string>
@@ -3247,6 +3254,7 @@
     <string name="account_delete_copy_body">Entferne die Kopie nur, wenn du diesen Schlüssel anderweitig sicher aufbewahrt hast. Er kann zu einem anderen Konto als deinem Amber-Konto gehören. Ohne ihn kannst du zu diesem Konto nicht zurückkehren. Dein Schlüssel in Amber bleibt erhalten.</string>
     <string name="account_remove_local_copy">Lokale Schlüsselkopie entfernen…</string>
     <string name="account_import_replaces_local">Dabei wird ein anderer, in CruxCoach gespeicherter Schlüssel ersetzt. Sichere ihn vorher, um den Zugang zu diesem Konto zu behalten.</string>
+    <string name="account_community_stays">Community-Konto bleibt</string>
     <string name="account_import_error">Schlüssel konnte nicht eingelesen werden. Prüfe den vollständigen Schlüssel und gegebenenfalls das Passwort.</string>
     <string name="account_import_checking">Schlüssel wird geprüft…</string>
     <string name="account_recovery_words">Wiederherstellungswörter</string>

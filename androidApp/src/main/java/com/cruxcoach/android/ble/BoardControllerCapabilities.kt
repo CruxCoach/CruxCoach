@@ -20,6 +20,9 @@ internal object BoardConnectionOwner {
     const val RELAY = "relay"
     const val BOARD_MESH = "board-mesh"
     const val SIZE_CHECK = "size-check"
+
+    /** A climb waits for its holds on a Quantum wall; it can only light while the link is up. */
+    const val WAITING_CLIMB = "waiting-climb"
 }
 
 /** What happens to the LEDs after the final controller connection closes. */

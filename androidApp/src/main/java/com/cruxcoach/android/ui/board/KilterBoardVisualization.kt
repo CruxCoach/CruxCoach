@@ -184,6 +184,15 @@ internal fun KilterBoardVisualization(
     /** Words at holds, by placement: "START" and "TOP" on a board whose lamps
      *  show a route in one colour. See [startFinishHoldLabels]. */
     holdLabels: Map<Int, BoardHoldLabel> = emptyMap(),
+    /** Holds of this climb that another lit route holds, by placement, with
+     *  that route's colour: drawn as a second ring around the hold, so the
+     *  picture says what is in the way. */
+    blockedPlacements: Map<Int, Int> = emptyMap(),
+    /** One colour for every hold of this climb while it is not lit, instead of
+     *  the role colours: on a wall that shows each route in one colour, a
+     *  colour in the picture means "lit" and nothing else. Start and top keep
+     *  their words ([holdLabels]). Null: role colours as everywhere. */
+    unlitHoldColor: Color? = null,
     // Heatmap support
     heatmapData: Map<Int, Float>? = null,
     // Interactive hold selection
@@ -252,8 +261,12 @@ internal fun KilterBoardVisualization(
                 }
             }
             externalProjectionLayers.forEach { layer ->
+                // Another climber has lit this very climb: it is on the wall,
+                // so the picture shows it lit, in their colour at full strength.
+                val shown = currentPlacementSet.isEmpty() ||
+                    layer.holds.orEmpty().mapTo(HashSet()) { it.placementId } == currentPlacementSet
                 val color = Color(layer.color).let {
-                    if (currentPlacementSet.isEmpty()) it else it.copy(alpha = OTHER_ROUTE_RING_ALPHA)
+                    if (shown) it else it.copy(alpha = OTHER_ROUTE_RING_ALPHA)
                 }
                 layer.holds.orEmpty().forEach { hold ->
                     put(hold.placementId, get(hold.placementId).orEmpty() + color)
@@ -269,7 +282,9 @@ internal fun KilterBoardVisualization(
     }
     val currentClimbIsLayered = projectionLayers.any { layer ->
         layer.holds.mapTo(HashSet()) { it.placementId } == currentPlacementSet
-    }
+    } || (currentPlacementSet.isNotEmpty() && externalProjectionLayers.any { layer ->
+        layer.holds.orEmpty().mapTo(HashSet()) { it.placementId } == currentPlacementSet
+    })
 
     val brand = boardSize?.boardBrand ?: BoardBrand.KILTER
     val isQuantum = brand == BoardBrand.QUANTUM
@@ -695,6 +710,7 @@ internal fun KilterBoardVisualization(
                                 } else {
                                     markerScale * 1.2f
                                 },
+                                oneColor = unlitHoldColor,
                             )
                         }
                     }
@@ -735,6 +751,25 @@ internal fun KilterBoardVisualization(
                                 )
                             }
                         }
+                    }
+
+                    // A hold of this climb that another lit route holds: that
+                    // route's colour around it, at full strength.
+                    blockedPlacements[pid]?.let { argb ->
+                        val radius = markerScale * 4f * 1.6f
+                        val stroke = QUANTUM_DIODE_STROKE_DP.dp.toPx()
+                        drawCircle(
+                            color = RingHaloColor,
+                            radius = radius,
+                            center = Offset(px, py),
+                            style = Stroke(width = stroke + RING_HALO_EXTRA_DP.dp.toPx()),
+                        )
+                        drawCircle(
+                            color = Color(argb),
+                            radius = radius,
+                            center = Offset(px, py),
+                            style = Stroke(width = stroke),
+                        )
                     }
 
                     // Layer 5: Selected hold highlight (thick orange ring + filled dot).
@@ -873,9 +908,13 @@ private fun DrawScope.drawActiveHold(
     ledColors: LedHoldColors,
     alpha: Float = 1.0f,
     strokeWidth: Float = xScale * 1.2f,
+    /** Instead of the role's colour. */
+    oneColor: Color? = null,
 ) {
-    val color = holdColorForRole(roleId, ledColors).copy(alpha = alpha)
-    val radius = xScale * 4f
+    val color = (oneColor ?: holdColorForRole(roleId, ledColors)).copy(alpha = alpha)
+    // Without role colours a foot hold is told by its size: a smaller ring.
+    val foot = oneColor != null && HoldRole.roleClass(roleId) == HoldRole.FOOT
+    val radius = xScale * 4f * if (foot) 0.68f else 1f
     // Dark halo first, slightly wider than the ring at the same centre and
     // radius: a white or light ring (Quantum's start) stays visible on the
     // white S Fitness / Belay pictures, and every colour gains contrast on a

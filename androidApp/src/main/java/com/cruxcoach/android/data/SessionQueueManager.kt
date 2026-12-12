@@ -1183,7 +1183,11 @@ class SessionQueueManager(
             quantumHoldTypes = layers.state.value.quantumHoldTypesAllowed(slot),
         )
         if (sent) {
-            layers.confirmProjection(expectedPlan, bleConnection.quantumUnlistedUntil(routeUuid, layer.userUuid, color))
+            layers.confirmProjection(
+                expectedPlan,
+                bleConnection.quantumUnlistedUntil(routeUuid, layer.userUuid, color),
+                bleConnection.quantumLitUntil(),
+            )
             _state.update { it.copy(quantumRefusal = null) }
         } else {
             layers.failProjection(expectedPlan)
@@ -1211,7 +1215,7 @@ class SessionQueueManager(
         if (bleConnection.connectedQuantumModel.value != model ||
             !layers.isBoundTo(expectedBoard)
         ) return false
-        layers.reconcile(controller.players)
+        layers.reconcile(controller.players, repaintedUntil = bleConnection::quantumRepaintedUntil)
         val details = withContext(Dispatchers.IO) {
             val ledMap = boardRepository.getPlacementLedMap(
                 productSizeId.toInt(), BoardBrand.QUANTUM.wireValue,

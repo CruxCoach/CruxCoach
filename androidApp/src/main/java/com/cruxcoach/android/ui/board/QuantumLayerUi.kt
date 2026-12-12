@@ -388,6 +388,11 @@ internal object QuantumLayerUiPolicy {
      * lit — a climb in between could not be lit, or the swipe went on before
      * it was. Null when nothing of this phone is there to follow: a swipe
      * never claims a place on the wall, it only moves a route the climber lit.
+     *
+     * Only while exactly one route of this phone is lit. With two, the climber
+     * is arranging several routes: a swipe that took one of them along would
+     * move the wrong one as often as the right one, and the page of the climb
+     * to add could never be reached without the wall changing on the way.
      */
     internal fun followSlotAfterLeaving(
         state: BoardLayerState,
@@ -396,6 +401,7 @@ internal object QuantumLayerUiPolicy {
     ): Int? {
         if (state.quantumSyncStatus != QuantumControllerSyncStatus.LIVE) return null
         fun BoardClimbLayer.lit() = ownedByThisInstallation && confirmedRouteUuid != null
+        if (state.layers.count { it.lit() } != 1) return null
         state.layers.firstOrNull { it.lit() && leavingClimbUuid != null && it.confirmedClimbUuid == leavingClimbUuid }
             ?.let { return it.slot }
         return armedSlot?.takeIf { slot -> state.layers.any { it.slot == slot && it.lit() } }

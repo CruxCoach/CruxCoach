@@ -237,6 +237,7 @@ fun KeyManagementScreen(
             toAmber = true,
             onDismiss = { pendingAmber = null },
             onConfirm = { pendingAmber = null; viewModel.onAmberLoginSuccess(key, pkg) },
+            communityStays = state.communityStays,
         )
     }
     if (showLocalSwitch) {
@@ -246,11 +247,13 @@ fun KeyManagementScreen(
             toAmber = false,
             onDismiss = { showLocalSwitch = false },
             onConfirm = { showLocalSwitch = false; viewModel.switchToLocalSigner() },
+            communityStays = state.communityStays,
         )
     }
     if (state.showAmberSuccessDialog) {
         AmberSuccessDialog(
             hasLocalKey = state.localNpub != null,
+            communityStays = state.communityStays,
             onKeepLocalKey = {
                 viewModel.dismissAmberSuccess()
                 restartApp(context, openBackup = true)
