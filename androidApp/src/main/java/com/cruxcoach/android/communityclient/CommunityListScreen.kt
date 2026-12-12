@@ -1,5 +1,6 @@
 package com.cruxcoach.android.communityclient
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -57,6 +58,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -66,6 +68,7 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -189,8 +192,10 @@ fun CommunityListScreen(
 }
 
 /**
- * The list itself, below the app bar. The connection chip and the messages stay on top, wherever
- * the list is scrolled to; the rooms scroll under them.
+ * The list itself, below the app bar. The messages stay on top, wherever the list is scrolled to;
+ * the rooms scroll under them. The connection line lies over the list's foot instead of pushing
+ * the list down: coming, changing to "Connecting…" and going, it leaves every room where it is,
+ * also in a list too short to scroll, and the filters stay free. The list's end keeps room for it.
  */
 @Composable
 fun CommunityListPane(
@@ -201,7 +206,19 @@ fun CommunityListPane(
 ) {
     Column(modifier) {
         StatusLines(state, actions)
-        RoomList(state, actions, Modifier.weight(1f).fillMaxWidth(), listState)
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            RoomList(state, actions, Modifier.fillMaxSize(), listState)
+            state.connection?.let { problem ->
+                // Opaque, and taps on it do not reach the rows under it; read before the list.
+                Column(
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(MaterialTheme.colorScheme.background)
+                        .pointerInput(Unit) {}.semantics { traversalIndex = -1f },
+                ) {
+                    HorizontalDivider()
+                    ConnectionLine(problem, actions.onRetryConnection)
+                }
+            }
+        }
     }
     state.confirmLeave?.let { LeaveDialog(it, actions) }
     state.picker?.let { PeoplePickerSheet(it, actions.picker) }
@@ -214,10 +231,9 @@ fun CommunityListPane(
     }
 }
 
-/** Not connected, a join or leave that failed, rooms not loaded: one line each, with its button. */
+/** A join or leave that failed, rooms not loaded: one line each, with its button. */
 @Composable
 private fun StatusLines(state: CommunityListState, actions: CommunityListActions) {
-    state.connection?.let { ConnectionLine(it, actions.onRetryConnection) }
     state.failure?.let { FailureLine(it, state.failureRoom, actions.onRetryFailed, actions.onDismissFailure, dm = state.failureIsDm) }
     if (state.loadFailed) {
         MessageLine(
@@ -232,6 +248,9 @@ private fun StatusLines(state: CommunityListState, actions: CommunityListActions
     }
 }
 
+/** The connection line's height (with its divider) at the normal font size. */
+private val CONNECTION_LINE_ROOM = 57.dp
+
 @Composable
 private fun RoomList(state: CommunityListState, actions: CommunityListActions, modifier: Modifier, listState: LazyListState) {
     val reload = stringResource(R.string.community_list_reload)
@@ -241,14 +260,15 @@ private fun RoomList(state: CommunityListState, actions: CommunityListActions, m
             // Pulling down is a gesture only: switch and keyboard users reload with this action.
             .semantics { customActions = listOf(CustomAccessibilityAction(reload) { actions.onRefresh(); true }) },
         state = listState,
-        contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
+        // Below the last row, room for the connection line: its coming and going moves nothing.
+        contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp + CONNECTION_LINE_ROOM),
     ) {
         item(key = "filters") { FilterLine(state.filter, state.anyUnread, actions) }
         when {
             state.loading && state.isEmpty -> item(key = "loading") {
                 Box(Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             }
-            // Before the first list, or when loading failed, the chip or the line on top says why.
+            // Before the first list, or when loading failed, the connection line at the foot or the line on top says why.
             !state.listLoaded || state.loadFailed -> Unit
             state.isEmpty && state.filter == RoomFilter.UNREAD -> item(key = "nothing_unread") {
                 EmptyLine(stringResource(R.string.community_list_nothing_unread), Icons.Outlined.DoneAll)
