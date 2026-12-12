@@ -45,6 +45,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -208,6 +209,9 @@ internal fun Timeline(state: RoomScreenState, actions: RoomActions, listState: L
     // at the newest row: a lazy list starts at its first row, and the effects run after that frame.
     // [1]: that frame showed a link's or a search's message, which the effects take as not seen yet.
     val opened = remember(listState) { booleanArrayOf(false, false) }
+    // Where that frame shows them, until it was drawn: measured again with another height before
+    // (a bar above or below the list changed in that frame), the list takes it again.
+    val opening = remember(listState) { arrayOfNulls<Opening>(1) }
     // Reactions on their way are drawn at once, without a new state (PendingReactions): read here,
     // so the hold below runs for a chip they add or take away as for a new state.
     actions.reactionsOnTheWay?.count()
@@ -216,6 +220,7 @@ internal fun Timeline(state: RoomScreenState, actions: RoomActions, listState: L
             opened[0] = true
             openingPlace(items, state, scroll, cachedOnly)?.let { start ->
                 opened[1] = start.atFocus
+                opening[0] = start
                 listState.requestScrollToItem(start.index, start.offset)
             }
         } else if (holdsNewest(scroll, listState, cachedOnly)) {
@@ -225,18 +230,28 @@ internal fun Timeline(state: RoomScreenState, actions: RoomActions, listState: L
         }
     }
     // The list's height changes (a line above it comes or goes, the composer grows, the keyboard):
-    // at the newest row, that row stays right above the composer in the frame it changes.
+    // at the newest row, that row stays right above the composer in the frame it changes. So does
+    // the place the rows first come in, measured again in their first frame (a window measure takes
+    // the list before the composer: then once more after it, with the composer's height).
     val resized = remember(listState, scroll) {
         var height = -1
         Modifier.layout { measurable, constraints ->
             val before = height
             height = constraints.maxHeight
             // Before the list measures: its layout in this frame starts from the newest row.
-            if (before >= 0 && before != height && Snapshot.withoutReadObservation { holdsNewest(scroll, listState, cachedOnly) }) {
-                listState.requestScrollToItem(Snapshot.withoutReadObservation { rows.lastIndex }, PAST_LAST_ROW)
+            if (before >= 0 && before != height) {
+                val first = opening[0]
+                if (first != null && !Snapshot.withoutReadObservation { listState.isScrollInProgress }) {
+                    listState.requestScrollToItem(if (first.offset == PAST_LAST_ROW) Snapshot.withoutReadObservation { rows.lastIndex } else first.index, first.offset)
+                } else if (Snapshot.withoutReadObservation { holdsNewest(scroll, listState, cachedOnly) }) {
+                    listState.requestScrollToItem(Snapshot.withoutReadObservation { rows.lastIndex }, PAST_LAST_ROW)
+                }
             }
             val placeable = measurable.measure(constraints)
             layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+        }.drawWithContent {
+            opening[0] = null
+            drawContent()
         }
     }
     // A message's Markdown shows a frame after its row came, and the row grows ([LocalMarkdownGrows]):

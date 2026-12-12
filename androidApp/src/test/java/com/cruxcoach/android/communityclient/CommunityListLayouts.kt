@@ -11,13 +11,13 @@ import androidx.compose.runtime.snapshots.Snapshot
  * this sees both. Close it at the end of the test.
  */
 internal class ListLayouts(private val list: () -> LazyListState?) : AutoCloseable {
-    /** One layout as made: its rows (index, top, height), their number and the list's lower edge for rows. */
-    data class Layout(val rows: List<Triple<Int, Int, Int>>, val total: Int, val end: Int, val stage: String = "") {
+    /** One layout as made: its rows (index, top, height), their number, the list's lower edge for rows and the list's own height. */
+    data class Layout(val rows: List<Triple<Int, Int, Int>>, val total: Int, val end: Int, val stage: String = "", val height: Int = 0) {
         /** The newest row is drawn in full, with nothing below it: the list holds the newest row. */
         val atNewest: Boolean get() = rows.lastOrNull()?.let { (index, top, height) -> index == total - 1 && top + height == end } == true
 
         /** For messages: where it was made, its rows and how far the newest one reaches past the end. */
-        val brief: String get() = "$stage: ${rows.firstOrNull()?.first}-${rows.lastOrNull()?.first}" + rows.lastOrNull()?.let { (_, top, height) -> " +${top + height - end}" }.orEmpty()
+        val brief: String get() = "$stage: ${rows.firstOrNull()?.first}-${rows.lastOrNull()?.first}" + rows.lastOrNull()?.let { (_, top, size) -> " +${top + size - end}" }.orEmpty() + " h$height"
 
         /** The top of row [index] in this layout; null when it is not on screen. */
         fun topOf(index: Int): Int? = rows.firstOrNull { it.first == index }?.second
@@ -35,7 +35,7 @@ internal class ListLayouts(private val list: () -> LazyListState?) : AutoCloseab
         val info = Snapshot.withoutReadObservation { list()?.layoutInfo } ?: return@registerGlobalWriteObserver
         if (info !== last) {
             last = info
-            made += Layout(info.visibleItemsInfo.map { Triple(it.index, it.offset, it.size) }, info.totalItemsCount, info.viewportEndOffset - info.afterContentPadding, stage)
+            made += Layout(info.visibleItemsInfo.map { Triple(it.index, it.offset, it.size) }, info.totalItemsCount, info.viewportEndOffset - info.afterContentPadding, stage, info.viewportSize.height)
         }
     }
 
@@ -44,6 +44,9 @@ internal class ListLayouts(private val list: () -> LazyListState?) : AutoCloseab
 
     /** The layouts with rows made since [mark]. */
     fun since(mark: Int): List<Layout> = made.drop(mark).filter { it.total > 0 }
+
+    /** The layouts with rows made from mark [from] to mark [to]. */
+    fun between(from: Int, to: Int): List<Layout> = made.subList(from, to).filter { it.total > 0 }
 
     override fun close() = handle.dispose()
 }
