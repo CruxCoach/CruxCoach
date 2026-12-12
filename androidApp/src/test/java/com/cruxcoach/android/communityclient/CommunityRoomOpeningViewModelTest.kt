@@ -442,7 +442,15 @@ class CommunityRoomOpeningViewModelTest {
     private inner class Relay(private val events: List<CommunityEvent>) : CommunitySocketFactory {
         @Volatile var refuseHistory = true
 
+        /** The room's live subscription (its messages since a moment ago), once asked for. */
+        @Volatile var liveSub: String? = null
+        @Volatile private var socket: CommunitySocketListener? = null
+
+        /** Someone writes in the room now: the live subscription brings [event]. */
+        fun live(event: CommunityEvent) = socket!!.onMessage("""["EVENT","${liveSub!!}",${event.toJson()}]""")
+
         override fun open(url: String, listener: CommunitySocketListener): CommunitySocket {
+            socket = listener
             listener.onOpen()
             listener.onMessage("""["AUTH","challenge-1"]""")
             return object : CommunitySocket {
@@ -453,6 +461,7 @@ class CommunityRoomOpeningViewModelTest {
                         "REQ" -> {
                             val sub = frame[1].jsonPrimitive.content
                             val filters = frame.drop(2).map { it.jsonObject }
+                            if (filters.any(::isLive)) liveSub = sub
                             if (refuseHistory && filters.any(::isHistory)) {
                                 listener.onMessage("""["CLOSED","$sub","error: database error"]""")
                             } else {
@@ -470,6 +479,10 @@ class CommunityRoomOpeningViewModelTest {
     }
 
     private fun values(filter: JsonObject, key: String) = (filter[key] as? JsonArray)?.map { it.jsonPrimitive.content }
+
+    /** The stream room's live subscription: its messages by its `h` tag, from a moment ago. */
+    private fun isLive(filter: JsonObject) = "since" in filter && "limit" !in filter && "authors" !in filter && "ids" !in filter && "#e" !in filter &&
+        values(filter, "#h")?.contains(stream) == true && (filter["kinds"] as? JsonArray)?.any { it.jsonPrimitive.int == 9 } == true
 
     /** The stream room's plain history: its messages, by its `h` tag, without `since`. */
     private fun isHistory(filter: JsonObject) = "since" !in filter && "ids" !in filter &&
@@ -604,6 +617,68 @@ class CommunityRoomOpeningViewModelTest {
         settle()
         val first = vm.state.value
         assertTrue(first.items.none { it is TimelineItem.Message }, "the hidden person's message, as the screen back shows it first: ${first.items.map { it::class.simpleName }}")
+        viewModels.end()
+    }
+
+    /**
+     * The same, and then someone writes: the live message came without the history. The room took
+     * it for the relay's answer: it took its read mark (a "New" line on the live row), placed its
+     * list, marked read on it, and the page after "Retry" no longer caught up.
+     */
+    @Test
+    fun aFirstPageThatFailed_thenALiveMessage_movesNoReadMark_andTheRelaysPageStillCatchesUp() = runTest(main) {
+        val cache = OpeningCache(mapOf(CacheView.ROOMS to roomEvents))
+        cache.list.complete(Unit)
+        val relay = Relay(roomEvents)
+        val http = Http()
+        val c = client(cache, relay, http)
+        val vm = viewModels.made(CommunityRoomViewModel(holder(c), roomRoute(stream, "stream")))
+        shown(vm)
+        until("the first page failed") { vm.state.value.error != null }
+        cache.rows.complete(Unit)
+        until("the file was read: nothing in it") { !vm.state.value.loading }
+        until("the live subscription") { relay.liveSub != null }
+
+        relay.live(message(30, now - 1))
+        until("the live row") { vm.state.value.items.isNotEmpty() }
+        val live = vm.state.value
+        assertTrue(live.loading, "a live row is not the history: the list is not placed on it")
+        assertTrue(live.items.none { it is TimelineItem.Message && it.newLine }, "no read mark taken")
+        assertEquals(ConnectionProblem.OFFLINE, live.connection, "the line with \"Retry\"")
+        vm.reached(now - 1)
+        settle()
+        assertNull(c.readState.readAt.value[stream], "nothing marked read on it")
+
+        retryWithAPageThatNeedsOlderOnes(vm, relay, http)
+        viewModels.end()
+    }
+
+    /**
+     * Review (D-regress-2, own rows): the same, and the user sends. The own row came without the
+     * history and counted as the relay's answer: the list was placed at it, and once the page
+     * after "Retry" brought unread messages, their "New" line was out of sight and reaching the
+     * newest row read them. Own rows without the page load as live ones do.
+     */
+    @Test
+    fun aFirstPageThatFailed_thenAnOwnMessage_stillLoads_andTheRelaysPageStillCatchesUp() = runTest(main) {
+        val cache = OpeningCache(mapOf(CacheView.ROOMS to roomEvents))
+        cache.list.complete(Unit)
+        val relay = Relay(roomEvents)
+        val http = Http()
+        val c = client(cache, relay, http)
+        val vm = viewModels.made(CommunityRoomViewModel(holder(c), roomRoute(stream, "stream")))
+        shown(vm)
+        until("the first page failed") { vm.state.value.error != null }
+        cache.rows.complete(Unit)
+        until("the file was read: nothing in it") { !vm.state.value.loading }
+
+        assertTrue(vm.send("Bin gleich da", emptyList()))
+        until("the own row") { vm.state.value.items.any { it is TimelineItem.Outgoing } }
+        val own = vm.state.value
+        assertTrue(own.loading, "an own row is not the history: the list is not placed on it")
+        assertEquals(ConnectionProblem.OFFLINE, own.connection, "the line with \"Retry\"")
+
+        retryWithAPageThatNeedsOlderOnes(vm, relay, http)
         viewModels.end()
     }
 }

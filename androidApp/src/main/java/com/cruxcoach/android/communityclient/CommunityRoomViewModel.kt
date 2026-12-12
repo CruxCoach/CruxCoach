@@ -191,7 +191,7 @@ class CommunityRoomViewModel internal constructor(
         // Pages, signatures and rows are made in the background; only what they make comes here.
         val source: Flow<Pair<StreamTimeline, ForumView>> =
             if (isForum) c.forum(channelId, older = olderRequests).offMainThread().map { StreamTimeline(loading = false) to it }
-            else c.streamTimeline(channelId, pageSize = ROOM_FIRST_PAGE, older = olderRequests, retry = firstPageRetries).offMainThread().map { it to ForumView(loading = false) }
+            else c.streamTimeline(channelId, pageSize = ROOM_FIRST_PAGE, older = olderRequests, retry = firstPageRetries).offMainThread().map { shownStream(it) to ForumView(loading = false) }
         // Started once and kept until the view model ends: a restart would load from the newest
         // page again and lose the older pages and the place in the list. Null until its first
         // content (the cache read, the relay asked): the screen shows its title, chips and composer
@@ -240,6 +240,8 @@ class CommunityRoomViewModel internal constructor(
         val now = System.currentTimeMillis() / 1000
         val members = l.members.orEmpty()
         val shown = shownPeople(stream.messages) + stream.threads.values.flatMap { it.participants } + forum.posts.map { it.author }
+        // The user's own messages without the relay's first page are no history either ([shownStream]).
+        val firstLoading = if (pair == null || isForum) stream.loading else shownStream(stream, ownRows = outbox.any { it.channelId == channelId && it.inRoomTimeline }).loading
         val screen = RoomScreenState(
             channelId = channelId,
             room = room,
@@ -259,7 +261,7 @@ class CommunityRoomViewModel internal constructor(
                 dayOf = ::dayOf,
                 hidden = hidden,
             ).ownRows(outbox, c.outbox.shownAs, c.me),
-            loading = if (isForum) forum.loading else stream.loading || l.catchingUp || roomPending,
+            loading = if (isForum) forum.loading else firstLoading || l.catchingUp || roomPending,
             loadingOlder = if (isForum) forum.loadingOlder else stream.loadingOlder,
             hasMore = if (isForum) forum.hasMore else stream.hasMore,
             error = if (isForum) forum.error else stream.error,
@@ -283,7 +285,7 @@ class CommunityRoomViewModel internal constructor(
             // While only the cache shows (no read mark yet): the stored marks, read without moving them.
             readUpTo = shownReadUpTo(l.readMark, l.reachedUpTo, marks, channelId, now),
             restored = l.restored,
-            connection = shownProblem(problem ?: firstPageProblem(stream.loading, stream.error), retrying),
+            connection = shownProblem(problem ?: firstPageProblem(firstLoading, stream.error), retrying),
             // A DM notifies for every message; its mute is in the list's menu.
             notifyLevel = level.takeIf { room?.isMember == true && room.channel.type != ChannelType.DM },
             place = openAt,

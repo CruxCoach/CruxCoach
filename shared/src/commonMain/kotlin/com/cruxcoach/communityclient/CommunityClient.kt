@@ -1060,7 +1060,11 @@ class CommunityClient(
         // The first page failed while the cache was still being read: still loading until it is.
         var failedBeforeCache = false
         fun emit(update: StreamTimeline.() -> StreamTimeline = { this }) {
-            state = state.update().copy(messages = buffer.messages(), threads = buffer.threadSummaries(loadedReplies.value[channelId].orEmpty()))
+            state = state.update().copy(
+                messages = buffer.messages(),
+                threads = buffer.threadSummaries(loadedReplies.value[channelId].orEmpty()),
+                answered = answeredAt != null,
+            )
             trySend(state)
             saver.changed { buffer.events() }
             // An open DM, once the relay answered: its newest message, with an edit seen here, is the

@@ -354,11 +354,19 @@ fun firstPageProblem(loading: Boolean, error: String?): ConnectionProblem? =
 
 /**
  * Whether the relay's first page of [stream] is in, so the room may take its read mark and place
- * its list: not while it loads, nor after an error with no rows (then the read mark waits for the
- * page after "Retry"). A failed first page that live events have since put rows into still counts
- * as in: a known gap, left for a follow-up.
+ * its list. Not while only the cache's rows show, nor after the page failed (then the read mark
+ * waits for the page after "Retry"), also when live messages came in since.
  */
-fun firstPageIn(stream: StreamTimeline): Boolean = !stream.loading && !(stream.error != null && stream.messages.isEmpty())
+fun firstPageIn(stream: StreamTimeline): Boolean = stream.answered
+
+/**
+ * [stream] as the room shows it: rows that came without the relay's first page (live messages
+ * after the page failed, with nothing cached, or the user's own on their way: [ownRows]) still
+ * load, as the cache's rows do: the list is not placed on them, nothing is read, and the
+ * connection line offers "Retry".
+ */
+fun shownStream(stream: StreamTimeline, ownRows: Boolean = false): StreamTimeline =
+    if (!stream.answered && !stream.loading && (stream.messages.isNotEmpty() || ownRows)) stream.copy(loading = true) else stream
 
 /**
  * Whether a room or thread the client's room list lacks may show its rows: the relay's list came

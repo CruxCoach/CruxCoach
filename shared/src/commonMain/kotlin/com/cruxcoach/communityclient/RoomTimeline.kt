@@ -194,6 +194,12 @@ data class StreamTimeline(
     val olderError: String? = null,
     /** Older-page loads that ended (loaded or failed), so a screen waiting for one sees it end even when states are conflated. */
     val olderLoads: Int = 0,
+    /**
+     * The relay's first page came: from then on the rows are the room's history. Before, they are
+     * the cache's or live ones only, and [loading] does not tell: a first page that failed with
+     * nothing cached is no longer loading, and live messages may come in after it.
+     */
+    val answered: Boolean = false,
 )
 
 /** What a thread screen shows: the head and its replies, oldest first. */
