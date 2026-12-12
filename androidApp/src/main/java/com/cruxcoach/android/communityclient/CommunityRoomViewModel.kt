@@ -15,6 +15,7 @@ import com.cruxcoach.communityclient.Mentions
 import com.cruxcoach.communityclient.MentionCandidate
 import com.cruxcoach.communityclient.OutgoingMessage
 import com.cruxcoach.communityclient.RoomListItem
+import com.cruxcoach.communityclient.SessionState
 import com.cruxcoach.communityclient.StreamTimeline
 import com.cruxcoach.communityclient.offMainThread
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -49,6 +50,8 @@ private data class RoomView(
     val level: RoomNotifyLevel,
     /** "Retry" was tapped a moment ago: the line says "Connecting…" a little longer ([RetryShown]). */
     val retrying: Boolean = false,
+    /** Signed in to the relay: what the room has comes within its answer, also a message sent now. */
+    val ready: Boolean = false,
 )
 
 /** What the room screen keeps besides the client's flows. */
@@ -198,14 +201,15 @@ class CommunityRoomViewModel internal constructor(
         // with a spinner meanwhile, not an empty page.
         val content = source.onEach { (s, f) -> onContent(c, s, f) }.stateIn(viewModelScope, SharingStarted.Lazily, null)
         val loaded = combine(content, rooms, c.profiles) { pair, list, profiles -> Triple(pair, list, profiles) }
-        val connection = c.session.state.map(::connectionProblem).distinctUntilChanged()
+        val connection = c.session.state.map { connectionProblem(it) to (it == SessionState.Ready) }.distinctUntilChanged()
         val chosen = holder.roomPrefs.map { it.hidden to it.levelOf(channelId) }.distinctUntilChanged()
-        val view = combine(chosen, wording, c.readState.readAt, connection, retry.retrying) { (hidden, level), words, marks, problem, retrying ->
-            RoomView(hidden, words, marks, problem, level, retrying)
+        val view = combine(chosen, wording, c.readState.readAt, connection, retry.retrying) { (hidden, level), words, marks, (problem, ready), retrying ->
+            RoomView(hidden, words, marks, problem, level, retrying, ready)
         }
         // The screen's first frame, made here from what is in memory: the room's title, chips and composer at once.
         val prefs = holder.roomPrefsFor(holder.setup.value)
-        val now = RoomView(prefs.hidden, wording.value, c.readState.readAt.value, connectionProblem(c.session.state.value), prefs.levelOf(channelId))
+        val session = c.session.state.value
+        val now = RoomView(prefs.hidden, wording.value, c.readState.readAt.value, connectionProblem(session), prefs.levelOf(channelId), ready = session == SessionState.Ready)
         val opening = screenOf(c, null, c.rooms.value.rooms, c.profiles.value, local.value, actions.feedback.value, c.outbox.items.value, now)
             .state.copy(dm = dm.infoNow(wording.value))
         combine(loaded, local, actions.feedback, c.outbox.items, view) { (pair, list, profiles), l, feedback, outbox, v -> screenOf(c, pair, list, profiles, l, feedback, outbox, v) }
@@ -232,7 +236,7 @@ class CommunityRoomViewModel internal constructor(
         outbox: List<OutgoingMessage>,
         view: RoomView,
     ): BuiltState<RoomScreenState> {
-        val (hidden, words, marks, problem, level, retrying) = view
+        val (hidden, words, marks, problem, level, retrying, ready) = view
         val (stream, forum) = pair ?: (StreamTimeline() to ForumView())
         val room = list.firstOrNull { it.channel.id == channelId }
         // Not known before the room list: the spinner, not rows the composer and chips would push up.
@@ -289,7 +293,9 @@ class CommunityRoomViewModel internal constructor(
             // A DM notifies for every message; its mute is in the list's menu.
             notifyLevel = level.takeIf { room?.isMember == true && room.channel.type != ChannelType.DM },
             place = openAt,
-            beforeContent = pair == null,
+            // Signed in, a stream room's content comes with the relay's answer, and a message sent
+            // now with it: a room opened from the list takes a send from its first frame.
+            beforeContent = pair == null && (isForum || !ready),
         )
         return BuiltState(screen, own = (if (isForum) forum.posts else stream.messages).filter { it.author == c.me })
     }

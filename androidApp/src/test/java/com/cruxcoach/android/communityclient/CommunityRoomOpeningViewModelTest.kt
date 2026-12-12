@@ -16,6 +16,7 @@ import com.cruxcoach.communityclient.HttpResult
 import com.cruxcoach.communityclient.NotifyRoom
 import com.cruxcoach.communityclient.NotifyState
 import com.cruxcoach.communityclient.PhoneNetwork
+import com.cruxcoach.communityclient.SessionState
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -414,6 +415,29 @@ class CommunityRoomOpeningViewModelTest {
         cache.rows.complete(Unit)
         until("the cache's rows") { !vm.state.value.beforeContent }
         assertTrue(vm.send("Ich komme um acht", emptyList()))
+        until("the own message as a row") { vm.state.value.items.any { it is TimelineItem.Outgoing } }
+        viewModels.end()
+    }
+
+    /**
+     * Device round 3d, G3d-2: warm from the list into a room with a draft, Send stayed grey for the
+     * first frames, until the cache's rows were in. Signed in, the room takes a send from its first
+     * state: its content comes with the relay's answer, and the message with it.
+     */
+    @Test
+    fun aRoomOpenedWhileSignedIn_takesASendFromItsFirstState() = runTest(main) {
+        val cache = OpeningCache(mapOf(CacheView.ROOMS to roomEvents, CacheView.stream(stream) to listOf(message(10, now - 600))))
+        cache.list.complete(Unit)
+        val c = client(cache, Relay(roomEvents), Http())
+        until("signed in") { c.session.state.value == SessionState.Ready }
+        val vm = viewModels.made(CommunityRoomViewModel(holder(c), roomRoute(stream, "stream")))
+
+        val first = vm.state.value
+        assertTrue(first.items.isEmpty(), "nothing of the timeline yet")
+        assertFalse(first.beforeContent, "Send takes the draft from the first frame")
+        assertTrue(vm.send("Bin gleich da", emptyList()))
+        shown(vm)
+        cache.rows.complete(Unit)
         until("the own message as a row") { vm.state.value.items.any { it is TimelineItem.Outgoing } }
         viewModels.end()
     }

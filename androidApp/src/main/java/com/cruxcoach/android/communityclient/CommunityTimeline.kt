@@ -183,7 +183,11 @@ internal fun Timeline(state: RoomScreenState, actions: RoomActions, listState: L
     // A message just sent is drawn in the frame after the tap, before the state has it; the list goes down to it in that frame.
     val items = sends?.rows(state.items) ?: state.items
     sends?.Drawn(state.items) {
-        if (scroll.positioned && items.isNotEmpty()) {
+        if (!scroll.positioned) {
+            // Sent before the list was placed (its spinner, or only the cache's rows): the user's own
+            // move, as an own row on the cache's rows is; the rows open at the newest row, at it.
+            scroll.sent()
+        } else if (items.isNotEmpty()) {
             scroll.anchor = BOTTOM
             listState.requestScrollToItem(items.lastIndex, PAST_LAST_ROW)
         }

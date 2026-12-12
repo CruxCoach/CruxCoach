@@ -230,6 +230,60 @@ class CommunitySendInstantTest {
     }
 
     /**
+     * Device round 3d review (G3d-2): warm into a room the user had left further up, Send works
+     * from the first frame, while the spinner still shows. Sent then, the rows came with the own
+     * message at their end, but the list opened at the place left (with unread messages, at the
+     * "New" line) and the message was below the screen's edge. Sent before the rows, it is the
+     * user's own move, as on the cache's rows: the list opens at the newest row, at the message.
+     */
+    @Test
+    fun aSendBeforeTheRows_opensTheListAtTheOwnMessage_notAtThePlaceLeft() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val outbox = RoomOutbox(
+            scope,
+            { u -> CommunityEvent(hex(900), me, u.createdAt, u.kind, u.tags, u.content, "5a".repeat(64)) },
+            { awaitCancellation() },
+            { t0 + 3_000 },
+        )
+        val sends = InstantSends(me, { it / 86_400 })
+        sends.follow(outbox.items, scope) { it.channelId == room.channel.id && it.inRoomTimeline }
+        // Far more rows than the screen holds; the place is 35 rows above the newest: the cache's rows and the relay's page have it.
+        val many = (0 until 120).map { n -> CommunityMessage(hex(n + 1), room.channel.id, mira, t0 + n * 60L, 9, "Nachricht $n", null, false, emptyList()) }
+        val place = TimelinePlace(hex(86), 0, t0 + 119 * 60L)
+        var built by mutableStateOf(state(emptyList()).copy(loading = true, place = place))
+        val list = LazyListState()
+        val scroll = TimelineScroll(anchor = BOTTOM)
+        compose.setContent {
+            val actions = remember {
+                RoomActions(onSend = { text, _ -> outbox.send(room.channel.id, text, emptyList()); true }, justSent = sends)
+            }
+            CommunityRoomContent(built, actions, listState = list, scroll = scroll)
+        }
+        compose.onNodeWithTag("community_composer").performTextInput("Bin gleich da.")
+        compose.waitForIdle()
+        compose.onNodeWithTag("community_send").performClick()
+        compose.waitForIdle()
+        val localId = outbox.items.value.single().localId
+        // The newest row in the list's layout, whether it is drawn in full, and whether the list ends there.
+        fun newest() = compose.runOnIdle {
+            val last = list.layoutInfo.visibleItemsInfo.last()
+            Triple(last.key, last.offset + last.size <= list.layoutInfo.viewportEndOffset, !list.canScrollForward)
+        }
+
+        // The cache's rows, with the message on its way: at the newest row, not at the place.
+        compose.runOnIdle { built = state(rows(many, outbox.items.value)).copy(loading = true, place = place) }
+        compose.waitForIdle()
+        assertEquals("the cache's rows", Triple<Any, Boolean, Boolean>(localId, true, true), newest())
+        // The relay's page: still there, placed.
+        compose.runOnIdle { built = state(rows(many, outbox.items.value)).copy(place = place) }
+        compose.waitForIdle()
+        assertEquals("the relay's rows", Triple<Any, Boolean, Boolean>(localId, true, true), newest())
+        assertTrue(scroll.positioned)
+        assertEquals(BOTTOM, scroll.anchor)
+        scope.cancel()
+    }
+
+    /**
      * Another screen of the room on top (a link or a search result opened it), where the user
      * sends: back on the first screen, with its state from before, the list stays where the user
      * was reading and draws no row for that message (its state brings it, like any other row).

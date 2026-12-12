@@ -89,6 +89,9 @@ class InstantSends(private val me: String, private val dayOf: (Long) -> Long, pr
             onScreen(true)
             onDispose { onScreen(false) }
         }
+        // Read here: a message taken while the list's rows stay the same (its spinner, before the
+        // first rows) draws this again too, so [follow] runs in its frame.
+        waiting.size
         SideEffect {
             shown(items)
             if (toFollow()) follow()
