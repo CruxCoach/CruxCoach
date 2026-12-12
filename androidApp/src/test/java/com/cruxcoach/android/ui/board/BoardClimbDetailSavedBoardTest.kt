@@ -126,6 +126,7 @@ class BoardClimbDetailSavedBoardTest {
         userPreferences = userPreferences,
         bleConnection = bleConnection,
         boardLayerManager = boardLayerManager,
+        quantumWaitingClimbs = idleQuantumWaitingClimbs(),
         sessionManager = sessionManager,
         zoneManager = zoneManager,
         climbAdvertiser = mockk(relaxed = true),

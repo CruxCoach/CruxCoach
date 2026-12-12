@@ -12,6 +12,7 @@ import com.cruxcoach.android.ble.BoardProjectionPolicy
 import com.cruxcoach.android.ble.BoardLayerBoardIdentity
 import com.cruxcoach.android.ble.BoardLayerManager
 import com.cruxcoach.android.ble.BoardLayerState
+import com.cruxcoach.android.ble.reservedLayerColors
 import com.cruxcoach.android.ble.ClimbBleAdvertiser
 import com.cruxcoach.android.ble.PhysicalBoardIdentity
 import com.cruxcoach.android.ble.QuantumMarkedRouteRef
@@ -202,6 +203,11 @@ internal fun ClimbDetailState.withLiveDeviceState(live: ClimbDetailState): Climb
         zones = live.zones,
         currentUserPubkey = live.currentUserPubkey,
         boardLayers = live.boardLayers,
+        // What the climber arranged on the wall belongs to the wall, not to a page.
+        quantumNewColour = live.quantumNewColour,
+        quantumLampSlot = live.quantumLampSlot,
+        quantumWaiting = live.quantumWaiting,
+        quantumPlaySeconds = live.quantumPlaySeconds,
         // A slot choice belongs to the climb variant on which it was made.
         // Cached neighbours must never inherit it and become a replacement.
         selectedBoardLayerSlot = null,
@@ -256,6 +262,14 @@ data class ClimbDetailState(
     val boardLayers: BoardLayerState = BoardLayerState(),
     val selectedBoardLayerSlot: Int? = null,
     val selectedBoardLayerColor: Int? = null,
+    /** Quantum: the plus is armed, the lamp gives the next climb a colour of its own. */
+    val quantumNewColour: Boolean = false,
+    /** Quantum: this phone's lit route the lamp replaces next; null is the first one. */
+    val quantumLampSlot: Int? = null,
+    /** Quantum: the climb that waits for its holds or for a place on the wall. */
+    val quantumWaiting: QuantumWaitingClimb? = null,
+    /** Quantum: how long the wall plays a route, for the ring around its dot. */
+    val quantumPlaySeconds: Int = 31 * 60,
     val listDialog: ListDialogState = ListDialogState(),
     val nearby: NearbySharingState = NearbySharingState(),
     /** Hex pubkey of the local NostrSigner. Used by the UI to gate
@@ -351,6 +365,8 @@ class BoardClimbDetailViewModel @Inject constructor(
     private val userPreferences: UserPreferences,
     private val bleConnection: BoardBleConnection,
     private val boardLayerManager: BoardLayerManager,
+    /** The climb that waits for the wall: it belongs to the connection, this page shows and commands it. */
+    private val quantumWaitingClimbs: QuantumWaitingClimbs,
     /** The board's group, when there is one. Read for exactly one question:
      *  whether this screen may command the wall at all. */
     private val sessionManager: BoardSessionManager,
@@ -462,6 +478,8 @@ class BoardClimbDetailViewModel @Inject constructor(
     private var quantumFollowSlot: Int? = null
     /** A swipe changed the page and its climb has not gone to the wall yet. */
     private var quantumFollowDue = false
+    /** The next page change is a jump (overview), not a swipe: the lit route stays where it is. */
+    private var quantumSkipFollowOnce = false
     private var quantumFollowJob: Job? = null
     /** The lamp was pressed before a board was connected; see [lightWhenConnected]. */
     private var lightWhenConnectedJob: Job? = null
@@ -540,10 +558,39 @@ class BoardClimbDetailViewModel @Inject constructor(
         sessionQueueManager = sessionQueueManager,
         isSharingEnabled = { bleShareManager.uiState.value.sharingEnabled },
         boardLayerManager = boardLayerManager,
+        onClimberCommand = quantumWaitingClimbs::yieldToCommand,
+        otherSendInFlight = { quantumWaitingClimbs.sending },
     )
+
+    /** Whether a send of this page is on its way: a climb that waits holds back for it. */
+    private val quantumPageBusy: () -> Boolean = {
+        _state.value.ble.isSending || sendController.sendInFlight
+    }
 
     init {
         PerfLogger.navMilestone("BoardClimbDetailVM.init start")
+        quantumWaitingClimbs.attachPage(quantumPageBusy)
+        viewModelScope.launch {
+            quantumWaitingClimbs.waiting.collect { waiting ->
+                _state.update { it.copy(quantumWaiting = waiting) }
+            }
+        }
+        viewModelScope.launch {
+            // A climb that waited has lit: the lamp is on its route now.
+            quantumWaitingClimbs.lit.collect { slot ->
+                _state.update { it.copy(quantumLampSlot = slot, quantumNewColour = false) }
+            }
+        }
+        viewModelScope.launch {
+            // A wait ended without the climb lighting: the page of that climb says why.
+            quantumWaitingClimbs.gaveUp.collect { gone ->
+                val error = gone.error ?: return@collect
+                _state.update { current ->
+                    if (current.climb?.uuid != gone.climbUuid) return@update current
+                    current.copy(ble = current.ble.copy(error = error, success = false))
+                }
+            }
+        }
         viewModelScope.launch {
             boardLayerManager.state.collect { layers ->
                 _state.update { current ->
@@ -555,9 +602,16 @@ class BoardClimbDetailViewModel @Inject constructor(
                         after = layers,
                         climbUuid = current.climb?.uuid ?: currentClimbUuid,
                     )
+                    val ownLit = QuantumWallColourPolicy.ownLit(layers)
                     current.copy(
                         boardLayers = layers,
                         ble = if (gone) current.ble.copy(success = false, warning = null) else current.ble,
+                        // The lamp's route went off: the lamp falls back to what is lit.
+                        quantumLampSlot = current.quantumLampSlot?.takeIf { slot -> ownLit.any { it.slot == slot } },
+                        // Nothing of this phone lit any more: the first climb gets a colour anyway.
+                        // No room for another route any more: the plus is gone, and so is what it armed.
+                        quantumNewColour = current.quantumNewColour && QuantumWallColourPolicy.roomForNewColour(layers),
+                        quantumPlaySeconds = bleConnection.quantumPlayMinutes * 60,
                     )
                 }
             }
@@ -579,7 +633,7 @@ class BoardClimbDetailViewModel @Inject constructor(
         viewModelScope.launch {
             bleConnection.quantumControllerState.collect { controller ->
                 if (controller.authoritative) {
-                    boardLayerManager.reconcile(controller.players)
+                    boardLayerManager.reconcile(controller.players, repaintedUntil = bleConnection::quantumRepaintedUntil)
                     sendController.hydrateQuantumControllerState()
                 }
             }
@@ -1018,11 +1072,17 @@ class BoardClimbDetailViewModel @Inject constructor(
         ascentLogger.finishQuickSequence()
         Log.d(TAG, "switchClimb: $uuid angle=$angle (was: $currentClimbUuid)")
         // Decided from the page being left, before the rack hears of the new one.
-        quantumFollowSlot = QuantumLayerUiPolicy.followSlotAfterLeaving(
-            state = boardLayerManager.state.value,
-            leavingClimbUuid = currentClimbUuid,
-            armedSlot = quantumFollowSlot,
-        )
+        // With the plus armed the climber is on the way to a climb to add:
+        // nothing moves on the wall until the lamp is pressed. The same after
+        // a jump from the overview ([skipNextQuantumFollow]).
+        quantumFollowSlot = if (_state.value.quantumNewColour || quantumSkipFollowOnce) null else {
+            QuantumLayerUiPolicy.followSlotAfterLeaving(
+                state = boardLayerManager.state.value,
+                leavingClimbUuid = currentClimbUuid,
+                armedSlot = quantumFollowSlot,
+            )
+        }
+        quantumSkipFollowOnce = false
         quantumFollowDue = quantumFollowSlot != null
         currentClimbUuid = uuid
         currentAngle = angle
@@ -1577,14 +1637,214 @@ class BoardClimbDetailViewModel @Inject constructor(
 
     /** The lamp of a climb that this phone has lit on the wall turns it off. */
     fun turnOffLitClimb() {
-        val layer = QuantumLayerUiPolicy.litLayerFor(
-            boardLayerManager.state.value, _state.value.climb?.uuid,
-        ) ?: return
+        val slot = (quantumLampPlan() as? QuantumLampPlan.Off)?.slot
+            ?: QuantumLayerUiPolicy.litLayerFor(boardLayerManager.state.value, _state.value.climb?.uuid)?.slot
+            ?: return
+        turnOffQuantumRoute(slot)
+    }
+
+    // --- Quantum: colour instead of layers (QuantumWallColourPolicy) ---
+
+    /** One of this phone's lit routes off: from its page's lamp, or from the overview. */
+    fun turnOffQuantumRoute(slot: Int) {
         // Off is off: the next swipe must not light the wall again.
         quantumFollowSlot = null
         quantumFollowDue = false
         quantumFollowJob?.cancel()
-        sendController.removeBoardLayer(layer.slot)
+        sendController.removeBoardLayer(slot)
+    }
+
+    /** The plus: the next climb the lamp lights gets a colour of its own, next to the lit ones. */
+    fun toggleQuantumNewColour() {
+        // A swipe that has not gone to the wall yet would still move the lit route.
+        cancelQuantumFollow()
+        _state.update { it.copy(quantumNewColour = !it.quantumNewColour) }
+    }
+
+    /** The swipe that is about to take the lit route along does not: the climber has decided otherwise. */
+    private fun cancelQuantumFollow() {
+        quantumFollowDue = false
+        quantumFollowJob?.cancel()
+    }
+
+    /** Which of this phone's lit routes the lamp replaces next (overview: a tap on its row). */
+    fun selectQuantumLampRoute(slot: Int) {
+        _state.update { it.copy(quantumLampSlot = slot, quantumNewColour = false) }
+    }
+
+    /** The waiting climb is given up; nothing was on the wall for it. A send of it that is on its way is stopped. */
+    fun stopQuantumWaiting() {
+        quantumWaitingClimbs.stop()
+        _state.update { it.copy(quantumWaiting = null) }
+    }
+
+    /** The full play time again for one of this phone's lit routes: the same route is sent anew. */
+    fun extendQuantumRoute(slot: Int) = sendController.sendBoardLayer(slot)
+
+    /** Another wall colour for one of this phone's lit routes. */
+    fun recolourQuantumRoute(slot: Int, color: Int) {
+        val layers = boardLayerManager.state.value
+        val layer = QuantumWallColourPolicy.ownLit(layers).firstOrNull { it.slot == slot } ?: return
+        val holds = layer.confirmedHolds?.takeIf { it.isNotEmpty() } ?: return
+        if (color !in BoardLayerManager.LAYER_COLORS || color in layers.reservedLayerColors(slot)) return
+        val request = QuantumWaitingClimb(
+            climbUuid = layer.confirmedClimbUuid ?: return,
+            climbName = layer.confirmedClimbName ?: layer.climbName,
+            angle = layer.angle,
+            holds = holds,
+            newColour = false,
+            slot = slot,
+        )
+        val job = sendController.lightQuantumClimb(request, slot, color) ?: return
+        viewModelScope.launch {
+            job.join()
+            // Refused or interrupted: the row shows the colour the wall still has.
+            boardLayerManager.state.value.layers
+                .filter { it.slot == slot && it.status != com.cruxcoach.android.ble.BoardLayerStatus.CONFIRMED }
+                .forEach { boardLayerManager.revertToWall(it.slot) }
+        }
+    }
+
+    /** The next page change is a jump to a climb, not a swipe: no route is taken along. */
+    fun skipNextQuantumFollow() {
+        quantumSkipFollowOnce = true
+    }
+
+    private fun quantumPlacements(holds: List<BoardHold>): Set<Int> =
+        holds.mapTo(mutableSetOf(), BoardHold::placementId)
+
+    /** What the page's lamp does on a Quantum wall that is read live; null otherwise. */
+    private fun quantumLampPlan(): QuantumLampPlan? {
+        val current = _state.value
+        val climb = current.climb ?: return null
+        if (climb.brand != BoardBrand.QUANTUM) return null
+        return QuantumWallColourPolicy.lampPlan(
+            state = boardLayerManager.state.value,
+            climbUuid = climb.uuid,
+            placements = quantumPlacements(current.holds),
+            newColour = current.quantumNewColour,
+            lampSlot = current.quantumLampSlot,
+            waiting = current.quantumWaiting,
+        )
+    }
+
+    /**
+     * The Quantum lamp: it does what it showed before the press. False when the
+     * wall is not read live; the caller then sends the way it always did.
+     */
+    private fun pressQuantumLamp(lightOnly: Boolean = false): Boolean {
+        val current = _state.value
+        val climb = current.climb ?: return false
+        val plan = quantumLampPlan() ?: return false
+        if (lightOnly && plan !is QuantumLampPlan.Light) return true
+        cancelQuantumFollow()
+        when (plan) {
+            is QuantumLampPlan.Off -> turnOffQuantumRoute(plan.slot)
+            is QuantumLampPlan.Theirs -> Unit
+            is QuantumLampPlan.Waiting -> stopQuantumWaiting()
+            is QuantumLampPlan.Light -> {
+                val request = QuantumWaitingClimb(
+                    climbUuid = climb.uuid,
+                    climbName = climb.name,
+                    angle = current.angle,
+                    holds = current.holds,
+                    newColour = !plan.move,
+                    slot = plan.slot.takeIf { plan.move },
+                    color = plan.color,
+                    replaces = QuantumWallColourPolicy.replaceKey(boardLayerManager.state.value, plan.slot)
+                        .takeIf { plan.move },
+                    difficultyAverage = climb.difficultyAverage,
+                    boardBrand = climb.boardBrand,
+                    layoutId = climb.layoutId,
+                )
+                if (plan.later) {
+                    // It lights later with no page behind it: whether it belongs on this wall is asked now.
+                    sendController.whenQuantumClimbFitsWall { waitForQuantum(request) }
+                } else {
+                    lightQuantum(request, plan)
+                }
+            }
+        }
+        return true
+    }
+
+    /**
+     * The climb waits: it lights by itself once its holds and a place are free,
+     * whether a climb page is open by then or not ([QuantumWaitingClimbs]). One
+     * climb waits at a time. [refused]: the wall has just said no to it.
+     */
+    private fun waitForQuantum(request: QuantumWaitingClimb, refused: Boolean = false) {
+        // Nothing waits without a connection, or on a wall a session owns.
+        if (!quantumWaitingClimbs.wait(request, refused)) return
+        _state.update { current ->
+            current.copy(
+                quantumWaiting = request,
+                quantumNewColour = false,
+                ble = when {
+                    !refused -> current.ble.copy(error = null, success = false)
+                    current.ble.error in QUANTUM_WAIT_ERRORS -> current.ble.copy(error = null)
+                    else -> current.ble
+                },
+            )
+        }
+    }
+
+    /** The lamp lights the page's climb now. */
+    private fun lightQuantum(request: QuantumWaitingClimb, plan: QuantumLampPlan.Light) {
+        val slot = plan.slot ?: return
+        // Another send is on its way and its plan is in the rack: nothing is touched for one that cannot start.
+        if (!sendController.canLightQuantumClimb()) return
+        // No rack on screen, so nothing may be planned that is not lit: what an
+        // earlier send left behind would reserve a colour and holds unseen.
+        boardLayerManager.state.value.layers
+            .filter {
+                it.status == com.cruxcoach.android.ble.BoardLayerStatus.PREVIEW ||
+                    it.status == com.cruxcoach.android.ble.BoardLayerStatus.FAILED
+            }
+            .forEach { boardLayerManager.revertToWall(it.slot) }
+        val job = sendController.lightQuantumClimb(request, slot, plan.color) ?: return
+        viewModelScope.launch {
+            job.join()
+            afterQuantumLight(request, cancelled = job.isCancelled)
+        }
+    }
+
+    private fun afterQuantumLight(request: QuantumWaitingClimb, cancelled: Boolean) {
+        val layers = boardLayerManager.state.value
+        val lit = QuantumWallColourPolicy.ownLit(layers).firstOrNull {
+            it.climbUuid == request.climbUuid && it.confirmedClimbUuid == request.climbUuid &&
+                it.status == com.cruxcoach.android.ble.BoardLayerStatus.CONFIRMED
+        }
+        if (lit != null) {
+            _state.update { current ->
+                current.copy(
+                    quantumLampSlot = lit.slot,
+                    quantumNewColour = false,
+                    quantumWaiting = current.quantumWaiting?.takeUnless { it.climbUuid == request.climbUuid },
+                )
+            }
+            // It waited and the climber has lit it by hand: nothing is left to wait for.
+            quantumWaitingClimbs.stopIfWaiting(request.climbUuid)
+            return
+        }
+        // It did not light. There is no rack on screen in which a left-over plan
+        // could be seen or removed: the layer goes back to what the wall shows.
+        layers.layers
+            .filter { it.climbUuid == request.climbUuid && it.status != com.cruxcoach.android.ble.BoardLayerStatus.SENDING }
+            .forEach { boardLayerManager.revertToWall(it.slot) }
+        // The page changed under the send: its climb is not what the climber asked for any more.
+        if (cancelled) return
+        // A send from off the page has no send line: the controller keeps its error.
+        val error = sendController.offPageLightError
+            ?: _state.value.ble.error.takeIf { _state.value.climb?.uuid == request.climbUuid }
+        val outcome = QuantumWallColourPolicy.afterFailure(
+            refused = error in QUANTUM_WAIT_ERRORS,
+            wasWaiting = false,
+            failures = 1,
+        )
+        // The wall said no (a hold is taken, no place, no colour): the lamp never
+        // does. The climb waits, and is tried again once the wall has changed.
+        if (outcome == QuantumWallColourPolicy.AfterFailure.WAIT_FOR_WALL) waitForQuantum(request, refused = true)
     }
 
     /** The climb on the page next to the route that is already lit: a second
@@ -1634,6 +1894,18 @@ class BoardClimbDetailViewModel @Inject constructor(
             // Swiped back to the climb that is still lit: nothing to send.
             val lit = QuantumLayerUiPolicy.litLayerFor(boardLayerManager.state.value, climb.uuid)
             if (lit?.slot == slot) return@launch
+            // On the wall already (another route of this phone, or somebody
+            // else's), or one of its holds is taken: the route stays where it
+            // is, without a word, and the next swipe still takes it along.
+            val plan = QuantumWallColourPolicy.lampPlan(
+                state = boardLayerManager.state.value,
+                climbUuid = climb.uuid,
+                placements = quantumPlacements(_state.value.holds),
+                newColour = false,
+                lampSlot = slot,
+                waiting = null,
+            )
+            if (plan != null && (plan !is QuantumLampPlan.Light || plan.later || plan.slot != slot)) return@launch
             sendController.sendToBoard(automaticLayer = true, quantumFollowSlot = slot)
         }
         return true
@@ -1677,7 +1949,9 @@ class BoardClimbDetailViewModel @Inject constructor(
             // With automatic sending the connection itself lights the climb.
             if (decision.target != BoardDeliveryTarget.DIRECT_BOARD || decision.dispatchAutomatically) return@launch
             if (_state.value.ble.isSending) return@launch
-            deliverClimb()
+            // The press meant "light": a climb that turns out to be on this
+            // wall already stays lit.
+            deliverClimb(lightOnly = true)
         }
     }
 
@@ -1691,7 +1965,7 @@ class BoardClimbDetailViewModel @Inject constructor(
      * same surface that lights a directly connected board adds to the shared
      * queue when this device is a host or participant.
      */
-    fun deliverClimb() {
+    fun deliverClimb(lightOnly: Boolean = false) {
         val climbState = _state.value
         val climb = climbState.climb ?: return
         val decision = deliveryDecision() ?: return
@@ -1699,7 +1973,7 @@ class BoardClimbDetailViewModel @Inject constructor(
             // A tap on the lamp is an explicit projection request. Quantum may
             // therefore claim the first genuinely free, conflict-free layer
             // without making the user open the layer rack first.
-            BoardDeliveryTarget.DIRECT_BOARD -> sendController.sendToBoard(
+            BoardDeliveryTarget.DIRECT_BOARD -> if (!pressQuantumLamp(lightOnly)) sendController.sendToBoard(
                 automaticLayer = true,
                 userInitiated = true,
             )
@@ -1943,6 +2217,13 @@ class BoardClimbDetailViewModel @Inject constructor(
             connectedViaRelay = climbState.ble.connectedViaRelay,
         )
         if (decision.dispatchAutomatically && !bleConnection.automaticProjectionPaused) {
+            // Several colours: once a route of this phone is lit, what a swipe
+            // does to the wall is decided in one place ([followLitQuantumRoute]),
+            // and it has just decided to leave the wall alone. Automatic sending
+            // lights the first climb on a wall where this phone has nothing.
+            if (climbState.climb?.brand == BoardBrand.QUANTUM &&
+                (climbState.quantumNewColour || QuantumWallColourPolicy.ownLit(boardLayerManager.state.value).isNotEmpty())
+            ) return
             sendController.sendToBoard(automaticLayer = true)
         }
     }
@@ -2094,6 +2375,8 @@ class BoardClimbDetailViewModel @Inject constructor(
         // The Snackbar belongs to the screen, but persistence finalization
         // must not disappear when Back removes that screen immediately.
         ascentLogger.finishQuickSequence()
+        // The climb that waits stays: it belongs to the connection, not to these pages.
+        quantumWaitingClimbs.detachPage(quantumPageBusy)
         super.onCleared()
         // Don't touch the advertiser here. BleConnectionViewModel fully manages
         // the advertising lifecycle (connected -> climb -> lastClimb -> gone).

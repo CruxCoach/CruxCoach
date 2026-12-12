@@ -1,0 +1,110 @@
+-- Community cache (#73). Events are stored as the relay sent them (verified on arrival) and
+-- parsed again on load, so the cache needs no model of its own. It is a cache: a schema change
+-- empties the file instead of migrating it (CommunityDriverFactory), the drafts included.
+
+CREATE TABLE cached_event (
+    -- Which view stored it: 'rooms', 'profiles', 'stream:<room>', 'forum:<room>', 'thread:<room>:<root>'.
+    view_key TEXT NOT NULL,
+    -- The event id; in 'profiles' the person's key (one profile per person, the newest).
+    slot TEXT NOT NULL,
+    -- The room of a room's view, else the empty string: a room the relay no longer shows takes its views along.
+    room TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    -- When this device saved it (unix seconds): the threads and profiles kept are the ones saved last.
+    saved_at INTEGER NOT NULL,
+    json TEXT NOT NULL,
+    PRIMARY KEY (view_key, slot)
+);
+
+CREATE INDEX cached_event_room ON cached_event(room);
+
+-- Whose file this is and for which community: another key or host empties it.
+CREATE TABLE cache_meta (
+    meta_key TEXT NOT NULL PRIMARY KEY,
+    meta_value TEXT NOT NULL
+);
+
+-- What the user wrote in a composer and has not sent (CommunityDrafts): one per room or DM (root is
+-- the empty string) and per thread or forum topic (root is its first message). Text and the people
+-- picked by @ only, never attachments. In this file, so it is encrypted, of this key and community
+-- only, and goes with the cache.
+CREATE TABLE composer_draft (
+    room TEXT NOT NULL,
+    root TEXT NOT NULL,
+    text TEXT NOT NULL,
+    -- The people picked by @, as a JSON array of [pubkey, name].
+    mentions TEXT NOT NULL,
+    -- When it was written last (unix seconds): the limits keep the newest (DraftLimits).
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (room, root)
+);
+
+put:
+INSERT OR REPLACE INTO cached_event(view_key, slot, room, created_at, saved_at, json)
+VALUES (?, ?, ?, ?, ?, ?);
+
+eventsOf:
+SELECT json FROM cached_event WHERE view_key = ? ORDER BY created_at DESC LIMIT ?;
+
+createdAtOf:
+SELECT created_at FROM cached_event WHERE view_key = ? AND slot = ?;
+
+clearView:
+DELETE FROM cached_event WHERE view_key = ?;
+
+-- Keeps the :keep rows of one view saved last.
+trimView:
+DELETE FROM cached_event
+WHERE view_key = :viewKey AND slot NOT IN (
+    SELECT slot FROM cached_event WHERE view_key = :viewKey ORDER BY saved_at DESC, created_at DESC LIMIT :keep
+);
+
+cachedRooms:
+SELECT DISTINCT room FROM cached_event WHERE room != '';
+
+clearRoom:
+DELETE FROM cached_event WHERE room = ?;
+
+viewSummary:
+SELECT view_key, MAX(created_at) AS newest, MAX(saved_at) AS saved FROM cached_event GROUP BY view_key;
+
+-- Everything but whose file it is: the cached events and the drafts.
+clearAll {
+    DELETE FROM cached_event;
+    DELETE FROM composer_draft;
+}
+
+-- Offline search: the room views with an event whose stored JSON is LIKE :pattern (SQLite ignores
+-- ASCII case), in :room only unless it is empty, the views with the newest events first.
+viewsMatching:
+SELECT view_key, room FROM cached_event
+WHERE room != '' AND (:room = '' OR room = :room) AND json LIKE :pattern
+GROUP BY view_key, room
+ORDER BY MAX(created_at) DESC
+LIMIT :limit;
+
+meta:
+SELECT meta_value FROM cache_meta WHERE meta_key = ?;
+
+setMeta:
+INSERT OR REPLACE INTO cache_meta(meta_key, meta_value) VALUES (?, ?);
+
+putDraft:
+INSERT OR REPLACE INTO composer_draft(room, root, text, mentions, updated_at) VALUES (?, ?, ?, ?, ?);
+
+allDrafts:
+SELECT room, root, text, mentions, updated_at FROM composer_draft;
+
+-- What the limits need, without the texts.
+draftSizes:
+SELECT room, root, updated_at, length(text) AS chars FROM composer_draft;
+
+deleteDraft:
+DELETE FROM composer_draft WHERE room = ? AND root = ?;
+
+draftRooms:
+SELECT DISTINCT room FROM composer_draft;
+
+-- A room's drafts, its threads' and topics' included.
+clearRoomDrafts:
+DELETE FROM composer_draft WHERE room = ?;

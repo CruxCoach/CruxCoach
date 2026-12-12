@@ -14,7 +14,6 @@ import com.cruxcoach.android.ble.ConnectionState
 import com.cruxcoach.android.ble.DiscoveredBoard
 import com.cruxcoach.android.ble.BoardConnectFlowPolicy
 import com.cruxcoach.android.ble.BoardConnectionCapacity
-import com.cruxcoach.android.ble.BoardConnectionOwner
 import com.cruxcoach.android.ble.BoardControllerProfiles
 import com.cruxcoach.android.ble.NearbyClimbScanner
 import com.cruxcoach.android.ble.NearbySession
@@ -371,7 +370,7 @@ class BleConnectionViewModel @Inject constructor(
                         _state.value.connectionState,
                         BoardControllerProfiles.forBoard(bleConnection.connectedBoard)
                             .connectionCapacity,
-                        bleConnection.hasOtherKeepAliveOwners(BoardConnectionOwner.SESSION),
+                        bleConnection.hasOwnersASessionMustNotInterrupt(),
                     )
                 ) {
                     Log.d(TAG, "Participant role acquired — releasing local board connection")

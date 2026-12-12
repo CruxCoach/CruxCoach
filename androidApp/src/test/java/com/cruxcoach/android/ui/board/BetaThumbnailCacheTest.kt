@@ -21,6 +21,13 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.MessageDigest
 
+/**
+ * The loaders here run Coil's interceptors on the test's main dispatcher. Coil's default for them
+ * is `Dispatchers.Main.immediate`, read once per class loader when Coil is first used: in the
+ * Robolectric sandbox these tests share with others, an earlier test may be first (the community
+ * media tests are) and leave the real main looper there. That looper never runs while runTest
+ * blocks the main thread, so a request would never finish and the test would hang.
+ */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -44,9 +51,10 @@ class BetaThumbnailCacheTest {
     }
 
     @Test fun `recreated request and alternate mirror use decoded memory without disk verification`() = runTest {
-        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val main = UnconfinedTestDispatcher(testScheduler)
+        Dispatchers.setMain(main)
         val (hash, file) = fixture()
-        val loader = ImageLoader.Builder(context).allowHardware(false)
+        val loader = ImageLoader.Builder(context).allowHardware(false).interceptorDispatcher(main)
             .memoryCache(MemoryCache.Builder(context).maxSizeBytes(1024 * 1024).build()).build()
         var loads = 0
         val load: suspend (File, String) -> File? = { root, url ->
@@ -78,9 +86,10 @@ class BetaThumbnailCacheTest {
     }
 
     @Test fun `memory eviction falls back to verified local bytes and missing bytes cannot bypass verifier`() = runTest {
-        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val main = UnconfinedTestDispatcher(testScheduler)
+        Dispatchers.setMain(main)
         val (hash, file) = fixture()
-        val loader = ImageLoader.Builder(context).allowHardware(false)
+        val loader = ImageLoader.Builder(context).allowHardware(false).interceptorDispatcher(main)
             .memoryCache(MemoryCache.Builder(context).maxSizeBytes(1024 * 1024).build())
             .callFactory(okhttp3.Call.Factory { error("Coil must never fetch unverified remote media") }).build()
         var loads = 0

@@ -92,7 +92,8 @@ Built, but switched off since 0.2.5: spray walls and the wall games (Knot among 
 
 ## [0.2.6] - 2026-12-01
 
-A fix release for 0.2.5. It also changes how logs at different angles count.
+The CruxCoach community comes into the app, and a Quantum wall shows several routes at once, told
+apart by colour. It is also a fix release for 0.2.5 and changes how logs at different angles count.
 
 ### Changed
 - Logs count per climb and angle, as in the board makers' apps. A climb you sent at 40° no longer
@@ -114,17 +115,107 @@ A fix release for 0.2.5. It also changes how logs at different angles count.
   turns it off again; it then has the colour the route has on the wall. Lighting another climb
   replaces your lit one instead of adding a second route, and swiping to the next climb, or Next in
   a playlist, takes the lit route along. A swipe never lights a dark wall.
-- Quantum: the page no longer shows the rack with its four layers. Another route on the wall is named
-  by a small chip in the page's title row and drawn fainter than the climb on the page. A tap on it, or
-  "Routes on the wall" in the menu, opens the list of what is lit: an off switch for each of your
-  routes, "Light as well" for a second route of your own, "All mine off", and "Clear wall", which
-  also turns off other climbers' routes after a question. Planning the four layers by hand is under
-  "Plan layers" there.
+- Quantum: colour instead of layers. The page no longer shows the rack with its four layers. Every
+  route on the wall is a dot in its wall colour in the page's title row: yours first, then other
+  climbers', marked with a person, and "?" for a route the app does not know. The lamp shows the
+  colour your climb will get before you press it. Once a route of yours is lit, a plus appears
+  beside the lamp: with it, the next lamp takes the next free colour and lights the climb next to
+  the others instead of replacing your route. A wall shows up to four routes. A climb somebody else
+  has lit says "Lit" and has no lamp. The app cannot see the holds of a route it does not know: your
+  climb is sent next to it and waits if the wall refuses it. Like all Quantum support this is
+  experimental and not yet tried on a real board.
+- Quantum: a tap on the dots, or "Routes on the wall" in the menu, opens the wall overview: every
+  route with its colour and the time it stays lit. A row of another climber's route opens that
+  climb. A row of your own route offers another colour, the full play time again and off. "Clear
+  wall" also turns off other climbers' routes and asks a second time. Lighting a second route starts
+  the play time of the first one anew on the wall, and the app shows that.
+- Quantum: while the app is connected to the wall, a colour in the board picture means "lit". A
+  climb that is not lit is drawn light and colourless, with smaller rings for foot holds; routes
+  other than the climb on the page are drawn fainter, and a hold of your climb that another lit
+  route holds gets a second ring in that route's colour.
 - Quantum: "Disconnect" turns your lit route off first, so its holds are free for the next climber.
 - The lamp without a board: "Connect" on a climb's page lights the climb as soon as the board is
   connected, on every board.
+- Settings → Community opens the community itself, and so does the hint after a bug report or
+  feature request. In 0.2.5 both pointed to the browser, to join with the Buzz app. Invite links
+  still open in the browser, where joining works too; "Join" in the app needs no link.
 
 ### Added
+- The CruxCoach community in the app (Settings → Community), without a second app. "Join" leads
+  through the community rules and a nickname to the rooms. The community gets an account of its own
+  with a separate key, so its members and its server do not see your public CruxCoach profile, zaps
+  or shared climbs; using your CruxCoach identity instead is an explicit switch that cannot be
+  undone. "Already a member?" takes the key you exported from the Buzz app, and "Back up community
+  account" exports your community key with a password. "Leave community" and "Remove from device"
+  each say what stays on the server.
+- Community: rooms, forums and threads. The room list shows unread counts and mentions, and you can
+  mark favourites. Reply in threads, react, mention people, edit and delete what you wrote, report a
+  message, hide a person and load older messages. What you have read counts as read in the Buzz apps
+  too. Favourites, mutes and hidden people stay on this phone.
+- Community: direct messages with up to eight others. A direct message can be hidden but not left,
+  and each one shows "Server can read".
+- Community: pictures, videos, voice notes and files open in the app. Send pictures and files from
+  the photo picker, the camera or the file picker, without a storage permission; a picture is sent
+  without its metadata. Videos and voice notes cannot be sent yet, and a running upload cannot be
+  stopped.
+- Community: search, from the magnifier in the room list and in a room. One screen finds messages,
+  rooms and people; opened from a room or a direct message it starts limited to it. A hit opens the
+  message in its room, direct message or thread; a hit further back than a room's newest page opens
+  the room, not yet the message. Messages and people are searched on the community server, which
+  learns the words, the room a search is limited to, who searched and when; rooms are searched on
+  the phone, and the search screen says where a search runs. Offline, the phone searches the
+  messages it has stored and the people it knows; nothing is sent until the connection is back, when
+  a term still in the search field is searched on the server. The server searches a message's
+  original text only: words that came in with an edit are not found, and accents are not folded.
+- Community: notifications without Google services, for mentions, replies in your threads, comments
+  on your forum topics and direct messages. One switch, on by default. In the background the app
+  asks the community server about every 15 minutes, and Android may delay that further, so a
+  notification can be late. No notifications when you sign with Amber.
+- Community: a notification level for every room: all messages, mentions and replies (the default)
+  or muted. Choose it with a long press on the room in the list or with the bell under the room's
+  title. The bell at the top of a thread or forum topic follows it, so its replies notify and count
+  as unread, or keeps it quiet, so nothing from it notifies. Threads you wrote in are followed as
+  before. These choices are stored on this phone only and are not shared with the Buzz apps.
+- Community: the room list and the recent messages of a room are kept in an encrypted file on the
+  phone and show without a connection too. Right after the app starts, opening that file can take a
+  few seconds. A message written offline goes out by itself once the connection is back.
+- Community: what the server sees. Nothing in the community is end-to-end encrypted. The operator of
+  the community server can read everything, private rooms and direct messages included. Any member
+  who has the link to a picture or file can open it. Deleting hides a message for everyone, but it
+  stays on the server.
+- Community: rooms keep their place. A room, direct message, thread or forum topic opens again where
+  you left it, or at the "New" line if someone wrote since. The room list keeps its place when you
+  come back from the account page. Places last until Android ends the app, and a place far up in a
+  long room is not kept: the room then opens at its newest messages.
+- Community: unsent text stays. What you wrote in a room, direct message, thread or forum topic and
+  did not send is there when you come back, also after Android ended the app, for 30 days. A pen in
+  the room list marks a room or direct message with a draft. Attachments you picked are not kept,
+  and neither is a new forum topic you had begun.
+- Community: sending without waiting. A message you send is on screen at once, with a clock while it
+  is on its way and one tick at your last message once the server has stored it. The tick says
+  nothing about who received or read it. A reaction shows at once; if the server refuses it or does
+  not answer, it is taken back and a short note says why.
+- Community: back online sooner. When the phone loses its network, the community says "Offline" at
+  once; when the network is back, it signs in again within moments instead of 20 to 60 seconds
+  later. A thread shows the connection line with "Retry", as a room does.
+- Community: direct messages show their newest message and its time under the name, and the one
+  written in last is on top.
+- Community: the room list opens with its rooms instead of a spinner once the app has been open for
+  a few seconds, and Back after a tap on a community notification leads to the room list instead of
+  out of the community.
+- Community: notifications while CruxCoach is open. A mention, a reply or a direct message in
+  another room than the one on screen notifies within about two seconds. After you leave the app,
+  three extra checks at about 1, 3 and 8 minutes bring a reply sooner; then the check every 15
+  minutes takes over. For this, with notifications on, the app signs in to the community server
+  whenever CruxCoach comes to the screen, also when you do not open the community. Still no
+  notifications with Amber.
+- Quantum: the lamp no longer refuses. When another route holds a hold your climb needs, or the wall
+  already has four routes, the lamp shows a clock and, where the times are known, how long it will
+  take. A press lets the climb wait: it keeps the colour the lamp showed and lights by itself once
+  the holds are free, also after you went back to the list or opened another climb. One climb waits
+  at a time. The wait ends when you press the lamp again, when you disconnect, when a session takes
+  the wall over, when you open the PaintBox editor, and after 30 minutes. Away from the climb pages
+  nothing shows that a climb waits.
 - Sort the board browser by grade or by name. A newly chosen name or grade starts ascending.
 - Quantum: the board picture writes START and TOP at the start and finish holds, also when the wall
   shows the route in one colour because a second route is lit.
@@ -237,6 +328,10 @@ A fix release for 0.2.5. It also changes how logs at different angles count.
   Waistline bug); the import says so and points to the database backup.
 - Board picker: Shiny Wall says that its catalogue will be downloaded. The download question no longer
   claims you deselected a board you never chose. The catalogue is downloaded once instead of twice.
+- Notifications on Android 15: the background check (announcements, replies from the developer, the
+  community) could run while Android held the app's network back; it then found nothing and no
+  notification came. The check now waits until it has a network, and starting the app no longer
+  cancels the check that started it.
 
 ## [0.2.5] - 2026-11-27
 
