@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -139,7 +140,12 @@ internal fun MessageRow(
             ),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        if (showHeader) Avatar(message.author, people) else Spacer(Modifier.width(AVATAR))
+        val edited = message.editedContent != null
+        when {
+            showHeader -> Avatar(message.author, people)
+            edited -> EditedMarkSlot()
+            else -> Spacer(Modifier.width(AVATAR))
+        }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             if (showHeader) {
                 HeaderLine(
@@ -147,7 +153,7 @@ internal fun MessageRow(
                     people.suffix(message.author),
                     rememberTimeFormat().ofSeconds(message.createdAt),
                     own = message.author == me,
-                    edited = message.editedContent != null,
+                    edited = edited,
                 ) { PersonChips(message.author, people) }
             }
             if (message.isDeleted) {
@@ -223,15 +229,29 @@ private fun HeaderLine(name: String, suffix: String?, time: String, own: Boolean
         )
         chips()
         Text(time, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
-        if (edited) {
-            Icon(
-                Icons.Outlined.Edit,
-                contentDescription = stringResource(R.string.community_client_edited),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(12.dp),
-            )
-        }
+        if (edited) EditedMark()
     }
+}
+
+/** The pencil of an edited message, read out as "(edited)". */
+@Composable
+private fun EditedMark() {
+    Icon(
+        Icons.Outlined.Edit,
+        contentDescription = stringResource(R.string.community_client_edited),
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.size(12.dp),
+    )
+}
+
+/**
+ * [EditedMark] for a message without a header line (inside a run of one author): in the avatar's
+ * empty place, beside the first line of the text, so neither the text nor the row changes its size.
+ */
+@Composable
+private fun EditedMarkSlot() {
+    val line = with(LocalDensity.current) { MaterialTheme.typography.bodyLarge.lineHeight.toDp() }
+    Box(Modifier.width(AVATAR).height(line), contentAlignment = Alignment.CenterEnd) { EditedMark() }
 }
 
 /** Initials on a colour from the key; a person symbol for a key without a name. Never a picture. */
