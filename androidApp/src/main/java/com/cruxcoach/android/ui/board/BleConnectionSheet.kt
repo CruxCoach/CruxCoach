@@ -396,6 +396,8 @@ fun BleConnectionSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        // Half open, the scan button of a list with two boards lay under the navigation bar.
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         modifier = Modifier.testTag("ble_connection_sheet")
     ) {
         Column(
