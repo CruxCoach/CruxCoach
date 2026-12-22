@@ -59,6 +59,14 @@ internal object BoardConnectFlowPolicy {
     fun <T> autoConnectTarget(candidates: List<T>): T? = candidates.singleOrNull()
 
     /**
+     * Whether the search after a failed direct connect may take a single board
+     * without asking. Not after a tap on one of several remembered boards: the
+     * one in range would then be another board than the one tapped.
+     */
+    fun mayConnectUnasked(pickedOne: Boolean, rememberedBoards: Int): Boolean =
+        !pickedOne || rememberedBoards <= 1
+
+    /**
      * The board an automatic flow (session host, disconnect request) may take
      * without asking. These flows used to connect to whatever the scan listed
      * first — hash order — so with two walls of one brand in range the

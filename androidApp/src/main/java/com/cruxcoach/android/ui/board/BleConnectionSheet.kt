@@ -244,10 +244,12 @@ fun BleConnectionSheet(
 
             connectFlow == BoardConnectFlow.DISCOVER || state.directReconnectFailed -> {
                 autoStarted = true
-                // Picked one of several and did not reach it: list what is there,
-                // do not connect to the other one instead.
-                pendingScanStart = if (pickedBoard != null && rememberedBoards.size > 1) PendingScanStart.MANUAL
-                else PendingScanStart.AUTO_CONNECT
+                pendingScanStart =
+                    if (BoardConnectFlowPolicy.mayConnectUnasked(pickedBoard != null, rememberedBoards.size)) {
+                        PendingScanStart.AUTO_CONNECT
+                    } else {
+                        PendingScanStart.MANUAL
+                    }
             }
         }
     }
