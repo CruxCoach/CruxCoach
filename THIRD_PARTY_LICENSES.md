@@ -85,7 +85,7 @@ outlines (FEAT-078).
   transcribed into Kotlin; no Buzz code is copied. The client is written from the protocol
   documentation (see [`docs/community/PROTOCOL.md`](docs/community/PROTOCOL.md)).
 
-Used by the Community preview (#61) to talk to the CruxCoach community server.
+Used by the in-app community (Settings → Community) to talk to the CruxCoach community server.
 
 ---
 

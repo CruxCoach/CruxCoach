@@ -62,7 +62,7 @@ notification:
 >
 > [Update prüfen]
 
-*Settings → Updates* then shows **"Update blockiert — Signatur hat sich
+*Settings → App updates* then shows **"Update blockiert — Signatur hat sich
 geändert"** with a **"Release-Seite öffnen"** button.
 
 ### What to do
@@ -77,7 +77,7 @@ geändert"** with a **"Release-Seite öffnen"** button.
    malicious APK trying to impersonate CruxCoach would also create.
 2. If the rotation **was** announced and you trust the source:
    - Tap **"Update prüfen"**, then **"Release-Seite öffnen"** in
-     *Settings → Updates*. Your browser opens the release page for the
+     *Settings → App updates*. Your browser opens the release page for the
      new version — normally the GitHub release; the Codeberg mirror and
      the install page on cruxcoach.org offer the identical APK.
    - Download the APK from that page. Verify the SHA-256 against the

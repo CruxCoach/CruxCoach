@@ -1,4 +1,4 @@
-# CruxCoach 0.2.6 — 2026-12-01
+# CruxCoach 0.2.6 — TBD
 
 This release brings the CruxCoach community into the app and shows several routes on a Quantum wall,
 told apart by colour. It also fixes 0.2.5 and makes logs at different angles count the way the board
@@ -51,7 +51,12 @@ makers' apps count them.
   left behind. Disconnecting turns your route off. START and TOP are written at the holds.
 - **Connect and light in one tap.** "Connect" on a climb's page lights the climb once the board is
   connected.
-- **Sort by grade or name** in the board browser.
+- **Your own names for boards.** The pencil in the connection sheet names a board, so two boards with the
+  same Bluetooth name can be told apart. The app remembers up to ten boards per manufacturer with the layout
+  and size you last used, and asks before it switches. Names stay on your phone. Not yet tried on a real
+  board.
+- **Sort by grade, by name or by "Not climbed for long"** in the board browser. The last one starts with
+  climbs you never logged at this angle, then the ones you climbed longest ago.
 - **Quantum: start and finish holds in colour.** Start holds light white and finish holds red on the
   board when only your climb is lit, as in the board's own app, which lights starts green. White
   stands out against the green of the first layer and matches the climb picture. Experimental, not
@@ -62,15 +67,16 @@ makers' apps count them.
   explains: finger strength about half of the differences in grade, pull-up strength about a third.
 
 ## Fixes
-- **Shiny Wall routes light in the right colors.** 0.2.5 sent the wrong role codes, so a real
-  wall showed starts as hands, hands as tops, and no feet or tops.
+- **Shiny Wall routes light in the right colours.** 0.2.5 sent the wrong role codes, so a real
+  wall showed starts as hands, hands as tops, and no feet or tops. The codes now match those of Shiny
+  Wall's own app; not yet tried on a real wall.
 - **Shiny Wall pictures in Shiny Wall's colours.** Start red, hand cyan, foot magenta, top yellow,
   as in Shiny Wall's own app.
 - **Quantum: the next climb replaces your previous one.** If they share holds, Light now swaps
   your own previous climb out instead of refusing.
-- **Quantum picture colours.** Start white, hand blue, top red, foot orange: none of them is a layer
-  colour, so a climb's start no longer looks like layer 3. A thin dark edge keeps every hold ring
-  visible on light board pictures.
+- **Quantum picture colours.** Start white, hand blue, top red, foot orange: none of them is the
+  colour of a route on the wall, so a climb's start no longer looks like another route. A thin dark
+  edge keeps every hold ring visible on light board pictures.
 - **The banner stays with its board.** After switching boards, it no longer shows the climb you lit
   on the other board as still visible.
 - Shiny Wall shows its angles right after you switch boards; before, they appeared only after a
@@ -83,6 +89,14 @@ makers' apps count them.
   points to the database backup, which has every day.
 - On Android 15 the background check for notifications could run while Android held the app's
   network back, and then brought nothing. It now waits for a network.
+- Text search and hold search in the board browser work together with every other filter.
+- The coach suggests an open project per angle: a send at an easier angle no longer hides it.
+- Dates and times follow the app language everywhere.
+- Connecting to a board that is switched off or out of reach ends with "Connection failed" instead of
+  stopping without a word.
+- Saving a draft while catalogues load says that it waits, and no longer fails afterwards.
+- After a CSV or Excel export the message counts only what is in the file. Training, body and nutrition
+  data are in the JSON backup only.
 
 ## Compatibility
 CruxCoach 0.2.6 requires Android 9 or newer, like 0.2.5, and works without Google services. It
