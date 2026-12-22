@@ -138,6 +138,8 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
 - Settings → Community opens the community itself, and so does the hint after a bug report or
   feature request. In 0.2.5 both pointed to the browser, to join with the Buzz app. Invite links
   still open in the browser, where joining works too; "Join" in the app needs no link.
+- Settings → Delete local data: deleting your logbook data also forgets the remembered boards of the chosen
+  manufacturers and their names.
 
 ### Added
 - The CruxCoach community in the app (Settings → Community), without a second app. "Join" leads
@@ -217,6 +219,12 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
   at a time. The wait ends when you press the lamp again, when you disconnect, when a session takes
   the wall over, when you open the PaintBox editor, and after 30 minutes. Away from the climb pages
   nothing shows that a climb waits.
+- Give a board your own name: the pencil in the connection sheet. That helps when two boards show the same
+  Bluetooth name, such as a Tension Mirror and a Tension Spray. The name stays on this phone; other phones
+  and other apps see the Bluetooth name.
+- The app remembers up to ten boards per manufacturer instead of one, each with the layout and size you last
+  used on it. If a board connects while the app is set to something else, the sheet asks "Switch" or "Keep"
+  and changes nothing until you tap. A board you no longer need can be forgotten.
 - Sort the board browser by grade or by name. A newly chosen name or grade starts ascending.
 - Quantum: the board picture writes START and TOP at the start and finish holds, also when the wall
   shows the route in one colour because a second route is lit.

@@ -51,6 +51,10 @@ makers' apps count them.
   left behind. Disconnecting turns your route off. START and TOP are written at the holds.
 - **Connect and light in one tap.** "Connect" on a climb's page lights the climb once the board is
   connected.
+- **Your own names for boards.** The pencil in the connection sheet names a board, so two boards with the
+  same Bluetooth name can be told apart. The app remembers up to ten boards per manufacturer with the layout
+  and size you last used, and asks before it switches. Names stay on your phone. Not yet tried on a real
+  board.
 - **Sort by grade, by name or by "Not climbed for long"** in the board browser. The last one starts with
   climbs you never logged at this angle, then the ones you climbed longest ago.
 - **Quantum: start and finish holds in colour.** Start holds light white and finish holds red on the
