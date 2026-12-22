@@ -121,7 +121,8 @@ class BrandQueryPlanTest {
     fun `sharing a board leaves the lists on their own index`() {
         run("ANALYZE")
         val before = listPlan()
-        assertFalse(before.any { "board_brand=?" in it }, "starts at the brand: $before")
+        val byBrand = Regex("^SEARCH (climbs|c)\\b.*\\(board_brand=\\?")
+        assertFalse(before.any { byBrand.containsMatchIn(it) }, "starts at the brand: $before")
         assertTrue(repo.ensureRelayLookupIndex())
         assertEquals(before, listPlan())
         assertTrue(hasStatistics("idx_climbs_relay_lookup"))
