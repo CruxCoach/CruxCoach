@@ -1,0 +1,276 @@
+package com.cruxcoach.android.ui.board
+
+import com.cruxcoach.android.ble.BoardBleConnection
+import com.cruxcoach.android.ble.BoardLayerManager
+import com.cruxcoach.android.ble.BoardLayerState
+import com.cruxcoach.android.ble.ConnectionState
+import com.cruxcoach.android.data.BoardFilterSnapshot
+import com.cruxcoach.android.data.BoardSessionManager
+import com.cruxcoach.android.data.BoardSessionState
+import com.cruxcoach.android.data.BoardSyncManager
+import com.cruxcoach.android.data.BoardSyncState
+import com.cruxcoach.android.data.GradeScale
+import com.cruxcoach.android.data.IntensityZoneManager
+import com.cruxcoach.android.data.SessionQueueManager
+import com.cruxcoach.android.data.SessionQueueState
+import com.cruxcoach.android.data.UserPreferences
+import com.cruxcoach.android.fakes.FakeBoardRepository
+import com.cruxcoach.android.fakes.FakePersonalBoardRepository
+import com.cruxcoach.android.fakes.TestClimb
+import com.cruxcoach.android.nostr.NostrIdentity
+import com.cruxcoach.android.ui.navigation.ClimbNavigationState
+import com.cruxcoach.data.repository.BoardRepository
+import com.cruxcoach.data.repository.ClimbTypeFilter
+import com.cruxcoach.data.repository.ClimbWithStats
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+/**
+ * Every way the browser builds its list applies the hold search and the text search together
+ * with the filter that chose that way (#135).
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class BoardBrowserFilterCombinationsTest {
+
+    private val fake = FakeBoardRepository()
+    private var ownClimbs = emptyList<ClimbWithStats>()
+    private var cruxCoachClimbs = emptyList<ClimbWithStats>()
+    private var boardSeshClimbs = emptyList<ClimbWithStats>()
+    private var aliases = emptyMap<String, String>()
+
+    /** The whole-set queries as in SQL: rows without frames, at any angle, with or without a grade. */
+    private val repository = object : BoardRepository by fake {
+        override fun hasAnyClimbs() = true
+        override fun hasClimbsForBrand(boardBrand: String) = true
+        override fun canonicalizeClimbUuids(uuids: Collection<String>) =
+            uuids.mapTo(linkedSetOf()) { aliases[it] ?: it }
+        override fun getOwnClimbsForBrowse(pubkey: String, layoutId: Int, preferredAngle: Int, boardBrand: String) =
+            ownClimbs.map { it.copy(frames = "") }
+        override fun getCruxCoachClimbs(
+            layoutId: Int, boardBrand: String, angle: Int, minDifficulty: Double, maxDifficulty: Double,
+            minAscensionists: Int, climbType: ClimbTypeFilter, selProductSizeId: Int,
+            hsmExcludedMask: Long, showUngraded: Boolean,
+        ) = cruxCoachClimbs.map { it.copy(frames = "") }
+        override fun getBoardSeshClimbs(
+            layoutId: Int, boardBrand: String, angle: Int, minDifficulty: Double, maxDifficulty: Double,
+            minAscensionists: Int, climbType: ClimbTypeFilter, selProductSizeId: Int,
+            hsmExcludedMask: Long, showUngraded: Boolean,
+        ) = boardSeshClimbs.map { it.copy(frames = "") }
+    }
+    private val personal = FakePersonalBoardRepository()
+
+    private val main = UnconfinedTestDispatcher()
+
+    @Before fun setUp() = Dispatchers.setMain(main)
+    @After fun tearDown() = Dispatchers.resetMain()
+
+    @Test
+    fun `my climbs apply the hold search and the text search`() {
+        ownClimbs = fourClimbs(origin = "cruxcoach")
+        assertSearchesApply { updateMyClimbsFilter(true) }
+    }
+
+    @Test
+    fun `CruxCoach climbs apply the hold search and the text search`() {
+        cruxCoachClimbs = fourClimbs(origin = "cruxcoach")
+        assertSearchesApply { updateOriginFilter(OriginFilter.CRUXCOACH) }
+    }
+
+    @Test
+    fun `BoardSesh climbs apply the hold search and the text search`() {
+        boardSeshClimbs = fourClimbs(origin = "boardsesh")
+        assertSearchesApply { updateOriginFilter(OriginFilter.BOARDSESH) }
+    }
+
+    @Test
+    fun `sent climbs apply the hold search and the text search`() {
+        fourClimbs().forEach { personal.markSent(it.uuid) }
+        assertSearchesApply { updateStatusFilter(setOf(ClimbStatusFilter.SENT)) }
+    }
+
+    @Test
+    fun `the hold search alone keeps the text search`() {
+        fourClimbs()
+        assertSearchesApply { }
+    }
+
+    @Test
+    fun `an own climb without a grade is found by its holds`() {
+        ownClimbs = listOf(
+            climb("draft", "Draft", USES_HOLD, difficulty = null, origin = "cruxcoach"),
+            climb("other", "Other", OTHER_HOLDS, difficulty = null, origin = "cruxcoach"),
+        )
+        val viewModel = viewModel()
+        viewModel.updateMyClimbsFilter(true)
+        viewModel.applyHold(HOLD)
+        viewModel.awaitClimbs("draft")
+    }
+
+    @Test
+    fun `a hold picked but not applied yet does not filter`() {
+        ownClimbs = fourClimbs(origin = "cruxcoach")
+        val viewModel = viewModel()
+        viewModel.updateMyClimbsFilter(true)
+        viewModel.applyHold(HOLD)
+        viewModel.awaitClimbs("name+hold", "hold")
+        viewModel.toggleHoldSelection(9999)
+        viewModel.commitFilterChange()
+        settle()
+        viewModel.awaitClimbs("name+hold", "hold")
+    }
+
+    @Test
+    fun `a climb tried under an alias and sent under another is not among the attempted`() {
+        fake.addClimbs(climb("canonical", "Sent", USES_HOLD), climb("tried", "Tried", USES_HOLD))
+        aliases = mapOf("alias" to "canonical")
+        personal.markAttempted("alias")
+        personal.markSent("canonical")
+        personal.markAttempted("tried")
+        val viewModel = viewModel()
+        viewModel.updateStatusFilter(setOf(ClimbStatusFilter.ATTEMPTED))
+        viewModel.awaitClimbs("tried")
+    }
+
+    @Test
+    fun `random keeps to the benchmarks when only they are shown`() {
+        fake.addClimbs(climb("plain", "Plain", USES_HOLD), climb("bench", "Bench", USES_HOLD, benchmark = 18.0))
+        val viewModel = viewModel()
+        viewModel.updateBenchmarkFilter(true)
+        viewModel.awaitClimbs("bench")
+        repeat(20) {
+            viewModel.clearRandomClimb()
+            viewModel.pickRandomClimb()
+            await("a random climb") { viewModel.randomClimbEvent.value != null }
+            assertEquals("bench", viewModel.randomClimbEvent.value?.uuid)
+        }
+    }
+
+    private fun assertSearchesApply(filter: BoardBrowserViewModel.() -> Unit) {
+        val viewModel = viewModel()
+        viewModel.filter()
+        viewModel.awaitClimbs("name+hold", "name", "hold", "neither")
+
+        viewModel.type("needle")
+        viewModel.awaitClimbs("name+hold", "name")
+
+        viewModel.applyHold(HOLD)
+        viewModel.awaitClimbs("name+hold")
+
+        viewModel.type("")
+        viewModel.awaitClimbs("name+hold", "hold")
+    }
+
+    /** The search waits for a pause in typing, on the test clock of the main dispatcher. */
+    private fun BoardBrowserViewModel.type(query: String) {
+        updateSearchQuery(query)
+        main.scheduler.advanceTimeBy(TYPING_PAUSE_MS)
+    }
+
+    private fun BoardBrowserViewModel.applyHold(placementId: Int) {
+        toggleHoldSelection(placementId)
+        applyHoldFilter()
+        await("the hold filter") { state.value.holdSearch.holdFilterActive }
+    }
+
+    private fun BoardBrowserViewModel.awaitClimbs(vararg uuids: String) =
+        await("${uuids.toList()}, shown: ${state.value.climbs.map { it.uuid }}") {
+            !state.value.isLoading && !state.value.isLoadingMore &&
+                state.value.climbs.map { it.uuid }.toSet() == uuids.toSet()
+        }
+
+    private fun settle() = Thread.sleep(200)
+
+    private fun await(what: String, condition: () -> Boolean) {
+        val deadline = System.nanoTime() + 5_000_000_000L
+        while (!condition()) {
+            assertTrue("Timed out waiting for $what", System.nanoTime() < deadline)
+            Thread.sleep(10)
+        }
+    }
+
+    private fun fourClimbs(origin: String = "kilter") = listOf(
+        climb("name+hold", "The Needle", USES_HOLD, origin = origin),
+        climb("name", "needle two", OTHER_HOLDS, origin = origin),
+        climb("hold", "Something", USES_HOLD, origin = origin),
+        climb("neither", "Else", OTHER_HOLDS, origin = origin),
+    ).also { fake.addClimbs(*it.toTypedArray()) }
+
+    private fun climb(
+        uuid: String, name: String, frames: String, difficulty: Double? = 18.0,
+        origin: String = "kilter", benchmark: Double = 0.0,
+    ): ClimbWithStats {
+        val climb = TestClimb.stats(
+            uuid = uuid, name = name, frames = frames, difficulty = difficulty,
+            origin = origin, benchmarkDifficulty = benchmark,
+        )
+        if (difficulty == null) fake.addClimb(climb)
+        return climb
+    }
+
+    private fun viewModel(): BoardBrowserViewModel {
+        val preferences = mockk<UserPreferences>(relaxed = true) {
+            coEvery { getBoardFilterSnapshot() } returns BoardFilterSnapshot(
+                angle = 40, layoutId = 1, minGrade = 0, maxGrade = 100, minAscensionists = 0,
+                gradeScale = GradeScale.V_SCALE, sortField = "NAME", sortDirection = "ASC",
+                statusFilter = "", climbType = "BOULDER", benchmarkOnly = false,
+                originFilter = "ALL", myClimbsOnly = false,
+            )
+            every { boardBrand } returns flowOf("kilter")
+            every { boardLayoutId } returns flowOf(1)
+            every { boardProductSizeId } returns flowOf(0)
+            every { boardAngle } returns flowOf(40)
+            every { gradeScale } returns flowOf(GradeScale.V_SCALE)
+            every { easterAnimationsUnlocked } returns flowOf(false)
+        }
+        return BoardBrowserViewModel(
+            boardRepository = repository,
+            personalBoardRepo = personal,
+            userPreferences = preferences,
+            bleConnection = mockk<BoardBleConnection>(relaxed = true) {
+                every { connectionState } returns MutableStateFlow(ConnectionState.DISCONNECTED)
+                every { connectedBoardName } returns MutableStateFlow(null)
+            },
+            boardLayerManager = mockk<BoardLayerManager>(relaxed = true) {
+                every { state } returns MutableStateFlow(BoardLayerState())
+            },
+            sessionManager = mockk<BoardSessionManager>(relaxed = true) {
+                every { state } returns MutableStateFlow(BoardSessionState())
+            },
+            zoneManager = IntensityZoneManager(personal),
+            syncManager = mockk<BoardSyncManager>(relaxed = true) {
+                every { state } returns MutableStateFlow(BoardSyncState())
+            },
+            gattBridge = mockk(relaxed = true),
+            sessionQueueManager = mockk<SessionQueueManager>(relaxed = true) {
+                every { state } returns MutableStateFlow(SessionQueueState())
+            },
+            bleShareManager = mockk(relaxed = true),
+            nostrSigner = mockk<NostrIdentity>(relaxed = true) {
+                every { getPublicKeyHex() } returns "a".repeat(64)
+            },
+            playbackCoordinator = mockk(relaxed = true),
+            climbNavState = ClimbNavigationState(),
+            ledAnimationEngine = mockk(relaxed = true),
+        )
+    }
+
+    private companion object {
+        const val TYPING_PAUSE_MS = 500L
+        const val HOLD = 1100
+        const val USES_HOLD = "p1079r12p1100r13p1200r14"
+        const val OTHER_HOLDS = "p1079r12p1150r13p1200r14"
+    }
+}
