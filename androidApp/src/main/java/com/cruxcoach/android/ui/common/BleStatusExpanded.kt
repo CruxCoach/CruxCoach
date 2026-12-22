@@ -17,7 +17,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import com.cruxcoach.android.R
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.cruxcoach.android.data.BoardMismatch
 import com.cruxcoach.android.data.BleShareUiState
@@ -139,17 +138,13 @@ private fun SessionQueueSection(
                 fontWeight = FontWeight.Bold,
                 color = CruxCoachDesign.colors.onBrandAccentContainer
             )
-            Text(
-                buildString {
-                    append(session.currentClimbName ?: stringResource(R.string.ble_unknown))
-                    if (session.queue.isNotEmpty()) {
-                        append(" · ${session.currentIndex + 1}/${session.queue.size}")
-                    }
-                },
-                style = MaterialTheme.typography.bodySmall,
+            ClimbLine(
+                name = session.currentClimbName ?: stringResource(R.string.ble_unknown),
+                detail = listOfNotNull(
+                    session.currentClimbGrade,
+                    "${session.currentIndex + 1}/${session.queue.size}".takeIf { session.queue.isNotEmpty() },
+                ).joinToString(" · "),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
             )
             Text(
                 stringResource(
@@ -175,18 +170,13 @@ private fun SessionQueueSection(
                         modifier = Modifier.size(14.dp),
                     )
                     Spacer(Modifier.width(4.dp))
-                    Text(
-                        stringResource(
+                    ClimbLine(
+                        name = stringResource(
                             R.string.ble_board_shows_instead,
-                            listOfNotNull(
-                                boardShowsInstead.name ?: stringResource(R.string.ble_unknown),
-                                boardShowsInstead.grade,
-                            ).joinToString(" "),
+                            boardShowsInstead.name ?: stringResource(R.string.ble_unknown),
                         ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        detail = gradeAndAngle(boardShowsInstead.grade, boardShowsInstead.angle),
+                        nameLines = 2,
                     )
                 }
             }

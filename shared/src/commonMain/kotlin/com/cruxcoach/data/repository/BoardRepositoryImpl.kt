@@ -1,15 +1,21 @@
 package com.cruxcoach.data.repository
 
+import app.cash.sqldelight.Query
 import app.cash.sqldelight.db.QueryResult
 import com.cruxcoach.db.board.BoardDatabase
 import com.cruxcoach.domain.board.BoardBrand
 import com.cruxcoach.domain.board.ClimbUuid
 import com.cruxcoach.domain.board.QuantumBoardModel
 import com.cruxcoach.domain.board.SupportedBoard
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.emptyFlow
 
 class BoardRepositoryImpl(
     private val database: BoardDatabase,
-    /** Only needed for [ensureRelayLookupIndex]; absent in tests. */
+    /** Only needed for [ensureRelayLookupIndex] and [climbChanges]; absent in most tests. */
     private val driver: app.cash.sqldelight.db.SqlDriver? = null,
 ) : BoardRepository {
 
@@ -95,6 +101,15 @@ class BoardRepositoryImpl(
             ClimbSortField.RANDOM -> q.searchRandom(lay, boardBrand, query, a, mn, mx, hm, sel, l, o)
             else -> if (desc) q.searchByAscensionistsDesc(lay, boardBrand, query, a, mn, mx, hm, sel, l, o) else q.searchByAscensionistsAsc(lay, boardBrand, query, a, mn, mx, hm, sel, l, o)
         }.executeAsList().map { mapBrowse(it) }
+    }
+
+    override fun climbChanges(): Flow<Unit> {
+        val source = driver ?: return emptyFlow()
+        return callbackFlow {
+            val listener = Query.Listener { trySend(Unit) }
+            source.addListener("climbs", "climb_stats", listener = listener)
+            awaitClose { source.removeListener("climbs", "climb_stats", listener = listener) }
+        }.conflate()
     }
 
     override fun getClimbByUuid(uuid: String, angle: Int): ClimbWithStats? {

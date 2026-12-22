@@ -275,18 +275,18 @@ class SessionQueueManager(
     init {
         // Auto-resolve climb info whenever the current climb changes
         scope.launch {
-            var lastUuid: String? = null
+            var last: ClimbAtAngle? = null
             state.collect { s ->
-                val uuid = s.currentClimb?.climbUuid
-                if (uuid == lastUuid) return@collect
-                lastUuid = uuid
-                if (uuid == null) {
+                val climb = s.currentClimb?.let { ClimbAtAngle(it.climbUuid, it.angle) }
+                if (climb == last) return@collect
+                last = climb
+                if (climb == null) {
                     _currentClimbName.value = null
                     _currentClimbInfo.value = null
                     return@collect
                 }
                 val info = withContext(Dispatchers.IO) {
-                    climbNameResolver.resolveInfo(uuid, s.currentClimb!!.angle)
+                    climbNameResolver.resolveInfo(climb.uuid, climb.angle)
                 }
                 _currentClimbName.value = info?.name
                 _currentClimbInfo.value = info

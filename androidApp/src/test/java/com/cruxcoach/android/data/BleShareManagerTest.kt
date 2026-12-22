@@ -43,8 +43,7 @@ class BleShareManagerTest {
     // Controllable StateFlows for dependencies
     private val lastClimbFlow = MutableStateFlow<BoardStateManager.LastBoardClimb?>(null)
     private val nearbyClimbsFlow = MutableStateFlow<List<NearbyClimb>>(emptyList())
-    private val climbNamesFlow = MutableStateFlow<Map<String, String>>(emptyMap())
-    private val climbInfosFlow = MutableStateFlow<Map<String, ClimbDisplayInfo>>(emptyMap())
+    private val climbInfosFlow = MutableStateFlow<Map<ClimbAtAngle, ClimbDisplayInfo>>(emptyMap())
     private val nearbySessionsFlow = MutableStateFlow<List<NearbySession>>(emptyList())
     private val sharingEnabledFlow = MutableStateFlow(false)
     private val queueStateFlow = MutableStateFlow(SessionQueueState())
@@ -59,7 +58,6 @@ class BleShareManagerTest {
     }
     private val nearbyPresenceManager = mockk<NearbyPresenceManager>(relaxed = true) {
         every { climbs } returns nearbyClimbsFlow
-        every { climbNames } returns climbNamesFlow
         every { climbInfos } returns climbInfosFlow
     }
     private val nearbyClimbScanner = mockk<NearbyClimbScanner>(relaxed = true) {
@@ -499,7 +497,7 @@ class BleShareManagerTest {
         nearbySessionsFlow.value = listOf(
             session(sessionId = 111, hostName = "Alice", currentClimbUuid = UUID_A)
         )
-        climbInfosFlow.value = mapOf(UUID_A to ClimbDisplayInfo("Cool Boulder", null))
+        climbInfosFlow.value = mapOf(ClimbAtAngle(UUID_A, 40) to ClimbDisplayInfo("Cool Boulder", null))
         advanceUntilIdle()
 
         val sessions = manager.uiState.value.nearbySessions
@@ -601,7 +599,7 @@ class BleShareManagerTest {
 
     @Test
     fun `climb name resolved from climbInfos map`() = runTest {
-        climbInfosFlow.value = mapOf(UUID_A to ClimbDisplayInfo("Named Boulder", null))
+        climbInfosFlow.value = mapOf(ClimbAtAngle(UUID_A, 40) to ClimbDisplayInfo("Named Boulder", null))
         nearbyClimbsFlow.value = listOf(nearbyClimb(UUID_A))
         advanceUntilIdle()
 

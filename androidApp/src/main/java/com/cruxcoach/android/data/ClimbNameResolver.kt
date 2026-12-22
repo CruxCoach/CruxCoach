@@ -1,5 +1,6 @@
 package com.cruxcoach.android.data
 
+import com.cruxcoach.android.util.GradeDisplayHelper
 import com.cruxcoach.data.repository.ClimbWithStats
 import com.cruxcoach.data.repository.BoardRepository
 import com.cruxcoach.data.repository.getClimbByUuidAnySpelling
@@ -11,6 +12,10 @@ data class ClimbDisplayInfo(
     val name: String,
     val difficultyAverage: Double?
 )
+
+/** The grade in the climber's scale; "?" when the climb has none at this angle, as in the climb list. */
+internal fun ClimbDisplayInfo.gradeLabel(scale: GradeScale): String =
+    difficultyAverage?.let { GradeDisplayHelper.formatDifficulty(it, scale) } ?: "?"
 
 /**
  * Centralized climb name resolution that handles UUID format differences
