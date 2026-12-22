@@ -423,7 +423,13 @@ class BoardRepositoryImpl(
     }
 
     override fun getSupportedAnglesForLayout(layoutId: Int, boardBrand: String): List<Int> {
-        return q.getSupportedAnglesForLayout(layoutId.toLong(), boardBrand).executeAsList().map { it.toInt() }
+        val manyClimbs = q.countClimbsOfBrandUpTo(boardBrand, MANY_CLIMBS + 1).executeAsOne() > MANY_CLIMBS
+        val angles = if (manyClimbs) {
+            q.getSupportedAnglesByLayoutStats(layoutId.toLong(), boardBrand).executeAsList().mapNotNull { it.angle }
+        } else {
+            q.getSupportedAnglesByBrandClimbs(boardBrand, layoutId.toLong()).executeAsList()
+        }
+        return angles.map { it.toInt() }
     }
 
     override fun countNomatchClimbs(): Long {
@@ -845,7 +851,18 @@ class BoardRepositoryImpl(
     override fun ensureRelayLookupIndex(): Boolean {
         val d = driver ?: return false
         return try {
-            d.execute(null, RELAY_LOOKUP_INDEX_SQL, 0).value
+            // One step: whoever sees the new index sees its statistics too.
+            database.transaction {
+                d.execute(null, RelayLookupIndex.CREATE_SQL, 0).value
+                RelayLookupIndex.addMissingStatistics(
+                    isTrue = { sql ->
+                        d.executeQuery(null, sql, { cursor ->
+                            QueryResult.Value(cursor.next().value && cursor.getLong(0) == 1L)
+                        }, 0).value
+                    },
+                    execute = { sql -> d.execute(null, sql, 0).value },
+                )
+            }
             true
         } catch (e: Exception) {
             false
@@ -1352,11 +1369,10 @@ class BoardRepositoryImpl(
         private val EMPTY_INT_ARRAY = IntArray(0)
         private val EMPTY_PAIR: Pair<IntArray, IntArray> = EMPTY_INT_ARRAY to EMPTY_INT_ARRAY
 
-        /** FEAT-044: without this, the relay climb lookup scans every climb
-         *  (~5 s at 660k rows); with it, the length predicate is an index seek. */
-        const val RELAY_LOOKUP_INDEX_SQL =
-            "CREATE INDEX IF NOT EXISTS idx_climbs_relay_lookup " +
-                "ON climbs(board_brand, layout_id, length(frames))"
+        /** From this many climbs on, a brand's angles are read from its layout's stats rather than from its
+         *  climbs. The brands that share a layout id with Kilter have 1,500 to 22,000 climbs, the others
+         *  from 150,000 up (Quantum and Shiny Wall are small too, on layouts of their own). */
+        const val MANY_CLIMBS = 30_000L
     }
 
     /** `board_brand` wire value inferred from a layout — the FALLBACK used only
