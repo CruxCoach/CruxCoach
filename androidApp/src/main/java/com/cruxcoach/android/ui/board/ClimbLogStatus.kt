@@ -108,6 +108,11 @@ class ClimbLogLookup(
         sentAngles = if (showsLogsAtOtherAngles(climb.brand)) sentAngles else emptyMap(),
     )
 
+    /** Whether [other] holds the same logs at the same angle, so no row's status differs between the two. */
+    fun sameLogs(other: ClimbLogLookup): Boolean =
+        angle == other.angle && sentAtAngle == other.sentAtAngle &&
+            attemptedAtAngle == other.attemptedAtAngle && sentAngles == other.sentAngles
+
     companion object {
         /** Nothing loaded yet: every row without a status. */
         val EMPTY = ClimbLogLookup(0, emptySet(), emptySet(), emptyMap())

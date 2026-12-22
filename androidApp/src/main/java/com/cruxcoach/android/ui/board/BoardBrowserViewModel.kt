@@ -1252,6 +1252,7 @@ class BoardBrowserViewModel @Inject constructor(
                     searchClimbs(preserveDepth = sameQueryRefresh)
                 } else {
                     _state.update { it.copy(isLoading = false) }
+                    if (count > 0 && logsDifferFromList()) searchClimbs(preserveDepth = true)
                 }
                 countChanged
             }
@@ -1555,14 +1556,34 @@ class BoardBrowserViewModel @Inject constructor(
         if (cached != null && !(firstPage && lastClimbedStale)) return cached.byClimb
         // Cleared before the read: a log that lands while it runs marks the dates stale again.
         lastClimbedStale = false
-        val byClimb = PerfLogger.traceQuery("getUserLastClimbedAtAngle") {
+        val byClimb = readLastClimbed(angle)
+        PerfLogger.milestone("Last-climbed dates loaded (angle=$angle, climbs=${byClimb.size})")
+        return byClimb.also { lastClimbedCache = LastClimbed(angle, it) }
+    }
+
+    private suspend fun readLastClimbed(angle: Int): Map<String, String> =
+        PerfLogger.traceQuery("getUserLastClimbedAtAngle") {
             lastClimbedByCanonicalClimb(
                 personalBoardRepo.getUserLastClimbedAtAngle(angle.toLong()),
                 boardRepository::canonicalizeClimbUuids,
             )
         }
-        PerfLogger.milestone("Last-climbed dates loaded (angle=$angle, climbs=${byClimb.size})")
-        return byClimb.also { lastClimbedCache = LastClimbed(angle, it) }
+
+    /** Whether the logbook now says something else than the list on screen was put together with. Logging on a
+     *  climb page announces itself (`statusDataChanged`). Deleting entries in the logbook or in the settings, and
+     *  importing a logbook, do not: the list kept their badges, its status filter and its "last climbed" order. */
+    private suspend fun logsDifferFromList(): Boolean {
+        // A list still being read shows its logs only once it is there.
+        searchJob?.join()
+        val shown = _state.value
+        val angle = shown.filter.angle
+        // The list of another angle is being replaced, and its search reads the logs itself.
+        if (shown.logLookup.angle != angle) return false
+        val logs = logLookupOrNull(angle) ?: return false
+        if (!logs.sameLogs(shown.logLookup)) return true
+        if (shown.filter.sortField != ClimbSortField.LAST_CLIMBED) return false
+        val sortedBy = lastClimbedCache?.takeIf { it.angle == angle } ?: return false
+        return readLastClimbed(angle) != sortedBy.byClimb
     }
 
     /** The status sets [f] filters by: those of its angle, read only when a
