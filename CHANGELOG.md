@@ -90,7 +90,7 @@ Built, but switched off since 0.2.5: spray walls and the wall games (Knot among 
   gets both feet, a drawn field never lights more holds than the board takes,
   and the number of players stays adjustable when no field fits.
 
-## [0.2.6] - 2026-12-01
+## [0.2.6] - TBD
 
 The CruxCoach community comes into the app, and a Quantum wall shows several routes at once, told
 apart by colour. It is also a fix release for 0.2.5 and changes how logs at different angles count.
@@ -110,7 +110,6 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
   grade, together with the usual range in % of body weight, and how much it explains: finger strength
   about half of the differences in grade, pull-up strength only about a third. This applies to the
   benchmarks, the bottleneck view and the starting load for hangs too.
-
 - Quantum: one climber, one route. The lamp on a climb's page lights the climb and, once it is lit,
   turns it off again; it then has the colour the route has on the wall. Lighting another climb
   replaces your lit one instead of adding a second route, and swiping to the next climb, or Next in
@@ -197,12 +196,14 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
   not answer, it is taken back and a short note says why.
 - Community: back online sooner. When the phone loses its network, the community says "Offline" at
   once; when the network is back, it signs in again within moments instead of 20 to 60 seconds
-  later. A thread shows the connection line with "Retry", as a room does.
+  later. A server that takes the connection but never answers counts as offline after 20 seconds. The
+  connection line with "Retry" is in rooms, threads and at the bottom of the room list, where it does
+  not move the list.
 - Community: direct messages show their newest message and its time under the name, and the one
   written in last is on top.
 - Community: the room list opens with its rooms instead of a spinner once the app has been open for
   a few seconds, and Back after a tap on a community notification leads to the room list instead of
-  out of the community.
+  out of the community. Its screens change with a short fade.
 - Community: notifications while CruxCoach is open. A mention, a reply or a direct message in
   another room than the one on screen notifies within about two seconds. After you leave the app,
   three extra checks at about 1, 3 and 8 minutes bring a reply sooner; then the check every 15
@@ -236,14 +237,14 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
   chart, by month, filtered by weight, composition or circumferences. Tap a reading to correct it, or
   delete it with undo.
 - Quantum: start holds light white and finish holds red on the board when only your climb is lit,
-  as the board's own app (eWalls 2.6.5) marks them. eWalls lights starts green; CruxCoach uses
-  white, because its first layer is green by default and the climb picture shows starts white.
-  Before a second climb joins, yours or another app's, your climb is lit again in its own colour.
-  Like all Quantum support this is experimental: the frames follow a capture of eWalls, but they
-  are not yet tried on a real board.
+  as the board's own app marks them. That app lights starts green; CruxCoach uses white, because
+  green is also the colour of a route and the climb picture shows starts white. Before a second
+  climb joins, yours or another app's, your climb is lit again in its own colour. Like all Quantum
+  support this is experimental: the frames follow what that app sends, but they are not yet tried on
+  a real board.
 - Quantum: while the board shows your climb with a white start and a red top, the board picture
   on the climb's page and in the playlist player draws them the same way. Next to a second
-  route the picture is in the layer colour again, like the wall.
+  route the picture is in the route's colour again, like the wall.
 - Quantum: the app still knows after a restart that its lit climb shows a white start and a red
   top, so it lights it in its own colour before a second climb joins. The board keeps a climb
   lit for its play time while Android may stop the app in your pocket.
@@ -260,29 +261,26 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
   feet as starts too (other boards keep two).
 - Shiny Wall: a wall that keeps advertising while connected (so another phone can take it over)
   no longer counts as shared by several apps. Climbs light automatically again when opened or
-  swiped, and "Automatisch trennen" works, instead of waiting for the Light button.
-- Quantum: lighting the next climb replaces your own previous climb when the two share holds,
-  like Play in the board's own app, instead of refusing until you removed it by hand. A conflict
-  the app detects itself no longer claims that the board reported it.
-- Quantum: the board picture in a climb's detail also shows other apps' lit routes whose holds are
-  known, in their layer colour, not only CruxCoach's own layers.
-- Quantum playlists: the lamp replaces your own previous climb the same way, and when the board's
-  layers cannot take a climb the player says why instead of doing nothing; it also draws other apps' known
-  routes on the board picture.
+  swiped, and "Disconnect automatically" works, instead of waiting for the Light button.
+- Quantum: the next climb no longer has to wait until you removed your own previous one by hand, on a
+  climb's page and in the playlist player. A conflict the app detects itself no longer claims that the
+  board reported it.
+- Quantum: the board picture on a climb's page and in the playlist player also shows other apps' lit
+  routes whose holds are known, in their colour on the wall, not only CruxCoach's own.
 - Quantum: when the connected model differs from the climb's, the board question no longer adds that an
   unknown model still needs choosing; the model read from the board is already preselected.
-- Quantum: the board picture draws a climb's roles in colours no layer uses: start white, hand blue,
-  top red (as the board's own app lights a top) and foot orange. Before, start magenta and top green
-  looked like layers 3 and 1. The board itself still lights each climb in its layer colour.
+- Quantum: the board picture draws a climb's roles in colours no route on the wall uses: start white,
+  hand blue, top red (as the board's own app lights a top) and foot orange. Before, start magenta and
+  top green looked like the colours of two other routes.
 - Quantum: the editor and the hold search took the nearest hold of any Quantum model, not only of
   the model you are on. A boulder made on a Quantum M could contain holds of the S Fitness or the
   Belay Board; it could not be lit ("no LED data") and would have been published with wrong holds.
   Each model now offers only its own holds. Boulders already saved with foreign holds stay as they
   are; make them again.
 - Quantum: a boulder you made in the app is recognised as your own route once it is lit. Its id
-  has no hyphens, the board reports it with hyphens, and compared as text the two never matched:
-  the layer rack showed "replacement planned, previous climb still on the board" and the start
-  and top were not marked. Catalogue boulders were not affected.
+  has no hyphens, the board reports it with hyphens, and compared as text the two never matched, so
+  the app took it for another route and did not mark its start and top. Catalogue boulders were not
+  affected.
 - Quantum editor: roles are drawn in the same colours as on a climb's page (start white, hand blue,
   top red, foot orange). Since the new picture colours, red meant the top on the page and the foot
   in the editor.
@@ -292,16 +290,13 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
 - Quantum: when the app is set to another board and connects to a Quantum board, the board question
   no longer adds that an unknown model still needs choosing; the model read from the board is
   preselected (the same correction as for a differing model).
-- Quantum: when a climb shares holds with a route another app has lit, the refusal says so and no
-  longer advises removing a layer in the rack, which only works for your own layers.
 - Quantum: once the board turns your route off by itself (after its play time, 31 minutes unless
-  the gym changed it), the climb's page no longer says "Sent to board". The layer was already shown
-  as free.
+  the gym changed it), the climb's page no longer says "Sent to board".
 - Board picture: every hold ring has a thin dark edge, so light rings (such as Quantum's white start)
   stay visible on light board pictures like the Quantum S Fitness and Belay Board.
 - After switching to another board, the "on the board" banner in the browser and on a climb's page
-  no longer names the climb you lit on the previous board (a Shiny Wall climb showed as "Noch
-  sichtbar" on a Quantum M, or "Dein Climb" while still connected). The last climb now remembers its
+  no longer names the climb you lit on the previous board (a Shiny Wall climb showed as "Still
+  visible" on a Quantum M, or "Your climb" while still connected). The last climb now remembers its
   board (brand, and model or layout where known) and shows again when you switch back. A last climb
   saved by an older version has no board and is shown as before.
 - Settings: screen readers call the auto-disconnect buttons by their purpose, not "rest duration".
@@ -931,6 +926,10 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
   other sorts have their direction. Asked for in the developer chat.
 
 ### Fixed
+- The app no longer crashes when a relay sends one more event after a one-shot query
+  has finished (the notification check, the backup lookup and loading a profile). The
+  late event is dropped (crash report from 0.2.4; fixed in #57, missing from this list
+  until after the release).
 - An exercise's record "estimated max" counts the reps you had in reserve, as
   your strength value does: the same set no longer reads "2 × 3.1 kg" in one
   place and "2 × 3 kg" in the other.
