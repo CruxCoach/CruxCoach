@@ -717,9 +717,11 @@ class BoardBleConnection(
         }
         // Every path that reaches CONNECTED gets the watchdog — sends, resends and the relay
         // guest path each set the state themselves, and tying it to one of them missed the rest.
+        // Not CONNECTING: the stack lists a board only once it answered, so the watchdog ended
+        // every slow attempt after 16 s, in the middle of a retry and without a reason.
         scope.launch {
             _connectionState.collect { state ->
-                if (state == ConnectionState.DISCONNECTED) {
+                if (state != ConnectionState.CONNECTED && state != ConnectionState.SENDING) {
                     linkWatchdogJob?.cancel()
                     linkWatchdogJob = null
                 } else {
