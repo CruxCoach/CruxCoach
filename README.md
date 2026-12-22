@@ -72,7 +72,7 @@ Browse climbs, control supported LED boards over Bluetooth, play training playli
 
 **Nearby Sharing** — Share the current climb or active playlist state with nearby CruxCoach users over Bluetooth. No internet is required.
 
-**Your Data, Your Device** — Logbook and other personal records use an encrypted local database; local climb drafts also exist in the unencrypted board database. Decentralized identity via [Nostr](https://nostr.com) — no email, no password, no central account server. No user tracking, no ads. Official builds can send an identifier-free aggregate update count only after an APK has been fully downloaded and cryptographically verified; it is disclosed and can be disabled under *Settings → Updates*.
+**Your Data, Your Device** — Logbook and other personal records use an encrypted local database; local climb drafts also exist in the unencrypted board database. Decentralized identity via [Nostr](https://nostr.com) — no email, no password, no central account server. No user tracking, no ads. Official builds can send an identifier-free aggregate update count only after an APK has been fully downloaded and cryptographically verified; it is disclosed and can be disabled under *Settings → App updates*.
 
 ---
 
@@ -117,7 +117,7 @@ The plan is a training aid, not a medical device. CruxCoach's comeback plans are
 | Channel | When to pick it | Trade-off |
 |---|---|---|
 | **[Zapstore](https://zapstore.dev/apps/com.cruxcoach.android)** | You already use Zapstore, want hands-off auto-updates and Nostr-native verifiable builds | Requires the Zapstore client app installed |
-| **[GitHub release APK](https://github.com/CruxCoach/CruxCoach/releases/latest)** | Primary direct download, no app-store dependency, full SHA-256 transparency | Manual install + updates (or opt into the in-app updater under *Settings → Updates*) |
+| **[GitHub release APK](https://github.com/CruxCoach/CruxCoach/releases/latest)** | Primary direct download, no app-store dependency, full SHA-256 transparency | Manual install + updates (or opt into the in-app updater under *Settings → App updates*) |
 | **[Codeberg release mirror](https://codeberg.org/CruxCoach/CruxCoach/releases/latest)** | Secondary download when GitHub is unavailable or you prefer Codeberg | Identical signed APK and SHA-256 sidecar |
 | **[Source build](#building-from-source)** | You want to read / patch the code first | Requires Android SDK + NDK and a few minutes |
 
@@ -134,7 +134,7 @@ Expected output: `CruxCoach-vX.Y.Z.apk: OK`, with the version you downloaded. Th
 ### Updating
 
 - **Zapstore**: handled by the Zapstore client.
-- **GitHub/Codeberg APK + in-app updater**: open *Settings → Updates → Check for updates*. CruxCoach checks the configured release sources and verified mirrors, then installs only an APK whose SHA-256 and signing certificate match.
+- **GitHub/Codeberg APK + in-app updater**: open *Settings → App updates → Check for updates*. CruxCoach checks the configured release sources and verified mirrors, then installs only an APK whose SHA-256 and signing certificate match.
 - **Source build**: choose the intended tag or commit and follow [contributor setup](CONTRIBUTING.md#development-setup). A local build is not an official signed release.
 
 ---
@@ -202,7 +202,7 @@ See [LEGAL.md](LEGAL.md) for our position on interoperability and data usage.
 
 **Your identity** — a Nostr key pair. No central server can lock you out. The same key pair that is your CruxCoach Account encrypts your cloud backup, so saving it once protects both.
 
-**Anonymous update counter** — in official endpoint-enabled builds, this setting is on by default and can be disabled persistently under *Settings → Updates*. After the in-app updater fully downloads an APK and verifies both its SHA-256 and signing certificate, the app makes at most one best-effort dispatch attempt per target version containing only that version and the configured source that served it. It creates no device, installation, account, Nostr, advertising, session, or event identifier; ordinary/fork builds have an empty endpoint unless their builder explicitly configures one. There is no retry, and failure can never affect update checking, verification, download readiness, or installation. The first-party backend immediately folds accepted requests into UTC-day aggregates, retains no raw event, request header, IP address, User-Agent, referrer, or exact timestamp, and retains the identifier-free daily aggregates and repository history without a fixed deletion period. This counts verified updater APKs, not people or successful PackageInstaller completions; Zapstore-managed store updates are excluded. See the [complete client, backend, and retention contract](docs/anonymous-update-metrics.md) and the public [privacy notice](https://cruxcoach.org/privacy.html).
+**Anonymous update counter** — in official endpoint-enabled builds, this setting is on by default and can be disabled persistently under *Settings → App updates*. After the in-app updater fully downloads an APK and verifies both its SHA-256 and signing certificate, the app makes at most one best-effort dispatch attempt per target version containing only that version and the configured source that served it. It creates no device, installation, account, Nostr, advertising, session, or event identifier; ordinary/fork builds have an empty endpoint unless their builder explicitly configures one. There is no retry, and failure can never affect update checking, verification, download readiness, or installation. The first-party backend immediately folds accepted requests into UTC-day aggregates, retains no raw event, request header, IP address, User-Agent, referrer, or exact timestamp, and retains the identifier-free daily aggregates and repository history without a fixed deletion period. This counts verified updater APKs, not people or successful PackageInstaller completions; Zapstore-managed store updates are excluded. See the [complete client, backend, and retention contract](docs/anonymous-update-metrics.md) and the public [privacy notice](https://cruxcoach.org/privacy.html).
 
 ---
 
