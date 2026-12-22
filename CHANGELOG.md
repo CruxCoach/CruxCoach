@@ -311,6 +311,13 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
   visible" on a Quantum M, or "Your climb" while still connected). The last climb now remembers its
   board (brand, and model or layout where known) and shows again when you switch back. A last climb
   saved by an older version has no board and is shown as before.
+- The nearby banner and the connection sheet show the grade of every climb they name, in your grade scale
+  and for the angle on the board. It was missing for a climb you sent yourself, for one shown again after a
+  restart and for one another app sent through "Share with board apps", and after tilting the board it could
+  still be the grade of the old angle. A climb without a grade at that angle shows "?". A long name is
+  shortened; grade and angle are never cut.
+- "Share with board apps": a climb another app sends again after you changed the angle is shown with the new
+  angle, not with that of its first send.
 - Settings: screen readers call the auto-disconnect buttons by their purpose, not "rest duration".
 - Editor: the hints for a missing start or top hold no longer name a colour, which did not match
   the colours on screen for most boards.

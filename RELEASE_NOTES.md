@@ -91,6 +91,8 @@ makers' apps count them.
   network back, and then brought nothing. It now waits for a network.
 - Climb pages and lists no longer take up to half a minute to load once you have used "Share with board
   apps".
+- The nearby banner shows the grade of every climb it names, for the angle on the board, also when you or
+  another board app sent it.
 - Text search and hold search in the board browser work together with every other filter.
 - The coach suggests an open project per angle: a send at an easier angle no longer hides it.
 - Dates and times follow the app language everywhere.
