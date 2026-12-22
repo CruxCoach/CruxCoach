@@ -114,6 +114,10 @@ data class DataExchangeState(
     val error: String? = null
 )
 
+/** The ticked categories the chosen format can write; the others stay ticked for a switch back to JSON. */
+internal val DataExchangeState.writtenCategories: Set<Category>
+    get() = exportCategories.intersect(categoriesFor(exportFormat))
+
 data class ExportShare(val uri: Uri, val mimeType: String)
 
 @HiltViewModel
@@ -197,7 +201,7 @@ class DataExchangeViewModel @Inject constructor(
                         } ?: throw Exception(context.getString(R.string.error_cannot_open_file))
                     }
                 }
-                val count = s.exportCategories.size
+                val count = s.writtenCategories.size
                 val label = context.resources.getQuantityString(R.plurals.export_categories_exported, count, count) +
                     trainingMissingNote(export)
                 _state.update { it.copy(isExporting = false, message = label) }
@@ -251,7 +255,7 @@ class DataExchangeViewModel @Inject constructor(
         if (export.trainingMissing) " " + context.getString(R.string.export_training_part_missing) else ""
 
     private fun buildExport(state: DataExchangeState): ExportBytes {
-        val categories = state.exportCategories.intersect(categoriesFor(state.exportFormat)).withBundledClimbNotes()
+        val categories = state.writtenCategories.withBundledClimbNotes()
         // The logbook must still export when the athlete database will not open: the file then
         // carries everything else and the message says what is missing. Without a database
         // there is nothing to read, and a board-only user does not get one created here.
