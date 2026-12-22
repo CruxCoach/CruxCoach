@@ -39,6 +39,7 @@ import com.cruxcoach.athlete.logic.LogbookSummaries
 import com.cruxcoach.athlete.logic.LogbookSummary
 import com.cruxcoach.athlete.logic.WeekPlanSuggester
 import com.cruxcoach.athlete.model.*
+import com.cruxcoach.data.repository.AscentWithClimb
 import com.cruxcoach.data.repository.PersonalBoardRepository
 import com.cruxcoach.data.repository.UserRepository
 import com.cruxcoach.util.DateTimeUtil
@@ -53,6 +54,25 @@ import kotlin.math.roundToInt
 
 /** A climb from the logbook the athlete may pick as their project. */
 data class CoachProject(val climbUuid: String, val name: String, val angle: Int, val grade: String?, val tries: Int)
+
+/**
+ * Open projects of the logbook: attempted at least three times and never sent, newest first. A project is a climb at
+ * one angle, as everywhere in the logbook: sent at 25°, it is still open at 40°.
+ */
+internal fun openProjects(rows: List<AscentWithClimb>): List<CoachProject> {
+    val sent = rows.filter { it.isSend }.map { it.climbUuid to it.angle }.toSet()
+    return rows.filter { !it.isSend && (it.climbUuid to it.angle) !in sent }
+        .groupBy { it.climbUuid to it.angle }
+        .filter { (_, tries) -> tries.sumOf { it.bidCount } >= 3 }
+        .map { (climb, tries) ->
+            val last = tries.maxBy { it.climbedAt }
+            CoachProject(climb.first, last.climbName.ifBlank { climb.first.take(8) }, climb.second.toInt(),
+                last.difficultyAverage?.let(LogbookSummaries::fontOf), tries.sumOf { it.bidCount }.toInt()) to last.climbedAt
+        }
+        .sortedByDescending { it.second }
+        .take(6)
+        .map { it.first }
+}
 
 /** Which answers were prefilled, and from where — shown as "aus deinem Logbuch". */
 enum class PrefillField { TRAINING_DAYS, CLIMBING_DAYS, EXPERIENCE, AGE, GRADE, FLASH_GRADE }
@@ -372,22 +392,8 @@ class CoachSetupViewModel @Inject constructor(
         }
     }
 
-    /** Open projects first (attempted, never sent, tried at least three times), newest first. */
-    private fun projects(brand: String?): List<CoachProject> {
-        val rows = boardLogbook.getUserLogbookAllLight().filter { brand == null || it.boardBrand == brand }
-        val sent = rows.filter { it.isSend }.map { it.climbUuid }.toSet()
-        return rows.filter { !it.isSend && it.climbUuid !in sent }
-            .groupBy { it.climbUuid }
-            .filter { (_, tries) -> tries.sumOf { it.bidCount } >= 3 }
-            .map { (uuid, tries) ->
-                val last = tries.maxBy { it.climbedAt }
-                CoachProject(uuid, last.climbName.ifBlank { uuid.take(8) }, last.angle.toInt(),
-                    last.difficultyAverage?.let(LogbookSummaries::fontOf), tries.sumOf { it.bidCount }.toInt()) to last.climbedAt
-            }
-            .sortedByDescending { it.second }
-            .take(6)
-            .map { it.first }
-    }
+    private fun projects(brand: String?): List<CoachProject> =
+        openProjects(boardLogbook.getUserLogbookAllLight().filter { brand == null || it.boardBrand == brand })
 
     private fun io(block: suspend () -> Unit) { viewModelScope.launch(Dispatchers.IO) { service.ensureReady(); block() } }
 
@@ -628,7 +634,7 @@ private fun GoalCard(state: CoachSetupState, update: ((CoachProfile) -> CoachPro
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             state.projects.forEach { p ->
-                val selected = d.targetClimbUuid == p.climbUuid
+                val selected = d.targetClimbUuid == p.climbUuid && d.targetClimbAngle == p.angle
                 FilterChip(
                     selected = selected,
                     onClick = {
@@ -639,7 +645,7 @@ private fun GoalCard(state: CoachSetupState, update: ((CoachProfile) -> CoachPro
                         }
                     },
                     label = { Text(stringResource(R.string.trc_project_chip, p.name, p.grade ?: "?", p.angle)) },
-                    modifier = Modifier.testTag("coach_project_${p.climbUuid}"),
+                    modifier = Modifier.testTag("coach_project_${p.climbUuid}_${p.angle}"),
                 )
             }
         }
