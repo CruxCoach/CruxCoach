@@ -327,6 +327,14 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
   community) could run while Android held the app's network back; it then found nothing and no
   notification came. The check now waits until it has a network, and starting the app no longer
   cancels the check that started it.
+- Board browser: text search and hold search work together with every other filter of the list (My climbs,
+  CruxCoach, BoardSesh, Quantum, Sent, Tried), and the random climb respects the benchmark filter. A climb
+  you tried under an older ID and sent under the current one is no longer listed as tried only.
+- Coach: open projects are suggested per climb and angle. A send at an easier angle no longer hides the
+  project at the steeper one.
+- Dates and times in messages, reports, statistics and the last backup follow the app language. Some texts
+  were cut off or wrong, and PaintBox names the Kilter board like the rest of the app.
+- Your own relay list stays when no relay answers.
 
 ## [0.2.5] - 2026-11-27
 

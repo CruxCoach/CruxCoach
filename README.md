@@ -134,7 +134,7 @@ Expected output: `CruxCoach-vX.Y.Z.apk: OK`, with the version you downloaded. Th
 ### Updating
 
 - **Zapstore**: handled by the Zapstore client.
-- **GitHub/Codeberg APK + in-app updater**: open *Settings → App updates → Check for updates*. CruxCoach checks the configured release sources and verified mirrors, then installs only an APK whose SHA-256 and signing certificate match.
+- **GitHub/Codeberg APK + in-app updater**: open *Settings → App updates → Check now*. CruxCoach checks the configured release sources and verified mirrors, then installs only an APK whose SHA-256 and signing certificate match.
 - **Source build**: choose the intended tag or commit and follow [contributor setup](CONTRIBUTING.md#development-setup). A local build is not an official signed release.
 
 ---

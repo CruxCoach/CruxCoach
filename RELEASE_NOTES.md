@@ -83,6 +83,9 @@ makers' apps count them.
   points to the database backup, which has every day.
 - On Android 15 the background check for notifications could run while Android held the app's
   network back, and then brought nothing. It now waits for a network.
+- Text search and hold search in the board browser work together with every other filter.
+- The coach suggests an open project per angle: a send at an easier angle no longer hides it.
+- Dates and times follow the app language everywhere.
 
 ## Compatibility
 CruxCoach 0.2.6 requires Android 9 or newer, like 0.2.5, and works without Google services. It
