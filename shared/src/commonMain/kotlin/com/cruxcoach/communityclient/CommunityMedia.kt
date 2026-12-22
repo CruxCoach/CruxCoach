@@ -184,6 +184,14 @@ internal fun cleanFilename(raw: String?): String? {
 }
 
 /**
+ * A Markdown image or link to [address] (escaped for a pattern). Its words are bounded: Android's
+ * pattern engine keeps a step per character on a stack of 8 MB and throws once that is full, which
+ * one message of 256 KB reached. Names and alt texts are far shorter.
+ */
+internal fun linkPatternTo(address: String): String =
+    """!?\[(?:[^\[\]\\\n]|\\.){0,1000}+]\(\s*<?$address>?(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)"""
+
+/**
  * [content] without the Markdown images and links to [urls], and without lines that are only one
  * of the addresses; the blank lines that leaves are folded. Unchanged if none was there.
  */
@@ -192,7 +200,7 @@ internal fun withoutLinksTo(content: String, urls: List<String>): String {
     for (url in urls.distinct()) {
         if (!text.contains(url)) continue
         val address = Regex.escape(url)
-        val linkPattern = """!?\[(?:[^\[\]\\\n]|\\.)*]\(\s*<?$address>?(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)"""
+        val linkPattern = linkPatternTo(address)
         // A spoiler wrapped around exactly the link (Buzz desktop's `||![image](url)||`) goes with it.
         val wrapped = Regex("""\|\|[ \t]*$linkPattern[ \t]*\|\|""")
         val bare = Regex("""(?m)^[ \t]*<?$address>?[ \t]*$""")

@@ -172,23 +172,34 @@ object NotifyText {
      * on [endpoint]'s media server) is named by kind; its link leaves the text.
      */
     fun excerpt(content: String, tags: List<List<String>>, endpoint: CommunityEndpoint, max: Int = MAX_CHARS): NotifyExcerpt {
-        val media = MessageMedia.of(content, tags, endpoint)
-        val plain = plain(media.text)
+        val read = content.take(MAX_READ)
+        val media = MessageMedia.of(read, tags, endpoint)
+        val plain = plain(media.text, cut = read.length < content.length)
         val text = if (plain.length <= max) plain else plain.take(max - 1).trimEnd() + "…"
         return NotifyExcerpt(text, media.attachments.firstOrNull()?.kind)
     }
 
-    /** Markdown as plain text, one line. */
-    fun plain(markdown: String): String {
+    /**
+     * How much of a message is read for its one line: far more than shows, also after the links of a
+     * message full of pictures. The relay lets 256 KB through, and this runs for every message that notifies.
+     */
+    private const val MAX_READ = 8_000
+
+    /** Markdown as plain text, one line; of a very long text its start. */
+    fun plain(markdown: String): String = plain(markdown.take(MAX_READ), cut = markdown.length > MAX_READ)
+
+    /** [cut]: the message goes on after [markdown]. */
+    private fun plain(markdown: String, cut: Boolean): String {
         var text = markdown
             // Code fences: their content stays, the fence lines go.
             .replace(FENCE, " ")
             // Images and links: their words stay, the address goes.
-            .replace(IMAGE, "$1")
-            .replace(LINK, "$1")
+            .let { MarkdownLinks.toText(it, imageWords = true) }
             .replace(AUTOLINK, "$1")
             // A spoiler stays hidden, also on the lock screen of whoever reads along.
             .replace(SPOILER, "…")
+        // One that goes on past the part read stays hidden too.
+        if (cut) text = text.replace(OPEN_SPOILER, "…")
         text = text.lines().joinToString(" ") { line ->
             line.trim().replace(LINE_MARK, "").replace(HEADING, "")
         }
@@ -196,12 +207,11 @@ object NotifyText {
     }
 
     private val SPOILER = Regex("\\|\\|[^|\\n]+\\|\\|")
-    private val FENCE = Regex("(?m)^\\s*(```|~~~)[^\\n]*$")
-    private val IMAGE = Regex("!\\[([^\\]]*)]\\([^)]*\\)")
-    private val LINK = Regex("\\[([^\\]]*)]\\([^)]*\\)")
-    private val AUTOLINK = Regex("<((?:https?|mailto):[^>\\s]*)>")
+    private val OPEN_SPOILER = Regex("\\|\\|[^|\\n]*$")
+    private val FENCE = Regex("(?m)^[ \\t]*(```|~~~)[^\\n]*$")
+    private val AUTOLINK = Regex("<((?:https?|mailto):[^<>\\s]*)>")
     private val HEADING = Regex("^#{1,6}\\s+")
-    private val LINE_MARK = Regex("^(?:>\\s?)+|^(?:[-*+]|\\d{1,3}[.)])\\s+")
+    private val LINE_MARK = Regex("^(?:>\\s?)++|^(?:[-*+]|\\d{1,3}[.)])\\s+")
     private val EMPHASIS = Regex("\\*\\*|__|~~|[*`]|(?<![\\p{L}\\p{N}])_|_(?![\\p{L}\\p{N}])")
     private val WHITESPACE = Regex("\\s+")
 }

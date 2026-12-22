@@ -3,6 +3,7 @@ package com.cruxcoach.android.communityclient
 import com.cruxcoach.communityclient.CommunityKinds
 import com.cruxcoach.communityclient.CommunityMessage
 import com.cruxcoach.communityclient.CommunityProfile
+import com.cruxcoach.communityclient.MarkdownLinks
 import com.cruxcoach.communityclient.RoomListItem
 import com.cruxcoach.communityclient.SearchResults
 import com.cruxcoach.communityclient.SearchScope
@@ -202,13 +203,11 @@ private fun roomResult(item: RoomListItem, term: SearchTerm): RoomResult {
     )
 }
 
-private val IMAGE = Regex("""!\[[^\]]*]\([^)]*\)""")
-private val LINK = Regex("""\[([^\]]*)]\([^)]*\)""")
 private val MARKS = Regex("""(\*\*|__|~~|`)|(?m)^\s{0,3}(#{1,6}|>)\s+""")
 
 /** Markdown as a result line reads it: pictures out, links as their text, no emphasis marks. */
 internal fun plainText(markdown: String): String =
-    markdown.replace(IMAGE, " ").replace(LINK, "$1").replace(MARKS, "").trim()
+    MarkdownLinks.toText(markdown, imageWords = false).replace(MARKS, "").trim()
 
 /** Where a message found opens: a topic or a reply in its thread, anything else in its room at that message. */
 internal fun searchTarget(result: MessageResult): LinkTarget = when {

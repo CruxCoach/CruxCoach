@@ -30,7 +30,8 @@ import com.halilibo.richtext.ui.string.richTextString
  * empty in its first frame and grows in the next. A line of plain words ([isPlainParagraph]),
  * which Markdown would show unchanged, skips that: the renderer's own text draws it at once, the
  * same as Markdown draws a paragraph. The frame Markdown first shows in, and the frame a changed
- * text's Markdown shows in, is told to [LocalMarkdownGrows] before its layout.
+ * text's Markdown shows in, is told to [LocalMarkdownGrows] before its layout. A text the renderer
+ * cannot take ([isTooMuchMarkdown]) is drawn as it was written, too.
  */
 @Composable
 internal fun RichTextScope.CommunityMarkdown(content: String) {
@@ -38,8 +39,9 @@ internal fun RichTextScope.CommunityMarkdown(content: String) {
     val context = LocalContext.current
     val links = LocalBuzzLinks.current
     val names = links?.roomNames.orEmpty()
-    val safe = remember(content, names) { communityMarkdownSource(content, names) }
-    val plain = remember(safe) { if (isPlainParagraph(safe)) richTextString { append(safe) } else null }
+    val tooMuch = remember(content) { isTooMuchMarkdown(content) }
+    val safe = remember(content, names) { if (tooMuch) content else communityMarkdownSource(content, names) }
+    val plain = remember(safe) { if (tooMuch || isPlainParagraph(safe)) richTextString { append(safe) } else null }
     if (plain != null) {
         Text(plain)
     } else {
@@ -108,3 +110,78 @@ private val ORDERED_ITEM = Regex("""^\d+[.)]""")
  */
 internal fun communityMarkdownSource(content: String, roomNames: Map<String, String>): String =
     SafeMarkdown.withoutImages(BuzzLinks.linkify(content) { buzzLinkLabel(it, roomNames) })
+
+/** The most characters of a message its row shows; "Copy" in its menu takes all of it. */
+internal const val MAX_SHOWN_CHARS = 20_000
+
+/** [text] as a row shows it: a longer one ends in "…", since a row is laid out as a whole while the user scrolls. */
+internal fun shownMessageText(text: String): String {
+    if (text.length <= MAX_SHOWN_CHARS) return text
+    val end = if (text[MAX_SHOWN_CHARS - 1].isHighSurrogate()) MAX_SHOWN_CHARS - 1 else MAX_SHOWN_CHARS
+    return text.substring(0, end) + "…"
+}
+
+/**
+ * Whether [source] has more parts or levels than the Markdown renderer can take. It turns the parsed
+ * text into its own tree by calling itself for every level and for every next part, and draws every
+ * quote and list in a quote or list inside the one around it, all on the main thread: thousands of
+ * them (the relay lets 256 KB through) end the app. Such a text shows as it was written.
+ */
+internal fun isTooMuchMarkdown(source: String): Boolean {
+    if (source.length > MAX_MARKDOWN_CHARS) return true
+    if (source.indices.count { mayStartAPart(source, it) } > MAX_MARKDOWN_MARKS) return true
+    var start = 0
+    while (start < source.length) {
+        if (opensTooDeep(source, start)) return true
+        val end = source.indexOf('\n', start)
+        if (end < 0) break
+        start = end + 1
+    }
+    return false
+}
+
+/** Line ends, Markdown's marks, and what autolinks turn into a link: an e-mail's `@`, `://` and `www.`. */
+private fun mayStartAPart(source: String, at: Int): Boolean = when (val c = source[at]) {
+    '\n', '@' -> true
+    '/' -> at > 0 && source[at - 1] == ':'
+    '.' -> at > 0 && source[at - 1].lowercaseChar() == 'w'
+    else -> c in MARKDOWN_CHARS
+}
+
+/**
+ * Whether the line at [start] opens too many quotes and lists in each other: by their marks (`>`,
+ * `-`, `+`, `*`, `1.`, `1)`), or by its indentation, two columns of which keep one more list open.
+ */
+private fun opensTooDeep(source: String, start: Int): Boolean {
+    var at = start
+    var columns = 0
+    var marks = 0
+    while (at < source.length) {
+        val c = source[at]
+        when {
+            c == ' ' -> columns++
+            c == '\t' -> columns += 4
+            c == '>' -> marks++
+            c in "-+*" && source.getOrNull(at + 1).endsMark() -> marks++
+            c in '0'..'9' -> {
+                var end = at
+                while (end < source.length && end - at < 9 && source[end] in '0'..'9') end++
+                if (source.getOrNull(end) != '.' && source.getOrNull(end) != ')' || !source.getOrNull(end + 1).endsMark()) return false
+                marks++
+                at = end
+            }
+            else -> return false
+        }
+        if (marks > MAX_MARKDOWN_DEPTH || columns > MAX_MARKDOWN_COLUMNS) return true
+        at++
+    }
+    return false
+}
+
+/** After a list's mark: a space, a tab or the line's end. */
+private fun Char?.endsMark(): Boolean = this == null || this == ' ' || this == '\t' || this == '\n'
+
+private const val MAX_MARKDOWN_CHARS = MAX_SHOWN_CHARS + 1
+private const val MAX_MARKDOWN_MARKS = 2_000
+private const val MAX_MARKDOWN_DEPTH = 16
+private const val MAX_MARKDOWN_COLUMNS = 100

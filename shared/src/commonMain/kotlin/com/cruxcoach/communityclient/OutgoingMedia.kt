@@ -216,7 +216,7 @@ object OutgoingMedia {
     private fun linkIn(content: String, url: String): String? {
         if (!content.contains(url)) return null
         val address = Regex.escape(url)
-        Regex("""!?\[(?:[^\[\]\\\n]|\\.)*]\(\s*<?$address>?(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)""").find(content)?.let { return it.value }
+        Regex(linkPatternTo(address)).find(content)?.let { return it.value }
         return Regex("""(?m)^[ \t]*<?$address>?[ \t]*$""").find(content)?.value?.trim()
     }
 
