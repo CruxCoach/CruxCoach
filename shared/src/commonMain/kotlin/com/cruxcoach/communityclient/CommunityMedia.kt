@@ -62,10 +62,17 @@ data class MediaAttachment(
     /** Width over height from `dim`, if it gave both. */
     val aspect: Float? get() = if (width != null && height != null) width.toFloat() / height else null
 
-    /** An app or program (an APK above all): its chip carries a warning. */
+    /**
+     * An app or program (an APK above all): its chip carries a warning. The server stores whatever
+     * it does not recognise as `.bin`, plain text too. That warns as well, unless the name, which
+     * the file is saved under, says it is text or data.
+     */
     val isExecutable: Boolean
-        get() = (mime != null && mime in EXECUTABLE_TYPES) || ref.ext in EXECUTABLE_EXTENSIONS ||
-            (filename?.substringAfterLast('.', "")?.lowercase() ?: "") in EXECUTABLE_EXTENSIONS
+        get() {
+            val named = filename?.substringAfterLast('.', "")?.lowercase().orEmpty()
+            return (mime != null && mime in EXECUTABLE_TYPES) || named in EXECUTABLE_EXTENSIONS ||
+                (ref.ext in EXECUTABLE_EXTENSIONS && !(ref.ext == UNRECOGNISED && named in TEXT_EXTENSIONS))
+        }
 
     companion object {
         /** Images shown inline. A GIF shows as a still: the app has no GIF decoder. */
@@ -84,6 +91,13 @@ data class MediaAttachment(
             "apk", "apks", "apkm", "xapk", "aab", "dex", "jar", "exe", "msi", "msix", "appx", "com", "scr", "bat",
             "cmd", "ps1", "vbs", "vbe", "js", "jse", "wsf", "hta", "lnk", "sh", "run", "bin", "elf", "so", "dll",
             "deb", "rpm", "dmg", "pkg", "app", "appimage",
+        )
+        /** The server's extension for bytes it does not recognise. */
+        private const val UNRECOGNISED = "bin"
+
+        /** Text and data that no system runs. Short on purpose: what is not listed keeps the warning. */
+        private val TEXT_EXTENSIONS = setOf(
+            "txt", "md", "log", "csv", "tsv", "json", "geojson", "xml", "yaml", "yml", "gpx", "tcx", "kml", "fit", "ics", "vcf", "srt",
         )
         private val EXECUTABLE_TYPES = setOf(
             "application/vnd.android.package-archive", "application/x-msdownload", "application/x-dosexec",
