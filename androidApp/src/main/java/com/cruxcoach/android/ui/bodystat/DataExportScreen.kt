@@ -228,8 +228,7 @@ fun DataExportScreen(
                 )
             }
 
-            val exportEnabled = !state.isExporting &&
-                state.exportCategories.intersect(categoriesFor(state.exportFormat)).isNotEmpty()
+            val exportEnabled = !state.isExporting && state.writtenCategories.isNotEmpty()
 
             Button(
                 onClick = {
