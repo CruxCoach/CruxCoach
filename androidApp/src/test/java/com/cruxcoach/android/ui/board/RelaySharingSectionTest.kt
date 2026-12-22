@@ -89,28 +89,14 @@ class RelaySharingSectionTest {
         verify(exactly = 1) { relay.requestEnable() }
     }
 
-    @Test fun `the card says the climber's name, the advertised name stays the Bluetooth name`() {
-        runBlocking {
-            preferences.setRelayDisclosureSeen()
-            preferences.setRelayManualStart(false)
-        }
-        render(
-            CruxRelayState(enabled = true, clientCount = 1, advertisedName = "Kilter Board@3", boardName = "Kilter Board #123"),
-            ownName = "Cave",
-        )
-        val app = RuntimeEnvironment.getApplication()
-        compose.onNodeWithText(app.getString(R.string.relay_chip_text, isolated("Cave"), 1)).assertIsDisplayed()
-        compose.onNodeWithText(app.getString(R.string.relay_advertised_as, "Kilter Board@3")).assertIsDisplayed()
-    }
-
-    private fun render(state: CruxRelayState = CruxRelayState(), ownName: String? = null) {
+    private fun render(state: CruxRelayState = CruxRelayState()) {
         every { relay.state } returns MutableStateFlow(state)
         every { relay.disclosureSeen } returns
             preferences.relayDisclosureSeen.onEach { seenRead = true }
         every { relay.manualStart } returns
             preferences.relayManualStart.onEach { manualStartRead = true }
         compose.setContent {
-            MaterialTheme { RelaySharingSection(singleConnectBoard(), RelayShareViewModel(relay), ownName) }
+            MaterialTheme { RelaySharingSection(singleConnectBoard(), RelayShareViewModel(relay)) }
         }
         // Assert on the stored answers, not on the "not read yet" values the card starts with.
         compose.waitUntil(WAIT_MS) { seenRead && manualStartRead }
