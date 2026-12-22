@@ -35,6 +35,8 @@ jobs:
           EOF
       - name: Validate feature identity tooling
         run: python3 -m unittest discover -s scripts -p '*_test.py'
+      - name: Fetch Robolectric's Android runtimes, with retries
+        run: scripts/ci_fetch_robolectric.sh
       - name: Unit tests
         run: ./gradlew :shared:testDebugUnitTest :androidApp:testDebugUnitTest --console=plain
       - name: Compile debug APK

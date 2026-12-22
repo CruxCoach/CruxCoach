@@ -1,0 +1,117 @@
+import collections
+import hashlib
+import http.server
+import os
+import re
+import subprocess
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "scripts/ci_fetch_robolectric.sh"
+JARS = ROOT / "scripts/robolectric-jars.txt"
+SDK_OF_ANDROID = {"9": 28, "10": 29, "11": 30, "12": 31, "12.1": 32, "13": 33, "14": 34, "15": 35}
+
+
+class Repository(http.server.BaseHTTPRequestHandler):
+    """A Maven repository that answers a path with 429 as often as `busy` says, then with its file."""
+
+    files: dict = {}
+    busy: collections.Counter = collections.Counter()
+    asked: collections.Counter = collections.Counter()
+
+    def do_GET(self):
+        name = self.path.rsplit("/", 1)[-1]
+        self.asked[name] += 1
+        if self.asked[name] <= self.busy[name]:
+            self.send_response(429)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        body = self.files[name]
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_):
+        pass
+
+
+class FetchRobolectricTest(unittest.TestCase):
+    def setUp(self):
+        Repository.files, Repository.busy, Repository.asked = {}, collections.Counter(), collections.Counter()
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Repository)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.temp = tempfile.TemporaryDirectory()
+        self.local = Path(self.temp.name) / "m2"
+        self.list = Path(self.temp.name) / "jars.txt"
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.temp.cleanup()
+
+    def serve(self, version, body, busy=0, sha256=None):
+        name = f"android-all-instrumented-{version}.jar"
+        Repository.files[name] = body
+        Repository.busy[name] = busy
+        with self.list.open("a") as out:
+            out.write(f"{version} {sha256 or hashlib.sha256(body).hexdigest()}\n")
+        return self.local / "org/robolectric/android-all-instrumented" / version / name
+
+    def fetch(self, retries=2):
+        return subprocess.run(
+            [str(SCRIPT), str(self.list)],
+            env={
+                **os.environ,
+                "ROBOLECTRIC_BASE_URL": f"http://127.0.0.1:{self.server.server_address[1]}",
+                "ROBOLECTRIC_LOCAL_REPO": str(self.local),
+                "ROBOLECTRIC_RETRIES": str(retries),
+            },
+            capture_output=True, text=True, timeout=60,
+        )
+
+    def test_a_429_is_tried_again_and_a_present_file_is_not_fetched(self):
+        jar = self.serve("1-x", b"one", busy=1)
+        self.assertEqual(0, self.fetch().returncode)
+        self.assertEqual(b"one", jar.read_bytes())
+        self.assertEqual(2, Repository.asked[jar.name])
+
+        result = self.fetch()
+        self.assertEqual(0, result.returncode)
+        self.assertIn("present  1-x", result.stdout)
+        self.assertEqual(2, Repository.asked[jar.name])
+
+    def test_a_runtime_that_stays_out_of_reach_is_a_warning_and_the_next_one_still_comes(self):
+        gone = self.serve("1-x", b"one", busy=99)
+        there = self.serve("2-x", b"two")
+        result = self.fetch(retries=0)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("::warning::", result.stdout)
+        self.assertFalse(gone.exists())
+        self.assertEqual(b"two", there.read_bytes())
+
+    def test_a_wrong_checksum_fails_and_leaves_no_file(self):
+        jar = self.serve("1-x", b"tampered", sha256="0" * 64)
+        result = self.fetch()
+        self.assertEqual(1, result.returncode)
+        self.assertIn("::error::", result.stdout)
+        self.assertEqual([], list(jar.parent.iterdir()))
+
+    def test_the_list_covers_every_sdk_the_tests_use_and_this_robolectric(self):
+        text = JARS.read_text()
+        listed = {SDK_OF_ANDROID[line.split("-")[0]] for line in text.splitlines() if line and not line.startswith("#")}
+        used = {35}  # the target SDK, for a test that names none
+        for source in [*(ROOT / "androidApp/src/test").rglob("*.kt"), *(ROOT / "shared/src").rglob("*Test.kt")]:
+            for sdks in re.findall(r"\bsdk = \[([0-9, ]+)]", source.read_text(encoding="utf-8")):
+                used |= {int(sdk) for sdk in sdks.split(",")}
+        self.assertEqual(set(), used - listed)
+        version = re.search(r'^robolectric = "([^"]+)"', (ROOT / "gradle/libs.versions.toml").read_text(), re.M).group(1)
+        self.assertIn(f"Robolectric {version} ", text)
+
+
+if __name__ == "__main__":
+    unittest.main()
