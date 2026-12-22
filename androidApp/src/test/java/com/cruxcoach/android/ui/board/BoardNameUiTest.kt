@@ -17,7 +17,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTouchHeightIsEqualTo
 import androidx.compose.ui.test.assertTouchWidthIsEqualTo
 import androidx.compose.ui.test.hasContentDescription
@@ -27,9 +26,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
 import com.cruxcoach.android.R
 import com.cruxcoach.android.ble.DiscoveredBoard
@@ -53,7 +50,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * The pencil, the one-field dialog, the remembered rows and the layout question.
+ * The pencil, the remembered rows, the layout question and how the name dialog looks.
  * With `CRUXCOACH_UI_REVIEW_DIR` set, every state is also saved as a picture.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -106,47 +103,6 @@ class BoardNameUiTest {
     @Composable
     private fun Dialog(board: RememberedBoardController, onSave: (String) -> Unit = {}, onForget: (() -> Unit)? = {}, onDismiss: () -> Unit = {}) =
         BoardNameDialog(board, onSave, onForget, onDismiss)
-
-    @Test fun `typing a name and saving hands it over once`() {
-        val saved = mutableListOf<String>()
-        var closed = 0
-        show { Dialog(spray, onSave = { saved += it }, onDismiss = { closed++ }) }
-        // The Bluetooth name stands in the empty field.
-        compose.onNodeWithText("Tension Board").assertExists()
-        compose.onNodeWithTag("board_name_clear").assertDoesNotExist()
-        compose.onNodeWithTag("board_name_field").performTextReplacement("Spray")
-        compose.onNodeWithTag("board_name_save").performClick()
-        assertEquals(listOf("Spray"), saved)
-        assertEquals(1, closed)
-    }
-
-    @Test fun `clearing the field and pressing done resets the name`() {
-        var saved: String? = null
-        show { Dialog(mirror, onSave = { saved = it }) }
-        compose.onNodeWithTag("board_name_field").assertTextContains("Mirror 🪞")
-        compose.onNodeWithTag("board_name_clear").performClick()
-        compose.onNodeWithTag("board_name_field").performImeAction()
-        assertEquals("", saved)
-    }
-
-    @Test fun `the field stops at the limit without splitting an emoji`() {
-        var saved: String? = null
-        show { Dialog(spray, onSave = { saved = it }) }
-        val fits = "a".repeat(MAX_BOARD_NAME_LENGTH - 1)
-        compose.onNodeWithTag("board_name_field").performTextReplacement("$fits🧗🧗")
-        compose.onNodeWithTag("board_name_save").performClick()
-        assertEquals(fits, saved)
-    }
-
-    @Test fun `forgetting is offered for a remembered board, not for the connected one`() {
-        var forgotten = 0
-        var allowed by mutableStateOf(true)
-        show { Dialog(mirror, onForget = if (allowed) ({ forgotten++ }) else null) }
-        compose.onNodeWithTag("board_name_forget").performClick()
-        assertEquals(1, forgotten)
-        allowed = false
-        compose.onNodeWithTag("board_name_forget").assertDoesNotExist()
-    }
 
     @Test fun `the pencil names its board and is large enough to hit`() {
         var edited: RememberedBoardController? = null

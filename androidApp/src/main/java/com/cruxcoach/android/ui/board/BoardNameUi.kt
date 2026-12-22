@@ -31,18 +31,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
@@ -60,7 +54,6 @@ import com.cruxcoach.android.data.setup
 import com.cruxcoach.android.data.shownName
 import com.cruxcoach.android.ui.settings.boardSetupLabel
 import com.cruxcoach.android.ui.theme.OrangeAccent
-import kotlinx.coroutines.flow.first
 
 /** A name inside a sentence: a right-to-left name must not reorder the words around it. */
 internal fun isolated(name: String): String = "\u2068$name\u2069"
@@ -93,18 +86,11 @@ internal fun BoardNameDialog(
         val name = board.customName.orEmpty()
         mutableStateOf(TextFieldValue(name, TextRange(name.length)))
     }
-    val focus = remember { FocusRequester() }
     val save = { onSave(value.text); onDismiss() }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.board_name_title), fontWeight = FontWeight.Bold) },
         text = {
-            // Not before the dialog's own window has the focus: earlier the keyboard may stay away.
-            val window = LocalWindowInfo.current
-            LaunchedEffect(window) {
-                snapshotFlow { window.isWindowFocused }.first { it }
-                focus.requestFocus()
-            }
             // Scrolls: with the keyboard open and a large font little height is left.
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 OutlinedTextField(
@@ -131,7 +117,7 @@ internal fun BoardNameDialog(
                     ),
                     keyboardActions = KeyboardActions(onDone = { save() }),
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().focusRequester(focus).testTag("board_name_field"),
+                    modifier = Modifier.fillMaxWidth().testTag("board_name_field"),
                 )
                 if (onForget != null) {
                     TextButton(
