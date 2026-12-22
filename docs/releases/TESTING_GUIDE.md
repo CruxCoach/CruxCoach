@@ -86,14 +86,15 @@ real content; delete it afterwards.
 
 ## Short and full version
 
-Times are for one phone and somebody who knows the app; waiting for downloads is not included. A row
-marked **S** in the checklists belongs to the short version.
+Times are for one phone and somebody who knows the app; waiting for downloads is not included. The
+times of list U and of the S rows in list C were measured in the 0.2.6 run, the others are estimates:
+correct them when you know better. A row marked **S** in the checklists belongs to the short version.
 
 | | Contains | Time |
 |---|---|---|
-| **Short** | All rows marked S | about 75 minutes |
-| **Full** | Every row on one phone, the S rows on a second one | about 5 hours, better in two sessions |
-| **Wall** | Checklist W | about 20 minutes per board type |
+| **Short** | All rows marked S | about 2 hours, half of it for U |
+| **Full** | Every row on one phone, the S rows on a second one | about 6 hours, better in two sessions |
+| **Wall** | Checklists W and N | about 30 minutes per board type |
 
 - A release with new features, a database change or a new library: **full**.
 - A fix release: **short**, plus every row of the areas the fixes touch.
@@ -115,16 +116,17 @@ Also stop when the same build gives different results in the same check and nobo
 Each row has an id for the record. "Risk" says why the row exists. Texts in *italics* are the English
 labels of the app.
 
-### U. Upgrade from the last release (15 minutes)
+### U. Upgrade from the last release (55 minutes: 25 to enter the data, 30 to compare)
 
-The most important list: everybody who has the app takes this way.
+The most important list: everybody who has the app takes this way. The catalogues of three boards take
+about 25 minutes more to arrive; F7 fits into that time.
 
 | Id | Steps | Expected | Risk |
 |---|---|---|---|
 | U1 **S** | Install the last release, finish the first steps, import the test data, light or log something, note the counts in *Logbook* and *Statistics*. Export the data | — | Starting point |
 | U2 **S** | Install the new build over it, without uninstalling. Open the app | It starts on the same board. "What's new" shows once, for this version only | Database migration, version code |
 | U3 **S** | Close "What's new" by its button. End the app, open it again | It does not show again | |
-| U4 **S** | Compare the counts, open three old entries, export again and compare both exports | Nothing missing, nothing changed that the changelog does not explain | Migration, changed counting rules |
+| U4 **S** | Export again **before you change anything** and compare both files entry by entry. Then compare the counts and open three old entries | Nothing missing, nothing changed that the changelog does not explain | Migration, changed counting rules |
 | U5 **S** | Go through the settings pages | Every setting is as before, new ones have the documented default | Lost preferences |
 | U6 | Playlists, favourites, notes, own climbs, training plan, food diary, body values | All there | Each has its own tables |
 | U7 | Update while a download or an import runs; update with little free storage | The app starts, the work goes on or says what to do | Interrupted migration |
@@ -141,6 +143,7 @@ The most important list: everybody who has the app takes this way.
 | F4 | *Restore a backup* in the first steps, with a test account | Same data as on the other phone | |
 | F5 | Each import offered in the first steps, with the test files | Counts match the file; a second import adds nothing twice | Duplicates |
 | F6 | The first steps with the largest font and in every language | No text cut off, every button reachable | |
+| F7 | While catalogues still load: open the climb editor, set holds and a name, *Save as draft*, tap again | The editor says that it waits; afterwards the draft is there once | A locked database, saved twice |
 
 ### A. Everywhere in the app (15 minutes)
 
@@ -150,7 +153,7 @@ The most important list: everybody who has the app takes this way.
 | A2 **S** | *Appearance & language*: every language, light and dark | No text in the wrong language, everything readable | |
 | A3 **S** | A dialog with a text field while the keyboard is open, at least one per area | The cursor is at the end of the text, the buttons are above the keyboard | Easy to break, easy to miss |
 | A4 | Turn the phone, and change the font size while a screen with input is open | Input stays, nothing overlaps | |
-| A5 | Developer option "Don't keep activities", or end the process in the background, then come back | Same place, text still there | Lost state |
+| A5 | Developer option "Don't keep activities", or end the process in the background, then come back | Same place, text still there, and everything drawn as after a normal start (for example the colours of the grades) | Lost state; values that only one page computes |
 | A6 | Three-button navigation: sheets and lists down to the last row | The last row and every button are above the bar | |
 | A7 | Screen reader on the board browser, a climb and the settings | Every control says what it does | |
 
@@ -178,7 +181,7 @@ The most important list: everybody who has the app takes this way.
 | L4 | A playlist: create, order, start, light or skip, pause, finish | The summary matches what was logged | |
 | L5 | Day recap: open and share, cancel | Matches the logbook | |
 
-### C. Community (20 minutes)
+### C. Community (20 minutes, the S rows 11)
 
 Two accounts. Say in a test room that you are testing.
 
@@ -216,6 +219,7 @@ Two accounts. Say in a test room that you are testing.
 | D4 | Each board account: connect, import, import again, disconnect | Nothing twice; disconnecting deletes the stored login | |
 | D5 | *Delete local data*, one kind after the other | Exactly this kind is gone | |
 | D6 | No network, a network without internet, a slow network | Clear messages, no endless spinner | Missing time limits |
+| D7 | Each export format: compare the message with what is in the file | The message counts what the file has; it says where a full backup is | A partial export taken for a backup |
 
 ### W. At a wall (20 minutes per board type)
 
@@ -231,6 +235,24 @@ With a simulated board first. A real wall is the only proof for the colours and 
 | W6 | A playlist at the wall, with rests | Every climb lights, logs land on the right one | |
 | W7 | Two walls of one brand in range | Each can be told apart, the app connects to the chosen one | |
 | W8 | What this release changes for boards, step by step from the changelog | As described there | |
+
+### N. Names and remembered boards (10 minutes, 10 more with two boards)
+
+Every board the app was connected to is remembered, can carry a name of your own and keeps the layout and
+size last used on it. One board or a simulated one is enough for N1 to N7.
+
+| Id | Steps | Expected | Risk |
+|---|---|---|---|
+| N1 **S** | Connect from the climb list | No more taps and no slower than in the last release; the sheet closes by itself | The main path of every session |
+| N2 **S** | Open the sheet, tap the pencil, enter a name, save. Light a climb | The sheet shows the name, the climb lights as before | The own name used where the Bluetooth name is needed |
+| N3 | A name with emoji, a very long one, one written from right to left; the same with the largest font | At most 40 characters, no broken emoji, the pencil stays in reach | |
+| N4 | Empty the name; forget the board; restart the app | The Bluetooth name is back; a forgotten board stays away until the next connect | |
+| N5 | Disconnect, switch the board off, open the sheet | The board is listed under *Remembered boards* | |
+| N6 **S** | Disconnect, set another layout, connect | The sheet stays open and shows both layouts. *Switch* changes the list and stays connected, *Keep* stores the current one. Nothing changes before the tap, and the next connect does not ask | Wrong holds light after a silent switch |
+| N7 | Change the layout while connected, connect again. Then connect from the editor, a playlist and PaintBox with another layout set | The app disconnects on the change and does not ask afterwards; in the other places there is no question and what is open stays | |
+| N8 | Two boards with the same Bluetooth name: name both, tap one, then the other. Repeat after both were without power | The board you tapped lights, and both names are still on the right board | A controller that changes its address |
+| N9 | Share the board with a second phone | The second phone never shows your name for it | Privacy |
+| N10 **S** | Update from a release that remembered one board only | The board is still remembered | Stored settings of the old format |
 
 ### R. The release itself (30 minutes, without a phone)
 
@@ -290,11 +312,15 @@ a bad release is always a newer one.
   fast as the real app. Measure speed there, after the app has been opened a few times.
 - **The phone's own switches change more than you want.** Airplane mode ends Bluetooth, too. Block the
   network for the app alone where you can, and undo it afterwards.
+  With adb, for one app: `cmd connectivity set-chain3-enabled true`, then
+  `cmd connectivity set-package-networking-enabled false <package>`. Set both back at the end.
 - **Swiping the app away is not the same as Android ending it.** Some phones block background work after
-  a swipe. For "Android ended the app", end the process while the app is in the background.
+  a swipe, and so does a forced stop. For "Android ended the app", leave the app and use `am kill <package>`.
 - **Background work may come late.** Android delays it in the pocket and when the battery is low. Note
   the waiting time, do not just tick "arrived".
 - **Tapping fixed coordinates goes wrong** when a list moves. Look first, then tap.
+- **Different climbs share a name.** Compare lists by id or setter, not by name. A logged climb that the
+  catalogue has marked as deleted is missing in the board browser; that is right.
 - **Catalogues change every day.** A count from yesterday can differ today. Compare on the same phone,
   shortly one after the other.
 - **A green run can belong to an older commit.** Compare the commit, not the colour.
