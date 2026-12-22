@@ -182,6 +182,6 @@ private fun opensTooDeep(source: String, start: Int): Boolean {
 private fun Char?.endsMark(): Boolean = this == null || this == ' ' || this == '\t' || this == '\n'
 
 private const val MAX_MARKDOWN_CHARS = MAX_SHOWN_CHARS + 1
-private const val MAX_MARKDOWN_MARKS = 2_000
+private const val MAX_MARKDOWN_MARKS = 1_000
 private const val MAX_MARKDOWN_DEPTH = 16
 private const val MAX_MARKDOWN_COLUMNS = 100

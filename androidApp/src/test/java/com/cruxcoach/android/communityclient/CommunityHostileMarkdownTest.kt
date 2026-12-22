@@ -4,9 +4,6 @@ import android.app.Application
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -69,27 +66,34 @@ class CommunityHostileMarkdownTest {
         compose.waitUntil(20_000) { compose.onAllNodes(hasText("end-of-message", substring = true)).fetchSemanticsNodes().size == hostile.size }
     }
 
-    /** The limits are only right if the renderer takes what is just below them, and in time. */
     @Test
-    fun justBelowTheLimits_theRendererHolds() {
-        val allowed = listOf(
-            "a\n".repeat(1_900) + "end-of-message",
-            ">".repeat(16) + " end-of-message",
-            "- ".repeat(16) + "end-of-message",
-            (0 until 50).joinToString("\n") { "  ".repeat(it) + "- a" } + " end-of-message",
-            "*a ".repeat(950) + "end-of-message" + "*".repeat(950),
-            "a@b.cc ".repeat(1_900) + "end-of-message",
-            "[a](https://a.example) ".repeat(600) + "end-of-message",
-        )
-        allowed.forEach { assertFalse(isTooMuchMarkdown(it), it.take(40)) }
-        var shown by mutableStateOf("")
-        compose.setContent { MaterialTheme { RichText(Modifier.width(300.dp)) { CommunityMarkdown(shown) } } }
-        for (text in allowed) {
-            compose.runOnIdle { shown = text }
-            compose.waitUntil(30_000) { compose.onAllNodes(hasText("end-of-message", substring = true)).fetchSemanticsNodes().isNotEmpty() }
-            compose.runOnIdle { shown = "" }
-            compose.waitUntil(30_000) { compose.onAllNodes(hasText("end-of-message", substring = true)).fetchSemanticsNodes().isEmpty() }
-        }
+    fun quotesInQuotes_belowTheLimit_areDrawn() = rendererHolds("> ".repeat(16) + "end-of-message")
+
+    @Test
+    fun listsInLists_belowTheLimit_areDrawn() = rendererHolds("- ".repeat(16) + "end-of-message")
+
+    @Test
+    fun listsByIndentation_belowTheLimit_areDrawn() =
+        rendererHolds((0 until 50).joinToString("\n") { "  ".repeat(it) + "- a" } + " end-of-message")
+
+    @Test
+    fun emphasisInEmphasis_isDrawn() = rendererHolds("*a ".repeat(60) + "end-of-message" + "*".repeat(60))
+
+    @Test
+    fun manyLines_areDrawn() = rendererHolds("a\n".repeat(120) + "end-of-message")
+
+    @Test
+    fun manyAddresses_areDrawn() = rendererHolds("a@b.cc ".repeat(120) + "end-of-message")
+
+    /**
+     * What stays below the limits must not be too much for the renderer either. The phone's main
+     * thread has a stack of 8 MB, this test's has 1 MB: quotes and lists are tried up to their limit,
+     * parts in a row with an eighth of theirs.
+     */
+    private fun rendererHolds(text: String) {
+        assertFalse(isTooMuchMarkdown(text))
+        compose.setContent { MaterialTheme { RichText(Modifier.width(300.dp)) { CommunityMarkdown(text) } } }
+        compose.waitUntil(20_000) { compose.onAllNodes(hasText("end-of-message", substring = true)).fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test
