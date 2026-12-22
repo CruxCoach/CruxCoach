@@ -72,7 +72,9 @@ class BoardBrowserFilterCombinationsTest {
     }
     private val personal = FakePersonalBoardRepository()
 
-    @Before fun setUp() = Dispatchers.setMain(UnconfinedTestDispatcher())
+    private val main = UnconfinedTestDispatcher()
+
+    @Before fun setUp() = Dispatchers.setMain(main)
     @After fun tearDown() = Dispatchers.resetMain()
 
     @Test
@@ -161,14 +163,20 @@ class BoardBrowserFilterCombinationsTest {
         viewModel.filter()
         viewModel.awaitClimbs("name+hold", "name", "hold", "neither")
 
-        viewModel.updateSearchQuery("needle")
+        viewModel.type("needle")
         viewModel.awaitClimbs("name+hold", "name")
 
         viewModel.applyHold(HOLD)
         viewModel.awaitClimbs("name+hold")
 
-        viewModel.updateSearchQuery("")
+        viewModel.type("")
         viewModel.awaitClimbs("name+hold", "hold")
+    }
+
+    /** The search waits for a pause in typing, on the test clock of the main dispatcher. */
+    private fun BoardBrowserViewModel.type(query: String) {
+        updateSearchQuery(query)
+        main.scheduler.advanceTimeBy(TYPING_PAUSE_MS)
     }
 
     private fun BoardBrowserViewModel.applyHold(placementId: Int) {
@@ -260,6 +268,7 @@ class BoardBrowserFilterCombinationsTest {
     }
 
     private companion object {
+        const val TYPING_PAUSE_MS = 500L
         const val HOLD = 1100
         const val USES_HOLD = "p1079r12p1100r13p1200r14"
         const val OTHER_HOLDS = "p1079r12p1150r13p1200r14"
