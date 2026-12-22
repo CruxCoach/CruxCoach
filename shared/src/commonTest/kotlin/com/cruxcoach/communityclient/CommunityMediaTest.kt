@@ -206,6 +206,20 @@ class CommunityMediaTest {
         assertEquals("${hash.take(8)}.pdf", pdf.name)
     }
 
+    /** The server stores what it does not recognise as `.bin`: plain text, but unknown programs too. */
+    @Test
+    fun filesTheServerDoesNotRecognise_warnUnlessTheNameSaysTextOrData() {
+        fun warns(filename: String?, ext: String = "bin", mime: String = "application/octet-stream") =
+            MessageMedia.of("", listOf(imeta(*listOfNotNull("url ${url(ext = ext)}", "m $mime", filename?.let { "filename $it" }).toTypedArray())), endpoint)
+                .attachments.single().isExecutable
+        for (name in listOf("notes.txt", "Topo.GPX", "logbook.csv", "backup 2026.json")) assertFalse(warns(name), name)
+        for (name in listOf(null, "setup", "tool.py", "notes.txt.exe", "notes.exe.", "notes.txt\u200B", "a.txt b")) assertTrue(warns(name), name)
+        // The name only speaks for bytes the server did not recognise.
+        assertTrue(warns("notes.txt", ext = "exe"))
+        assertTrue(warns("notes.txt", ext = "apk"))
+        assertTrue(warns("notes.txt", mime = "application/x-msdownload"))
+    }
+
     @Test
     fun badFields_areLeftOut() {
         val image = MessageMedia.of(
