@@ -155,8 +155,9 @@ internal fun MessageRow(
             } else {
                 // Attachments from the newest edit's imeta; their links leave the text.
                 val media = LocalCommunityMedia.current
-                val shown = remember(media, message.displayContent, message.carriedTags) { media?.store?.media(message.displayContent, message.carriedTags) }
-                val text = shown?.text ?: message.displayContent
+                val content = remember(message.displayContent) { shownMessageText(message.displayContent) }
+                val shown = remember(media, content, message.carriedTags) { media?.store?.media(content, message.carriedTags) }
+                val text = shown?.text ?: content
                 val attachments = shown?.attachments.orEmpty()
                 if (text.isNotBlank() || (attachments.isEmpty() && onTheWay == null)) RichText(style = linkStyle()) { CommunityMarkdown(text) }
                 if (media != null && attachments.isNotEmpty()) MessageAttachments(attachments, media)
