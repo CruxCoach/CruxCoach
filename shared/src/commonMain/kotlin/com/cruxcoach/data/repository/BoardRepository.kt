@@ -29,6 +29,15 @@ enum class ClimbSortField {
      *  is independently random per page — scrolling yields more random results
      *  rather than a stable shuffled list. Adequate for browsing-for-discovery. */
     RANDOM,
+    /** The climber's own log at the browsed angle. Ascending, the climbs never
+     *  logged there lead, the most popular first, and the logged ones follow
+     *  from the longest ago to the latest; descending, the latest logged climb
+     *  leads and the never logged ones close the list. The dates live in the
+     *  encrypted logbook, not in the board DB, so no query orders by them: the
+     *  browser puts this order together itself (`lastClimbedBrowsePage`), and
+     *  a repository asked for it pages by sends, like any field it has no
+     *  query for. */
+    LAST_CLIMBED,
 }
 enum class SortDirection { ASC, DESC }
 
@@ -573,6 +582,39 @@ interface BoardClimbQueries {
      *  VM's UUID-shuffle cache for RANDOM sort — load once per filter
      *  signature, shuffle in Kotlin, paginate over the cached list. */
     fun getAllBrowseMatchingUuids(angle: Int, layoutId: Int, boardBrand: String, minDifficulty: Double, maxDifficulty: Double, minAscensionists: Int, climbType: ClimbTypeFilter, selProductSizeId: Int = 0, hsmExcludedMask: Long = 0, showUngraded: Boolean = false): List<String>
+    /** The rows of the browse match set — the set [searchClimbsSorted] pages and
+     *  [getAllBrowseMatchingUuids] lists — that are among [uuids], in no
+     *  particular order. For a short uuid list such as the climber's own
+     *  logbook: listing the whole match set of a large catalogue takes seconds,
+     *  which is all this default does. */
+    fun getBrowseMatchesAmongUuids(
+        uuids: Collection<String>, angle: Int, layoutId: Int, boardBrand: String, minDifficulty: Double,
+        maxDifficulty: Double, minAscensionists: Int, climbType: ClimbTypeFilter, selProductSizeId: Int = 0,
+        hsmExcludedMask: Long = 0, showUngraded: Boolean = false,
+    ): List<ClimbWithStats> {
+        if (uuids.isEmpty()) return emptyList()
+        val matching = getAllBrowseMatchingUuids(
+            angle, layoutId, boardBrand, minDifficulty, maxDifficulty, minAscensionists, climbType,
+            selProductSizeId, hsmExcludedMask, showUngraded,
+        ).toHashSet()
+        val among = uuids.filter { it in matching }
+        return if (among.isEmpty()) emptyList() else getClimbsByUuids(among, angle)
+    }
+
+    /** [getBrowseMatchesAmongUuids] for a name search: the rows [searchClimbsByName]
+     *  pages and [getAllSearchMatchingUuids] lists that are among [uuids]. */
+    fun getSearchMatchesAmongUuids(
+        uuids: Collection<String>, query: String, angle: Int, layoutId: Int, boardBrand: String,
+        climbType: ClimbTypeFilter, selProductSizeId: Int = 0, hsmExcludedMask: Long = 0,
+    ): List<ClimbWithStats> {
+        if (uuids.isEmpty()) return emptyList()
+        val matching = getAllSearchMatchingUuids(
+            query, angle, layoutId, boardBrand, climbType, selProductSizeId, hsmExcludedMask,
+        ).toHashSet()
+        val among = uuids.filter { it in matching }
+        return if (among.isEmpty()) emptyList() else getClimbsByUuids(among, angle)
+    }
+
     /** Find climb UUIDs whose frames contain the given placement ID. Brand-scoped
      *  so a board only matches its own climbs (layout_id collides across boards). */
     fun searchClimbUuidsByHold(holdPattern: String, angle: Int, layoutId: Int, boardBrand: String, minDifficulty: Double, maxDifficulty: Double, minAscensionists: Int, climbType: ClimbTypeFilter): List<String>

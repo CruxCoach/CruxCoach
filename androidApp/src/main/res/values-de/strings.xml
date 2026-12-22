@@ -839,6 +839,7 @@
     <string name="board_filter_info_sort_moves">Sortiert nach der Anzahl der Kletterzüge eines Boulders.</string>
     <string name="board_filter_info_sort_random">Mischt die passenden Boulder in zufälliger Reihenfolge.</string>
     <string name="board_filter_info_sort_newest">Sortiert nach dem Erstelldatum der Boulder. Absteigend stehen die neuesten zuerst.</string>
+    <string name="board_filter_info_sort_last_climbed">Dein eigenes Logbuch an diesem Winkel, Begehungen und Versuche. Zuerst stehen Boulder, die du noch nie geklettert bist, die beliebtesten vorn, danach die, die am längsten her sind.</string>
     <string name="board_filter_sort">Sortierung</string>
     <string name="board_filter_sort_asc">Aufsteigend</string>
     <string name="board_filter_sort_desc">Absteigend</string>
@@ -1694,6 +1695,10 @@
     <!-- A new random order: the button above the list while it is sorted at random, and in the filter -->
     <string name="board_reshuffle">Neu mischen</string>
     <string name="board_sort_newest">Neueste</string>
+    <string name="board_sort_last_climbed">Lange nicht geklettert</string>
+    <!-- The two ends of the "Not climbed for long" order, in place of ascending and descending -->
+    <string name="board_sort_last_climbed_longest_ago">Am längsten her</string>
+    <string name="board_sort_last_climbed_latest">Zuletzt geklettert</string>
     <string name="board_sort_grade">Grad</string>
     <string name="board_sort_name">Name</string>
     <string name="board_filter_info_sort_grade">Sortiert nach dem Grad im gewählten Winkel. Aufsteigend stehen die leichtesten zuerst.</string>

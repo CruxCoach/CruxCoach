@@ -840,6 +840,7 @@
     <string name="board_filter_info_sort_moves">Sorts by the number of climbing moves in a problem.</string>
     <string name="board_filter_info_sort_random">Shuffles the matching climbs into a random order.</string>
     <string name="board_filter_info_sort_newest">The date the climb was created — descending shows the newest first.</string>
+    <string name="board_filter_info_sort_last_climbed">Your own log at this angle, sends and attempts. Climbs you have never climbed come first, the most popular leading, then the ones you climbed longest ago.</string>
     <string name="board_filter_sort">Sort</string>
     <string name="board_filter_sort_asc">Ascending</string>
     <string name="board_filter_sort_desc">Descending</string>
@@ -1653,6 +1654,10 @@
     <!-- A new random order: the button above the list while it is sorted at random, and in the filter -->
     <string name="board_reshuffle">Shuffle again</string>
     <string name="board_sort_newest">Newest</string>
+    <string name="board_sort_last_climbed">Not climbed for long</string>
+    <!-- The two ends of the "Not climbed for long" order, in place of ascending and descending -->
+    <string name="board_sort_last_climbed_longest_ago">Longest ago</string>
+    <string name="board_sort_last_climbed_latest">Last climbed</string>
     <string name="board_sort_grade">Grade</string>
     <string name="board_sort_name">Name</string>
     <string name="board_filter_info_sort_grade">Sorts by the grade at the selected angle. Ascending shows the easiest first.</string>

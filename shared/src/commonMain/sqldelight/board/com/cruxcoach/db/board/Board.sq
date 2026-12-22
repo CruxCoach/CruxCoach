@@ -2947,3 +2947,29 @@ FROM community_climb_dead_letters;
 -- Same search predicates as searchRandom; shuffle these identities once per query.
 searchAllMatchingUuids:
 SELECT uuid FROM climb_browse WHERE layout_id = :layoutId AND board_brand = :boardBrand AND (name LIKE '%' || :query || '%' OR setter_username LIKE '%' || :query || '%') AND angle = :angle AND frames_count >= :minFrames AND frames_count <= :maxFrames AND (hsm & :hsmExcludedMask) = 0 AND (:selProductSizeId <= 0 OR EXISTS (SELECT 1 FROM product_sizes ps JOIN climbs c ON c.uuid = climb_browse.uuid WHERE ps.id = :selProductSizeId AND ps.board_brand = :boardBrand AND (c.edge_left IS NULL OR (ps.edge_left < c.edge_left AND ps.edge_right > c.edge_right AND ps.edge_bottom < c.edge_bottom AND ps.edge_top > c.edge_top))));
+
+-- The rows of the browse / search match set that are among a short uuid list
+-- (the climber's own logbook): the predicates of browseAllMatchingUuids and
+-- searchAllMatchingUuids word for word, plus the uuid list. Backs the "last
+-- climbed" order, which has to place the logged climbs without listing the
+-- whole match set of a large catalogue (seconds on Kilter).
+-- The uuid list drives this query: picked is looked up by uuid and CROSS JOIN keeps it ahead of the
+-- view's climbs. Asked as plain `uuid IN` on the view, SQLite without statistics walks every listed
+-- climb once per list. The unary + on layout_id and angle keeps those terms from offering a stats
+-- index as the outer loop instead: the (layout, angle) slice, or the angle bucket of every board.
+browseMatchesAmongUuids:
+WITH picked(uuid) AS (
+  SELECT uuid FROM climbs INDEXED BY sqlite_autoindex_climbs_1 WHERE uuid IN :uuids
+)
+SELECT climb_browse.* FROM picked
+CROSS JOIN climb_browse ON climb_browse.uuid = picked.uuid
+WHERE +layout_id = :layoutId AND board_brand = :boardBrand AND +angle = :angle AND frames_count >= :minFrames AND frames_count <= :maxFrames AND ((difficulty_average >= :minDiff AND difficulty_average <= :maxDiff) OR (:showUngraded = 1 AND difficulty_average IS NULL)) AND COALESCE(ascensionist_count, 0) >= :minAsc AND (hsm & :hsmExcludedMask) = 0 AND (:selProductSizeId <= 0 OR EXISTS (SELECT 1 FROM product_sizes ps JOIN climbs c ON c.uuid = climb_browse.uuid WHERE ps.id = :selProductSizeId AND ps.board_brand = :boardBrand AND (c.edge_left IS NULL OR (ps.edge_left < c.edge_left AND ps.edge_right > c.edge_right AND ps.edge_bottom < c.edge_bottom AND ps.edge_top > c.edge_top))));
+
+-- Driven by the uuid list like browseMatchesAmongUuids.
+searchMatchesAmongUuids:
+WITH picked(uuid) AS (
+  SELECT uuid FROM climbs INDEXED BY sqlite_autoindex_climbs_1 WHERE uuid IN :uuids
+)
+SELECT climb_browse.* FROM picked
+CROSS JOIN climb_browse ON climb_browse.uuid = picked.uuid
+WHERE +layout_id = :layoutId AND board_brand = :boardBrand AND (name LIKE '%' || :query || '%' OR setter_username LIKE '%' || :query || '%') AND +angle = :angle AND frames_count >= :minFrames AND frames_count <= :maxFrames AND (hsm & :hsmExcludedMask) = 0 AND (:selProductSizeId <= 0 OR EXISTS (SELECT 1 FROM product_sizes ps JOIN climbs c ON c.uuid = climb_browse.uuid WHERE ps.id = :selProductSizeId AND ps.board_brand = :boardBrand AND (c.edge_left IS NULL OR (ps.edge_left < c.edge_left AND ps.edge_right > c.edge_right AND ps.edge_bottom < c.edge_bottom AND ps.edge_top > c.edge_top))));

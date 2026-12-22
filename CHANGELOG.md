@@ -217,6 +217,10 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
   the wall over, when you open the PaintBox editor, and after 30 minutes. Away from the climb pages
   nothing shows that a climb waits.
 - Sort the board browser by grade or by name. A newly chosen name or grade starts ascending.
+- Sort the board browser by "Not climbed for long": the climbs you never logged at the angle come first,
+  the most popular leading, then the ones you climbed longest ago. Sends and attempts both count. The
+  direction turns it round to "Last climbed". With the status set to Sent or Tried, the list shows just
+  those, the longest ago first.
 - Quantum: the board picture writes START and TOP at the start and finish holds, also when the wall
   shows the route in one colour because a second route is lit.
 - The board browser shows what you logged on each climb (#120): a filled check "Sent" or a dot "Tried" for
