@@ -335,6 +335,12 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
 - Dates and times in messages, reports, statistics and the last backup follow the app language. Some texts
   were cut off or wrong, and PaintBox names the Kilter board like the rest of the app.
 - Your own relay list stays when no relay answers.
+- Climb editor: saving a draft while catalogues load says that it waits, no longer fails afterwards and
+  saves the climb only once.
+- The colours of the grade tiles stay yours when Android ended the app in the background and brings it back
+  on a climb's page.
+- After a CSV or Excel export the message counts only the categories that are in the file. Training, body
+  and nutrition data are in the JSON backup only.
 
 ## [0.2.5] - 2026-11-27
 

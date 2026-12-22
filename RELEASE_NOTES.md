@@ -87,6 +87,9 @@ makers' apps count them.
 - Text search and hold search in the board browser work together with every other filter.
 - The coach suggests an open project per angle: a send at an easier angle no longer hides it.
 - Dates and times follow the app language everywhere.
+- Saving a draft while catalogues load says that it waits, and no longer fails afterwards.
+- After a CSV or Excel export the message counts only what is in the file. Training, body and nutrition
+  data are in the JSON backup only.
 
 ## Compatibility
 CruxCoach 0.2.6 requires Android 9 or newer, like 0.2.5, and works without Google services. It
