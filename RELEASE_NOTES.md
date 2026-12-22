@@ -68,7 +68,8 @@ makers' apps count them.
 
 ## Fixes
 - **Shiny Wall routes light in the right colours.** 0.2.5 sent the wrong role codes, so a real
-  wall showed starts as hands, hands as tops, and no feet or tops.
+  wall showed starts as hands, hands as tops, and no feet or tops. The codes now match those of Shiny
+  Wall's own app; not yet tried on a real wall.
 - **Shiny Wall pictures in Shiny Wall's colours.** Start red, hand cyan, foot magenta, top yellow,
   as in Shiny Wall's own app.
 - **Quantum: the next climb replaces your previous one.** If they share holds, Light now swaps
