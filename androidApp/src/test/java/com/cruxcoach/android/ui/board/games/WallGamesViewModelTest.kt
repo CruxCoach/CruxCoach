@@ -6,6 +6,7 @@ import androidx.lifecycle.SavedStateHandle
 import com.cruxcoach.android.ble.BoardBleConnection
 import com.cruxcoach.android.ble.BoardCleaningState
 import com.cruxcoach.android.ble.ConnectionState
+import com.cruxcoach.android.communityclient.ViewModelMainRule
 import com.cruxcoach.android.data.SessionQueueManager
 import com.cruxcoach.android.data.UserPreferences
 import com.cruxcoach.android.data.SessionQueueState
@@ -38,7 +39,6 @@ import io.mockk.verify
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,15 +46,13 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.test.resetMain
-import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -64,6 +62,10 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
 class WallGamesViewModelTest {
+
+    // Knot's field and grades are worked out on real threads. A view model that was still at it when its test ended
+    // came back to Main while the test put Main back, and that test or the next one failed (CI 2026-12-06).
+    @get:Rule val viewModels = ViewModelMainRule(UnconfinedTestDispatcher())
 
     private val variant = ShinyWallVariant.ST1
     private val board = WallGameBoard(
@@ -83,7 +85,6 @@ class WallGamesViewModelTest {
 
     @Before
     fun setUp() {
-        Dispatchers.setMain(UnconfinedTestDispatcher())
         ble = mockk(relaxed = true) {
             every { connectionState } returns connection
             every { connectedBoardBrand } returns connectedBrand
@@ -93,11 +94,6 @@ class WallGamesViewModelTest {
         }
         repository = mockk(relaxed = true)
         voice = mockk(relaxed = true)
-    }
-
-    @After
-    fun tearDown() {
-        Dispatchers.resetMain()
     }
 
     private fun viewModel(
@@ -110,7 +106,7 @@ class WallGamesViewModelTest {
         val queue = mockk<SessionQueueManager>(relaxed = true) { every { state } returns session }
         val ledEffects = mockk<LedAnimationEngine>(relaxed = true)
         val prefs = mockk<UserPreferences>(relaxed = true) { every { knotSafetySeen } returns flowOf(true) }
-        val vm = WallGamesViewModel(SavedStateHandle(args), loader, repository, personal, ble, queue, ledEffects, prefs, voice)
+        val vm = viewModels.made(WallGamesViewModel(SavedStateHandle(args), loader, repository, personal, ble, queue, ledEffects, prefs, voice))
         runBlocking { withTimeout(5_000) { vm.state.first { !it.loading } } }
         return vm
     }
