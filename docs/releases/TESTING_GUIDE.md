@@ -87,8 +87,8 @@ real content; delete it afterwards.
 ## Short and full version
 
 Times are for one phone and somebody who knows the app; waiting for downloads is not included. The
-times of list U and of the S rows in list C were measured in the 0.2.6 run, the others are estimates:
-correct them when you know better. A row marked **S** in the checklists belongs to the short version.
+times of the lists U and F and of the S rows in list C were measured in the 0.2.6 run, the others are
+estimates: correct them when you know better. A row marked **S** in the checklists belongs to the short version.
 
 | | Contains | Time |
 |---|---|---|
@@ -133,17 +133,18 @@ about 25 minutes more to arrive; F7 fits into that time.
 | U8 | Update from the release before the last one | As U2 to U5, with one combined or two short "What's new" windows as planned | Two migrations in a row |
 | U9 | A backup written by the last release, restored in the new one | Same counts as in U1 | Backup format |
 
-### F. Fresh install (15 minutes)
+### F. Fresh install (20 minutes, 20 more while three catalogues load)
 
 | Id | Steps | Expected | Risk |
 |---|---|---|---|
 | F1 **S** | Install, open, go through the first steps with *Start fresh* | No "What's new". The chosen board opens with a list of climbs once its catalogue has arrived | New users see this first |
 | F2 **S** | Deny every permission that is asked for | The app explains what is missing, and everything else works | Wrong assumptions about permissions |
 | F3 | The first steps without a network | It says what is missing and carries on when the network is back | |
-| F4 | *Restore a backup* in the first steps, with a test account | Same data as on the other phone | |
+| F4 | *Restore a backup* in the first steps, with a test account. Then an exported file from another account | Same data as on the other phone. The file: a clear note about the other account, and the statistics match the file | |
 | F5 | Each import offered in the first steps, with the test files | Counts match the file; a second import adds nothing twice | Duplicates |
 | F6 | The first steps with the largest font and in every language | No text cut off, every button reachable | |
 | F7 | While catalogues still load: open the climb editor, set holds and a name, *Save as draft*, tap again | The editor says that it waits; afterwards the draft is there once | A locked database, saved twice |
+| F8 | The guided tour, step by step, with a board or a simulated one near | It starts when the catalogue is there, follows the marked control and can be skipped | A step that waits for something that never comes |
 
 ### A. Everywhere in the app (15 minutes)
 
@@ -192,11 +193,12 @@ Two accounts. Say in a test room that you are testing.
 | C3 **S** | Type, leave, come back; end the process, come back | The text is still there, the list marks the room | Lost text |
 | C4 **S** | Block the network for the app, send, unblock | "Offline" at once, the message goes out by itself, once | Lost or double messages |
 | C5 **S** | With the app closed: the second account mentions you | A notification within the time the release notes promise; a tap opens the message; Back stays in the community | Background limits, cold start |
-| C6 | Threads, forum topics, reactions, edit, delete, report, hide a person | As labelled; deleting says what stays on the server | |
-| C7 | Pictures and files: send, open, one that is too large | The picture leaves without its metadata; the limit is explained | Privacy |
+| C6 | Threads, forum topics, reactions, edit, delete, report, hide a person. Edit two messages in a row, then delete one | As labelled; deleting says what stays on the server. Both edited messages say so, the deleted one no longer does | |
+| C7 | Pictures and files: send, open, long press, one that is too large; a text file and a script | The picture leaves without its metadata; the limit is explained; a long press opens the message menu; only the script is marked as a program | Privacy |
 | C8 | Search in a room and everywhere, with and without a network | Hits open the message; the screen says where the search runs | |
 | C9 | A room's notification level, following a thread, muted | Exactly the promised notifications, no others | |
 | C10 | Back up the community account, remove it from the phone, bring it back | Same account, same rooms | Lost account |
+| C11 **S** | In a direct message between the test accounts: 4,000 times `>` and a word, a very long text, deeply nested lists. Open, search, look at the room list; delete it | Shown as plain text, nothing hangs, the app does not end | One member can close a room for everybody |
 
 ### T. Training and nutrition (25 minutes)
 
@@ -208,6 +210,7 @@ Two accounts. Say in a test room that you are testing.
 | T4 | Nutrition: search a food, scan a code, add a photo, a day without a network | The sums fit; nothing leaves the phone that the text does not mention | Privacy |
 | T5 | Body values: add, correct, delete with undo; units metric and US | The chart and the list agree | |
 | T6 | Each import into training and nutrition, twice | Nothing is there twice | |
+| T7 | The coach's suggested projects, with the long test data. Work out the first six from the exported file | Climbs tried three times or more, and not sent at that angle or a steeper one | Counting rules |
 
 ### D. Data, backup and sharing (25 minutes)
 
@@ -247,7 +250,7 @@ size last used on it. One board or a simulated one is enough for N1 to N7.
 | N2 **S** | Open the sheet, tap the pencil, enter a name, save. Light a climb | The sheet shows the name, the climb lights as before | The own name used where the Bluetooth name is needed |
 | N3 | A name with emoji, a very long one, one written from right to left; the same with the largest font | At most 40 characters, no broken emoji, the pencil stays in reach | |
 | N4 | Empty the name; forget the board; restart the app | The Bluetooth name is back; a forgotten board stays away until the next connect | |
-| N5 | Disconnect, switch the board off, open the sheet | The board is listed under *Remembered boards* | |
+| N5 | Disconnect, switch the board off, open the sheet, tap the board | It is listed under *Remembered boards*. After a little over 20 seconds "Connection failed" appears and stays while the app searches again | An attempt that ends without a word |
 | N6 **S** | Disconnect, set another layout, connect | The sheet stays open and shows both layouts. *Switch* changes the list and stays connected, *Keep* stores the current one. Nothing changes before the tap, and the next connect does not ask | Wrong holds light after a silent switch |
 | N7 | Change the layout while connected, connect again. Then connect from the editor, a playlist and PaintBox with another layout set | The app disconnects on the change and does not ask afterwards; in the other places there is no question and what is open stays | |
 | N8 | Two boards with the same Bluetooth name: name both, tap one, then the other. Repeat after both were without power | The board you tapped lights, and both names are still on the right board | A controller that changes its address |
@@ -315,7 +318,12 @@ a bad release is always a newer one.
   With adb, for one app: `cmd connectivity set-chain3-enabled true`, then
   `cmd connectivity set-package-networking-enabled false <package>`. Set both back at the end.
 - **Swiping the app away is not the same as Android ending it.** Some phones block background work after
-  a swipe, and so does a forced stop. For "Android ended the app", leave the app and use `am kill <package>`.
+  a swipe, and so does a forced stop, which also removes the app's notifications. For "Android ended the
+  app", leave the app and use `am kill <package>`.
+- **A build installed over adb is slow at first.** It is not precompiled and takes about twice as long. Before
+  you measure: `cmd package compile -m speed-profile -f <package>`, then start the app again.
+- **Screen dumps lie about time.** `uiautomator dump` waits for animations. Measure with screenshots taken on
+  the phone.
 - **Background work may come late.** Android delays it in the pocket and when the battery is low. Note
   the waiting time, do not just tick "arrived".
 - **Tapping fixed coordinates goes wrong** when a list moves. Look first, then tap.

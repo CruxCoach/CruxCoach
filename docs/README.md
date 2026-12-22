@@ -35,7 +35,7 @@ app/catalogue transfer are distinct from those proposals. See
 | Make a contribution or orient an agent | [CONTRIBUTING](../CONTRIBUTING.md) and mandatory [AGENTS](../AGENTS.md) |
 | Choose focused checks for a change | [Testing](testing.md) |
 | Test a whole release, from the freeze to after publication | [Testing a release](releases/TESTING_GUIDE.md), [empty test record](releases/TEST_RECORD_TEMPLATE.md) |
-| See what was tested for a release, and what was not | Records: [0.2.4](releases/0.2.4-pre-release.md), [0.2.3](releases/0.2.3-pre-release.md) |
+| See what was tested for a release, and what was not | Records: [0.2.6](releases/0.2.6-test-record.md), [0.2.4](releases/0.2.4-pre-release.md), [0.2.3](releases/0.2.3-pre-release.md) |
 | Understand release authority and migration state | [Release and CI](RELEASE_GITHUB.md), [key rotation](KEY_ROTATION.md) |
 | Review privacy and trust | [Security](../SECURITY.md), [Nostr architecture](nostr-architecture.md), [update metrics](anonymous-update-metrics.md) |
 | Work on board interoperability | [Quantum layers](QUANTUM_MULTI_CLIMB.md), [LAN share contract](en/LOCAL_SHARE_CONTRACT.md) |
