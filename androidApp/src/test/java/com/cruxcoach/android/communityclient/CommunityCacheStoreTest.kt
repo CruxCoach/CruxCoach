@@ -2,7 +2,11 @@ package com.cruxcoach.android.communityclient
 
 import android.app.Application
 import android.content.Context
+import android.database.sqlite.SQLiteCantOpenDatabaseException
 import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteDatabaseLockedException
+import android.database.sqlite.SQLiteDiskIOException
+import android.database.sqlite.SQLiteFullException
 import android.os.Looper
 import com.cruxcoach.communityclient.CacheView
 import com.cruxcoach.communityclient.CommunityEvent
@@ -186,6 +190,29 @@ class CommunityCacheStoreTest {
         b.closeAndWait()
         assertTrue(ShadowLog.getLogsForTag("CommunityCache").any { it.msg?.startsWith("event=cache_recreated attempt=1") == true })
         assertLogsSayNothingOfTheContent()
+    }
+
+    /** Full storage, or a key store that is not up yet: the file is fine, and what the user wrote in it stays. */
+    @Test
+    fun aFileThatDoesNotOpenJustNow_staysWithItsDrafts() = runBlocking {
+        store(keyA).run { putDraft(DraftKey(ROOM), draft("Treffpunkt Halle Nord")); closeAndWait() }
+        val passing = listOf(
+            SQLiteFullException("database or disk is full"), SQLiteDiskIOException("disk I/O error"),
+            SQLiteCantOpenDatabaseException("unable to open database file"), SQLiteDatabaseLockedException("database is locked"),
+            CacheKeyException(IllegalStateException("key store")),
+        )
+        for (problem in passing) {
+            val s = SqlCommunityCache(context, keyA, "community.example", { now }) { throw problem }
+            assertTrue(s.drafts().isEmpty(), "nothing to read now")
+            s.putDraft(DraftKey(ROOM), draft("later"))
+            assertTrue(s.load(CacheView.ROOMS).isEmpty())
+            s.closeAndWait()
+            assertTrue(file(keyA).exists(), problem.javaClass.simpleName)
+        }
+        val again = store(keyA)
+        assertEquals("Treffpunkt Halle Nord", again.drafts().getValue(DraftKey(ROOM)).text)
+        again.closeAndWait()
+        assertTrue(ShadowLog.getLogs().none { "Treffpunkt" in (it.msg ?: "") })
     }
 
     @Test

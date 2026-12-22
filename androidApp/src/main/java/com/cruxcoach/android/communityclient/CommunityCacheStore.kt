@@ -1,6 +1,10 @@
 package com.cruxcoach.android.communityclient
 
 import android.content.Context
+import android.database.sqlite.SQLiteCantOpenDatabaseException
+import android.database.sqlite.SQLiteDatabaseLockedException
+import android.database.sqlite.SQLiteDiskIOException
+import android.database.sqlite.SQLiteFullException
 import android.util.Log
 import app.cash.sqldelight.db.SqlDriver
 import com.cruxcoach.communityclient.CacheView
@@ -54,13 +58,17 @@ internal class CacheOpenTimes {
     var firstStatementMs = -1L
 }
 
+/** The cache file's key cannot be had now (the Keystore does not answer): it says nothing about the file. */
+internal class CacheKeyException(cause: Throwable) : Exception(cause)
+
 /**
  * The community cache (#73) of one community key, in an SQLCipher file of its own
  * ([CommunityCacheFiles.fileName]), keyed from the app's database master key with its own HKDF
  * label and the key as salt ([open]). The file opens on first use; all its work runs on
  * [CommunityCacheFiles.io]. A file that does not open, is corrupt or has another schema is deleted
- * and made again; if that fails too, the cache stays empty for this client. It only saves time:
- * losing it loses nothing but the composer drafts it also keeps ([DraftStore]). Logs say only
+ * and made again; if that fails too, the cache stays empty for this client. One that only does not
+ * open now (full storage, no key from the Keystore) stays as it is, and the cache is empty for this
+ * client. It only saves time: losing it loses nothing but the composer drafts it also keeps ([DraftStore]). Logs say only
  * what happened, never what the file holds.
  */
 internal class SqlCommunityCache(
@@ -114,8 +122,13 @@ internal class SqlCommunityCache(
                 queries = q
                 return q
             } catch (e: Exception) {
-                // Corrupt, another key, or a schema it cannot take: a cache starts again.
                 runCatching { opened?.close() }
+                if (mayOpenLater(e)) {
+                    // Nothing is wrong with the file: it keeps the drafts for the next start.
+                    Log.w(TAG, "event=cache_kept error=${e.javaClass.simpleName}")
+                    break
+                }
+                // Corrupt, another key, or a schema it cannot take: a cache starts again.
                 context.deleteDatabase(name)
                 Log.w(TAG, "event=cache_recreated attempt=$attempt error=${e.javaClass.simpleName}")
             }
@@ -123,6 +136,11 @@ internal class SqlCommunityCache(
         unusable = true
         return null
     }
+
+    /** The phone's storage is full or busy, or the file's key is not there yet: the file itself may be fine. */
+    private fun mayOpenLater(e: Exception): Boolean =
+        e is CacheKeyException || e is SQLiteFullException || e is SQLiteDiskIOException ||
+            e is SQLiteCantOpenDatabaseException || e is SQLiteDatabaseLockedException
 
     /**
      * Empties a file of another key or community, drafts included, and drops what is past the

@@ -798,7 +798,11 @@ class CommunityClientHolder @Inject constructor(
      */
     private fun CacheOpenTimes.openCacheFile(pubkey: String, name: String): SqlDriver {
         val began = SystemClock.elapsedRealtime()
-        val key = keyManager.get().getDerivedCommunityKeyForPubkey(pubkey)
+        val key = try {
+            keyManager.get().getDerivedCommunityKeyForPubkey(pubkey)
+        } catch (e: Exception) {
+            throw CacheKeyException(e)
+        }
         keyMs = SystemClock.elapsedRealtime() - began
         try {
             val factory = CommunityDriverFactory(context, key)
