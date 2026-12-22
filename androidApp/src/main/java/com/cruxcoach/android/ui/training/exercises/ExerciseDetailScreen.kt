@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
@@ -326,7 +327,7 @@ fun ExerciseDetailScreen(
                     ) {
                         Icon(if (state.openWorkout != null) Icons.Default.Add else Icons.Default.PlayArrow, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text(stringResource(if (state.openWorkout != null) R.string.trx_add_to_running else R.string.trx_start_with), maxLines = 1)
+                        Text(stringResource(if (state.openWorkout != null) R.string.trx_add_to_running else R.string.trx_start_with), textAlign = TextAlign.Center)
                     }
                 }
                 if (addSheet) {

@@ -49,7 +49,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cruxcoach.android.R
 import com.cruxcoach.android.ui.theme.OrangeAccent
-import java.text.SimpleDateFormat
+import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
 
@@ -279,7 +279,6 @@ private fun ChatInputBar(
     }
 }
 
-internal fun formatTimestamp(epochMillis: Long): String {
-    val formatter = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.GERMANY)
-    return formatter.format(Date(epochMillis))
-}
+/** A message's date and time in the app language: "02.11.2026, 15:53", "Nov 2, 2026, 3:53 PM". */
+internal fun formatTimestamp(epochMillis: Long, locale: Locale = Locale.getDefault()): String =
+    DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, locale).format(Date(epochMillis))

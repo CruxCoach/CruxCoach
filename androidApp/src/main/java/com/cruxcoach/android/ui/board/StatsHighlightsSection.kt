@@ -507,14 +507,14 @@ private fun milestoneCaption(milestone: Milestone): String = when (milestone.kin
         pluralStringResource(R.plurals.board_stats_milestone_weeks, milestone.count)
 }
 
-/** "12. Okt." / "Oct 12": a badge's day, with the year when it is not this one. */
+/** "12. Okt." / "Oct 12": a badge's day, with the full year when it is not this one ("Mar 6, 25" read like two days). */
 @Composable
 internal fun milestoneDate(date: LocalDate): String {
     val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
     val pattern = if (date.year == LocalDate.now().year) {
         android.text.format.DateFormat.getBestDateTimePattern(locale, "dMMM")
     } else {
-        android.text.format.DateFormat.getBestDateTimePattern(locale, "dMMMyy")
+        android.text.format.DateFormat.getBestDateTimePattern(locale, "dMMMy")
     }
     return date.format(DateTimeFormatter.ofPattern(pattern, locale))
 }
