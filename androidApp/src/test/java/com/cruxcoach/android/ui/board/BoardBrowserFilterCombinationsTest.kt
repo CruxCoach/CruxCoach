@@ -20,11 +20,15 @@ import com.cruxcoach.android.fakes.TestClimb
 import com.cruxcoach.android.nostr.NostrIdentity
 import com.cruxcoach.android.ui.navigation.ClimbNavigationState
 import com.cruxcoach.data.repository.BoardRepository
+import com.cruxcoach.data.repository.BoardSize
+import com.cruxcoach.data.repository.ClimbSortField
 import com.cruxcoach.data.repository.ClimbTypeFilter
 import com.cruxcoach.data.repository.ClimbWithStats
+import com.cruxcoach.data.repository.SortDirection
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -50,13 +54,28 @@ class BoardBrowserFilterCombinationsTest {
     private var cruxCoachClimbs = emptyList<ClimbWithStats>()
     private var boardSeshClimbs = emptyList<ClimbWithStats>()
     private var aliases = emptyMap<String, String>()
+    private val searches = AtomicInteger()
 
     /** The whole-set queries as in SQL: rows without frames, at any angle, with or without a grade. */
     private val repository = object : BoardRepository by fake {
         override fun hasAnyClimbs() = true
         override fun hasClimbsForBrand(boardBrand: String) = true
+        /** Without a size every return to the list counts as a board switch and reads it again. */
+        override fun getProductSize(id: Int, boardBrand: String) =
+            BoardSize(id.toLong(), 1L, "Size", -1000L, 1000L, -1000L, 1000L, null)
         override fun canonicalizeClimbUuids(uuids: Collection<String>) =
             uuids.mapTo(linkedSetOf()) { aliases[it] ?: it }
+        override fun searchClimbsSorted(
+            angle: Int, layoutId: Int, boardBrand: String, minDifficulty: Double, maxDifficulty: Double,
+            minAscensionists: Int, sortField: ClimbSortField, sortDirection: SortDirection, limit: Int, offset: Int,
+            climbType: ClimbTypeFilter, selProductSizeId: Int, hsmExcludedMask: Long, showUngraded: Boolean,
+        ): List<ClimbWithStats> {
+            searches.incrementAndGet()
+            return fake.searchClimbsSorted(
+                angle, layoutId, boardBrand, minDifficulty, maxDifficulty, minAscensionists, sortField,
+                sortDirection, limit, offset, climbType, selProductSizeId, hsmExcludedMask, showUngraded,
+            )
+        }
         override fun getOwnClimbsForBrowse(pubkey: String, layoutId: Int, preferredAngle: Int, boardBrand: String) =
             ownClimbs.map { it.copy(frames = "") }
         override fun getCruxCoachClimbs(
@@ -145,6 +164,65 @@ class BoardBrowserFilterCombinationsTest {
     }
 
     @Test
+    fun `an entry deleted in the logbook takes its badge along`() {
+        fourClimbs()
+        personal.markAttempted("name")
+        personal.markSent("hold")
+        personal.markSent("neither", angle = 25)
+        val viewModel = viewModel()
+        viewModel.awaitClimbs("name+hold", "name", "hold", "neither")
+        assertEquals(ClimbLogStatus.Attempted, viewModel.badge("name"))
+        assertEquals(ClimbLogStatus.Sent, viewModel.badge("hold"))
+        assertEquals(ClimbLogStatus.SentElsewhere(listOf(25), listOf(25)), viewModel.badge("neither"))
+        settle()
+
+        personal.attemptedLogs.clear()
+        viewModel.refreshBoardData()
+        await("the tried badge to go") { viewModel.badge("name") == null }
+        assertEquals(ClimbLogStatus.Sent, viewModel.badge("hold"))
+        settle()
+
+        personal.sentLogs.clear()
+        viewModel.refreshBoardData()
+        await("the sent badges to go") { viewModel.badge("hold") == null && viewModel.badge("neither") == null }
+        viewModel.awaitClimbs("name+hold", "name", "hold", "neither")
+    }
+
+    @Test
+    fun `the status filter follows entries deleted in the logbook`() {
+        fourClimbs()
+        personal.markAttempted("name")
+        personal.markAttempted("hold")
+        val tried = viewModel()
+        tried.updateStatusFilter(setOf(ClimbStatusFilter.ATTEMPTED))
+        tried.awaitClimbs("name", "hold")
+        val new = viewModel()
+        new.updateStatusFilter(setOf(ClimbStatusFilter.NEW))
+        new.awaitClimbs("name+hold", "neither")
+        settle()
+
+        personal.attemptedLogs.removeAll { it.first == "name" }
+        tried.refreshBoardData()
+        tried.awaitClimbs("hold")
+        new.refreshBoardData()
+        new.awaitClimbs("name+hold", "neither", "name")
+    }
+
+    @Test
+    fun `returning to the list without a change in the logbook reads no climbs again`() {
+        fourClimbs()
+        personal.markAttempted("name")
+        val viewModel = viewModel()
+        viewModel.awaitClimbs("name+hold", "name", "hold", "neither")
+        settle()
+        val before = searches.get()
+        viewModel.refreshBoardData()
+        settle()
+        assertEquals(before, searches.get())
+        assertEquals(ClimbLogStatus.Attempted, viewModel.badge("name"))
+    }
+
+    @Test
     fun `random keeps to the benchmarks when only they are shown`() {
         fake.addClimbs(climb("plain", "Plain", USES_HOLD), climb("bench", "Bench", USES_HOLD, benchmark = 18.0))
         val viewModel = viewModel()
@@ -190,6 +268,9 @@ class BoardBrowserFilterCombinationsTest {
             !state.value.isLoading && !state.value.isLoadingMore &&
                 state.value.climbs.map { it.uuid }.toSet() == uuids.toSet()
         }
+
+    private fun BoardBrowserViewModel.badge(uuid: String): ClimbLogStatus? =
+        state.value.logLookup.statusOf(state.value.climbs.first { it.uuid == uuid })
 
     private fun settle() = Thread.sleep(200)
 

@@ -19,6 +19,7 @@ import com.cruxcoach.android.fakes.FakePersonalBoardRepository
 import com.cruxcoach.android.fakes.TestClimb
 import com.cruxcoach.android.ui.navigation.ClimbNavigationState
 import com.cruxcoach.data.repository.BoardRepository
+import com.cruxcoach.data.repository.BoardSize
 import com.cruxcoach.data.repository.ClimbSortField
 import com.cruxcoach.data.repository.PersonalBoardRepository
 import io.mockk.coEvery
@@ -50,6 +51,9 @@ class BoardBrowserLastClimbedOrderTest {
     private val repository = object : BoardRepository by fake {
         override fun hasAnyClimbs() = true
         override fun hasClimbsForBrand(boardBrand: String) = true
+        /** Without a size every return to the list counts as a board switch and reads it again. */
+        override fun getProductSize(id: Int, boardBrand: String) =
+            BoardSize(id.toLong(), 1L, "Size", -1000L, 1000L, -1000L, 1000L, null)
         override fun canonicalizeClimbUuids(uuids: Collection<String>) =
             uuids.mapTo(linkedSetOf()) { aliases[it] ?: it }
     }
@@ -119,6 +123,19 @@ class BoardBrowserLastClimbedOrderTest {
         lastClimbed["popular"] = "2026-12-20T18:00:00"
         viewModel.refreshBoardData(force = true)
         viewModel.awaitOrder("quiet", "oldest", "latest", "popular")
+    }
+
+    @Test
+    fun `deleting the latest of two sends in the logbook moves the climb back`() {
+        logs.markSent("popular")
+        lastClimbed["popular"] = "2026-12-20T18:00:00"
+        val viewModel = viewModel()
+        viewModel.updateSortField(ClimbSortField.LAST_CLIMBED)
+        viewModel.awaitOrder("quiet", "oldest", "latest", "popular")
+        // Still sent, so its badge stays: only the date changed.
+        lastClimbed["popular"] = "2025-06-01T18:00:00"
+        viewModel.refreshBoardData()
+        viewModel.awaitOrder("quiet", "popular", "oldest", "latest")
     }
 
     private fun BoardBrowserViewModel.awaitOrder(vararg uuids: String) {
