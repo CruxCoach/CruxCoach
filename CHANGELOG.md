@@ -138,8 +138,8 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
 - Settings → Community opens the community itself, and so does the hint after a bug report or
   feature request. In 0.2.5 both pointed to the browser, to join with the Buzz app. Invite links
   still open in the browser, where joining works too; "Join" in the app needs no link.
-- Settings → Delete local data: deleting your logbook data also forgets the remembered boards of the chosen
-  manufacturers and their names.
+- Settings → Delete local data: "Delete personal logbook data" also forgets the remembered boards of the
+  chosen manufacturers and their names.
 
 ### Added
 - The CruxCoach community in the app (Settings → Community), without a second app. "Join" leads
@@ -339,10 +339,13 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
   CruxCoach, BoardSesh, Quantum, Sent, Tried), and the random climb respects the benchmark filter. A climb
   you tried under an older ID and sent under the current one is no longer listed as tried only.
 - Coach: open projects are suggested per climb and angle. A send at an easier angle no longer hides the
-  project at the steeper one.
+  project at the steeper one; it closes the climb at its own angle and at every less steep one.
 - Dates and times in messages, reports, statistics and the last backup follow the app language. Some texts
   were cut off or wrong, and PaintBox names the Kilter board like the rest of the app.
 - Your own relay list stays when no relay answers.
+- Connecting to a board that is switched off or out of reach no longer stops halfway without a word. The app
+  finishes its tries, which takes a little over 20 seconds for a remembered board, and then says that the
+  connection failed.
 - Climb editor: saving a draft while catalogues load says that it waits, no longer fails afterwards and
   saves the climb only once.
 - The colours of the grade tiles stay yours when Android ended the app in the background and brings it back

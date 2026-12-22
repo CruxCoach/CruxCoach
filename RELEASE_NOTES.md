@@ -91,6 +91,8 @@ makers' apps count them.
 - Text search and hold search in the board browser work together with every other filter.
 - The coach suggests an open project per angle: a send at an easier angle no longer hides it.
 - Dates and times follow the app language everywhere.
+- Connecting to a board that is switched off or out of reach ends with "Connection failed" instead of
+  stopping without a word.
 - Saving a draft while catalogues load says that it waits, and no longer fails afterwards.
 - After a CSV or Excel export the message counts only what is in the file. Training, body and nutrition
   data are in the JSON backup only.
