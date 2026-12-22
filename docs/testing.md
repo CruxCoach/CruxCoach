@@ -1,10 +1,13 @@
-# Testing Workflow
+# Testing a change
 
 Choose checks that exercise the behavior changed. Follow [AGENTS.md](../AGENTS.md):
 full Gradle suites, full APK builds and Android lint belong in CI. Locally run
 only focused tests or selected device flows; documentation needs link/reference
-checks, not an APK build. The two layers below are complementary, not a demand
+checks, not an APK build. The layers below are complementary, not a demand
 to run every test twice.
+
+This page is about one change. How a whole release is tested, with checklists,
+stop criteria and the record, is in [Testing a release](releases/TESTING_GUIDE.md).
 
 Feature unit-test jobs register `scripts/ci-test-problems.json` when running
 in GitHub Actions. Failed test names, exception locations and Gradle failure
@@ -14,21 +17,18 @@ matcher does not change test results or publication gates; a successful test
 run still does not prove that an APK was published. Gradle configuration
 changes require owner review before integration.
 
-## Device access and environment
+## Before you use a phone
 
-The old direct reverse-tunnel/port-6037 setup is historical. The 2026-09-06
-handoff describes a transitional loopback ADB bridge on `localhost:5037`
-through a restricted production proxy; `dadb devices` is the starting check.
-On the development host, read `~/SERVER-SPLIT-STATUS.md` and parent agent rules
-before using it. Do not expose ADB publicly, replace the bridge or stop the
-original device tunnel. These are operator-owned dependencies.
+`adb devices` shows whether a phone is connected. Use a test phone and a debug
+build: a branch build has an application id of its own and leaves the installed
+app alone. Device tests change what is stored in the app, so note the state you
+start from and clean up afterwards. Never open adb to a network others can reach.
 
-The transferred emulator/AVD was listed successfully, but an operational
-emulator without KVM was not confirmed. A physical device remains necessary
-for meaningful BLE tests. Device tests can change application state: use the
-agreed test device and document setup/cleanup.
+A phone without a board cannot prove anything about Bluetooth. That needs a real
+or a simulated board; a simulated one runs on a second device, because a phone
+does not see its own advertisement.
 
-## Two test layers
+## The layers
 
 ### Layer 1 — JVM tests (Robolectric / pure Kotlin)
 
@@ -48,9 +48,17 @@ Test-stack dependencies are already in `gradle/libs.versions.toml`:
 Robolectric, Turbine, mockk, Compose UI test (junit4 + manifest),
 Hilt-android-testing, sqldelight-sqlite-driver, OkHttp MockWebServer.
 
-### Layer 2 — Maestro UI flows (real device + logcat)
+### Layer 2 — a phone, by hand or with adb
 
-Run selected flows via the wrapper (inspect device-state effects first):
+Install the build and do what a user does, on the screen you changed and on the
+ones that lead to it. Look at the screen before you tap, and keep a screenshot or
+a log line of the result. This is what release testing uses.
+
+### Optional — Maestro UI flows (phone + logcat)
+
+The flows under `flows/` repeat fixed paths. They are an aid, not a gate: no pull
+request and no release needs a Maestro run. Run selected flows via the wrapper
+(inspect device-state effects first):
 
 ```
 flows/run.sh smoke             # one flow
@@ -71,17 +79,17 @@ expectation is matched.
 
 ## When to run each layer
 
-| Change | JVM tests | Maestro flows |
+| Change | JVM tests | On a phone |
 |---|---|---|
 | Pure-logic / VM filter / SQL query | required | optional |
 | New Composable / nav route / TopAppBar action | optional | required |
-| Resource-string change (en + de) | optional | run smoke + the screen the string lives on |
-| Hilt module / DI graph | required | required (a misbound graph crashes at run time) |
-| Build-config / dependency bump | required | required (smoke at minimum) |
+| Resource-string change (en + de) | optional | the screen the string lives on, in every language |
+| Hilt module / DI graph | required | required: start the app (a misbound graph crashes at run time) |
+| Build-config / dependency bump | required | required: start the app and open the main screens, in the minified build too |
 
-## Why both: false-positive failure modes each layer can't catch
+## Why both: what each layer can't catch
 
-- **Maestro alone is a leaky test.** A flow that does
+- **A scripted flow alone is a leaky test.** A flow that does
   `tapOn: "Some text"` followed by `assertVisible: "Some other text"`
   proves a tap was accepted and a label rendered, but not that the
   *intended* composable was activated. Real example: `tapOn: "von .*"`
@@ -193,13 +201,13 @@ diagnostics.
 ## Quick reference
 
 ```sh
-# Confirm the agreed test device is available
-dadb devices
+# Is a phone connected?
+adb devices
 
 # Focused JVM test; full suites/build/lint run in CI
 ./gradlew :androidApp:testDebugUnitTest --tests "*BrowserOriginFilterTest*"
 
-# Selected device flow against an already available test APK
+# Optional: a device flow against an installed test build
 flows/run.sh smoke
 ```
 
