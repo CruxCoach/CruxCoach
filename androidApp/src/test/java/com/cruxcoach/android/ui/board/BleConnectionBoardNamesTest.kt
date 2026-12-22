@@ -1,6 +1,7 @@
 package com.cruxcoach.android.ui.board
 
 import android.app.Application
+import androidx.lifecycle.viewModelScope
 import com.cruxcoach.android.ble.ActiveBoardSelection
 import com.cruxcoach.android.ble.BoardBleConnection
 import com.cruxcoach.android.ble.BoardBleScanner
@@ -28,9 +29,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -53,6 +56,7 @@ import org.robolectric.annotation.Config
 class BleConnectionBoardNamesTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var preferences: UserPreferences
+    private val viewModels = mutableListOf<BleConnectionViewModel>()
     private val link = MutableStateFlow(ConnectionState.DISCONNECTED)
     private val descriptor = MutableStateFlow<DiscoveredBoard?>(null)
     private val queue = MutableStateFlow(SessionQueueState())
@@ -98,6 +102,8 @@ class BleConnectionBoardNamesTest {
 
     @After
     fun tearDown() {
+        // Work on the store's threads must be over before Main is taken away.
+        runBlocking { viewModels.forEach { it.viewModelScope.coroutineContext.job.cancelAndJoin() } }
         Dispatchers.resetMain()
         scope.cancel()
     }
@@ -116,7 +122,7 @@ class BleConnectionBoardNamesTest {
         capacityProbe = mockk(relaxed = true),
         boardLayerManager = layers,
         setupRecorder = recorder,
-    )
+    ).also { viewModels += it }
 
     /** DataStore answers on another thread. */
     private fun BleConnectionViewModel.await(condition: (BleConnectionState) -> Boolean): BleConnectionState =
