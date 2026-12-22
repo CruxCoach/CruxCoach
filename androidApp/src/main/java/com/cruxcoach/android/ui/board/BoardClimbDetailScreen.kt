@@ -309,6 +309,7 @@ fun BoardClimbDetailScreen(
                 if (tour.step() == TourStep.PROJECT) tour.move(TourStep.LOG)
             },
             onBoardMismatchExit = onNavigateToBoardBrowser,
+            offerRememberedSetup = true,
         )
     }
     if (showMismatchPicker) {

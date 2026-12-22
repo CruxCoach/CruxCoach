@@ -531,9 +531,9 @@
     <string name="settings_data_delete_board_progress">Board-Daten werden gelöscht…</string>
     <string name="settings_data_delete_select_all">Alle Boards</string>
     <string name="settings_data_delete_user">Eigene Logbuch-Daten löschen</string>
-    <string name="settings_data_delete_user_desc">Entfernt Begehungen, Projekte, Sessions und Listeneinträge unwiderruflich — für alle Boards oder nur ausgewählte.</string>
+    <string name="settings_data_delete_user_desc">Entfernt Begehungen, Projekte, Sessions, Listeneinträge und gemerkte Boards unwiderruflich — für alle Boards oder nur ausgewählte.</string>
     <string name="settings_data_delete_user_dialog_title">Logbuch-Daten löschen?</string>
-    <string name="settings_data_delete_user_dialog_message">Deine Begehungen, Projekte und Listeneinträge der ausgewählten Boards werden unwiderruflich gelöscht. Diese Aktion kann nicht rückgängig gemacht werden.</string>
+    <string name="settings_data_delete_user_dialog_message">Deine Begehungen, Projekte, Listeneinträge und gemerkten Boards samt Namen werden für die ausgewählten Boards unwiderruflich gelöscht. Diese Aktion kann nicht rückgängig gemacht werden.</string>
     <string name="settings_data_delete_user_sessions_note">Board-Sessions und die Listen selbst werden nur entfernt, wenn alle Boards ausgewählt sind.</string>
     <string name="settings_data_delete_user_confirm">Unwiderruflich löschen</string>
 

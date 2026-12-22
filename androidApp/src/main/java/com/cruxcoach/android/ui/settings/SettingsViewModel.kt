@@ -41,6 +41,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -952,6 +953,9 @@ class SettingsViewModel @Inject constructor(
                     personalBoardRepo.deleteUserBoardDataForBrands(wire, doomedEntries)
                 }
             }
+            // The climber's names and layouts for physical boards are personal data too.
+            // First and past a cancellation: leaving Settings must not keep them.
+            withContext(NonCancellable) { userPreferences.forgetRememberedBoards(brands) }
             if (BoardBrand.SHINYWALL in brands) {
                 // The Shiny Wall import keeps what it has placed, so deleted entries stay deleted.
                 // The engine deletes while no import runs and then resets that record, both past

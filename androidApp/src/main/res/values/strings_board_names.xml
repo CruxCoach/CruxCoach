@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="board_name_title">Board name</string>
+    <string name="board_name_edit_cd">Rename %1$s</string>
+    <string name="board_name_edit_or_forget_cd">Rename or forget %1$s</string>
+    <string name="board_name_clear_cd">Clear name</string>
+    <string name="board_name_forget">Forget board</string>
+    <string name="board_name_remembered">Remembered boards</string>
+    <string name="board_setup_here">Last used on this board</string>
+    <string name="board_setup_active">Set in the app</string>
+    <string name="board_setup_switch">Switch</string>
+    <string name="board_setup_keep">Keep</string>
+</resources>

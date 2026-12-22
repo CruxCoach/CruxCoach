@@ -891,14 +891,33 @@ class BoardBleConnection(
             return noted.selection.takeIf { isLinkUp() && noted.address == currentBoard?.address }
         }
 
-    private class SizeConfirmation(val address: String?, val selection: ActiveBoardSelection)
+    private class LinkNote(val address: String?, val selection: ActiveBoardSelection)
 
     @Volatile
-    private var sizeConfirmation: SizeConfirmation? = null
+    private var sizeConfirmation: LinkNote? = null
 
     internal fun noteSizeConfirmed(selection: ActiveBoardSelection) {
         // A link that dropped meanwhile must not hand it to the next one.
-        sizeConfirmation = if (isLinkUp()) SizeConfirmation(currentBoard?.address, selection) else null
+        sizeConfirmation = if (isLinkUp()) LinkNote(currentBoard?.address, selection) else null
+    }
+
+    /**
+     * The layout and size the climber accepted for the connected board because they used them on
+     * it before ("Switch" in the connection sheet). Applying them corrects the selection toward
+     * this board, so [BoardSwitchLinkPolicy] keeps the link. Only for this link, like
+     * [sizeConfirmedOnBoard].
+     */
+    internal val setupAcceptedForBoard: ActiveBoardSelection?
+        get() {
+            val noted = acceptedSetup ?: return null
+            return noted.selection.takeIf { isLinkUp() && noted.address == currentBoard?.address }
+        }
+
+    @Volatile
+    private var acceptedSetup: LinkNote? = null
+
+    internal fun noteSetupAccepted(selection: ActiveBoardSelection) {
+        acceptedSetup = if (isLinkUp()) LinkNote(currentBoard?.address, selection) else null
     }
 
     private fun isLinkUp(): Boolean =
@@ -1733,6 +1752,7 @@ class BoardBleConnection(
         if (wasQuantum) markQuantumStateStale()
         _connectionState.value = ConnectionState.DISCONNECTED
         sizeConfirmation = null
+        acceptedSetup = null
         _connectedBoardName.value = null
         _connectedBoardBrand.value = null
         _connectedQuantumModel.value = null
@@ -1807,6 +1827,7 @@ class BoardBleConnection(
         userDisconnecting = false
         _connectionState.value = ConnectionState.CONNECTING
         sizeConfirmation = null
+        acceptedSetup = null
         if (board.boardBrand == BoardBrand.QUANTUM) {
             quantumNotificationAccumulator.reset()
             quantumRepaintedUntil.clear()
@@ -1961,6 +1982,7 @@ class BoardBleConnection(
                 }
                 _connectionState.value = ConnectionState.DISCONNECTED
                 sizeConfirmation = null
+                acceptedSetup = null
                 _connectedBoardName.value = null
                 _connectedBoardBrand.value = null
                 _connectedQuantumModel.value = null
@@ -3256,6 +3278,7 @@ class BoardBleConnection(
         _connectedBoardDescriptor.value = null
         _connectionState.value = ConnectionState.DISCONNECTED
         sizeConfirmation = null
+        acceptedSetup = null
         _connectedBoardName.value = null
         _connectedBoardBrand.value = null
         // Cleared here rather than only in the disconnect callback: with no GATT

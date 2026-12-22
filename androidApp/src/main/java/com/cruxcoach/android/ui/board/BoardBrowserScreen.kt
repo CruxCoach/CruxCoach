@@ -216,6 +216,7 @@ fun BoardBrowserScreen(
     if (showBleSheet) {
         BleConnectionSheet(
             onDismiss = { showBleSheet = false; if (tour.step() == TourStep.CONNECT) tour.move(TourStep.ANGLE) },
+            offerRememberedSetup = true,
             onNavigateToClimb = { uuid, angle ->
                 viewModel.climbNavState.climbUuids = listOf(uuid)
                 viewModel.climbNavState.angle = angle

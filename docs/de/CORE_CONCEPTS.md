@@ -17,6 +17,18 @@ Winkel. Die Gym-Auswahl hilft bei dieser Konfiguration; der Board-Fit-Filter
 schließt Probleme aus, die darauf nicht passen. Die Bluetooth-Verbindung
 bestimmt, welchen Controller das Handy tatsächlich ansteuern kann.
 
+Die App merkt sich die **einzelnen Boards**, mit denen sie verbunden war, bis zu
+zehn je Board-Familie. Viele Controller einer Familie melden sich mit demselben
+Bluetooth-Namen. Darum kann jedes gemerkte Board einen eigenen Namen tragen
+(Stift im Verbindungsblatt) und behält Layout und Größe, die zuletzt daran
+benutzt wurden. Ist beim Verbinden etwas anderes eingestellt, fragt das Blatt;
+von selbst stellt sich nichts um. Wer das Layout bei bestehender Verbindung
+ändert, trennt wie bisher die Verbindung; verbindet sich danach dasselbe Board,
+gilt die Änderung für dieses Board. Den eigenen Namen zeigt nur dieses Handy:
+Board-Erkennung, Board-Teilen und Warteschlange benutzen weiter den
+Bluetooth-Namen, und Code, der sendet oder protokolliert, darf `customName` nie
+lesen.
+
 **Quantum ist experimentell.** Es ist noch nicht an einem echten Quantum-Board
 getestet, und die App sagt das dort, wo du ein Quantum-Board wählst oder
 verbindest. Ein Climb leuchtet als gewöhnliche Spieler-Route: eine Route in einer
