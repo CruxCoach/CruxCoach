@@ -4,8 +4,10 @@ import android.app.Application
 import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import com.cruxcoach.android.data.DarkModeSetting
 import com.cruxcoach.android.ui.theme.CruxCoachTheme
@@ -28,9 +30,9 @@ class CommunityEditedMarkTest {
 
     private val lena = "d3".repeat(32)
 
-    private fun message(edited: Boolean) = CommunityMessage(
+    private fun message(edited: Boolean, deleted: Boolean = false) = CommunityMessage(
         "1".padStart(64, '0'), "room", lena, 1_000, 9, "Hallo", thread = null, isBroadcast = false, mentions = emptyList(),
-        editedContent = if (edited) "Hallo" else null,
+        editedContent = if (edited) "Hallo" else null, isDeleted = deleted,
     )
 
     /** The rows' spoken marks and heights, in the order of [rows] (edited, with a header line). */
@@ -64,5 +66,20 @@ class CommunityEditedMarkTest {
         val (plain, edited) = show(false to true, true to true)
         assertEquals(0, plain.first)
         assertEquals(1, edited.first)
+    }
+
+    @Test
+    fun deletedAfterTheEdit_theMarkIsGone() {
+        compose.setContent {
+            CruxCoachTheme(DarkModeSetting.LIGHT) {
+                Column {
+                    for (header in listOf(true, false)) {
+                        MessageRow(message(edited = true, deleted = true), RoomPeople(), me = "b0".repeat(32), thread = null, onOpenThread = {}, showHeader = header)
+                    }
+                }
+            }
+        }
+        compose.onAllNodesWithTag("community_message").assertCountEquals(2)
+        compose.onAllNodesWithContentDescription("(edited)", useUnmergedTree = true).assertCountEquals(0)
     }
 }

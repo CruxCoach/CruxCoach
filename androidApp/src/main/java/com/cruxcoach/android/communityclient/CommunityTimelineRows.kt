@@ -140,7 +140,7 @@ internal fun MessageRow(
             ),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        val edited = message.editedContent != null
+        val edited = message.editedContent != null && !message.isDeleted
         when {
             showHeader -> Avatar(message.author, people)
             edited -> EditedMarkSlot()
