@@ -51,7 +51,8 @@ makers' apps count them.
   left behind. Disconnecting turns your route off. START and TOP are written at the holds.
 - **Connect and light in one tap.** "Connect" on a climb's page lights the climb once the board is
   connected.
-- **Sort by grade or name** in the board browser.
+- **Sort by grade, by name or by "Not climbed for long"** in the board browser. The last one starts with
+  climbs you never logged at this angle, then the ones you climbed longest ago.
 - **Quantum: start and finish holds in colour.** Start holds light white and finish holds red on the
   board when only your climb is lit, as in the board's own app, which lights starts green. White
   stands out against the green of the first layer and matches the climb picture. Experimental, not
