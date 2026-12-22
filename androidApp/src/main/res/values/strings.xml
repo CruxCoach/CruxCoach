@@ -531,9 +531,9 @@
     <string name="settings_data_delete_board_progress">Deleting board data…</string>
     <string name="settings_data_delete_select_all">All boards</string>
     <string name="settings_data_delete_user">Delete personal logbook data</string>
-    <string name="settings_data_delete_user_desc">Permanently removes ascents, projects, sessions, and list entries — for all boards or just the ones you pick.</string>
+    <string name="settings_data_delete_user_desc">Permanently removes ascents, projects, sessions, list entries, and remembered boards — for all boards or just the ones you pick.</string>
     <string name="settings_data_delete_user_dialog_title">Delete logbook data?</string>
-    <string name="settings_data_delete_user_dialog_message">Your ascents, projects, and list entries for the selected boards will be permanently deleted. This action cannot be undone.</string>
+    <string name="settings_data_delete_user_dialog_message">Your ascents, projects, list entries, and remembered boards with their names will be permanently deleted for the selected boards. This action cannot be undone.</string>
     <string name="settings_data_delete_user_sessions_note">Board sessions and the lists themselves are only removed when all boards are selected.</string>
     <string name="settings_data_delete_user_confirm">Delete permanently</string>
 

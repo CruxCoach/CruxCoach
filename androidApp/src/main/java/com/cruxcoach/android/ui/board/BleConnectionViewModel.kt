@@ -12,24 +12,33 @@ import com.cruxcoach.android.ble.BlePermissionHelper
 import com.cruxcoach.android.ble.ClimbBleAdvertiser
 import com.cruxcoach.android.ble.ConnectionState
 import com.cruxcoach.android.ble.DiscoveredBoard
+import com.cruxcoach.android.ble.ActiveBoardSelection
 import com.cruxcoach.android.ble.BoardConnectFlowPolicy
 import com.cruxcoach.android.ble.BoardConnectionCapacity
 import com.cruxcoach.android.ble.BoardControllerProfiles
+import com.cruxcoach.android.ble.BoardSetupRecorder
 import com.cruxcoach.android.ble.NearbyClimbScanner
 import com.cruxcoach.android.ble.NearbySession
 import com.cruxcoach.android.ble.turnOffOwnQuantumClimbs
 import com.cruxcoach.android.data.BoardSessionManager
+import com.cruxcoach.android.data.BoardSetup
 import com.cruxcoach.android.data.NearbyPresenceManager
 import com.cruxcoach.android.data.RememberedBoardController
 import com.cruxcoach.android.data.SessionGattBridge
 import com.cruxcoach.android.data.SessionQueueManager
 import com.cruxcoach.android.data.SessionRole
 import com.cruxcoach.android.data.UserPreferences
+import com.cruxcoach.android.data.recordOf
+import com.cruxcoach.android.data.setup
+import com.cruxcoach.android.data.shownNameOf
+import com.cruxcoach.android.data.toDiscoveredBoard
+import com.cruxcoach.android.data.toRemembered
 import com.cruxcoach.domain.board.BoardBrand
 import com.cruxcoach.domain.board.QuantumBoardModel
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -38,6 +47,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 import com.cruxcoach.android.util.safeLaunch
@@ -58,7 +68,10 @@ data class BleConnectionState(
     val discoveredBoards: List<DiscoveredBoard> = emptyList(),
     val nearbySessions: List<NearbySession> = emptyList(),
     val lastUsedBoardAddresses: Map<BoardBrand, String> = emptyMap(),
-    val rememberedBoardControllers: Map<BoardBrand, RememberedBoardController> = emptyMap(),
+    /** Every remembered physical board, last used first. */
+    val rememberedBoards: List<RememberedBoardController> = emptyList(),
+    /** Brand, layout and size the app is set to; null until one was chosen. */
+    val activeSetup: BoardSetup? = null,
     val activeBoardBrand: BoardBrand = BoardBrand.KILTER,
     /** The active board's layout; with a Shiny Wall it names the chosen variant. */
     val activeLayoutId: Long? = null,
@@ -106,7 +119,32 @@ data class BleConnectionState(
      *  down at service discovery (e.g. unsupported RedBear-UART MoonBoard
      *  LED-kit generation). Null = none. */
     @androidx.annotation.StringRes val connectFailureReason: Int? = null,
-)
+) {
+    /** The remembered boards of the active family, last used first. */
+    val rememberedBoardsOfActiveBrand: List<RememberedBoardController>
+        get() = rememberedBoards.filter { it.boardBrand == activeBoardBrand }
+
+    /** What to call the board on the link: the climber's name, else the Bluetooth name. */
+    val connectedBoardShownName: String?
+        get() = connectedBoard?.let(rememberedBoards::shownNameOf) ?: connectedBoardName
+
+    /**
+     * Layout and size last used on the connected board, when the app is set to
+     * something else. Not during a shared playlist, and not for a Quantum
+     * board, whose controller reports its model itself.
+     */
+    val rememberedSetupToOffer: BoardSetup?
+        get() {
+            if (connectionState != ConnectionState.CONNECTED && connectionState != ConnectionState.SENDING) return null
+            if (sessionRole != SessionRole.NONE) return null
+            // A layout corrected while this board was connected is about to be stored for it.
+            val remembered = rememberedBoards.recordOf(connectedBoard)?.takeUnless { it.setupChanged }?.setup ?: return null
+            val active = activeSetup ?: return null
+            return remembered.takeIf {
+                it.brand == active.brand && it.brand != BoardBrand.QUANTUM && !it.sameAs(active)
+            }
+        }
+}
 
 @HiltViewModel
 class BleConnectionViewModel @Inject constructor(
@@ -122,6 +160,7 @@ class BleConnectionViewModel @Inject constructor(
     private val boardSessionManager: BoardSessionManager,
     private val capacityProbe: BoardCapacityProbe,
     private val boardLayerManager: com.cruxcoach.android.ble.BoardLayerManager,
+    private val setupRecorder: BoardSetupRecorder,
 ) : ViewModel() {
 
     companion object {
@@ -198,15 +237,7 @@ class BleConnectionViewModel @Inject constructor(
                 if (connState == ConnectionState.CONNECTED) {
                     pendingBoard?.let { board ->
                         if (!board.isCruxRelay) {
-                            userPreferences.setRememberedBoardController(
-                                RememberedBoardController(
-                                    displayName = board.displayName,
-                                    serial = board.serial,
-                                    apiLevel = board.apiLevel,
-                                    address = board.address,
-                                    boardBrand = board.boardBrand,
-                                )
-                            )
+                            userPreferences.setRememberedBoardController(board.toRemembered())
                         }
                         pendingBoard = null
                     }
@@ -300,17 +331,19 @@ class BleConnectionViewModel @Inject constructor(
             combine(
                 userPreferences.boardBrand,
                 userPreferences.lastUsedBoardAddresses,
-                userPreferences.rememberedBoardControllers,
+                userPreferences.rememberedBoards,
                 userPreferences.boardLayoutId,
-            ) { brandWire, addresses, controllers, layoutId ->
-                ActiveBoardPrefs(BoardBrand.fromWire(brandWire), addresses, controllers, layoutId.toLong())
-            }.collect { (activeBrand, addresses, controllers, layoutId) ->
+                userPreferences.activeBoardSetup,
+            ) { brandWire, addresses, boards, layoutId, setup ->
+                ActiveBoardPrefs(BoardBrand.fromWire(brandWire), addresses, boards, layoutId.toLong(), setup)
+            }.collect { (activeBrand, addresses, boards, layoutId, setup) ->
                 _state.update {
                     it.copy(
                         activeBoardBrand = activeBrand,
                         activeLayoutId = layoutId,
                         lastUsedBoardAddresses = addresses,
-                        rememberedBoardControllers = controllers,
+                        rememberedBoards = boards,
+                        activeSetup = setup,
                         rememberedBoardControllersLoaded = true,
                     )
                 }
@@ -385,6 +418,7 @@ class BleConnectionViewModel @Inject constructor(
         // per nav entry, and the instance that installed the callback last
         // takes them down with it when its screen goes away.
         capacityProbe.install()
+        setupRecorder.install()
 
         checkState()
     }
@@ -399,6 +433,39 @@ class BleConnectionViewModel @Inject constructor(
         val name = _state.value.connectedBoardName ?: return
         _state.update { it.copy(shinyVariantHintAnswered = it.shinyVariantHintAnswered + name) }
         viewModelScope.safeLaunch(TAG) { userPreferences.markShinyVariantHintAnswered(name) }
+    }
+
+    /** The climber's own name for a board, on this phone only; blank = the Bluetooth name again. */
+    fun renameBoard(board: RememberedBoardController, name: String) {
+        saveBoard { renameRememberedBoard(board, name) }
+    }
+
+    fun forgetBoard(board: RememberedBoardController) {
+        saveBoard { forgetRememberedBoard(board) }
+    }
+
+    /** "Switch": the layout and size last used on the connected board become the app's. */
+    fun useRememberedSetup() {
+        val setup = _state.value.rememberedSetupToOffer ?: return
+        saveBoard {
+            // Without this the change would count as moving to another board and drop the link.
+            val sizeId = setup.productSizeId ?: activeBoardSelection.first().productSizeId
+            bleConnection.noteSetupAccepted(ActiveBoardSelection(setup.brand, setup.layoutId, sizeId))
+            applyBoardSetup(setup)
+        }
+    }
+
+    /** "Keep": what the app is set to is right for the connected board from now on. */
+    fun keepActiveSetup() {
+        val s = _state.value
+        val board = s.rememberedBoards.recordOf(s.connectedBoard) ?: return
+        val setup = s.activeSetup?.takeIf { it.brand == board.boardBrand } ?: return
+        saveBoard { setRememberedBoardSetup(board, setup) }
+    }
+
+    /** The answer may close the screen that owns this view model; the write still has to land. */
+    private fun saveBoard(write: suspend UserPreferences.() -> Unit) {
+        viewModelScope.safeLaunch(TAG) { withContext(NonCancellable) { userPreferences.write() } }
     }
 
     fun checkState() {
@@ -477,7 +544,7 @@ class BleConnectionViewModel @Inject constructor(
      */
     private suspend fun awaitAutomaticTarget(): DiscoveredBoard? {
         val activeBrand = BoardBrand.fromWire(userPreferences.boardBrand.first())
-        val remembered = _state.value.rememberedBoardControllers[activeBrand]?.address
+        val remembered = _state.value.rememberedBoards.firstOrNull { it.boardBrand == activeBrand }?.address
         if (remembered != null) {
             withTimeoutOrNull(REMEMBERED_BOARD_WAIT_MS) {
                 bleScanner.discoveredBoards.first { boards ->
@@ -591,14 +658,14 @@ class BleConnectionViewModel @Inject constructor(
      * A scan result knows nothing about capacity, so connecting through the
      * picker used to throw away what an earlier connection had already proven
      * and left the board looking exclusive again until the next observation
-     * happened to succeed. The remembered controller holds the answer; match
-     * it by address, since the same brand may cover several walls.
+     * happened to succeed. The remembered board holds the answer; match it by
+     * address, since the same brand may cover several walls.
      */
     private fun DiscoveredBoard.withKnownCapacity(): DiscoveredBoard {
         if (advertisesWhileConnected != null || isCruxRelay) return this
-        val remembered = _state.value.rememberedBoardControllers[boardBrand] ?: return this
-        if (!remembered.address.equals(address, ignoreCase = true)) return this
-        val known = remembered.advertisesWhileConnected ?: return this
+        val known = _state.value.rememberedBoards.firstOrNull {
+            it.boardBrand == boardBrand && it.address.equals(address, ignoreCase = true)
+        }?.advertisesWhileConnected ?: return this
         return copy(advertisesWhileConnected = known)
     }
 
@@ -614,11 +681,13 @@ class BleConnectionViewModel @Inject constructor(
      * Two attempts: Android 9's first address-only connect often fails with a
      * transient status 133. Three would take ~32 s to conclude "not here";
      * two absorb that legacy-stack hiccup while keeping the fallback bounded.
+     *
+     * [board] is a remembered board the climber picked; null = the one used last.
      */
-    fun tryRememberedControllerFirst() {
+    fun tryRememberedControllerFirst(board: RememberedBoardController? = null) {
         val s = _state.value
         if (s.directReconnectInFlight || s.connectionState != ConnectionState.DISCONNECTED) return
-        val remembered = s.rememberedBoardControllers[s.activeBoardBrand] ?: run {
+        val remembered = board ?: s.rememberedBoardsOfActiveBrand.firstOrNull() ?: run {
             _state.update { it.copy(directReconnectFailed = true) }
             return
         }
@@ -665,23 +734,10 @@ class BleConnectionViewModel @Inject constructor(
         checkState()
         if (!_state.value.hasConnectionPermission) return
         val remembered = _state.value
-            .rememberedBoardControllers[_state.value.activeBoardBrand]
+            .rememberedBoardsOfActiveBrand.firstOrNull()
             ?: return
         connectToBoard(remembered.toDiscoveredBoard())
     }
-
-    private fun RememberedBoardController.toDiscoveredBoard() = DiscoveredBoard(
-        displayName = displayName,
-        serial = serial,
-        apiLevel = apiLevel,
-        address = address,
-        rssi = 0,
-        boardBrand = boardBrand,
-        // Carry the stored positive observation over: a controller proven to
-        // take several clients must not fall back to "exclusive" just because
-        // this connection came from a reconnect rather than a scan.
-        advertisesWhileConnected = advertisesWhileConnected,
-    )
 
     /**
      * Whether the currently-connected board is a MoonBoard (FEAT-027).
@@ -870,6 +926,7 @@ class BleConnectionViewModel @Inject constructor(
 private data class ActiveBoardPrefs(
     val brand: BoardBrand,
     val addresses: Map<BoardBrand, String>,
-    val controllers: Map<BoardBrand, com.cruxcoach.android.data.RememberedBoardController>,
+    val boards: List<RememberedBoardController>,
     val layoutId: Long,
+    val setup: BoardSetup?,
 )

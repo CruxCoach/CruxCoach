@@ -133,7 +133,7 @@ internal fun SettingsScreen(
         )
     }
     if (showBoardConnection) {
-        BleConnectionSheet(onDismiss = { showBoardConnection = false })
+        BleConnectionSheet(onDismiss = { showBoardConnection = false }, offerRememberedSetup = true)
     }
     if (showGymSearch) {
         GymBoardSearchSheet(

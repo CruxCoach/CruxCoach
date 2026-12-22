@@ -15,6 +15,17 @@ a size, mounted hold sets and supported angles. Selecting a gym helps choose
 that configuration; the board-fit filter excludes climbs that cannot fit it.
 A Bluetooth connection identifies the controller you can actually light.
 
+The app remembers the **physical boards** it was connected to, up to ten per
+board family. Many controllers of one family advertise the same Bluetooth name,
+so each remembered board can carry the climber's own name (the pencil in the
+connection sheet) and keeps the layout and size last used on it. When such a
+board connects and the app is set to another layout or size, the sheet asks;
+nothing switches on its own. Changing the layout while connected releases the
+link, as before; if the same board connects next, the change counts for it. The
+own name is only shown on this phone: board detection, sharing a board and the
+queue keep using the Bluetooth name, and code that sends or logs must never read
+`customName`.
+
 **Quantum is experimental.** It is not yet tested on a real Quantum board, and
 the app says so where you pick or connect one. A climb lights as an ordinary
 player route: one route in one colour for the board's own auto-off time (31

@@ -28,6 +28,7 @@ import kotlinx.coroutines.delay
 fun BoardCleaningSheet(onDismiss: () -> Unit, viewModel: BoardCleaningViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val board by viewModel.board.collectAsStateWithLifecycle()
+    val boardName by viewModel.boardName.collectAsStateWithLifecycle()
     val connection by viewModel.connectionState.collectAsStateWithLifecycle()
     val relay by viewModel.relayState.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
@@ -54,7 +55,7 @@ fun BoardCleaningSheet(onDismiss: () -> Unit, viewModel: BoardCleaningViewModel 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         BoardCleaningContent(
             state = state,
-            boardName = board?.displayName,
+            boardName = boardName,
             connected = connection == ConnectionState.CONNECTED || connection == ConnectionState.SENDING,
             ready = connection == ConnectionState.CONNECTED,
             relayEnabled = relay.enabled,

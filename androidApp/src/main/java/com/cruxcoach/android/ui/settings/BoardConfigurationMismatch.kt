@@ -1,6 +1,7 @@
 package com.cruxcoach.android.ui.settings
 
 import com.cruxcoach.android.data.BoardConstants
+import com.cruxcoach.android.data.BoardSetup
 import com.cruxcoach.domain.board.BoardBrand
 import com.cruxcoach.domain.board.MoonBoardVariant
 import com.cruxcoach.domain.board.QuantumBoardModel
@@ -110,6 +111,21 @@ fun connectedBoardConfigurationMismatch(
         prefill = controllerPrefill(controllerBrand, connectedQuantumModel, connectedShinyVariantHint),
     )
 }
+
+/**
+ * The guided correction starts at what the climber used on this board last time
+ * instead of the brand's common landing choice. It stays an editable choice; a
+ * Quantum controller proves its model itself.
+ */
+internal fun BoardConfigurationMismatch.withRememberedSetup(remembered: BoardSetup?): BoardConfigurationMismatch =
+    if (kind != BoardMismatchKind.ACTIVE_BRAND || remembered == null ||
+        remembered.brand != prefill.brand || remembered.brand == BoardBrand.QUANTUM ||
+        boardSetupLabel(remembered) == null
+    ) this
+    else copy(prefill = prefill.copy(
+        layoutId = remembered.layoutId.toLong(),
+        productSizeId = remembered.productSizeId ?: prefill.productSizeId,
+    ))
 
 /**
  * Resolve all identity mismatches that can be proven before an LED-map lookup.

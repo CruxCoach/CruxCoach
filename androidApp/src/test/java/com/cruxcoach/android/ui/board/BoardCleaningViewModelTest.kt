@@ -8,6 +8,9 @@ import com.cruxcoach.android.ble.DiscoveredBoard
 import com.cruxcoach.android.ble.LoggedHolds
 import com.cruxcoach.android.data.CruxRelayManager
 import com.cruxcoach.android.data.CruxRelayState
+import com.cruxcoach.android.data.RememberedBoardController
+import com.cruxcoach.android.data.UserPreferences
+import com.cruxcoach.android.data.toRemembered
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.coVerifyOrder
@@ -19,8 +22,10 @@ import java.time.LocalDateTime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -46,7 +51,18 @@ class BoardCleaningViewModelTest {
     @Before fun setUp() = Dispatchers.setMain(UnconfinedTestDispatcher())
     @After fun tearDown() = Dispatchers.resetMain()
 
-    private fun viewModel() = BoardCleaningViewModel(connection, relay, log)
+    private val remembered = MutableStateFlow(emptyList<RememberedBoardController>())
+    private val preferences = mockk<UserPreferences> { every { rememberedBoards } returns remembered }
+
+    private fun viewModel() = BoardCleaningViewModel(connection, relay, log, preferences)
+
+    @Test fun `the sheet names the board as the climber did`() = runTest {
+        val viewModel = viewModel()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.boardName.collect {} }
+        assertEquals("Kilter Board#1@3", viewModel.boardName.value)
+        remembered.value = listOf(board.toRemembered().copy(customName = "Cave"))
+        assertEquals("Cave", viewModel.boardName.value)
+    }
 
     @Test fun `refresh hands today's logbook to the connection it was read for`() {
         viewModel().refresh()
