@@ -17,7 +17,7 @@ import com.cruxcoach.android.data.UserPreferences
 import com.cruxcoach.android.fakes.FakeBoardRepository
 import com.cruxcoach.android.fakes.FakePersonalBoardRepository
 import com.cruxcoach.android.fakes.TestClimb
-import com.cruxcoach.android.nostr.NostrSigner
+import com.cruxcoach.android.nostr.NostrIdentity
 import com.cruxcoach.android.ui.navigation.ClimbNavigationState
 import com.cruxcoach.data.repository.BoardRepository
 import com.cruxcoach.data.repository.ClimbTypeFilter
@@ -250,8 +250,8 @@ class BoardBrowserFilterCombinationsTest {
                 every { state } returns MutableStateFlow(SessionQueueState())
             },
             bleShareManager = mockk(relaxed = true),
-            nostrSigner = mockk<NostrSigner>(relaxed = true) {
-                coEvery { getPublicKeyHex() } returns "a".repeat(64)
+            nostrSigner = mockk<NostrIdentity>(relaxed = true) {
+                every { getPublicKeyHex() } returns "a".repeat(64)
             },
             playbackCoordinator = mockk(relaxed = true),
             climbNavState = ClimbNavigationState(),

@@ -10,7 +10,7 @@ import com.cruxcoach.android.led.AnimationPauseOwner
 import com.cruxcoach.android.led.LedAnimationEngine
 import android.util.Log
 import com.cruxcoach.android.ble.NearbySession
-import com.cruxcoach.android.nostr.NostrSigner
+import com.cruxcoach.android.nostr.NostrIdentity
 import com.cruxcoach.android.data.BleShareManager
 import com.cruxcoach.android.data.BleShareUiState
 import com.cruxcoach.android.data.BoardConstants
@@ -636,7 +636,7 @@ class BoardBrowserViewModel @Inject constructor(
     private val gattBridge: SessionGattBridge,
     private val sessionQueueManager: SessionQueueManager,
     private val bleShareManager: BleShareManager,
-    private val nostrSigner: NostrSigner,
+    private val nostrSigner: NostrIdentity,
     private val playbackCoordinator:
         com.cruxcoach.android.data.PlaylistPlaybackCoordinator,
     val climbNavState: com.cruxcoach.android.ui.navigation.ClimbNavigationState,
