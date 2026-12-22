@@ -186,6 +186,13 @@ internal object BrowserOriginFilter {
     }
 }
 
+/** The text search on a list that was loaded whole: climb name or setter, like the SQL search. */
+internal fun List<ClimbWithStats>.matchingBrowseText(query: String): List<ClimbWithStats> =
+    if (query.isBlank()) this else filter {
+        it.name.contains(query, ignoreCase = true) ||
+            it.setterUsername?.contains(query, ignoreCase = true) == true
+    }
+
 /** Keep one row per Compose/navigation identity, preserving the visible order.
  * OFFSET pages can overlap when catalogue rows change between requests. */
 internal fun mergeBrowseClimbs(
@@ -428,6 +435,9 @@ data class HoldSearchState(
     val isSearching: Boolean = false,
     val holdFilterActive: Boolean = false,
     val holdFilterUuids: Set<String> = emptySet(),
+    /** What the active filter was applied with; [selectedHolds] and [zone] may already be edited further. */
+    val appliedHolds: Set<Int> = emptySet(),
+    val appliedZone: BoardZone? = null,
     val showSheet: Boolean = false,
     /** Drag mode: a one-finger drag on the board frames the zone rectangle. */
     val zoneSelectMode: Boolean = false,
@@ -1489,11 +1499,13 @@ class BoardBrowserViewModel @Inject constructor(
                 personalBoardRepo.getUserSentClimbUuidsAtAngle(angle.toLong())
             )
         }
+        // The query keeps the two sets apart by logged uuid. A climb tried under one of its
+        // aliases and sent under another is only the same climb after the mapping: sent wins.
         val attempted = PerfLogger.traceQuery("getUserAttemptedClimbUuidsAtAngle") {
             boardRepository.canonicalizeClimbUuids(
                 personalBoardRepo.getUserAttemptedClimbUuidsAtAngle(angle.toLong())
             )
-        }
+        } - sent
         PerfLogger.milestone("Status UUIDs loaded (angle=$angle, sent=${sent.size}, attempted=${attempted.size})")
         return StatusSets(angle, sent, attempted).also { statusSets = it }
     }
@@ -1783,9 +1795,8 @@ class BoardBrowserViewModel @Inject constructor(
             val pubkey = runCatching { nostrSigner.getPublicKeyHex() }.getOrNull()
             if (pubkey.isNullOrBlank()) return Triple(emptyList(), 0, true)
             val all = boardRepository.getOwnClimbsForBrowse(pubkey, f.layoutId, f.angle, f.boardBrand)
-            val nameFiltered = if (f.searchQuery.isBlank()) all
-                else all.filter { it.name.contains(f.searchQuery, ignoreCase = true) }
-            val statusFiltered = applyStatusFilter(nameFiltered, f.statusFilter, status)
+            val searched = applyHoldFilterByFrames(all.matchingBrowseText(f.searchQuery))
+            val statusFiltered = applyStatusFilter(searched, f.statusFilter, status)
             val benchFiltered = applyBenchmarkFilter(statusFiltered, f.benchmarkOnly)
             val originFiltered = applyQuantumRuleFilter(applyOriginFilter(benchFiltered, f.originFilter), f)
             val sorted = sortInKotlin(
@@ -1811,9 +1822,8 @@ class BoardBrowserViewModel @Inject constructor(
                 f.layoutId, f.boardBrand, f.angle, gb.minDiff, gb.maxDiff, f.minAscensionists, f.climbTypeFilter,
                 selProductSizeId = selSizeId(), hsmExcludedMask = hsmMask(), showUngraded = gb.showUngraded
             )
-            val nameFiltered = if (f.searchQuery.isBlank()) all
-                else all.filter { it.name.contains(f.searchQuery, ignoreCase = true) }
-            val statusFiltered = applyStatusFilter(nameFiltered, f.statusFilter, status)
+            val searched = applyHoldFilterByFrames(all.matchingBrowseText(f.searchQuery))
+            val statusFiltered = applyStatusFilter(searched, f.statusFilter, status)
             val benchFiltered = applyBenchmarkFilter(statusFiltered, f.benchmarkOnly)
             val sorted = sortInKotlin(
                 applyQuantumOverlapFilter(
@@ -1841,9 +1851,8 @@ class BoardBrowserViewModel @Inject constructor(
                 f.layoutId, f.boardBrand, f.angle, gb.minDiff, gb.maxDiff, f.minAscensionists, f.climbTypeFilter,
                 selProductSizeId = selSizeId(), hsmExcludedMask = hsmMask(), showUngraded = true
             )
-            val nameFiltered = if (f.searchQuery.isBlank()) all
-                else all.filter { it.name.contains(f.searchQuery, ignoreCase = true) }
-            val statusFiltered = applyStatusFilter(nameFiltered, f.statusFilter, status)
+            val searched = applyHoldFilterByFrames(all.matchingBrowseText(f.searchQuery))
+            val statusFiltered = applyStatusFilter(searched, f.statusFilter, status)
             val benchFiltered = applyBenchmarkFilter(statusFiltered, f.benchmarkOnly)
             val sorted = sortInKotlin(
                 applyQuantumOverlapFilter(
@@ -1866,10 +1875,7 @@ class BoardBrowserViewModel @Inject constructor(
                 f.layoutId, f.angle, gb.minDiff, gb.maxDiff, f.minAscensionists,
                 f.climbTypeFilter, hsmExcludedMask = hsmMask(), showUngraded = gb.showUngraded,
             )
-            val nameFiltered = if (f.searchQuery.isBlank()) all else all.filter {
-                it.name.contains(f.searchQuery, ignoreCase = true) ||
-                    it.setterUsername?.contains(f.searchQuery, ignoreCase = true) == true
-            }
+            val nameFiltered = all.matchingBrowseText(f.searchQuery)
             val hs = _state.value.holdSearch
             val holdFiltered = if (hs.holdFilterActive) {
                 nameFiltered.filter { it.uuid in hs.holdFilterUuids }
@@ -1897,7 +1903,7 @@ class BoardBrowserViewModel @Inject constructor(
             val gb = gradeBounds(f)
             val all = boardRepository.getClimbsByUuids(
                 hs.holdFilterUuids, f.angle, f.layoutId, f.boardBrand, gb.minDiff, gb.maxDiff, f.minAscensionists, f.climbTypeFilter
-            )
+            ).matchingBrowseText(f.searchQuery)
             val filtered = applyQuantumRuleFilter(applyOriginFilter(applyBenchmarkFilter(applyStatusFilter(all, f.statusFilter, status), f.benchmarkOnly), f.originFilter), f)
             val sorted = sortInKotlin(
                 applyQuantumOverlapFilter(applyHiddenFilter(filtered), f),
@@ -1917,7 +1923,7 @@ class BoardBrowserViewModel @Inject constructor(
             val gb = gradeBounds(f)
             val all = boardRepository.getClimbsByUuids(
                 uuids, f.angle, f.layoutId, f.boardBrand, gb.minDiff, gb.maxDiff, f.minAscensionists, f.climbTypeFilter
-            )
+            ).matchingBrowseText(f.searchQuery)
             val filtered = applyQuantumRuleFilter(applyOriginFilter(applyBenchmarkFilter(all, f.benchmarkOnly), f.originFilter), f)
             val sorted = sortInKotlin(
                 applyQuantumOverlapFilter(applyHiddenFilter(filtered), f),
@@ -2183,8 +2189,9 @@ class BoardBrowserViewModel @Inject constructor(
         val plainMode = f.statusFilter.isEmpty() &&
             f.originFilter == OriginFilter.ALL &&
             !f.myClimbsOnly &&
+            !f.benchmarkOnly &&
             !f.quantumOverlapFilter.active &&
-            !(hs.holdFilterActive && hs.holdFilterUuids.isNotEmpty())
+            !hs.holdFilterActive
         if (plainMode) {
             viewModelScope.safeLaunch(TAG) {
                 val uuid = withContext(Dispatchers.IO) {
@@ -2212,7 +2219,7 @@ class BoardBrowserViewModel @Inject constructor(
             }
             return
         }
-        // Every other mode (Neu/Offen/Gesendet/Versucht/Herkunft/Eigene/Hold):
+        // Every other mode (Neu/Offen/Gesendet/Versucht/Herkunft/Eigene/Benchmark/Hold):
         // The offset query ignores client-side restrictions. Pick from the
         // already-loaded list, which is fully
         // filtered and has ignored climbs removed — no count gate, always
@@ -2291,6 +2298,7 @@ class BoardBrowserViewModel @Inject constructor(
             s.copy(holdSearch = s.holdSearch.copy(
                 selectedHolds = emptySet(), matchCount = 0,
                 holdFilterActive = false, holdFilterUuids = emptySet(),
+                appliedHolds = emptySet(), appliedZone = null,
                 zone = null, zoneSelectMode = false
             ))
         }
@@ -2313,6 +2321,8 @@ class BoardBrowserViewModel @Inject constructor(
             _state.update { it.copy(holdSearch = it.holdSearch.copy(
                 holdFilterActive = true,
                 holdFilterUuids = uuids,
+                appliedHolds = selected,
+                appliedZone = zone,
                 isSearching = false,
                 showSheet = false
             )) }
@@ -2343,6 +2353,33 @@ class BoardBrowserViewModel @Inject constructor(
     private var holdMatchCacheKey: Triple<Set<Int>, BoardZone?, BrowserFilterState>? = null
     private var holdMatchCache: Set<String> = emptySet()
 
+    /** Whether a climb's frames use every hold in [holds] and stay inside [zone]. No holds
+     *  (a zone-only search) passes the holds leg and lets the zone do the narrowing. */
+    private fun holdFrameMatcher(holds: Set<Int>, zone: BoardZone?): (String) -> Boolean {
+        val patterns = holds.map { HoldHeatmapComputer.holdLikePattern(it) }
+        val xyByPlacement = if (zone != null) {
+            _state.value.placements.mapValues { it.value.x to it.value.y }
+        } else emptyMap()
+        return { frames ->
+            patterns.all { pattern -> frames.contains(pattern) } &&
+                (zone == null || BoardZoneFilter.climbInZone(frames, xyByPlacement, zone))
+        }
+    }
+
+    /**
+     * The active hold filter on a list that was loaded whole (own, CruxCoach and BoardSesh climbs).
+     * Those lists are not bound to the wall angle and hold climbs without a grade, which
+     * [HoldSearchState.holdFilterUuids] never contains, so each climb is matched by its own frames.
+     */
+    private fun applyHoldFilterByFrames(climbs: List<ClimbWithStats>): List<ClimbWithStats> {
+        val hs = _state.value.holdSearch
+        if (!hs.holdFilterActive || climbs.isEmpty()) return climbs
+        // The browse rows leave their frames empty.
+        val frames = boardRepository.getClimbFramesByUuids(climbs.map { it.uuid })
+        val matches = holdFrameMatcher(hs.appliedHolds, hs.appliedZone)
+        return climbs.filter { climb -> frames[climb.uuid]?.let(matches) == true }
+    }
+
     private fun findUuidsMatchingHoldFilter(selectedHolds: Set<Int>, zone: BoardZone?): Set<String> {
         if (selectedHolds.isEmpty() && zone == null) return emptySet()
         val start = System.currentTimeMillis()
@@ -2353,25 +2390,19 @@ class BoardBrowserViewModel @Inject constructor(
         // mode the impossible bounds match nothing — consistent with the
         // browse list, whose ungraded rows a range query can never reach.
         val gb = gradeBounds(f)
-        val patterns = selectedHolds.map { HoldHeatmapComputer.holdLikePattern(it) }
-        // Single DB pass: load frames once, check hold patterns + zone per
-        // row. An empty pattern list (zone-only search) passes the holds leg
-        // and lets the zone predicate do the narrowing.
-        val xyByPlacement = if (zone != null) {
-            _state.value.placements.mapValues { it.value.x to it.value.y }
-        } else emptyMap()
+        // Single DB pass: load frames once, check holds + zone per row.
+        val matches = holdFrameMatcher(selectedHolds, zone)
         val result = boardRepository.getAllFramesForHeatmap(
             f.angle, f.layoutId, f.boardBrand, gb.minDiff, gb.maxDiff, f.minAscensionists,
             f.climbTypeFilter, hsmExcludedMask = hsmMask()
         ).asSequence()
-            .filter { row -> patterns.all { pattern -> row.frames.contains(pattern) } }
-            .filter { row -> zone == null || BoardZoneFilter.climbInZone(row.frames, xyByPlacement, zone) }
+            .filter { row -> matches(row.frames) }
             .map { it.uuid }
             .toSet()
         holdMatchCacheKey = cacheKey
         holdMatchCache = result
         val elapsed = System.currentTimeMillis() - start
-        PerfLogger.log("🔍 holdSearch: ${patterns.size} patterns, zone=${zone != null}, ${result.size} matches in ${elapsed}ms")
+        PerfLogger.log("🔍 holdSearch: ${selectedHolds.size} holds, zone=${zone != null}, ${result.size} matches in ${elapsed}ms")
         return result
     }
 
