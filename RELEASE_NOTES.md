@@ -96,12 +96,16 @@ makers' apps count them.
   apps".
 - The nearby banner shows the grade of every climb it names, for the angle on the board, also when you or
   another board app sent it.
+- More than half of the Kilter routes opened without holds and without play buttons. They now show their holds
+  and play.
+- A mirrored climb stays mirrored when you pick another angle.
 - Text search and hold search in the board browser work together with every other filter.
 - The coach suggests an open project per angle: a send at an easier angle no longer hides it.
 - Dates and times follow the app language everywhere.
 - Connecting to a board that is switched off or out of reach ends with "Connection failed" instead of
   stopping without a word.
-- Saving a draft while catalogues load says that it waits, and no longer fails afterwards.
+- Saving a draft while catalogues load says that it waits, and no longer fails afterwards. Stay in the editor
+  until then.
 - After a CSV or Excel export the message counts only what is in the file. Training, body and nutrition
   data are in the JSON backup only.
 

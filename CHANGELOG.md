@@ -369,7 +369,8 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
   finishes its tries, which takes a little over 20 seconds for a remembered board, and then says that the
   connection failed.
 - Climb editor: saving a draft while catalogues load says that it waits, no longer fails afterwards and
-  saves the climb only once.
+  saves the climb only once. Stay in the editor until then: if you leave it, the draft is not in the list,
+  but holds and name are still there when you open the editor again.
 - The colours of the grade tiles stay yours when Android ended the app in the background and brings it back
   on a climb's page.
 - After a CSV or Excel export the message counts only the categories that are in the file. Training, body
