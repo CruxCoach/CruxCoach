@@ -56,12 +56,13 @@ import kotlin.math.roundToInt
 data class CoachProject(val climbUuid: String, val name: String, val angle: Int, val grade: String?, val tries: Int)
 
 /**
- * Open projects of the logbook: attempted at least three times and never sent, newest first. A project is a climb at
- * one angle, as everywhere in the logbook: sent at 25°, it is still open at 40°.
+ * Open projects of the logbook: attempted at least three times and not sent yet, newest first. A project is a climb at
+ * one angle, as everywhere in the logbook. A send closes it at that angle and at every less steep one: sent at 25°, it
+ * is still open at 40°, but not the other way round.
  */
 internal fun openProjects(rows: List<AscentWithClimb>): List<CoachProject> {
-    val sent = rows.filter { it.isSend }.map { it.climbUuid to it.angle }.toSet()
-    return rows.filter { !it.isSend && (it.climbUuid to it.angle) !in sent }
+    val steepestSend = rows.filter { it.isSend }.groupBy { it.climbUuid }.mapValues { (_, sends) -> sends.maxOf { it.angle } }
+    return rows.filter { row -> !row.isSend && steepestSend[row.climbUuid].let { it == null || row.angle > it } }
         .groupBy { it.climbUuid to it.angle }
         .filter { (_, tries) -> tries.sumOf { it.bidCount } >= 3 }
         .map { (climb, tries) ->

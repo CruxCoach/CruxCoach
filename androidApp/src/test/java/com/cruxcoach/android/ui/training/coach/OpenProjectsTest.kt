@@ -14,7 +14,7 @@ class OpenProjectsTest {
         difficultyAverage = 20.0, isSend = send, boardBrand = "kilter",
     )
 
-    @Test fun `a send at another angle leaves the project open`() {
+    @Test fun `a send at a less steep angle leaves the project open`() {
         val projects = openProjects(listOf(
             row("a", 25, send = true, tries = 1, at = "2026-12-01 18:00:00"),
             row("a", 40, send = false, tries = 5, at = "2026-12-02 18:00:00"),
@@ -28,6 +28,17 @@ class OpenProjectsTest {
             row("a", 40, send = false, tries = 5, at = "2026-12-02 18:00:00"),
             row("a", 40, send = true, tries = 1, at = "2026-12-03 18:00:00"),
         )))
+    }
+
+    @Test fun `a send at a steeper angle closes it, one between two angles only the less steep`() {
+        val projects = openProjects(listOf(
+            row("a", 20, send = false, tries = 5, at = "2026-12-02 18:00:00"),
+            row("a", 50, send = true, tries = 1, at = "2026-12-01 18:00:00"),
+            row("b", 35, send = false, tries = 3, at = "2026-12-03 18:00:00"),
+            row("b", 40, send = true, tries = 2, at = "2026-12-04 18:00:00"),
+            row("b", 45, send = false, tries = 3, at = "2026-12-05 18:00:00"),
+        ))
+        assertEquals(listOf("b" to 45), projects.map { it.climbUuid to it.angle })
     }
 
     @Test fun `tries at two angles are two projects and do not add up`() {
