@@ -138,6 +138,7 @@ class BoardNameUiTest {
         var edited: RememberedBoardController? = null
         show { Scan(found = listOf(found("AA:01"), found("BB:01")), remembered = listOf(mirror, spray), onEdit = { edited = it }) }
         compose.onNodeWithText("Mirror 🪞").assertIsDisplayed()
+        compose.onNodeWithText("Tension Board 2 (Mirror) · 12 high x 12 wide").assertIsDisplayed()
         // One pencil for the found Mirror, one for the Spray that is out of range, none for the stranger.
         assertEquals(2, compose.onAllNodesWithTag("board_name_edit").fetchSemanticsNodes().size)
         compose.onNodeWithText(string(R.string.board_name_remembered)).assertExists()

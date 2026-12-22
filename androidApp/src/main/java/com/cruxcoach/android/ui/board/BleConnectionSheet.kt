@@ -1350,13 +1350,14 @@ private fun BoardItem(
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f).padding(vertical = 8.dp)) {
                 BoardNameText(known?.shownName ?: board.displayName)
+                val setupLabel = known?.setup?.let(::boardSetupLabel)
                 val details = listOfNotNull(
                     // A bare MoonBoard name contains no reliable setup, angle or
                     // venue information. What stands here is what the climber
                     // chose on this board before, not controller metadata.
-                    known?.displayName?.takeIf { known.customName != null && board.serial.isBlank() },
+                    known?.bluetoothNameBeside(setupLabel)?.takeIf { board.serial.isBlank() },
                     "${brandLabel(board.boardBrand)} · ${board.serial}".takeIf { board.serial.isNotBlank() },
-                    known?.setup?.let(::boardSetupLabel),
+                    setupLabel,
                 )
                 if (details.isNotEmpty()) BoardDetailText(details.joinToString(" · "))
                 FlowRow(

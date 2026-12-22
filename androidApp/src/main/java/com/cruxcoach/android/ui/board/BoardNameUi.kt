@@ -143,13 +143,17 @@ internal fun BoardNameDialog(
 }
 
 /**
- * What tells apart two boards with one Bluetooth name: that name once renamed, serial, layout and size.
- * A layout that starts with the Bluetooth name ("Tension Board 2 (Mirror)") says it already.
+ * The Bluetooth name of a renamed board, for the line below its own name. A
+ * layout that starts with it ("Tension Board 2 (Mirror)") says it already.
  */
+internal fun RememberedBoardController.bluetoothNameBeside(setupLabel: String?): String? =
+    displayName.takeIf { customName != null && setupLabel?.startsWith(it) != true }
+
+/** What tells apart two boards with one Bluetooth name: that name once renamed, serial, layout and size. */
 internal fun RememberedBoardController.detailLine(): String? {
     val setupLabel = setup?.let(::boardSetupLabel)
     return listOfNotNull(
-        displayName.takeIf { customName != null && setupLabel?.startsWith(it) != true },
+        bluetoothNameBeside(setupLabel),
         serial.takeIf(String::isNotBlank),
         setupLabel,
     ).joinToString(" · ").ifEmpty { null }
