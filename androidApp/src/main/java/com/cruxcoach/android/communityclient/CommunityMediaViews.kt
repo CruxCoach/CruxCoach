@@ -4,7 +4,7 @@ import android.graphics.Bitmap
 import android.text.format.Formatter
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -42,6 +42,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -114,9 +115,10 @@ private const val GRID_TILES = 4
  * A message's attachments: one image at its size, several as a compact grid (a tap opens the
  * viewer, which swipes between them), then a card per video, a player row per voice note and a
  * chip per file. Below the images one line says what keeps them from showing, with the button that helps.
+ * What takes a tap takes the long press away from the message's row, so it calls [onLongPress] itself.
  */
 @Composable
-internal fun MessageAttachments(attachments: List<MediaAttachment>, env: MediaEnv) {
+internal fun MessageAttachments(attachments: List<MediaAttachment>, env: MediaEnv, onLongPress: (() -> Unit)? = null) {
     val images = attachments.filter { it.kind == MediaKind.IMAGE }
     val problems = remember(attachments) { mutableStateMapOf<String, MediaProblem>() }
     var retries by remember(attachments) { mutableIntStateOf(0) }
@@ -131,18 +133,18 @@ internal fun MessageAttachments(attachments: List<MediaAttachment>, env: MediaEn
     }
     Column(Modifier.padding(top = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (images.size == 1) {
-            SingleImage(images[0], env, attempt, report)
+            SingleImage(images[0], env, attempt, onLongPress, report)
         } else if (images.size > 1) {
-            ImageGrid(images, env, attempt, report)
+            ImageGrid(images, env, attempt, onLongPress, report)
         }
         worst(problems.values)?.let { problem ->
             ImageStatusLine(problem, env, onRetry = { problems.clear(); retries++ })
         }
         attachments.forEach { attachment ->
             when (attachment.kind) {
-                MediaKind.VIDEO -> VideoCard(attachment, env)
+                MediaKind.VIDEO -> VideoCard(attachment, env, onLongPress)
                 MediaKind.VOICE -> VoiceNoteRow(attachment, env)
-                MediaKind.FILE -> FileChip(attachment, env)
+                MediaKind.FILE -> FileChip(attachment, env, onLongPress)
                 MediaKind.IMAGE -> Unit
             }
         }
@@ -154,7 +156,7 @@ private fun worst(problems: Collection<MediaProblem>): MediaProblem? =
 
 /** One image as large as its `dim` allows in the row: at most 300 × 320 dp, its aspect kept. */
 @Composable
-private fun SingleImage(attachment: MediaAttachment, env: MediaEnv, attempt: String, report: (String, MediaProblem?) -> Unit) {
+private fun SingleImage(attachment: MediaAttachment, env: MediaEnv, attempt: String, onLongPress: (() -> Unit)?, report: (String, MediaProblem?) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val density = LocalDensity.current
         val aspect = (attachment.aspect ?: (4f / 3f)).coerceIn(0.3f, 4f)
@@ -166,13 +168,13 @@ private fun SingleImage(attachment: MediaAttachment, env: MediaEnv, attempt: Str
             width = height * aspect
         }
         height = height.coerceAtLeast(MIN_IMAGE_SIDE)
-        ImageTile(attachment, env, attempt, width, height, onOpen = { env.openImages(listOf(attachment), 0) }, report = report)
+        ImageTile(attachment, env, attempt, width, height, onOpen = { env.openImages(listOf(attachment), 0) }, onLongPress = onLongPress, report = report)
     }
 }
 
 /** Two or three images in one row, four and more as 2 × 2 with "+n" on the last tile. */
 @Composable
-private fun ImageGrid(images: List<MediaAttachment>, env: MediaEnv, attempt: String, report: (String, MediaProblem?) -> Unit) {
+private fun ImageGrid(images: List<MediaAttachment>, env: MediaEnv, attempt: String, onLongPress: (() -> Unit)?, report: (String, MediaProblem?) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val full = minOf(maxWidth, MAX_IMAGE_WIDTH)
         val perRow = if (images.size == 3) 3 else 2
@@ -184,7 +186,10 @@ private fun ImageGrid(images: List<MediaAttachment>, env: MediaEnv, attempt: Str
                     tiles.forEachIndexed { column, attachment ->
                         val index = row * perRow + column
                         val more = if (index == GRID_TILES - 1) images.size - GRID_TILES else 0
-                        ImageTile(attachment, env, attempt, side, side, onOpen = { env.openImages(images, index) }, report = report, more = more)
+                        ImageTile(
+                            attachment, env, attempt, side, side,
+                            onOpen = { env.openImages(images, index) }, onLongPress = onLongPress, report = report, more = more,
+                        )
                     }
                 }
             }
@@ -200,6 +205,7 @@ private fun ImageTile(
     width: Dp,
     height: Dp,
     onOpen: () -> Unit,
+    onLongPress: (() -> Unit)?,
     report: (String, MediaProblem?) -> Unit,
     more: Int = 0,
 ) {
@@ -217,7 +223,7 @@ private fun ImageTile(
         heightPx = with(density) { height.roundToPx() },
         onProblem = { report(attachment.url, it) },
         modifier = Modifier.size(width, height)
-            .clickable(onClickLabel = open, role = Role.Image, onClick = onOpen)
+            .combinedClickable(onClickLabel = open, role = Role.Image, onLongClick = onLongPress, onClick = onOpen)
             .semantics { contentDescription = description },
     ) {
         if (more > 0) {
@@ -367,7 +373,7 @@ internal fun MediaStatusLine(
  * video loads before a tap; the tap downloads it, checks it and plays it here.
  */
 @Composable
-private fun VideoCard(attachment: MediaAttachment, env: MediaEnv) {
+private fun VideoCard(attachment: MediaAttachment, env: MediaEnv, onLongPress: (() -> Unit)?) {
     val context = LocalContext.current
     val duration = attachment.durationSeconds?.let(::formatDuration)
     val description = duration?.let { stringResource(R.string.community_media_video_duration, it) } ?: stringResource(R.string.community_media_video)
@@ -384,7 +390,7 @@ private fun VideoCard(attachment: MediaAttachment, env: MediaEnv) {
         val sizeFits = width >= 110.dp * density.fontScale
         val box = Modifier.size(width, height)
             .clip(MEDIA_SHAPE)
-            .clickable(onClickLabel = stringResource(R.string.community_media_play), role = Role.Button) { env.playVideo(attachment) }
+            .combinedClickable(onClickLabel = stringResource(R.string.community_media_play), role = Role.Button, onLongClick = onLongPress) { env.playVideo(attachment) }
             .semantics { contentDescription = description }
             .testTag("community_media_video")
         val poster = attachment.poster
@@ -433,7 +439,7 @@ private fun MediaChip(text: String) {
  */
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
-private fun FileChip(attachment: MediaAttachment, env: MediaEnv) {
+private fun FileChip(attachment: MediaAttachment, env: MediaEnv, onLongPress: (() -> Unit)?) {
     val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }
     val size = attachment.size?.let { Formatter.formatShortFileSize(context, it) }
@@ -444,11 +450,12 @@ private fun FileChip(attachment: MediaAttachment, env: MediaEnv) {
     val busy = saving == attachment.url
     Box {
         Surface(
-            onClick = { menu = true },
-            enabled = !busy,
             shape = MEDIA_SHAPE,
             color = MaterialTheme.colorScheme.surfaceVariant,
-            modifier = Modifier.widthIn(max = MAX_IMAGE_WIDTH).semantics { contentDescription = description }.testTag("community_media_file"),
+            // As Surface(onClick) does it, which knows no long press.
+            modifier = Modifier.widthIn(max = MAX_IMAGE_WIDTH).minimumInteractiveComponentSize().clip(MEDIA_SHAPE)
+                .combinedClickable(enabled = !busy, onLongClick = onLongPress) { menu = true }
+                .semantics { contentDescription = description }.testTag("community_media_file"),
         ) {
             Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Icon(

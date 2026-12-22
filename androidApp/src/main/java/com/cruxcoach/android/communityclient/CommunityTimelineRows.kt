@@ -166,7 +166,7 @@ internal fun MessageRow(
                 val text = shown?.text ?: content
                 val attachments = shown?.attachments.orEmpty()
                 if (text.isNotBlank() || (attachments.isEmpty() && onTheWay == null)) RichText(style = linkStyle()) { CommunityMarkdown(text) }
-                if (media != null && attachments.isNotEmpty()) MessageAttachments(attachments, media)
+                if (media != null && attachments.isNotEmpty()) MessageAttachments(attachments, media, onLongPress = onMenu)
                 onTheWay?.invoke()
                 ReactionChips(message, me, onToggleReaction, onShowReactors)
             }
