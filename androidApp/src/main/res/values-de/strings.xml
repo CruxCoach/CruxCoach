@@ -78,6 +78,7 @@
     <string name="climb_creator_publish_failed">Veröffentlichen fehlgeschlagen. Bitte versuche es erneut.</string>
     <string name="climb_creator_publish_failed_will_retry">Kein Relay hat den Climb angenommen — der Entwurf bleibt gespeichert und CruxCoach versucht es im Hintergrund weiter.</string>
     <string name="climb_creator_publish_waiting_for_sync">Board-Sync läuft — dein Climb wird veröffentlicht, sobald der Sync fertig ist.</string>
+    <string name="climb_creator_draft_waiting_for_sync">Board-Sync läuft. Dein Entwurf wird gespeichert, sobald der Sync fertig ist.</string>
     <string name="climb_creator_auto_note_text_label">Notiz-Text</string>
     <string name="climb_creator_auto_note_placeholders_hint">Platzhalter bleiben unverändert: {name}, {naddr}, {npub_cruxcoach}, {cruxcoach_url}</string>
     <string name="climb_creator_auto_note_zero_relays">Climb veröffentlicht, aber die Auto-Note hat kein Relay erreicht.</string>

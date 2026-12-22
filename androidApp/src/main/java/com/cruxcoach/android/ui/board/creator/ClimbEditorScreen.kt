@@ -533,13 +533,13 @@ fun ClimbEditorScreen(
                                 }
                             }
                         },
-                        enabled = !state.isPublishing && state.validationIssues.isEmpty(),
+                        enabled = !state.isPublishing && !state.isSavingDraft && state.validationIssues.isEmpty(),
                         modifier = Modifier.weight(1f),
                     ) { Text(stringResource(R.string.climb_creator_save_draft)) }
                 }
                 Button(
                     onClick = { viewModel.publish(sizeLabel = "12x12", autoNoteTemplate = autoNoteTemplate) },
-                    enabled = !state.isPublishing && state.validationIssues.isEmpty(),
+                    enabled = !state.isPublishing && !state.isSavingDraft && state.validationIssues.isEmpty(),
                     modifier = Modifier.weight(1f),
                 ) { Text(stringResource(R.string.climb_creator_publish)) }
             }

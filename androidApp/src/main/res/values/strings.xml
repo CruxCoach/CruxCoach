@@ -78,6 +78,7 @@
     <string name="climb_creator_publish_failed">Couldn\'t publish. Please try again.</string>
     <string name="climb_creator_publish_failed_will_retry">No relay accepted the climb just now — your draft is saved and CruxCoach will keep trying in the background.</string>
     <string name="climb_creator_publish_waiting_for_sync">Board sync is running — your climb will be published as soon as it finishes.</string>
+    <string name="climb_creator_draft_waiting_for_sync">Board sync is running. Your draft will be saved as soon as it finishes.</string>
     <string name="climb_creator_auto_note_text_label">Note text</string>
     <string name="climb_creator_auto_note_placeholders_hint">Placeholders kept literal: {name}, {naddr}, {npub_cruxcoach}, {cruxcoach_url}</string>
     <string name="climb_creator_auto_note_zero_relays">Climb published, but the Auto-Note didn\'t reach any relay.</string>

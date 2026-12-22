@@ -67,6 +67,8 @@ data class ClimbEditorUiState(
     val duplicateIsOwn: Boolean = false,           // duplicateOf is the user's own climb → offer to update it
     val pendingPublishConfirm: Boolean = false,    // dup-warn dialog gate
     val isPublishing: Boolean = false,
+    /** A draft save is in flight. It can wait minutes for a catalogue import, so the buttons stay off until it is through. */
+    val isSavingDraft: Boolean = false,
     val publishedUuid: String? = null,             // success terminal — UI navigates back
     /** Set true after a successful publish that didn't reach Kilter
      *  because the user has no connection. The screen reads it once,
@@ -653,6 +655,19 @@ class ClimbEditorViewModel @Inject constructor(
             _state.update { it.copy(validationIssues = issues) }
             return
         }
+        // loadedDraftUuid is only set once the save is through, so a second tap
+        // while the first still waits would write the same climb twice.
+        if (!_state.claimDraftSave()) {
+            Log.d(TAG, "saveAsDraft ignored — a save or publish is in flight")
+            return
+        }
+        if (boardSyncManager.state.value.isSyncing) {
+            _state.update {
+                it.copy(infoMessage = appContext.getString(
+                    com.cruxcoach.android.R.string.climb_creator_draft_waiting_for_sync
+                ))
+            }
+        }
         viewModelScope.launch {
             try {
                 val uuid = withContext(Dispatchers.IO) {
@@ -664,9 +679,12 @@ class ClimbEditorViewModel @Inject constructor(
                         repository.saveDraft(current)
                     }
                 }
-                // Cancel pending debounce before clearing — see [clearEditor].
-                autosaveJob?.cancel()
-                autosave.clear(autosaveBoardKey)
+                // Edits made while the save was waiting are not in the draft; their autosave stays.
+                if (_state.value.editor == current) {
+                    // Cancel pending debounce before clearing — see [clearEditor].
+                    autosaveJob?.cancel()
+                    autosave.clear(autosaveBoardKey)
+                }
                 // Refresh the drafts list so the drawer shows the new
                 // entry immediately (was stale if the drawer was already
                 // open, and required close+reopen to repopulate). Plus
@@ -691,6 +709,8 @@ class ClimbEditorViewModel @Inject constructor(
                 _state.update {
                     it.copy(errorMessage = appContext.getString(com.cruxcoach.android.R.string.climb_creator_save_failed))
                 }
+            } finally {
+                _state.update { it.copy(isSavingDraft = false) }
             }
         }
     }
@@ -722,7 +742,7 @@ class ClimbEditorViewModel @Inject constructor(
         // and we bail; the first caller flips it before launching.
         var claimed = false
         _state.update { s ->
-            if (s.isPublishing) {
+            if (s.isPublishing || s.isSavingDraft) {
                 claimed = false; s
             } else {
                 claimed = true
@@ -730,7 +750,7 @@ class ClimbEditorViewModel @Inject constructor(
             }
         }
         if (!claimed) {
-            Log.d(TAG, "publish ignored — already in flight")
+            Log.d(TAG, "publish ignored — a publish or draft save is in flight")
             return
         }
         viewModelScope.launch {
@@ -1383,6 +1403,10 @@ internal fun <T> MutableStateFlow<T>.consumePending(isPending: (T) -> Boolean, c
     }
     return taken
 }
+
+/** Claims the one draft save that may run at a time; false while a save or a publish is in flight. */
+internal fun MutableStateFlow<ClimbEditorUiState>.claimDraftSave(): Boolean =
+    consumePending({ !it.isSavingDraft && !it.isPublishing }) { it.copy(isSavingDraft = true, errorMessage = null) }
 
 /** Colours the editor draws: Shiny Wall and Quantum in the palette their climb detail
  *  uses, so a colour means the same role on both screens (red is the top on a
