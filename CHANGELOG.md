@@ -342,6 +342,10 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
 - Board browser: text search and hold search work together with every other filter of the list (My climbs,
   CruxCoach, BoardSesh, Quantum, Sent, Tried), and the random climb respects the benchmark filter. A climb
   you tried under an older ID and sent under the current one is no longer listed as tried only.
+- Board browser: the status filter follows entries you delete in the logbook or in the settings, and imported
+  ones, without a restart.
+- After "Share with board apps" had been used once, climb pages and many lists could take half a minute to
+  load, Tension climbs most of all. They load as fast as before the first sharing.
 - Coach: open projects are suggested per climb and angle. A send at an easier angle no longer hides the
   project at the steeper one; it closes the climb at its own angle and at every less steep one.
 - Dates and times in messages, reports, statistics and the last backup follow the app language. Some texts
