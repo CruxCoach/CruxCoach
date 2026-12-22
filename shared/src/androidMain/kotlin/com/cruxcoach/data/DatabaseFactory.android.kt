@@ -7,6 +7,7 @@ import app.cash.sqldelight.db.SqlDriver
 import app.cash.sqldelight.driver.android.AndroidSqliteDriver
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
+import com.cruxcoach.data.repository.RelayLookupIndex
 import com.cruxcoach.db.community.CommunityDatabase
 import com.cruxcoach.db.board.BoardDatabase
 import com.cruxcoach.db.secure.SecureDatabase
@@ -47,6 +48,7 @@ actual class BoardDriverFactory(private val context: Context) {
                     db.pragma("PRAGMA cache_size = -8000")
                     db.pragma("PRAGMA temp_store = MEMORY")
                     ensureHotPathIndexes(db)
+                    addMissingRelayIndexStatistics(db)
                     vacuumIfNeeded(db)
                 }
             }
@@ -71,6 +73,19 @@ actual class BoardDriverFactory(private val context: Context) {
             // will (re-)create the indexes when the schema runs. Don't block
             // DB open on a self-heal failure.
             Log.w("DatabaseFactory", "ensureHotPathIndexes failed", e)
+        }
+    }
+
+    /** A phone that shared a board before 0.2.6 may have [RelayLookupIndex] without statistics, and every
+     *  list and climb page slow with it. Reads that one index, once. */
+    private fun addMissingRelayIndexStatistics(db: SupportSQLiteDatabase) {
+        try {
+            RelayLookupIndex.addMissingStatistics(
+                isTrue = { sql -> db.query(sql).use { it.moveToFirst() && it.getLong(0) == 1L } },
+                execute = db::execSQL,
+            )
+        } catch (e: Exception) {
+            Log.w("DatabaseFactory", "Relay index statistics not added", e)
         }
     }
 

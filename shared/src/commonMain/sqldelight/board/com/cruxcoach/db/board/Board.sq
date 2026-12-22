@@ -1336,30 +1336,56 @@ ORDER BY cs.angle;
 -- brands (layout 1 = Kilter Original AND Grasshopper/So iLL/Touchstone/
 -- Decoy Dots), so an unscoped DISTINCT would union another brand's angle
 -- range into the picker.
-getSupportedAnglesForLayout:
-WITH layout_angles AS (
-    -- Read the tiny angle domain as a streaming DISTINCT from the
-    -- (layout_id, angle, ...) index. Joining every stats row to climbs first
-    -- made this query walk the complete Kilter catalogue on every detail open.
-    SELECT DISTINCT angle
-    FROM climb_stats
-    WHERE layout_id = :layoutId
+-- Asked in two ways, because one query left the order to SQLite. Where an
+-- index on the brand had no statistics it walked every climb of the brand
+-- once per angle: 30 s on a phone for a Tension climb, with every other query
+-- waiting. Both ways below keep their order whatever the statistics say. The
+-- repository picks by [countClimbsOfBrandUpTo]; the answer is the same either
+-- way, only the time differs.
+--
+-- For a brand with many climbs: per angle of the layout, walk that angle's
+-- stats rows and stop at the first climb of the brand. Its layouts are its
+-- own or mostly its own, so that is nearly always the first row. The angles
+-- are read by jumping from one to the next, not by reading every row.
+getSupportedAnglesByLayoutStats:
+WITH RECURSIVE layout_angles(angle) AS (
+    SELECT MIN(angle) FROM climb_stats WHERE layout_id = :layoutId
+    UNION ALL
+    SELECT (
+        SELECT MIN(cs.angle) FROM climb_stats cs
+        WHERE cs.layout_id = :layoutId AND cs.angle > la.angle
+    )
+    FROM layout_angles la
+    WHERE la.angle IS NOT NULL
 )
 SELECT la.angle
 FROM layout_angles la
-WHERE EXISTS (
-    -- Brand-check once per possible angle and stop at the first matching
-    -- climb. Layout ids overlap between board families, so the brand guard
-    -- remains mandatory even though the expensive full join is gone.
+WHERE la.angle IS NOT NULL AND EXISTS (
     SELECT 1
-    FROM climbs c
-    INNER JOIN climb_stats cs ON cs.climb_uuid = c.uuid
-    WHERE c.board_brand = :boardBrand
-      AND cs.layout_id = :layoutId
+    FROM climb_stats cs
+    CROSS JOIN climbs c ON c.uuid = cs.climb_uuid
+    WHERE cs.layout_id = :layoutId
       AND cs.angle = la.angle
-    LIMIT 1
+      AND c.board_brand = :boardBrand
 )
 ORDER BY la.angle;
+
+-- For a brand with few climbs: read the stats of all its climbs once. On
+-- layout 1 the way above would pass thousands of Kilter rows per angle
+-- before it met a Touchstone climb. The rowids come from the brand index
+-- alone, so the climbs table is never read as a whole; the unary plus keeps
+-- the stats lookup on (climb_uuid, angle).
+getSupportedAnglesByBrandClimbs:
+SELECT DISTINCT cs.angle
+FROM climbs c
+CROSS JOIN climb_stats cs ON cs.climb_uuid = c.uuid
+WHERE c.rowid IN (SELECT b.rowid FROM climbs b WHERE b.board_brand = :boardBrand)
+  AND +cs.layout_id = :layoutId
+ORDER BY cs.angle;
+
+-- How many climbs a brand has, counted no further than :upTo.
+countClimbsOfBrandUpTo:
+SELECT COUNT(*) FROM (SELECT 1 FROM climbs WHERE board_brand = :boardBrand LIMIT :upTo);
 
 -- Fast count: stats-only, no JOIN. Accurate when all climbs are is_listed=1
 -- and filter doesn't need frames_count check (boulder default: frames_count=1).
