@@ -37,6 +37,8 @@ jobs:
       - name: Derive immutable feature identity
         id: identity
         run: python3 scripts/feature_identity.py --branch "$GITHUB_REF_NAME" --github-output "$GITHUB_OUTPUT"
+      - name: Fetch Robolectric's Android runtimes, with retries
+        run: scripts/ci_fetch_robolectric.sh
       - name: Test
         env:
           FEATURE_BRANCH: ${{ steps.identity.outputs.branch }}

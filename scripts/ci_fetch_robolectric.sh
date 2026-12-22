@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# CI only: puts Robolectric's Android runtimes into the local Maven repository before the unit tests run.
+#
+# Robolectric fetches them itself while a test runs, one plain request each and no retry. When Maven
+# Central answers one of them with 429, every test class that needs that runtime fails. curl retries
+# with a growing pause (and honours Retry-After); Robolectric then finds the files and fetches nothing.
+#
+# A runtime that still cannot be fetched is not an error here: Robolectric tries it once more.
+# A file with a wrong checksum is.
+#
+# usage: ci_fetch_robolectric.sh [list]   (default: robolectric-jars.txt next to this script)
+set -euo pipefail
+
+LIST="${1:-$(dirname "$0")/robolectric-jars.txt}"
+BASE_URL="${ROBOLECTRIC_BASE_URL:-https://repo.maven.apache.org/maven2}"
+LOCAL_REPO="${ROBOLECTRIC_LOCAL_REPO:-$HOME/.m2/repository}"
+RETRIES="${ROBOLECTRIC_RETRIES:-8}"
+
+matches() { [ -f "$1" ] && [ "$(sha256sum "$1" | cut -d' ' -f1)" = "$2" ]; }
+
+while read -r version sha256 _; do
+  case "$version" in ''|'#'*) continue;; esac
+  path="org/robolectric/android-all-instrumented/$version"
+  jar="android-all-instrumented-$version.jar"
+  target="$LOCAL_REPO/$path/$jar"
+  if matches "$target" "$sha256"; then
+    echo "present  $version"
+    continue
+  fi
+  mkdir -p "$(dirname "$target")"
+  if ! curl --fail --silent --show-error --location --connect-timeout 20 --max-time 600 \
+      --retry "$RETRIES" --retry-all-errors --output "$target.part" "$BASE_URL/$path/$jar"; then
+    rm -f "$target.part"
+    echo "::warning::Robolectric runtime $version was not fetched; the tests will try it themselves"
+    continue
+  fi
+  if ! matches "$target.part" "$sha256"; then
+    rm -f "$target.part"
+    echo "::error::Robolectric runtime $version has another checksum than robolectric-jars.txt"
+    exit 1
+  fi
+  mv -f "$target.part" "$target"
+  echo "fetched  $version"
+done < "$LIST"
