@@ -48,9 +48,10 @@ class RelayClimbIdentifier @Inject constructor(
     private var ledMapKey: Pair<String, Int>? = null
     private var ledToPlacement: Map<Int, Int> = emptyMap()
     /** Small LRU: the official app re-sends the same climb on every angle
-     *  change and every re-light, and a repeat must not re-scan the DB. */
-    private val resolved = object : LinkedHashMap<Long, Identified?>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Identified?>?) = size > 32
+     *  change and every re-light, and a repeat must not re-scan the DB. Only
+     *  the uuid: the angle is the one set now, not the one of the first send. */
+    private val resolved = object : LinkedHashMap<Long, String?>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, String?>?) = size > 32
     }
 
     /**
@@ -69,10 +70,13 @@ class RelayClimbIdentifier @Inject constructor(
         }
     }
 
-    suspend fun identify(climb: CompleteClimb): Identified? = mutex.withLock {
+    suspend fun identify(climb: CompleteClimb): Identified? =
+        findUuid(climb)?.let { Identified(it, userPreferences.boardAngle.first()) }
+
+    private suspend fun findUuid(climb: CompleteClimb): String? = mutex.withLock {
         if (resolved.containsKey(climb.framesHash)) {
             val hit = resolved[climb.framesHash]
-            Log.d(TAG, "cache ${if (hit != null) "hit ${hit.uuid.take(8)}" else "miss (known)"}")
+            Log.d(TAG, "cache ${if (hit != null) "hit ${hit.take(8)}" else "miss (known)"}")
             return@withLock hit
         }
         val result = try {
@@ -87,7 +91,7 @@ class RelayClimbIdentifier @Inject constructor(
         result
     }
 
-    private suspend fun resolve(climb: CompleteClimb): Identified? {
+    private suspend fun resolve(climb: CompleteClimb): String? {
         val decoded = RelayLedDecoder.decode(climb.rawBytes) ?: run {
             Log.d(TAG, "no decodable packet in a ${climb.rawBytes.size}-byte write")
             return null
@@ -100,7 +104,6 @@ class RelayClimbIdentifier @Inject constructor(
         val brand = userPreferences.boardBrand.first()
         val productSizeId = userPreferences.boardProductSizeId.first()
         val layoutId = userPreferences.boardLayoutId.first()
-        val angle = userPreferences.boardAngle.first()
 
         if (ledMapKey != brand to productSizeId) {
             // placement→LED is a bijection per product size, so it inverts.
@@ -174,7 +177,7 @@ class RelayClimbIdentifier @Inject constructor(
                 Log.d(TAG, "${matches.size} climbs share these holds — taking the most climbed")
             }
         } ?: return null
-        return Identified(uuid = hit.uuid, angle = angle)
+        return hit.uuid
     }
 
     private fun disambiguateByRoles(

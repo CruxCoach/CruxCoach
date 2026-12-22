@@ -27,6 +27,10 @@ import com.cruxcoach.android.data.NostrMessageRepository
 import com.cruxcoach.android.notification.NotificationHelper
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import javax.inject.Named
 import com.cruxcoach.android.data.SqlCipherKeyManager
 import com.cruxcoach.android.data.ApkDownloader
@@ -455,9 +459,22 @@ object AppModule {
     @Singleton
     fun provideNearbyPresenceManager(
         nearbyClimbScanner: NearbyClimbScanner,
-        climbNameResolver: ClimbNameResolver
+        climbNameResolver: ClimbNameResolver,
+        boardStateManager: BoardStateManager,
+        sessionQueueManager: SessionQueueManager,
+        boardRepository: BoardRepository,
+        // Lazy: the sync manager is not needed for the first frame.
+        catalogueRevisionSource: dagger.Lazy<CatalogueRevisionSource>,
     ): NearbyPresenceManager {
-        return NearbyPresenceManager(nearbyClimbScanner, climbNameResolver)
+        return NearbyPresenceManager(
+            nearbyClimbScanner,
+            climbNameResolver,
+            boardStateManager,
+            sessionQueueManager,
+            catalogueRevision = flow { emitAll(catalogueRevisionSource.get().catalogueRevision) }
+                .flowOn(Dispatchers.IO),
+            climbChanges = boardRepository.climbChanges(),
+        )
     }
 
     @Provides

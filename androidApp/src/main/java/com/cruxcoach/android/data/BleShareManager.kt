@@ -5,7 +5,6 @@ import com.cruxcoach.android.ble.ClimbBleAdvertiser
 import com.cruxcoach.android.ble.NearbyClimb
 import com.cruxcoach.android.ble.NearbyClimbScanner
 import com.cruxcoach.android.ble.NearbySession
-import com.cruxcoach.android.util.GradeDisplayHelper
 import com.cruxcoach.android.util.PerfLogger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -129,7 +128,7 @@ class BleShareManager @Inject constructor(
                 @Suppress("UNCHECKED_CAST")
                 val lastClimb = values[0] as BoardStateManager.LastBoardClimb?
                 val nearbyClimbs = values[1] as List<NearbyClimb>
-                val climbInfos = values[2] as Map<String, ClimbDisplayInfo>
+                val climbInfos = values[2] as Map<ClimbAtAngle, ClimbDisplayInfo>
                 val sessions = values[3] as List<NearbySession>
                 val sharingEnabled = values[4] as Boolean
                 // values[5] = SessionQueueState — triggers re-emit on queue changes
@@ -197,9 +196,11 @@ class BleShareManager @Inject constructor(
                 sessionQueueManager.state,
                 sessionQueueManager.currentClimbInfo,
                 boardSessionManager.state,
-                userPreferences.gradeScale
-            ) { queueState, climbInfo, sessionState, gradeScale ->
-                buildOwnSessionState(queueState, climbInfo, sessionState, gradeScale)
+                userPreferences.gradeScale,
+                nearbyPresenceManager.climbInfos,
+            ) { queueState, climbInfo, sessionState, gradeScale, climbInfos ->
+                val current = queueState.currentClimb?.let { climbInfos[ClimbAtAngle(it.climbUuid, it.angle)] }
+                buildOwnSessionState(queueState, current ?: climbInfo, sessionState, gradeScale)
             }.distinctUntilChanged { old, new ->
                 old?.isHost == new?.isHost &&
                 old?.visibility == new?.visibility &&
@@ -267,9 +268,7 @@ class BleShareManager @Inject constructor(
             queue = queueState.queue,
             currentIndex = queueState.currentIndex,
             currentClimbName = climbInfo?.name,
-            currentClimbGrade = climbInfo?.difficultyAverage?.let {
-                GradeDisplayHelper.formatDifficulty(it, gradeScale)
-            },
+            currentClimbGrade = climbInfo?.gradeLabel(gradeScale),
             externalBoardOverride = queueState.externalBoardOverride,
             isPaused = sessionState.isPaused,
             elapsedSeconds = sessionState.elapsedSeconds
@@ -353,7 +352,7 @@ class BleShareManager @Inject constructor(
     private fun buildUiState(
         lastClimb: BoardStateManager.LastBoardClimb?,
         nearbyClimbs: List<NearbyClimb>,
-        climbInfos: Map<String, ClimbDisplayInfo>,
+        climbInfos: Map<ClimbAtAngle, ClimbDisplayInfo>,
         sessions: List<NearbySession>,
         sharingEnabled: Boolean,
         gradeScale: GradeScale,
@@ -395,7 +394,7 @@ class BleShareManager @Inject constructor(
         // mismatch for a moment on every single advance.
         val boardShowsInstead = rawOnBoard
             ?.takeIf { suppressed && it.climbUuid != sessionClimbUuid }
-            ?.let { BoardMismatch(climbUuid = it.climbUuid, name = it.name, grade = it.grade) }
+            ?.let { BoardMismatch(climbUuid = it.climbUuid, angle = it.angle, name = it.name, grade = it.grade) }
 
         // Count connected-only entries (board occupied without climb)
         // Some Android controllers report their own BLE advertisement back to their
@@ -406,7 +405,7 @@ class BleShareManager @Inject constructor(
 
         // Map nearby sessions
         val nearbySessionEntries = sessions.map { session ->
-            val info = session.currentClimbUuid?.let { climbInfos[it] }
+            val info = session.currentClimbUuid?.let { climbInfos[ClimbAtAngle(it, session.currentClimbAngle)] }
             NearbySessionEntry(
                 sessionId = session.sessionId,
                 hostName = session.hostName.ifEmpty { "Unbekannt" },
@@ -414,9 +413,7 @@ class BleShareManager @Inject constructor(
                 rssi = session.rssi,
                 currentClimbUuid = session.currentClimbUuid,
                 currentClimbName = info?.name,
-                currentClimbGrade = info?.difficultyAverage?.let {
-                    GradeDisplayHelper.formatDifficulty(it, gradeScale)
-                },
+                currentClimbGrade = info?.gradeLabel(gradeScale),
                 rawSession = session
             )
         }
@@ -465,13 +462,12 @@ class BleShareManager @Inject constructor(
     private fun resolveOnBoardClimb(
         lastClimb: BoardStateManager.LastBoardClimb?,
         nearbyClimbs: List<NearbyClimb>,
-        climbInfos: Map<String, ClimbDisplayInfo>,
+        climbInfos: Map<ClimbAtAngle, ClimbDisplayInfo>,
         sessions: List<NearbySession> = emptyList(),
         gradeScale: GradeScale
     ): OnBoardClimbEntry? {
-        fun ClimbDisplayInfo?.grade(): String? = this?.difficultyAverage?.let {
-            GradeDisplayHelper.formatDifficulty(it, gradeScale)
-        }
+        fun infoOf(uuid: String, angle: Int) = climbInfos[ClimbAtAngle(uuid, angle)]
+        fun ClimbDisplayInfo?.grade(): String? = this?.gradeLabel(gradeScale)
 
         val queueState = sessionQueueManager.state.value
         val memberSessionUuid = queueState.currentClimb?.climbUuid
@@ -516,7 +512,7 @@ class BleShareManager @Inject constructor(
         if (remoteActive != null && !remoteActiveIsStale) {
             // Snapshot the session's current climb — used later to detect session advancement
             overwriteSessionUuid = anySessionClimbUuid
-            val info = climbInfos[remoteActive.climbUuid]
+            val info = infoOf(remoteActive.climbUuid, remoteActive.angle)
             return OnBoardClimbEntry(
                 climbUuid = remoteActive.climbUuid,
                 angle = remoteActive.angle,
@@ -541,7 +537,7 @@ class BleShareManager @Inject constructor(
         ) {
             // Session hasn't advanced since the overwrite → board still shows external climb
             if (anySessionClimbUuid == overwriteSessionUuid) {
-                val info = climbInfos[remoteLast.climbUuid]
+                val info = infoOf(remoteLast.climbUuid, remoteLast.angle)
                 return OnBoardClimbEntry(
                     climbUuid = remoteLast.climbUuid,
                     angle = remoteLast.angle,
@@ -564,7 +560,7 @@ class BleShareManager @Inject constructor(
         if (queueState.role == SessionRole.PARTICIPANT || queueState.role == SessionRole.HOST) {
             val currentItem = queueState.currentClimb
             if (currentItem != null) {
-                val info = climbInfos[currentItem.climbUuid]
+                val info = infoOf(currentItem.climbUuid, currentItem.angle)
                 val sessionInfo = sessionQueueManager.currentClimbInfo.value
                 return OnBoardClimbEntry(
                     climbUuid = currentItem.climbUuid,
@@ -580,7 +576,7 @@ class BleShareManager @Inject constructor(
         //    Must come before non-participant session check: MY active send is authoritative.
         //    Skip if we just cleared the active climb due to session overwrite detection.
         if (lastClimb != null && climbAdvertiser.hasActiveClimb() && !activeClimbCleared) {
-            val info = climbInfos[lastClimb.uuid]
+            val info = infoOf(lastClimb.uuid, lastClimb.angle)
             return OnBoardClimbEntry(
                 climbUuid = lastClimb.uuid,
                 angle = lastClimb.angle,
@@ -618,9 +614,9 @@ class BleShareManager @Inject constructor(
                     it.sessionId == ownSessionId)
         }
         if (sessionClimb != null) {
-            val info = climbInfos[sessionClimb.currentClimbUuid]
+            val info = infoOf(sessionClimb.currentClimbUuid!!, sessionClimb.currentClimbAngle)
             return OnBoardClimbEntry(
-                climbUuid = sessionClimb.currentClimbUuid!!,
+                climbUuid = sessionClimb.currentClimbUuid,
                 angle = sessionClimb.currentClimbAngle,
                 name = info?.name,
                 grade = info.grade(),
@@ -631,7 +627,7 @@ class BleShareManager @Inject constructor(
 
         // 6. Remote last climb (no overwrite tracking — stale signal)
         if (remoteLast != null && !climbAdvertiser.hasActiveClimb()) {
-            val info = climbInfos[remoteLast.climbUuid]
+            val info = infoOf(remoteLast.climbUuid, remoteLast.angle)
             return OnBoardClimbEntry(
                 climbUuid = remoteLast.climbUuid,
                 angle = remoteLast.angle,
@@ -645,7 +641,7 @@ class BleShareManager @Inject constructor(
 
         // 7. Local manager (stale saved value — no active remote or session signal)
         if (lastClimb != null) {
-            val info = climbInfos[lastClimb.uuid]
+            val info = infoOf(lastClimb.uuid, lastClimb.angle)
             return OnBoardClimbEntry(
                 climbUuid = lastClimb.uuid,
                 angle = lastClimb.angle,

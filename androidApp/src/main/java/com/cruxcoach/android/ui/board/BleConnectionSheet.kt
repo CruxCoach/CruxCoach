@@ -55,6 +55,7 @@ import com.cruxcoach.android.ble.BoardControllerProfiles
 import com.cruxcoach.android.ble.NearbySession
 import com.cruxcoach.domain.board.BoardBrand
 import com.cruxcoach.android.ui.common.LocalBleShareManager
+import com.cruxcoach.android.ui.common.gradeAndAngle
 import com.cruxcoach.android.data.RememberedBoardController
 import com.cruxcoach.android.data.SessionRole
 import com.cruxcoach.android.data.isBoard
@@ -1016,6 +1017,7 @@ internal fun ScanContent(
     if (onBoard != null && onBoard.source == com.cruxcoach.android.data.OnBoardSource.REMOTE_ACTIVE) {
         NearbyActiveClimbCard(
             climbName = onBoard.name,
+            grade = onBoard.grade,
             angle = onBoard.angle,
             connectedOnly = false,
             isRequestingDisconnect = isRequestingDisconnect,
@@ -1029,6 +1031,7 @@ internal fun ScanContent(
     } else if (bleShareState.boardOccupiedCount > 0) {
         NearbyActiveClimbCard(
             climbName = null,
+            grade = null,
             angle = 0,
             connectedOnly = true,
             isRequestingDisconnect = isRequestingDisconnect,
@@ -1163,6 +1166,7 @@ internal fun NoBoardYetHint(noBoardsFound: Boolean) {
 @Composable
 private fun NearbyActiveClimbCard(
     climbName: String?,
+    grade: String?,
     angle: Int,
     connectedOnly: Boolean = false,
     isRequestingDisconnect: Boolean,
@@ -1222,7 +1226,7 @@ private fun NearbyActiveClimbCard(
                         modifier = Modifier.weight(1f, fill = false)
                     )
                     Text(
-                        "${angle}°",
+                        gradeAndAngle(grade, angle),
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

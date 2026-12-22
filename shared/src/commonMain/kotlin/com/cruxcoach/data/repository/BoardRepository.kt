@@ -3,6 +3,8 @@ package com.cruxcoach.data.repository
 import com.cruxcoach.domain.board.BoardBrand
 import com.cruxcoach.domain.board.ClimbUuid
 import com.cruxcoach.domain.board.BoardClimbParser
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 
 /**
  * Typed board family for rows that carry the persisted `board_brand` String.
@@ -422,6 +424,13 @@ interface BoardClimbQueries {
     fun searchClimbsByName(query: String, angle: Int, layoutId: Int, boardBrand: String, sortField: ClimbSortField = ClimbSortField.QUALITY, sortDirection: SortDirection = SortDirection.DESC, limit: Int = 50, offset: Int = 0, climbType: ClimbTypeFilter = ClimbTypeFilter.BOULDER, selProductSizeId: Int = 0, hsmExcludedMask: Long = 0): List<ClimbWithStats>
     fun searchClimbsSorted(angle: Int, layoutId: Int, boardBrand: String, minDifficulty: Double, maxDifficulty: Double, minAscensionists: Int, sortField: ClimbSortField, sortDirection: SortDirection, limit: Int = 50, offset: Int = 0, climbType: ClimbTypeFilter = ClimbTypeFilter.BOULDER, selProductSizeId: Int = 0, hsmExcludedMask: Long = 0, showUngraded: Boolean = false): List<ClimbWithStats>
     fun getClimbByUuid(uuid: String, angle: Int): ClimbWithStats?
+
+    /**
+     * Emits after climbs or their grades were written through this repository: an edited draft,
+     * a community climb that arrived. A catalogue import writes past it and announces itself
+     * through the catalogue revision instead.
+     */
+    fun climbChanges(): Flow<Unit> = emptyFlow()
 
     /** Optional published beta videos, read only on the climb-detail path. */
     fun getClimbBetaLinks(boardBrand: String, climbUuid: String, angle: Int): List<ClimbBetaLink> = emptyList()

@@ -24,6 +24,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -87,8 +89,8 @@ internal fun BleStatusChip(
         shape = RoundedCornerShape(14.dp)
     ) {
       Column {
-        val summary = buildChipSummary(effectiveOnBoard, state)
-        if (summary.isNotBlank()) {
+        val summary = if (effectiveOnBoard == null) buildChipSummary(state) else ""
+        if (effectiveOnBoard != null || summary.isNotBlank()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -105,15 +107,26 @@ internal fun BleStatusChip(
             )
             Spacer(Modifier.width(8.dp))
 
-            Text(
-                summary,
-                style = MaterialTheme.typography.bodySmall,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
+            if (effectiveOnBoard != null) {
+                // On-board climb is the primary info — skip secondary session/occupied counts
+                ClimbLine(
+                    name = "\"${effectiveOnBoard.name ?: stringResource(R.string.ble_unknown_climb)}\"",
+                    detail = gradeAndAngle(effectiveOnBoard.grade, effectiveOnBoard.angle),
+                    status = onBoardStatus(effectiveOnBoard),
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                Text(
+                    summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            }
 
             Icon(
                 Icons.Default.ExpandMore,
@@ -152,6 +165,18 @@ internal fun SessionChipContent(
         !sessionState.isActive -> OrangeAccent
         sessionState.isPaused -> WarningYellow
         else -> SuccessGreen
+    }
+
+    // The climb shares its line with the timer and up to four buttons. Where that leaves no room
+    // for it, it gets a line of its own.
+    val ownClimbLine = LocalConfiguration.current.screenWidthDp < 360 || LocalDensity.current.fontScale > 1.2f
+    val queueClimb: @Composable (Modifier) -> Unit = { modifier ->
+        ClimbLine(
+            name = session.currentClimbName ?: "",
+            detail = session.currentClimbGrade ?: "",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = modifier,
+        )
     }
 
     Column {
@@ -205,17 +230,7 @@ internal fun SessionChipContent(
                         color = CruxCoachDesign.colors.onBrandAccentContainer
                     )
                     Spacer(Modifier.width(5.dp))
-                    Text(
-                        buildString {
-                            append(session.currentClimbName ?: "")
-                            if (session.currentClimbGrade != null) append(" ${session.currentClimbGrade}")
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
+                    if (ownClimbLine) Spacer(Modifier.weight(1f)) else queueClimb(Modifier.weight(1f))
                     // Re-sending the queue's climb used to live in the conflict
                     // line, so it was reachable only once something had already
                     // gone wrong — though wanting the wall to show your climb
@@ -266,6 +281,9 @@ internal fun SessionChipContent(
                 )
                 Spacer(Modifier.width(4.dp))
             }
+            if (ownClimbLine && session.queue.isNotEmpty()) {
+                queueClimb(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp))
+            }
         }
 
         Text(
@@ -303,27 +321,26 @@ internal fun SessionChipContent(
                 ) {
                     Icon(Icons.Default.SignalCellularAlt, null, tint = WarningYellow, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(
-                        if (tooBig) {
-                            stringResource(R.string.ble_queue_too_big)
-                        } else if (session.externalBoardOverride || effectiveOnBoard == null) {
-                            stringResource(R.string.ble_external_board_override)
-                        } else {
-                            stringResource(
+                    if (tooBig || session.externalBoardOverride || effectiveOnBoard == null) {
+                        Text(
+                            stringResource(if (tooBig) R.string.ble_queue_too_big else R.string.ble_external_board_override),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = if (tooBig) 2 else 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    } else {
+                        ClimbLine(
+                            name = stringResource(
                                 R.string.ble_board_shows_instead,
-                                buildString {
-                                    append(effectiveOnBoard.name ?: stringResource(R.string.ble_unknown))
-                                    if (effectiveOnBoard.grade != null) append(" ${effectiveOnBoard.grade}")
-                                    append(" ${effectiveOnBoard.angle}°")
-                                },
-                            )
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = if (tooBig) 2 else 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
+                                effectiveOnBoard.name ?: stringResource(R.string.ble_unknown),
+                            ),
+                            detail = gradeAndAngle(effectiveOnBoard.grade, effectiveOnBoard.angle),
+                            nameLines = if (ownClimbLine) 2 else 1,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
         }
@@ -332,26 +349,19 @@ internal fun SessionChipContent(
 
 
 @Composable
-internal fun buildChipSummary(
-    onBoard: OnBoardClimbEntry?,
-    state: BleShareUiState
-): String = buildString {
-    if (onBoard != null) {
-        val name = onBoard.name ?: stringResource(R.string.ble_unknown_climb)
-        append("\"$name\"")
-        if (onBoard.grade != null) append(" ${onBoard.grade}")
-        append(" ${onBoard.angle}°")
-        when (onBoard.source) {
-            OnBoardSource.REMOTE_ACTIVE -> append(" · ${stringResource(R.string.ble_climbing_now)}")
-            OnBoardSource.REMOTE_LAST, OnBoardSource.LOCAL_MANAGER -> append(
-                " · ${stringResource(if (onBoard.isStillProjected) R.string.ble_still_visible else R.string.ble_last_climb)}"
-            )
-            OnBoardSource.LOCAL_ACTIVE -> append(" · ${stringResource(R.string.ble_your_climb)}")
-            OnBoardSource.SESSION_REMOTE -> append(" · ${stringResource(R.string.ble_session_climb)}")
-        }
-        // On-board climb is the primary info — skip secondary session/occupied counts
-        return@buildString
+private fun onBoardStatus(onBoard: OnBoardClimbEntry): String = stringResource(
+    when (onBoard.source) {
+        OnBoardSource.REMOTE_ACTIVE -> R.string.ble_climbing_now
+        OnBoardSource.REMOTE_LAST, OnBoardSource.LOCAL_MANAGER ->
+            if (onBoard.isStillProjected) R.string.ble_still_visible else R.string.ble_last_climb
+        OnBoardSource.LOCAL_ACTIVE -> R.string.ble_your_climb
+        OnBoardSource.SESSION_REMOTE -> R.string.ble_session_climb
     }
+)
+
+/** What the chip says when no climb is named: a taken board, playlists nearby. */
+@Composable
+internal fun buildChipSummary(state: BleShareUiState): String = buildString {
     if (state.boardOccupiedCount > 0) {
         append(stringResource(R.string.ble_board_occupied))
     }
