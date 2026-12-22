@@ -20,7 +20,10 @@
     <string name="tre_ev_affinity">often picked or done: %1$s</string>
     <string name="tre_ev_checkin">check-in: %1$s</string>
     <string name="tre_ev_climb_days">climbing %1$d\u00A0days ago: %2$s</string>
-    <string name="tre_ev_climb_detail">%1$s, %2$d attempts</string>
+    <plurals name="tre_ev_climb_detail">
+        <item quantity="one">%1$s, %2$d attempt</item>
+        <item quantity="other">%1$s, %2$d attempts</item>
+    </plurals>
     <string name="tre_ev_climb_today">climbing today: %1$s</string>
     <string name="tre_ev_climb_yesterday">climbing yesterday: %1$s</string>
     <string name="tre_ev_favorites">your favourites</string>

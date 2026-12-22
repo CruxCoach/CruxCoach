@@ -100,6 +100,14 @@ internal fun <T> ChartSectionWithSelector(
     }
 }
 
+/** "01.11. – 16.11." / "11/01 – 11/16": day and month in the order of the app language. */
+internal fun dateRangeLabel(from: java.time.LocalDate, to: java.time.LocalDate, locale: java.util.Locale): String {
+    val format = java.time.format.DateTimeFormatter.ofPattern(
+        android.text.format.DateFormat.getBestDateTimePattern(locale, "ddMM"), locale,
+    )
+    return "${from.format(format)} – ${to.format(format)}"
+}
+
 /** Custom date range trigger chip */
 @Composable
 internal fun CustomDateChip(
@@ -109,8 +117,7 @@ internal fun CustomDateChip(
     onClick: () -> Unit
 ) {
     val label = if (isActive && customFrom != null && customTo != null) {
-        val fmt = java.time.format.DateTimeFormatter.ofPattern("dd.MM")
-        "${customFrom.format(fmt)} - ${customTo.format(fmt)}"
+        dateRangeLabel(customFrom, customTo, androidx.compose.ui.platform.LocalConfiguration.current.locales[0])
     } else {
         stringResource(R.string.board_stats_date_range)
     }

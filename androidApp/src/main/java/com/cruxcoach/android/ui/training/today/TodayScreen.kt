@@ -1810,7 +1810,7 @@ internal fun focusAreaLabel(f: com.cruxcoach.athlete.model.FocusArea): String = 
 @Composable
 private fun evidenceText(e: com.cruxcoach.athlete.logic.Evidence, state: TodayState, language: String): String = when (e) {
     is com.cruxcoach.athlete.logic.Evidence.Climbing -> {
-        val detail = if (e.efforts > 0) stringResource(R.string.tre_ev_climb_detail, intensityLabel(e.intensity), e.efforts)
+        val detail = if (e.efforts > 0) pluralStringResource(R.plurals.tre_ev_climb_detail, e.efforts, intensityLabel(e.intensity), e.efforts)
             else intensityLabel(e.intensity)
         when (e.daysAgo) {
             0 -> stringResource(R.string.tre_ev_climb_today, detail)
