@@ -37,7 +37,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import com.cruxcoach.android.R
 import com.cruxcoach.communityclient.MAX_DISPLAY_NAME_LENGTH
@@ -92,12 +94,22 @@ internal fun CommunityNameScreen(name: NameEdit, onSave: (String) -> Unit, onSki
     }
 }
 
-/** The nickname field: capped at the length Buzz allows; under it, who sees it, or why it was not saved. */
+/**
+ * The nickname field: capped at the length Buzz allows; under it, who sees it, or why it was not saved.
+ * It opens with [text] and the cursor behind it; from then on it keeps its own value and tells [onChange].
+ */
 @Composable
 internal fun NameField(text: String, onChange: (String) -> Unit, error: PublishError?) {
+    var value by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(text, TextRange(text.length))) }
     OutlinedTextField(
-        value = text,
-        onValueChange = { if (it.length <= MAX_DISPLAY_NAME_LENGTH) onChange(it) },
+        value = value,
+        onValueChange = {
+            if (it.text.length <= MAX_DISPLAY_NAME_LENGTH) {
+                val changed = it.text != value.text
+                value = it
+                if (changed) onChange(it.text)
+            }
+        },
         label = { Text(stringResource(R.string.community_name_label)) },
         singleLine = true,
         isError = error != null,

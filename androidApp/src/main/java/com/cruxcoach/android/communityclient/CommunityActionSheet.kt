@@ -62,7 +62,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import com.cruxcoach.android.R
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
@@ -301,16 +303,18 @@ private fun actionLook(action: MessageAction): Pair<ImageVector, String> = when 
 }
 
 @Composable
-private fun EditDialog(original: String, start: String, saving: Boolean, error: String?, onSave: (String) -> Unit, onDismiss: () -> Unit) {
-    var text by rememberSaveable { mutableStateOf(start) }
+internal fun EditDialog(original: String, start: String, saving: Boolean, error: String?, onSave: (String) -> Unit, onDismiss: () -> Unit) {
+    // The cursor behind the text: a field of a plain String has it before, and the first tap only focuses.
+    var value by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(start, TextRange(start.length))) }
+    val text = value.text
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.community_client_edit_title)) },
         text = {
             Column {
                 OutlinedTextField(
-                    value = text,
-                    onValueChange = { text = it },
+                    value = value,
+                    onValueChange = { value = it },
                     maxLines = 8,
                     enabled = !saving,
                     modifier = Modifier.fillMaxWidth().testTag("community_edit_field"),
