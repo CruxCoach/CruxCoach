@@ -27,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -100,7 +101,7 @@ internal fun CommunityNameScreen(name: NameEdit, onSave: (String) -> Unit, onSki
  */
 @Composable
 internal fun NameField(text: String, onChange: (String) -> Unit, error: PublishError?) {
-    var value by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(text, TextRange(text.length))) }
+    var value by rememberFieldValue(text)
     OutlinedTextField(
         value = value,
         onValueChange = {
@@ -125,3 +126,11 @@ internal fun NameField(text: String, onChange: (String) -> Unit, error: PublishE
         modifier = Modifier.fillMaxWidth().testTag("community_name_field"),
     )
 }
+
+/**
+ * The value of a field that opens with [text], the cursor behind it. A field of a plain String has it
+ * before the text, and the first tap only focuses the field: what is typed would land at the start.
+ */
+@Composable
+internal fun rememberFieldValue(text: String): MutableState<TextFieldValue> =
+    rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(text, TextRange(text.length))) }

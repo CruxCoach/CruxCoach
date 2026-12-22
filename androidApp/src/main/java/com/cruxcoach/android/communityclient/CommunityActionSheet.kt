@@ -62,7 +62,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
@@ -303,27 +302,13 @@ private fun actionLook(action: MessageAction): Pair<ImageVector, String> = when 
 }
 
 @Composable
-internal fun EditDialog(original: String, start: String, saving: Boolean, error: String?, onSave: (String) -> Unit, onDismiss: () -> Unit) {
-    // The cursor behind the text: a field of a plain String has it before, and the first tap only focuses.
-    var value by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(start, TextRange(start.length))) }
+private fun EditDialog(original: String, start: String, saving: Boolean, error: String?, onSave: (String) -> Unit, onDismiss: () -> Unit) {
+    var value by rememberFieldValue(start)
     val text = value.text
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.community_client_edit_title)) },
-        text = {
-            Column {
-                OutlinedTextField(
-                    value = value,
-                    onValueChange = { value = it },
-                    maxLines = 8,
-                    enabled = !saving,
-                    modifier = Modifier.fillMaxWidth().testTag("community_edit_field"),
-                )
-                error?.let {
-                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, maxLines = 1, modifier = Modifier.padding(top = 4.dp))
-                }
-            }
-        },
+        text = { EditField(value, onChange = { value = it }, saving, error) },
         confirmButton = {
             TextButton(onClick = { onSave(text) }, enabled = !saving && text.isNotBlank() && text.trim() != original.trim()) {
                 Text(stringResource(R.string.action_save))
@@ -331,6 +316,23 @@ internal fun EditDialog(original: String, start: String, saving: Boolean, error:
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
     )
+}
+
+/** The message's text to change, and under it why it was not saved. */
+@Composable
+internal fun EditField(value: TextFieldValue, onChange: (TextFieldValue) -> Unit, saving: Boolean, error: String?) {
+    Column {
+        OutlinedTextField(
+            value = value,
+            onValueChange = onChange,
+            maxLines = 8,
+            enabled = !saving,
+            modifier = Modifier.fillMaxWidth().testTag("community_edit_field"),
+        )
+        error?.let {
+            Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, maxLines = 1, modifier = Modifier.padding(top = 4.dp))
+        }
+    }
 }
 
 /**

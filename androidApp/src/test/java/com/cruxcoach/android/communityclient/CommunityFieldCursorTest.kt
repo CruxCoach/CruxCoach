@@ -26,7 +26,8 @@ class CommunityFieldCursorTest {
     @Test
     fun editingAMessage_goesOnBehindItsText() {
         compose.setContent {
-            MaterialTheme { EditDialog("See you", "See you", saving = false, error = null, onSave = {}, onDismiss = {}) }
+            var value by rememberFieldValue("See you")
+            MaterialTheme { EditField(value, onChange = { value = it }, saving = false, error = null) }
         }
         compose.onNodeWithTag("community_edit_field").performTextInput(" at eight")
         compose.onNodeWithTag("community_edit_field").assertTextContains("See you at eight")
