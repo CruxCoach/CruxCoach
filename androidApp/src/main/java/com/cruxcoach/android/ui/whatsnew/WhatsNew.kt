@@ -200,6 +200,7 @@ fun WhatsNewHost(
     onNavigateToBoardMap: () -> Unit = {},
     onNavigateToSettings: () -> Unit = {},
     onNavigateToMoonBoardImport: () -> Unit = {},
+    onNavigateToCommunity: () -> Unit = {},
     vm: WhatsNewViewModel = hiltViewModel(),
 ) {
     val pending by vm.pending.collectAsState()
@@ -218,7 +219,10 @@ fun WhatsNewHost(
         WhatsNewItems.RELEASE_025.id ->
             Release025WhatsNewDialog(onDismiss = { vm.dismissCurrent() })
         WhatsNewItems.RELEASE_026.id ->
-            Release026WhatsNewDialog(onDismiss = { vm.dismissCurrent() })
+            Release026WhatsNewDialog(
+                onDismiss = { vm.dismissCurrent() },
+                onNavigateToCommunity = onNavigateToCommunity,
+            )
         WhatsNewItems.RELEASE_022.id ->
             Release022WhatsNewDialog(
                 onDismiss = { vm.dismissCurrent() },
