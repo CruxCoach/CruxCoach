@@ -1326,6 +1326,7 @@ fun CruxCoachNavHost(
         onNavigateToMoonBoardImport = {
             navController.navigate(Routes.MOONBOARD_CSV_IMPORT) { launchSingleTop = true }
         },
+        onNavigateToCommunity = { navController.navigate(Routes.community()) { launchSingleTop = true } },
     )
     } // CompositionLocalProvider
 }

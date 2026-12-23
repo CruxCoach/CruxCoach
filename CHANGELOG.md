@@ -142,13 +142,13 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
   chosen manufacturers and their names.
 
 ### Added
-- The CruxCoach community in the app (Settings → Community), without a second app. "Join" leads
-  through the community rules and a nickname to the rooms. The community gets an account of its own
-  with a separate key, so its members and its server do not see your public CruxCoach profile, zaps
-  or shared climbs; using your CruxCoach identity instead is an explicit switch that cannot be
-  undone. "Already a member?" takes the key you exported from the Buzz app, and "Back up community
-  account" exports your community key with a password. "Leave community" and "Remove from device"
-  each say what stays on the server.
+- The CruxCoach community in the app (Settings → Community), without a second app. After the update,
+  "New in 0.2.6" opens it with one tap. "Join" leads through the community rules and a nickname to
+  the rooms. The community gets an account of its own with a separate key, so its members and its
+  server do not see your public CruxCoach profile, zaps or shared climbs; using your CruxCoach
+  identity instead is an explicit switch that cannot be undone. "Already a member?" takes the key
+  you exported from the Buzz app, and "Back up community account" exports your community key with a
+  password. "Leave community" and "Remove from device" each say what stays on the server.
 - Community: rooms, forums and threads. The room list shows unread counts and mentions, and you can
   mark favourites. Reply in threads, react, mention people, edit and delete what you wrote, report a
   message, hide a person and load older messages. What you have read counts as read in the Buzz apps

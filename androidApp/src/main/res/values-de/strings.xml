@@ -3141,6 +3141,7 @@
     <string name="whatsnew_026_title">Neu in 0.2.6</string>
     <string name="whatsnew_026_body">• Community in der App&#160;– Räume, Threads, Direktnachrichten und Suche unter Einstellungen → Community. Nicht Ende-zu-Ende verschlüsselt: Der Server-Betreiber kann alles lesen.\n• Quantum&#160;– mehrere Routen an der Wand, jede in ihrer Farbe. Ist ein Griff belegt, wartet dein Boulder und leuchtet von selbst.\n• Pro Winkel&#160;– Versucht und Geschafft gelten für den eingestellten Winkel. Versuch und Top zeigen „an diesem Winkel · insgesamt“.\n• Shiny Wall&#160;– Routen leuchten in den richtigen Farben.</string>
     <string name="whatsnew_026_hint">Außerdem: eigene Namen für Boards, deine Einträge im Board Browser, das Waistline-Ernährungstagebuch, alle Körper-Messwerte auf einer Seite, der Kraftvergleich mit veröffentlichten Daten und Sortieren nach Grad und Name.</string>
+    <string name="whatsnew_026_action_community">Zur Community</string>
     <string name="board_filter_status_hint">Wähle einen oder mehrere Status. Alle hebt die Auswahl auf.</string>
     <string name="board_filter_exclude_sent">Geschaffte ausschließen</string>
 
