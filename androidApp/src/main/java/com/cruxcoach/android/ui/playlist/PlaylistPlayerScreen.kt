@@ -701,7 +701,7 @@ private fun PlaylistClimbOverview(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                 )
-                climb.setterUsername?.takeIf(String::isNotBlank)?.let { setter ->
+                com.cruxcoach.android.community.setterName(climb.setterUsername, climb.createdByPubkey)?.let { setter ->
                     val pubkey = climb.createdByPubkey?.takeIf(String::isNotBlank)
                     val isClickable = climb.origin == "cruxcoach" && pubkey != null
                     Spacer(Modifier.width(7.dp))

@@ -465,7 +465,7 @@ private fun ListEntryCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 ClimbMetaLine(
-                    setter = climb.setterUsername,
+                    setter = com.cruxcoach.android.community.setterName(climb.setterUsername, climb.createdByPubkey),
                     isRoute = climb.isRoute,
                     framesCount = climb.framesCount,
                     moveCount = moveCount,

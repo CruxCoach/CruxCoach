@@ -36,7 +36,7 @@ import kotlinx.coroutines.withContext
  */
 data class SetterDetailState(
     val pubkey: String = "",
-    val displayName: String? = null,    // resolved display_name or `npub:<short>` fallback
+    val displayName: String? = null,    // resolved display_name or the short npub
     val about: String? = null,
     val pictureUrl: String? = null,
     val lightningAddress: String? = null,
@@ -66,7 +66,7 @@ class SetterDetailViewModel @Inject constructor(
         SetterDetailState(
             pubkey = pubkey,
             // Synchronous fallback: until profile resolves, show a stub.
-            displayName = if (pubkey.isNotBlank()) "npub:${pubkey.take(16)}" else null,
+            displayName = if (pubkey.isNotBlank()) com.cruxcoach.android.communityclient.shortNpubOf(pubkey) else null,
         )
     )
     val state: StateFlow<SetterDetailState> = _state.asStateFlow()
