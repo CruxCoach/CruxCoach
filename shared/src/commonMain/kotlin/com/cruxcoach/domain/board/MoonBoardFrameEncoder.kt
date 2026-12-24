@@ -154,16 +154,65 @@ object MoonBoardFrameEncoder {
         val tokens = parseHolds(frames).flatMap { (holdId, roleCode) ->
             val token = roleToken(roleCode) ?: return@flatMap emptyList()
             if (holdId !in 1..maxHoldId) return@flatMap emptyList()
-            val below = serialPosition(holdId, variant)
-            val above = abovePosition(below, variant, roleCode)
-            val positions = when (ledMode) {
-                MoonBoardLedMode.BELOW -> listOf(below)
-                MoonBoardLedMode.ABOVE -> listOf(above ?: below)
-                MoonBoardLedMode.BOTH -> listOfNotNull(below, above).distinct()
-            }
+            val positions = ledPositionsOf(holdId, roleCode, variant, ledMode)
             positions.map { position -> "$token$position" }
         }
         return FRAME_PREFIX + tokens.joinToString(",") + FRAME_SUFFIX
+    }
+
+    /** The strip LEDs one hold lights, in the order [encode] writes them. */
+    private fun ledPositionsOf(
+        holdId: Int,
+        roleCode: Int,
+        variant: MoonBoardVariant,
+        ledMode: MoonBoardLedMode,
+    ): List<Int> {
+        val below = serialPosition(holdId, variant)
+        val above = abovePosition(below, variant, roleCode)
+        return when (ledMode) {
+            MoonBoardLedMode.BELOW -> listOf(below)
+            MoonBoardLedMode.ABOVE -> listOf(above ?: below)
+            MoonBoardLedMode.BOTH -> listOfNotNull(below, above).distinct()
+        }
+    }
+
+    /**
+     * The LEDs each hold of [frames] lights, by hold id. The LED above a hold is
+     * the one below the hold over it, so two climbs without a common hold can
+     * still need the same LED.
+     */
+    fun ledsByHold(
+        frames: String,
+        variant: MoonBoardVariant,
+        ledMode: MoonBoardLedMode = MoonBoardLedMode.BELOW,
+    ): Map<Int, Set<Int>> = buildMap {
+        parseHolds(frames).forEach { (holdId, roleCode) ->
+            if (roleToken(roleCode) == null || holdId !in 1..(COLS * variant.gridRows)) return@forEach
+            put(holdId, getOrElse(holdId) { emptySet() } + ledPositionsOf(holdId, roleCode, variant, ledMode))
+        }
+    }
+
+    /**
+     * Several climbs in one frame, each in one colour. The box knows colours only
+     * as the tokens of the three roles; the LED a hold gets still follows its own
+     * role, so a finish hold keeps its LED below. Null for a colour the box does
+     * not have.
+     */
+    fun encodeClimbs(
+        climbs: List<Pair<String, WallClimbColor>>,
+        variant: MoonBoardVariant,
+        ledMode: MoonBoardLedMode = MoonBoardLedMode.BELOW,
+    ): ByteArray? {
+        val tokens = climbs.flatMap { (frames, color) ->
+            val token = when (color) {
+                WallClimbColor.GREEN -> 'S'
+                WallClimbColor.BLUE -> 'P'
+                WallClimbColor.RED -> 'E'
+                else -> return null
+            }
+            ledsByHold(frames, variant, ledMode).values.flatten().map { "$token$it" }
+        }
+        return (FRAME_PREFIX + tokens.joinToString(",") + FRAME_SUFFIX).encodeToByteArray()
     }
 
     /**
