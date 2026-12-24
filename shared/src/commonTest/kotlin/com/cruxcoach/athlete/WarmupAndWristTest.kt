@@ -93,16 +93,15 @@ class WarmupAndWristTest {
     @Test
     fun theWayBackFromABreakTakesTheRampOutWithTheMaxHangs() {
         val back = ReturnState(daysOff = 30, week = 1, setsFactor = 0.5, noMaxFinger = true, fingerOnly = false, reason = ReturnReason.BREAK_LONG)
-        // With the ramp as the only warm-up at hand, a day like this without the break starts with it.
-        val day = input(wish = SuggestionFocus.FINGER_STRENGTH).copy(excluded = setOf("warmup.arm_circles"))
-        val usual = SessionSuggester.suggest(day)
-        assertTrue(slugs(usual).containsAll(listOf(ramp.slug, maxHang.slug)), "${usual.routine.items}")
+        // A planned workout: a chosen finger day turns into pull and push before the ramp comes up.
+        val own = Routine("own", "Mine", items = listOf(RoutineItem(ramp.slug, sets = 4, warmup = true),
+            RoutineItem(maxHang.slug, sets = 5), RoutineItem("pull.row", sets = 3)))
+        val base = input()
+        val day = base.copy(routines = listOf(own), profile = base.profile.copy(weekPlan = mapOf(1 to own.id)))
+        assertEquals(listOf(ramp.slug, maxHang.slug, "pull.row"), slugs(SessionSuggester.suggest(day)), "without a break")
         val s = SessionSuggester.suggest(day.copy(returnState = back))
-        assertFalse(maxHang.slug in slugs(s), "${s.routine.items}")
-        assertFalse(ramp.slug in slugs(s), "${s.routine.items}")
-        // A general warm-up takes its place when there is one.
-        val general = SessionSuggester.suggest(input(wish = SuggestionFocus.FINGER_STRENGTH).copy(returnState = back))
-        assertTrue(general.routine.items.first().warmup, "still a warm-up: ${general.routine.items}")
+        assertEquals(listOf("warmup.arm_circles", "pull.row"), slugs(s), "a general warm-up in place of the ramp")
+        assertTrue(s.routine.items.first().warmup)
     }
 
     // ── Two-hand hangs with a sore wrist ─────────────────────────────
