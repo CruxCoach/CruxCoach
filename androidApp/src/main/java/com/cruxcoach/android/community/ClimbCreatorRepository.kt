@@ -3,7 +3,7 @@ package com.cruxcoach.android.community
 import com.cruxcoach.android.data.USER_WRITE_RETRY_DELAYS
 import com.cruxcoach.android.data.UserPreferences
 import com.cruxcoach.android.data.retryWhileLocked
-import com.cruxcoach.android.nostr.NostrSigner
+import com.cruxcoach.android.nostr.NostrIdentity
 import com.cruxcoach.android.payment.NostrProfileManager
 import com.cruxcoach.data.repository.BoardRepository
 import com.cruxcoach.data.repository.LocalClimbDraft
@@ -31,7 +31,7 @@ class ClimbCreatorRepository @Inject constructor(
     private val boardRepository: BoardRepository,
     private val publisher: CommunityClimbPublisher,
     private val userPreferences: UserPreferences,
-    private val nostrSigner: NostrSigner,
+    private val nostrSigner: NostrIdentity,
     private val nostrProfileManager: NostrProfileManager,
     /** Same suspend-during-board-sync gate as CommunityClimbSubscriber.
      *  insertLocalDraft() is a SQLite write transaction (commit + fsync);
