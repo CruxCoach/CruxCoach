@@ -24,6 +24,8 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.width
 import com.cruxcoach.android.R
 import com.cruxcoach.android.ble.NearbySession
 import com.cruxcoach.android.ble.QueueItem
@@ -139,6 +141,18 @@ class NearbyBannerLayoutTest {
         assertTrue("'$text' leaves the screen", node.getUnclippedBoundsInRoot().right <= compose.onRoot().getUnclippedBoundsInRoot().right)
     }
 
+    /** Every word is there, on as many lines as it takes. */
+    private fun assertNothingCut(text: String) {
+        val layout = text(text).assertIsDisplayed().layout()
+        assertFalse("'$text' is cut", layout.hasVisualOverflow || layout.isLineEllipsized(layout.lineCount - 1))
+    }
+
+    /** A shortened name still has the room to tell which climb it is. */
+    private fun assertNameHasRoom(name: String) {
+        val width = text(name).assertIsDisplayed().getUnclippedBoundsInRoot().width
+        assertTrue("'$name' has only $width", width >= 160.dp)
+    }
+
     private fun assertAbsent(text: String) = assertTrue(
         "'$text' is shown", compose.onAllNodesWithText(text, useUnmergedTree = true).fetchSemanticsNodes().none { it.size.width > 0 && it.layoutInfo.isPlaced },
     )
@@ -231,11 +245,15 @@ class NearbyBannerLayoutTest {
         RuntimeEnvironment.setFontScale(2f)
         show {
             PlaylistCard(LONG)
-            WallShowsInstead(BoardMismatch("uuid", 40, LONG, "7a+"), tooBig = false, nameLines = 2)
+            WallShowsInstead(BoardMismatch("uuid", 40, LONG, "7a+"), tooBig = false)
             WallShowsInstead(null, tooBig = false)
+            WallShowsInstead(null, tooBig = true)
         }
         assertWhole("6b+")
+        assertNameHasRoom(LONG)
         assertWhole("7a+ 40°")
+        assertNothingCut(string(R.string.ble_external_board_override))
+        assertNothingCut(string(R.string.ble_queue_too_big))
         capture("playlist-de-320-large")
     }
 

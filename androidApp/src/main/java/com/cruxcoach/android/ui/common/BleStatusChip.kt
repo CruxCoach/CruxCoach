@@ -24,8 +24,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -172,7 +170,7 @@ internal fun SessionChipContent(
 
     // The climb shares its line with the timer and up to four buttons. Where that leaves no room
     // for it, it gets a line of its own.
-    val ownClimbLine = LocalConfiguration.current.screenWidthDp < 360 || LocalDensity.current.fontScale > 1.2f
+    val ownClimbLine = climbNeedsOwnLine()
     val queueClimb: @Composable (Modifier) -> Unit = { modifier ->
         ClimbLine(
             name = session.currentClimbName ?: "",
@@ -315,7 +313,7 @@ internal fun SessionChipContent(
         val onWall = boardShowsInstead ?: effectiveOnBoard?.takeIf { boardDiffers }
             ?.let { BoardMismatch(it.climbUuid, it.angle, it.name, it.grade) }
         if (tooBig || session.externalBoardOverride || onWall != null) {
-            WallShowsInstead(onWall, tooBig = tooBig, nameLines = if (ownClimbLine) 2 else 1)
+            WallShowsInstead(onWall, tooBig = tooBig)
         }
     }
 }
@@ -329,7 +327,6 @@ internal fun WallShowsInstead(
     climb: BoardMismatch?,
     tooBig: Boolean,
     modifier: Modifier = Modifier,
-    nameLines: Int = 1,
 ) {
     Card(
         modifier = modifier.fillMaxWidth().testTag("ble_wall_shows_instead"),
@@ -347,8 +344,6 @@ internal fun WallShowsInstead(
                     stringResource(if (tooBig) R.string.ble_queue_too_big else R.string.ble_external_board_override),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
             } else {
@@ -358,7 +353,7 @@ internal fun WallShowsInstead(
                         climb.name ?: stringResource(R.string.ble_unknown),
                     ),
                     detail = gradeAndAngle(climb.grade, climb.angle),
-                    nameLines = nameLines,
+                    nameLines = if (climbNeedsOwnLine()) 2 else 1,
                     modifier = Modifier.weight(1f),
                 )
             }
