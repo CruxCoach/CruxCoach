@@ -136,14 +136,16 @@ internal fun BetaVideoSheet(
                                     link.foreignUsername?.takeIf { it.isNotBlank() }
                                         ?: stringResource(R.string.beta_video_number, index + 1),
                                     style = MaterialTheme.typography.titleSmall,
-                                    maxLines = 2,
+                                    // Names have no spaces: with large text a long one takes several lines.
+                                    maxLines = 4,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
                                     betaVideoProviderLabel(link),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
+                                    // The end of an address says where the link goes.
+                                    maxLines = 3,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 link.angle?.let { angle ->

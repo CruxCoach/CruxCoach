@@ -89,7 +89,15 @@ class BetaVideoSheetTest {
         val node = compose.onNodeWithText(text, useUnmergedTree = true).assertIsDisplayed()
         val results = mutableListOf<TextLayoutResult>()
         node.fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!.invoke(results)
-        assertFalse("'$text' is cut", results.single().hasVisualOverflow)
+        // Not hasVisualOverflow: for a text narrower than its column that is always true, because
+        // the result is laid out again at the width of the column.
+        val layout = results.single()
+        assertFalse("'$text' is cut in height", layout.didOverflowHeight)
+        for (line in 0 until layout.lineCount) {
+            assertFalse("'$text' ends in …", layout.isLineEllipsized(line))
+            val right = layout.getLineRight(line)
+            assertTrue("'$text' needs $right px, has ${layout.size.width}", right <= layout.size.width + 1)
+        }
     }
 
     /** Scrolls to each row and checks name, provider and angle. */
