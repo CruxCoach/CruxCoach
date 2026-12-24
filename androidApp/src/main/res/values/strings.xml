@@ -3062,6 +3062,15 @@
         <item quantity="one">Your route goes off with it.</item>
         <item quantity="other">Your routes go off with it.</item>
     </plurals>
+    <string name="wall_climb_no_fit">No fit</string>
+    <string name="cd_wall_climb_no_fit">Does not fit beside the lit climbs</string>
+    <string name="wall_climbs_all_off">All off</string>
+    <string name="wall_climb_misfit_holds">The ringed holds are taken.</string>
+    <string name="wall_climb_misfit_angle">The lit climbs are at %1$d°.</string>
+    <string name="wall_climb_misfit_board">This climb is for another board or size.</string>
+    <string name="wall_climb_misfit_route">A route needs the board to itself.</string>
+    <string name="wall_climb_misfit_too_many">Too many holds for this board at once.</string>
+    <string name="wall_fits_filter">Fits beside</string>
     <string name="quantum_wall_occupancy">Wall %1$d/%2$d active</string>
     <string name="quantum_wall_occupancy_stale">Last known: %1$d/%2$d active</string>
     <string name="quantum_wall_unsynced">Connect to read board state</string>

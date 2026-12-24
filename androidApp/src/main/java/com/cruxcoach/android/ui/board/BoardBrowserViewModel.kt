@@ -1,5 +1,9 @@
 package com.cruxcoach.android.ui.board
 
+import kotlinx.coroutines.flow.collectLatest
+import com.cruxcoach.data.repository.brand
+import com.cruxcoach.domain.board.WallClimbPolicy
+import com.cruxcoach.android.ble.WallClimb
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.cruxcoach.android.ble.BoardBleConnection
@@ -422,6 +426,13 @@ internal class BrowseRequestGate {
     fun accepts(requestGeneration: Long): Boolean = requestGeneration == generation
 }
 
+/** The chip of the list while the plus is on. */
+data class BrowserWallFit(
+    val on: Boolean,
+    /** The colour the next climb gets. */
+    val color: Int?,
+)
+
 data class BrowserBleState(
     val connectionState: ConnectionState = ConnectionState.DISCONNECTED,
     val connectedBoardName: String? = null
@@ -499,6 +510,8 @@ data class BoardBrowserState(
     val ble: BrowserBleState = BrowserBleState(),
     val holdSearch: HoldSearchState = HoldSearchState(),
     val quantumLayers: BrowserQuantumLayerState = BrowserQuantumLayerState(),
+    /** The plus of the climb page is on: the list can show only climbs that fit beside the lit ones. */
+    val wallFit: BrowserWallFit? = null,
     /** The climber's own log for the rows' badges (#120), published together with [climbs] so both describe the
      *  same angle. Loaded whether or not a status filter is set. */
     val logLookup: ClimbLogLookup = ClimbLogLookup.EMPTY,
@@ -674,6 +687,14 @@ class BoardBrowserViewModel @Inject constructor(
     /** When each climb was last logged at one wall [angle], by canonical uuid: see [ensureLastClimbedLoaded]. */
     private class LastClimbed(val angle: Int, val byClimb: Map<String, String>)
 
+    /** The lit climbs and their board while the plus is on; see [observeWallFit]. */
+    private class WallFit(val lit: List<WallClimb>, val board: WallClimbBoard)
+
+    @Volatile
+    private var wallFit: WallFit? = null
+
+    private val wallBoards = WallClimbBoards(boardRepository, userPreferences, bleConnection, Dispatchers.IO)
+
     // Cached user climb status sets of ONE wall angle, reused for client-side
     // filtering. Status is per climb AND angle, like the board makers' apps:
     // browsing another angle loads that angle's sets, and refreshBoardData
@@ -786,6 +807,7 @@ class BoardBrowserViewModel @Inject constructor(
         viewModelScope.safeLaunch(TAG) {
             boardLayerManager.state.collect { layers -> refreshQuantumLayers(layers) }
         }
+        observeWallFit()
         // Reactive creator-change trigger. The browser's nav entry stays
         // RESUMED while the detail/editor sits on top, so the lifecycle
         // ON_RESUME never re-fired on return and an in-place edit (rename,
@@ -1661,10 +1683,59 @@ class BoardBrowserViewModel @Inject constructor(
         } else null
     }
 
+    private val wallFitActive: Boolean get() = wallFit != null && _state.value.wallFit?.on == true
+
+    private fun observeWallFit() {
+        viewModelScope.safeLaunch(TAG) {
+            combine(
+                bleConnection.wallClimbs,
+                bleConnection.wallChoice.map { it.plus }.distinctUntilChanged(),
+                _state.map { it.filter.boardBrand to it.filter.layoutId }.distinctUntilChanged(),
+            ) { lit, plus, (brand, layoutId) ->
+                lit.takeIf { plus && it.isNotEmpty() && it.first().brand.wireValue == brand && it.first().layoutId == layoutId.toLong() }
+            }.distinctUntilChanged().collectLatest { lit ->
+                val before = wallFitActive
+                wallFit = lit?.let { WallFit(it, wallBoards.board(it.first().brand)) }
+                _state.update {
+                    it.copy(
+                        wallFit = lit?.let { climbs ->
+                            BrowserWallFit(on = true, color = WallClimbPolicy.nextColor(climbs.first().brand, climbs.map { c -> c.color })?.argb)
+                        },
+                    )
+                }
+                if (before || wallFitActive) searchClimbs()
+            }
+        }
+    }
+
+    fun toggleWallFit() {
+        _state.update { it.copy(wallFit = it.wallFit?.let { fit -> fit.copy(on = !fit.on) }) }
+        searchClimbs()
+    }
+
+    /** Only climbs the lamp would add to the lit ones, by the lamp's own rule. The angle is
+     *  left to the lamp: at another angle than the wall's the list would be empty. */
+    private fun applyWallFit(climbs: List<ClimbWithStats>): List<ClimbWithStats> {
+        val fit = wallFit?.takeIf { _state.value.wallFit?.on == true } ?: return climbs
+        val limits = fit.board.limits(fit.lit.first().layoutId)
+        val angle = fit.lit.first().angle
+        val stored = boardRepository.getClimbFramesByUuids(climbs.filter { it.frames.isBlank() }.map { it.uuid })
+        return climbs.filter { climb ->
+            val frames = climb.frames.ifBlank { stored[climb.uuid].orEmpty() }
+            if (frames.isBlank() || fit.lit.any { it.uuid == climb.uuid }) return@filter false
+            val holds = wallHolds(climb.brand, frames)
+            val leds = fit.board.ledsByHold(holds, frames, climb.layoutId)
+            val candidate = ClimbDetailState(climb = climb.copy(frames = frames), holds = holds, angle = angle)
+                .toWallClimb(fit.board.productSizeId, leds.values.flatten().toSet()) ?: return@filter false
+            WallClimbPages.fits(fit.lit, WallCandidate(candidate, leds, isOnePicture(climb.brand, frames)), limits)
+        }
+    }
+
     private suspend fun applyQuantumOverlapFilter(
-        climbs: List<ClimbWithStats>,
+        all: List<ClimbWithStats>,
         f: BrowserFilterState,
     ): List<ClimbWithStats> {
+        val climbs = applyWallFit(all)
         val index = overlapIndex(f) ?: return climbs
         val missingFrames = climbs.asSequence()
             .filter { it.frames.isBlank() }
@@ -1791,7 +1862,7 @@ class BoardBrowserViewModel @Inject constructor(
         val plain = filter.statusFilter.isEmpty() &&
             filter.originFilter == OriginFilter.ALL && !filter.myClimbsOnly &&
             !_state.value.holdSearch.holdFilterActive &&
-            !filter.quantumOverlapFilter.active && hiddenUuids.isEmpty()
+            !filter.quantumOverlapFilter.active && !wallFitActive && hiddenUuids.isEmpty()
         if (plain) return fetchDbCount(filter)
 
         // Counting must not reroll or mutate the random browse cache.
@@ -2313,6 +2384,7 @@ class BoardBrowserViewModel @Inject constructor(
             !f.myClimbsOnly &&
             !f.benchmarkOnly &&
             !f.quantumOverlapFilter.active &&
+            !wallFitActive &&
             !hs.holdFilterActive
         if (plainMode) {
             viewModelScope.safeLaunch(TAG) {

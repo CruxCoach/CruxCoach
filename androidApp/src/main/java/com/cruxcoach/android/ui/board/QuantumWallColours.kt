@@ -78,6 +78,10 @@ internal sealed interface QuantumLampPlan {
         /** It cannot light now: the lamp says so with a clock, and a press lets it wait. */
         val later: Boolean get() = noRoom || blockers.isNotEmpty()
     }
+
+    /** It does not fit beside the lit climbs, and nothing will free its holds by itself:
+     *  a press says why. Never on a Quantum wall, where the climb waits ([WallClimbPages]). */
+    data class NoFit(@ColorInt val color: Int?) : QuantumLampPlan
 }
 
 /** One route the wall shows, as a dot in the climb page's title row and a row in the overview. */
@@ -101,6 +105,8 @@ internal data class QuantumWallDot(
     /** This phone has the route's climb and holds: it can be sent again, for
      * the full play time or in another colour. */
     val resendable: Boolean = true,
+    /** Its grade, on boards that count no play time. */
+    val detail: String? = null,
 ) {
     val unknown: Boolean get() = name == null
 }

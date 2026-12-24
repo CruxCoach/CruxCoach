@@ -16,6 +16,8 @@ import com.cruxcoach.android.ble.BoardProjectionPolicy
 import com.cruxcoach.android.ble.ClimbBleAdvertiser
 import com.cruxcoach.android.ble.ConnectionState
 import com.cruxcoach.android.ble.PhysicalBoardIdentity
+import com.cruxcoach.android.ble.WallChoice
+import com.cruxcoach.android.ble.WallClimb
 import com.cruxcoach.android.ble.reservedLayerColors
 import com.cruxcoach.android.ble.hasCompleteQuantumLedMapping
 import com.cruxcoach.android.ble.hasConfirmableQuantumDiodeCount
@@ -46,11 +48,13 @@ import com.cruxcoach.domain.board.BoardHold
 import com.cruxcoach.domain.board.QuantumBoardPacketEncoder
 import com.cruxcoach.domain.board.BoardClimbParser
 import com.cruxcoach.domain.board.ShinyWallVariant
+import com.cruxcoach.domain.board.WallClimbPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
@@ -258,6 +262,33 @@ internal class BoardSendController(
         }
     }
 
+    /** FEAT-031 colours, in priority order:
+     *  1. the board's OWN catalogue colours (placement_roles.led_color),
+     *     keyed by the real frame role-id — once the board's chunk ships
+     *     placement_roles this is exact + per-board;
+     *  2. else the conventional per-brand defaults — Kilter stays
+     *     user-configurable, the Aurora family uses its standard scheme
+     *     (MoonBoard uses its own send path). */
+    private suspend fun roleColors(brand: BoardBrand): Map<Int, Int> = withContext(ioDispatcher) {
+        boardRepository.getRoleColorMapForBrand(brand.wireValue)
+    }.ifEmpty {
+        val fallback = if (brand == BoardBrand.KILTER) {
+            userPreferences.ledHoldColors.first()
+        } else {
+            LedHoldColors.standardFor(brand)
+        }
+        fallback.toRoleColorMap()
+    }
+
+    /**
+     * The page's climb as the one that is lit from now on. None where this phone could
+     * not say so for long: on another phone's relay the host writes without telling it,
+     * and a route goes on to its next picture.
+     */
+    private fun aloneOnWall(s: ClimbDetailState, productSizeId: Long?, leds: Set<Int>): List<WallClimb> =
+        if (s.ble.connectedViaRelay || s.playback.isRoute) emptyList()
+        else listOfNotNull(s.toWallClimb(productSizeId, leds))
+
     /** Record a successful board-send into the local "Verlauf" history.
      *
      * The Verlauf is "climbs you SENT to the board" — the engagement event the
@@ -386,25 +417,9 @@ internal class BoardSendController(
                     return@launch
                 }
                 updateForVariant(variant) { it.copy(nearby = it.nearby.copy(debugInfo = "BLE sending...")) }
-                // FEAT-031 colours, in priority order:
-                //  1. the board's OWN catalogue colours (placement_roles.led_color),
-                //     keyed by the real frame role-id — once the board's chunk ships
-                //     placement_roles this is exact + per-board;
-                //  2. else the conventional per-brand defaults — Kilter stays
-                //     user-configurable, the Aurora family uses its standard scheme
-                //     (MoonBoard uses its own send path).
                 // brand == climb.brand == active board (guarded above).
                 val brand = BoardBrand.fromWire(activeBrand)
-                val roleColorMap = withContext(ioDispatcher) {
-                    boardRepository.getRoleColorMapForBrand(activeBrand)
-                }.ifEmpty {
-                    val fallback = if (brand == BoardBrand.KILTER) {
-                        userPreferences.ledHoldColors.first()
-                    } else {
-                        LedHoldColors.standardFor(brand)
-                    }
-                    fallback.toRoleColorMap()
-                }
+                val roleColorMap = roleColors(brand)
                 // Holds outside the configured board size (e.g. the detail
                 // screen's larger "effective board" render, or kickboard rows
                 // on a no-kickboard size) have no LED mapping and are skipped
@@ -427,6 +442,9 @@ internal class BoardSendController(
                     roleColorMap,
                     climbUuid = s.climb?.uuid,
                     expectedBrand = brand,
+                    shows = aloneOnWall(
+                        s, productSizeId.toLong(), s.holds.mapNotNullTo(mutableSetOf()) { placementToLed[it.placementId] },
+                    ),
                 )
                 Log.i(TAG, "sendToBoard: writes done success=$success unmapped=$unmappedHolds")
                 updateForVariant(variant) { it.copy(
@@ -1219,7 +1237,7 @@ internal class BoardSendController(
                 ?: com.cruxcoach.domain.board.MoonBoardVariant.MOONBOARD_2016
             if (com.cruxcoach.domain.board.MoonBoardFrameEncoder.fits(frames, variant, userPreferences.moonBoardLedMode.first())) null
             else R.string.board_send_error_moonboard_too_big
-        }) { climb, frames ->
+        }) { state, climb, frames ->
             // Resolve the MoonBoard variant from the CLIMB being sent,
             // not the active-board pref — the encoder's per-column-height
             // serpentine differs (18 for standard 11×18 boards, 12 for
@@ -1232,7 +1250,11 @@ internal class BoardSendController(
                 .fromLayoutId(climb.layoutId)
                 ?: com.cruxcoach.domain.board.MoonBoardVariant.MOONBOARD_2016
             val ledMode = userPreferences.moonBoardLedMode.first()
-            bleConnection.sendMoonBoardClimb(frames, variant, ledMode).also {
+            val leds = com.cruxcoach.domain.board.MoonBoardFrameEncoder.ledsByHold(frames, variant, ledMode)
+            bleConnection.sendMoonBoardClimb(
+                frames, variant, ledMode,
+                shows = aloneOnWall(state, productSizeId = null, leds.values.flatten().toSet()),
+            ).also {
                 Log.i(TAG, "sendMoonBoardToBoard: variant=$variant")
             }
         }
@@ -1244,9 +1266,13 @@ internal class BoardSendController(
      * An unknown layout fails the send instead of guessing a variant.
      */
     private fun sendShinyWallToBoard(privatePlaylistOverride: Boolean = false) =
-        sendFramesToBoard("shinywall", privatePlaylistOverride) { climb, frames ->
+        sendFramesToBoard("shinywall", privatePlaylistOverride) { state, climb, frames ->
             val variant = ShinyWallVariant.fromLayoutId(climb.layoutId) ?: return@sendFramesToBoard false
-            bleConnection.sendShinyWallClimb(BoardClimbParser.parseFrames(frames), variant)
+            val holds = BoardClimbParser.parseFrames(frames)
+            bleConnection.sendShinyWallClimb(
+                holds, variant,
+                shows = aloneOnWall(state, productSizeId = null, holds.mapTo(mutableSetOf()) { it.placementId }),
+            )
         }
 
     /**
@@ -1260,7 +1286,7 @@ internal class BoardSendController(
         privatePlaylistOverride: Boolean,
         /** Why the board can't show this climb at all, before anything is written; null to send. */
         refusal: suspend (climb: ClimbWithStats, frames: String) -> Int? = { _, _ -> null },
-        transmit: suspend (climb: ClimbWithStats, frames: String) -> Boolean,
+        transmit: suspend (state: ClimbDetailState, climb: ClimbWithStats, frames: String) -> Boolean,
     ) {
         val s = state.value
         val climb = s.climb ?: return
@@ -1309,7 +1335,7 @@ internal class BoardSendController(
                     updateForVariant(sendVariant) { it.copy(ble = it.ble.copy(isSending = false, success = false, error = reason)) }
                     return@launch
                 }
-                val success = transmit(climb, frames)
+                val success = transmit(s, climb, frames)
                 Log.i(TAG, "send $kind: writes done success=$success")
                 updateForVariant(sendVariant) { it.copy(
                     ble = it.ble.copy(
@@ -1345,6 +1371,118 @@ internal class BoardSendController(
                     nearby = it.nearby.copy(debugInfo = "exception: ${e.message?.take(50)}")
                 ) }
             }
+        }
+    }
+
+    /** The climbs that are lit at once going to the wall; a page change does not stop it. */
+    private var wallJob: Job? = null
+
+    /**
+     * Puts [target] on the wall as one picture, on a board without layers of its own: a
+     * climb joins the lit ones ([added], the climb on the page), one goes off, one gets
+     * another colour. Empty clears the wall. [onWall] is the wall this was decided on;
+     * if another writer was faster nothing is sent.
+     */
+    fun showOnWall(target: List<WallClimb>, onWall: List<WallClimb>, added: WallClimb? = null) {
+        if (isBoardOwnedBySession() || !isConnected() || state.value.ble.isSending || wallJob?.isActive == true) return
+        if (onWall.isEmpty() || bleConnection.wallClimbs.value != onWall) return
+        val s = state.value
+        state.update { it.copy(
+            ble = it.ble.copy(isSending = true, success = false, error = null, warning = null, mismatch = null),
+        ) }
+        val fence = beginSendFence(s)
+        wallJob = scope.launch {
+            try {
+                if (added != null) {
+                    val identity = sendIdentity(s) ?: return@launch
+                    resolveBoardConfigurationMismatch(identity)?.let {
+                        updateMismatch(fence, it)
+                        return@launch
+                    }
+                }
+                // Half a picture is a wall nobody knows: once begun, leaving the page does not stop it.
+                withContext(NonCancellable) {
+                    val done = writeWall(target, onWall, added)
+                    Log.i(TAG, "showOnWall: ${onWall.size} -> ${target.size} climbs done=$done")
+                    if (done) afterWallWrite(target, added, s)
+                    updateForVariant(fence) { it.copy(
+                        ble = it.ble.copy(
+                            isSending = false,
+                            success = done && added != null,
+                            error = if (done) null else R.string.board_send_error_send_failed,
+                        ),
+                    ) }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "showOnWall failed", e)
+                updateForVariant(fence) { it.copy(
+                    ble = it.ble.copy(isSending = false, error = R.string.board_send_error_generic),
+                ) }
+            } finally {
+                if (fence.id == sendSequence) state.update { it.copy(ble = it.ble.copy(isSending = false)) }
+            }
+        }
+    }
+
+    private suspend fun writeWall(target: List<WallClimb>, onWall: List<WallClimb>, added: WallClimb?): Boolean {
+        val brand = onWall.first().brand
+        if (target.isEmpty()) return bleConnection.clearBoardWrite(expectedBrand = brand, onWall = onWall).done
+        val first = target.first()
+        return when {
+            brand == BoardBrand.MOONBOARD -> bleConnection.sendMoonBoardClimb(
+                target.joinToString("") { it.frames },
+                WallClimbBoard.moonBoardVariant(first.layoutId),
+                userPreferences.moonBoardLedMode.first(),
+                shows = target, onWall = onWall,
+            )
+            brand == BoardBrand.SHINYWALL -> {
+                val variant = ShinyWallVariant.fromLayoutId(first.layoutId) ?: return false
+                val holds = if (target.size == 1) first.holds else target.flatMap {
+                    WallClimbPolicy.shinyWallHolds(it.holds, it.color) ?: return false
+                }
+                bleConnection.sendShinyWallClimb(holds, variant, shows = target, onWall = onWall)
+            }
+            else -> {
+                val sizeId = first.productSizeId?.toInt() ?: return false
+                val apiLevel = bleConnection.connectedBoard?.apiLevel ?: return false
+                val leds = withContext(ioDispatcher) { boardRepository.getPlacementLedMap(sizeId, brand.wireValue) }
+                if (leds.isEmpty()) return false
+                bleConnection.sendClimb(
+                    target.flatMap { it.holds },
+                    leds,
+                    roleColors(brand),
+                    climbUuid = (added ?: target.last()).uuid,
+                    expectedBrand = brand,
+                    shows = target,
+                    onWall = onWall,
+                    // Alone again it has its role colours, like every climb that is lit alone.
+                    holdColors = if (target.size > 1) WallClimbBoard.holdColors(target, apiLevel) else null,
+                )
+            }
+        }
+    }
+
+    /** History, nearby climbs and the lamp's next target follow what the wall shows now. */
+    private suspend fun afterWallWrite(target: List<WallClimb>, added: WallClimb?, page: ClimbDetailState) {
+        if (added != null) {
+            // The plus has done its work; the next lamp replaces the climb this climber just lit.
+            bleConnection.chooseOnWall(WallChoice(replaces = added.uuid))
+            recordSentToHistory(page)
+        }
+        // One climb is named nearby: the one just lit, or what is left after it went off.
+        val named = added ?: target.firstOrNull { it.uuid == climbAdvertiser.getActiveClimb()?.first } ?: target.lastOrNull()
+        when {
+            named != null -> climbAdvertiser.advertiseClimb(
+                climbUuid = named.uuid,
+                angle = named.angle,
+                sharingEnabled = isSharingEnabled(),
+                projectionSurvivesDisconnect = BoardProjectionPolicy.projectionSurvivesDisconnect(named.brand),
+                board = ProjectedBoard(named.brand, named.layoutId),
+            )
+            isSharingEnabled() -> climbAdvertiser.clearClimb()
+            else -> climbAdvertiser.clearActiveClimb()
         }
     }
 
@@ -1563,4 +1701,23 @@ internal class BoardSendController(
     private companion object {
         const val TAG = "BoardSendController"
     }
+}
+
+/** The climb of this page as it goes on the wall, in the colour a single climb has ready for
+ *  when another joins it. Null before the climb is loaded. */
+internal fun ClimbDetailState.toWallClimb(productSizeId: Long?, leds: Set<Int>): WallClimb? {
+    val climb = climb ?: return null
+    return WallClimb(
+        uuid = climb.uuid,
+        name = climb.name,
+        angle = angle,
+        difficultyAverage = climb.difficultyAverage,
+        brand = climb.brand,
+        layoutId = climb.layoutId ?: return null,
+        productSizeId = productSizeId,
+        holds = if (climb.brand == BoardBrand.MOONBOARD) emptyList() else holds,
+        frames = climb.frames,
+        color = WallClimbPolicy.palette(climb.brand).firstOrNull() ?: return null,
+        leds = leds,
+    )
 }

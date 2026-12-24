@@ -1,0 +1,141 @@
+package com.cruxcoach.android.ui.board
+
+import com.cruxcoach.android.ble.WallChoice
+import com.cruxcoach.android.ble.WallClimb
+import com.cruxcoach.domain.board.BoardBrand
+import com.cruxcoach.domain.board.BoardHold
+import com.cruxcoach.domain.board.HoldRole
+import com.cruxcoach.domain.board.WallClimbColor
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** What a climb page offers while climbs are lit on a board that shows one picture. */
+class WallClimbPagesTest {
+
+    private fun climb(uuid: String, vararg holds: Int, color: WallClimbColor = WallClimbColor.CYAN, angle: Int = 40) = WallClimb(
+        uuid = uuid, name = uuid, angle = angle, difficultyAverage = 16.0, brand = BoardBrand.KILTER, layoutId = 1,
+        productSizeId = 10, holds = holds.map { BoardHold(it, HoldRole.HAND) }, frames = "f-$uuid", color = color,
+        leds = holds.toSet(),
+    )
+
+    private fun candidate(climb: WallClimb, onePicture: Boolean = true) =
+        WallCandidate(climb, climb.holds.associate { it.placementId to setOf(it.placementId) }, onePicture)
+
+    private fun page(
+        lit: List<WallClimb>,
+        climb: WallClimb,
+        plus: Boolean = false,
+        replaces: String? = null,
+        max: Int = 3,
+        turnsOffAlone: Boolean = true,
+        onePicture: Boolean = true,
+        takes: (List<WallClimb>) -> Boolean = { true },
+    ) = WallClimbPages.page(
+        lit, WallChoice(plus, replaces), candidate(climb, onePicture),
+        WallLimits(max, turnsOffAlone, takes = takes),
+    )
+
+    private val a = climb("a", 1, 2)
+    private val b = climb("b", 3, 4, color = WallClimbColor.MAGENTA)
+    private val c = climb("c", 5, 6)
+
+    @Test fun `with nothing lit the page is the ordinary one`() = assertNull(page(emptyList(), a))
+
+    @Test fun `without the plus one climb replaces the other as ever`() {
+        val page = requireNotNull(page(listOf(a), c))
+        assertEquals(WallLampAction.Alone, page.action)
+        assertTrue(page.plusOffered)
+        assertFalse(page.plusArmed)
+        assertFalse("role colours", page.oneColour)
+        assertEquals("the dot of a climb lit alone has no colour of its own", WallClimbPages.ALONE, page.dots.single().color)
+        assertNull("the lamp promises no colour", (page.lamp as QuantumLampPlan.Light).color)
+    }
+
+    @Test fun `the plus adds the next climb in a colour of its own`() {
+        val page = requireNotNull(page(listOf(a), c, plus = true))
+        val light = page.action as WallLampAction.Light
+        assertEquals(listOf("a", "c"), light.target.map { it.uuid })
+        assertEquals(listOf(WallClimbColor.CYAN, WallClimbColor.MAGENTA), light.target.map { it.color })
+        assertEquals(WallClimbColor.MAGENTA.argb, (page.lamp as QuantumLampPlan.Light).color)
+        assertEquals(WallClimbColor.MAGENTA.argb, page.ghostColor)
+        assertTrue(page.oneColour)
+    }
+
+    @Test fun `the lamp of a lit climb turns only that one off`() {
+        assertEquals(listOf(b), (page(listOf(a, b), a)?.action as WallLampAction.Off).rest)
+        assertEquals(emptyList<WallClimb>(), (page(listOf(a), a)?.action as WallLampAction.Off).rest)
+    }
+
+    @Test fun `where another phone may write a single climb is sent again`() {
+        assertEquals(WallLampAction.Alone, page(listOf(a), a, turnsOffAlone = false)?.action)
+        assertEquals("several are known to be ours", listOf(b), (page(listOf(a, b), a, turnsOffAlone = false)?.action as WallLampAction.Off).rest)
+    }
+
+    @Test fun `with several lit the lamp replaces the marked climb, else the first`() {
+        val first = page(listOf(a, b), c)?.action as WallLampAction.Light
+        assertEquals(listOf("c", "b"), first.target.map { it.uuid })
+        assertEquals("it takes over the colour", WallClimbColor.CYAN, first.added.color)
+        val marked = requireNotNull(page(listOf(a, b), c, replaces = "b"))
+        assertEquals(listOf("a", "c"), (marked.action as WallLampAction.Light).target.map { it.uuid })
+        assertEquals(listOf(false, true), marked.dots.map { it.lampTarget })
+        assertEquals("a climb that is gone is no target", listOf("c", "b"),
+            (page(listOf(a, b), c, replaces = "gone")?.action as WallLampAction.Light).target.map { it.uuid })
+    }
+
+    @Test fun `a taken hold is shown and nothing is sent`() {
+        val page = requireNotNull(page(listOf(a), climb("d", 2, 7), plus = true))
+        assertEquals(WallLampAction.No(WallMisfit.HOLDS), page.action)
+        assertEquals(mapOf(2 to WallClimbColor.CYAN.argb), page.blocked)
+        assertTrue(page.lamp is QuantumLampPlan.NoFit)
+    }
+
+    @Test fun `holds of the climb that makes room do not count`() {
+        val page = requireNotNull(page(listOf(a, b), climb("d", 2, 7)))
+        assertEquals(listOf("d", "b"), (page.action as WallLampAction.Light).target.map { it.uuid })
+        assertEquals(WallLampAction.No(WallMisfit.HOLDS), page(listOf(a, b), climb("d", 2, 7), replaces = "b")?.action)
+    }
+
+    @Test fun `another angle, size, layout or a route does not join`() {
+        fun why(climb: WallClimb, onePicture: Boolean = true) =
+            (page(listOf(a), climb, plus = true, onePicture = onePicture)?.action as WallLampAction.No).why
+        assertEquals(WallMisfit.ANGLE, why(climb("d", 7, angle = 45)))
+        assertEquals(WallMisfit.BOARD, why(climb("d", 7).copy(productSizeId = 14)))
+        assertEquals(WallMisfit.BOARD, why(climb("d", 7).copy(layoutId = 8)))
+        assertEquals("no hold of it on this wall", WallMisfit.BOARD, why(climb("d")))
+        assertEquals(WallMisfit.ROUTE, why(climb("d", 7), onePicture = false))
+    }
+
+    @Test fun `the controller's limit is known before the press`() {
+        val page = requireNotNull(page(listOf(a), c, plus = true, takes = { climbs -> climbs.sumOf { it.leds.size } < 4 }))
+        assertEquals(WallLampAction.No(WallMisfit.TOO_MANY), page.action)
+        assertEquals(emptyMap<Int, Int>(), page.blocked)
+    }
+
+    @Test fun `a mirrored lit climb replaces itself and must fit beside the others`() {
+        val mirrored = a.copy(holds = listOf(BoardHold(8, HoldRole.HAND)), leds = setOf(8))
+        val light = page(listOf(a, b), mirrored)?.action as WallLampAction.Light
+        assertEquals(listOf("a", "b"), light.target.map { it.uuid })
+        assertEquals(setOf(8), light.target.first().leds)
+        val onB = a.copy(holds = listOf(BoardHold(3, HoldRole.HAND)), leds = setOf(3))
+        assertEquals(WallLampAction.No(WallMisfit.HOLDS), page(listOf(a, b), onB)?.action)
+        assertEquals("alone it is the ordinary send", WallLampAction.Alone, page(listOf(a), mirrored)?.action)
+    }
+
+    @Test fun `no plus once the wall is full`() {
+        assertTrue(requireNotNull(page(listOf(a, b), c, max = 3)).plusOffered)
+        val full = requireNotNull(page(listOf(a, b), c, plus = true, max = 2))
+        assertFalse(full.plusOffered)
+        assertFalse(full.plusArmed)
+        assertEquals(WallLampAction.No(WallMisfit.TOO_MANY), full.action)
+    }
+
+    @Test fun `a list climb fits by the same rule as the lamp`() {
+        val limits = WallLimits(3, true)
+        assertTrue(WallClimbPages.fits(listOf(a, b), candidate(c), limits))
+        assertFalse(WallClimbPages.fits(listOf(a, b), candidate(climb("d", 4)), limits))
+        assertFalse(WallClimbPages.fits(listOf(a, b), candidate(c), limits.copy(maxClimbs = 2)))
+    }
+}

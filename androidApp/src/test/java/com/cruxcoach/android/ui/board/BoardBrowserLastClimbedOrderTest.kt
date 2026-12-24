@@ -169,6 +169,8 @@ class BoardBrowserLastClimbedOrderTest {
             bleConnection = mockk<BoardBleConnection>(relaxed = true) {
                 every { connectionState } returns MutableStateFlow(ConnectionState.DISCONNECTED)
                 every { connectedBoardName } returns MutableStateFlow(null)
+                every { wallClimbs } returns MutableStateFlow(emptyList())
+                every { wallChoice } returns MutableStateFlow(com.cruxcoach.android.ble.WallChoice())
             },
             boardLayerManager = mockk<BoardLayerManager>(relaxed = true) {
                 every { state } returns MutableStateFlow(BoardLayerState())

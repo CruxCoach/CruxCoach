@@ -22,3 +22,11 @@ data class WallClimb(
     /** Every LED it needs. */
     val leds: Set<Int>,
 )
+
+/** What the climber has chosen for the next climb while others are lit; it ends with them. */
+data class WallChoice(
+    /** The plus is on: the next climb the lamp lights joins the lit ones. */
+    val plus: Boolean = false,
+    /** The lit climb the lamp replaces next while several are lit; null is the first. */
+    val replaces: String? = null,
+)

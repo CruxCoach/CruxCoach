@@ -1068,6 +1068,30 @@ class BoardBleConnection(
      */
     val wallClimbs: StateFlow<List<WallClimb>> = _wallClimbs.asStateFlow()
 
+    private val _wallChoice = MutableStateFlow(WallChoice())
+
+    /** The plus and the climb the lamp replaces next. Kept here and not on a page: the
+     *  climber goes to the list and to another climb with the plus on. */
+    val wallChoice: StateFlow<WallChoice> = _wallChoice.asStateFlow()
+
+    fun chooseOnWall(choice: WallChoice) {
+        _wallChoice.value = if (_wallClimbs.value.isEmpty()) WallChoice() else choice
+    }
+
+    /** The wall was tilted: the lit climbs are the same holds at another angle.
+     *  Nothing is written. Dropped when the wall shows something else by now. */
+    suspend fun relabelWallClimbs(from: List<WallClimb>, to: List<WallClimb>) = writeMutex.withLock {
+        if (from.isNotEmpty() && _wallClimbs.value == from) {
+            _wallClimbs.value = to
+            if (lastWallClimbs == from) lastWallClimbs = to
+        }
+    }
+
+    private fun wallShows(climbs: List<WallClimb>) {
+        _wallClimbs.value = climbs
+        if (climbs.isEmpty()) _wallChoice.value = WallChoice()
+    }
+
     /** The climbs [lastHolds] belong to, for [resendWithColors]. */
     private var lastWallClimbs: List<WallClimb> = emptyList()
 
@@ -1767,7 +1791,7 @@ class BoardBleConnection(
         // Nothing is lit any more, whatever kind of disconnect this was: an
         // animation still holding the old frame would keep pushing colours at a
         // board that is gone (and, on reconnect, at the wrong board).
-        _wallClimbs.value = emptyList()
+        wallShows(emptyList())
         _litFrame.value = null
         val wasQuantum = _connectedBoardBrand.value == BoardBrand.QUANTUM
         cancelQuantumGattOperations()
@@ -2109,8 +2133,8 @@ class BoardBleConnection(
             return written
         } finally {
             // Cancelled or failed half way, the wall shows nobody knows what.
-            if (!written) _wallClimbs.value = emptyList()
-            else if (!keepsWallClimbs) _wallClimbs.value = shows
+            if (!written) wallShows(emptyList())
+            else if (!keepsWallClimbs) wallShows(shows)
         }
     }
 
@@ -3378,7 +3402,7 @@ class BoardBleConnection(
         // Cleared here rather than only in the disconnect callback: with no GATT
         // object left there is no callback to wait for, and an animation loop must
         // stop seeing a lit board the moment the user pulls the plug.
-        _wallClimbs.value = emptyList()
+        wallShows(emptyList())
         _litFrame.value = null
         _connectedQuantumModel.value = null
         serviceDiscoveryGatt = null

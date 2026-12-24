@@ -1,0 +1,246 @@
+package com.cruxcoach.android.ui.board
+
+import androidx.annotation.StringRes
+import androidx.compose.ui.graphics.Color
+import com.cruxcoach.android.R
+import com.cruxcoach.android.ble.WallChoice
+import com.cruxcoach.android.ble.WallClimb
+import com.cruxcoach.data.repository.ClimbWithStats
+import com.cruxcoach.data.repository.brand
+import com.cruxcoach.domain.board.MoonBoardFrameEncoder
+import com.cruxcoach.domain.board.WallClimbColor
+import com.cruxcoach.domain.board.WallClimbPolicy
+
+/** Why a climb cannot light beside the lit ones. */
+internal enum class WallMisfit(@StringRes val text: Int) {
+    /** A hold, or on a MoonBoard its LED, belongs to another lit climb. */
+    HOLDS(R.string.wall_climb_misfit_holds),
+
+    /** The lit climbs are at another angle. */
+    ANGLE(R.string.wall_climb_misfit_angle),
+
+    /** Another board, layout or size. */
+    BOARD(R.string.wall_climb_misfit_board),
+
+    /** A route with several pictures. */
+    ROUTE(R.string.wall_climb_misfit_route),
+
+    /** More LEDs than the controller takes or can power. */
+    TOO_MANY(R.string.wall_climb_misfit_too_many),
+}
+
+/** What a press on the lamp does while climbs of this phone are lit. */
+internal sealed interface WallLampAction {
+    /** The ordinary send: the climb goes on the wall alone, in its role colours. */
+    data object Alone : WallLampAction
+
+    /** The climb is lit: only [rest] stays. */
+    data class Off(val rest: List<WallClimb>) : WallLampAction
+
+    /** [target] is the whole picture, [added] the climb of the page in it. */
+    data class Light(val target: List<WallClimb>, val added: WallClimb) : WallLampAction
+
+    data class No(val why: WallMisfit) : WallLampAction
+}
+
+/** The climb of a page as it would go on the wall. */
+internal data class WallCandidate(
+    /** Its colour is not decided yet. */
+    val climb: WallClimb,
+    val ledsByHold: Map<Int, Set<Int>>,
+    /** A boulder, not a route with several pictures. */
+    val onePicture: Boolean,
+)
+
+/** What the connected board can show; see [WallClimbBoard]. */
+internal data class WallLimits(
+    val maxClimbs: Int,
+    /** False where another phone can write without this one knowing: the lamp of a
+     *  climb that is lit alone then sends it again instead of clearing the wall. */
+    val lampTurnsOffAlone: Boolean,
+    /** The LEDs a lit climb needs now (a MoonBoard's depend on its LED setting). */
+    val leds: (WallClimb) -> Set<Int> = WallClimb::leds,
+    /** Whether the controller takes these climbs in one picture. */
+    val takes: (List<WallClimb>) -> Boolean = { true },
+)
+
+/**
+ * The wall as a climb page shows it while this phone has climbs lit, on boards
+ * that show one picture: lamp, plus, dots, colours. Same look and logic as
+ * [QuantumWallPage]; these boards count no play time and have no other
+ * climbers' routes, so nothing waits.
+ */
+internal data class WallClimbPage(
+    /** The climb of the page this was decided for. */
+    val candidate: WallClimb,
+    val lit: List<WallClimb>,
+    val action: WallLampAction,
+    val lamp: QuantumLampPlan,
+    val dots: List<QuantumWallDot>,
+    val plusOffered: Boolean,
+    val plusArmed: Boolean,
+    val plusColor: Int?,
+    /** Each climb has one colour in the picture: several are lit, or the plus is on. */
+    val oneColour: Boolean,
+    /** The page's climb in the picture when [oneColour]; null while it is not lit. */
+    val ownColor: Int?,
+    /** Holds of the page's climb another lit climb needs, with that climb's colour. */
+    val blocked: Map<Int, Int>,
+    /** Colours a lit climb can change to. */
+    val freeColors: List<Int>,
+) {
+    val ghostColor: Int? get() = plusColor.takeIf { plusArmed }
+
+    /** The picture of [climb], this page's or its neighbour in a swipe; null: role colours as ever.
+     *  A list can mix boards: another board's climb has nothing to do with this wall. */
+    fun picture(climb: ClimbWithStats?, unlit: Color): WallPicture? {
+        val uuid = climb?.uuid
+        if (!oneColour || uuid == null || climb.brand != lit.first().brand || climb.layoutId != lit.first().layoutId) return null
+        val onPage = uuid == candidate.uuid
+        val own = if (onPage) ownColor else lit.firstOrNull { it.uuid == uuid }?.color?.argb
+        return WallPicture(
+            ownColor = own?.let(::Color) ?: unlit,
+            otherHolds = buildMap {
+                lit.filterNot { it.uuid == uuid }.forEach { other -> other.holdIds().forEach { put(it, Color(other.color.argb)) } }
+            },
+            blocked = if (onPage) blocked else emptyMap(),
+        )
+    }
+}
+
+/** A climb and the ones lit beside it, each in one colour. */
+internal data class WallPicture(
+    val ownColor: Color,
+    val otherHolds: Map<Int, Color>,
+    /** This climb's holds another one needs, with that one's colour. */
+    val blocked: Map<Int, Int>,
+)
+
+/** The holds of a climb as the picture knows them. */
+private fun WallClimb.holdIds(): Collection<Int> =
+    if (holds.isNotEmpty()) holds.map { it.placementId } else MoonBoardFrameEncoder.parseHolds(frames).map { it.first }
+
+/**
+ * Several climbs on boards that show one picture: what the page offers. Pure.
+ *
+ * - Without the plus one climb replaces the other, as it always did.
+ * - With the plus the next climb joins, when no LED belongs to both.
+ * - Several lit: the lamp replaces the one marked in the overview, else the first.
+ */
+internal object WallClimbPages {
+
+    /** The dot of a climb that is lit alone: it has its role colours, not one of its own. */
+    const val ALONE = 0xFFFFFFFF.toInt()
+
+    /** Null when this phone has nothing lit: the page is then the ordinary one. */
+    fun page(
+        lit: List<WallClimb>,
+        choice: WallChoice,
+        candidate: WallCandidate,
+        limits: WallLimits,
+    ): WallClimbPage? {
+        if (lit.isEmpty()) return null
+        val climb = candidate.climb
+        val armed = choice.plus
+        val here = lit.firstOrNull { it.uuid == climb.uuid }
+        val showsPage = here != null && here.frames == climb.frames && here.holds.toSet() == climb.holds.toSet()
+        // The lit climb this one takes the place of: itself in another form, else the marked one.
+        val replaced = here ?: if (armed) null else lit.firstOrNull { it.uuid == choice.replaces } ?: lit.first()
+        val others = lit.filterNot { it == replaced }
+        val color = replaced?.color ?: WallClimbPolicy.nextColor(climb.brand, lit.map { it.color })
+        val action = when {
+            showsPage && (lit.size > 1 || limits.lampTurnsOffAlone) -> WallLampAction.Off(others)
+            others.isEmpty() -> WallLampAction.Alone
+            else -> misfit(others, candidate, color, limits)?.let(WallLampAction::No) ?: run {
+                val added = climb.copy(color = requireNotNull(color))
+                WallLampAction.Light(
+                    target = if (replaced != null) lit.map { if (it == replaced) added else it } else lit + added,
+                    added = added,
+                )
+            }
+        }
+        val oneColour = lit.size > 1 || armed
+        val roomLeft = lit.size < limits.maxClimbs
+        val nextColor = WallClimbPolicy.nextColor(climb.brand, lit.map { it.color }).takeIf { roomLeft }
+        val blocked = if (action is WallLampAction.No && action.why == WallMisfit.HOLDS) {
+            blockedHolds(others, candidate, limits)
+        } else emptyMap()
+        return WallClimbPage(
+            candidate = climb,
+            lit = lit,
+            action = action,
+            lamp = when (action) {
+                is WallLampAction.Off -> QuantumLampPlan.Off(
+                    slot = lit.indexOf(here),
+                    color = if (oneColour) requireNotNull(here).color.argb else ALONE,
+                )
+                is WallLampAction.No -> QuantumLampPlan.NoFit(color?.argb)
+                WallLampAction.Alone, is WallLampAction.Light -> QuantumLampPlan.Light(
+                    move = !armed,
+                    slot = null,
+                    color = color?.argb.takeIf { action is WallLampAction.Light },
+                    blockers = emptyList(),
+                    noRoom = false,
+                )
+            },
+            dots = lit.mapIndexed { index, shown ->
+                QuantumWallDot(
+                    color = if (oneColour) shown.color.argb else ALONE,
+                    own = true,
+                    slot = index,
+                    name = shown.name,
+                    climbUuid = shown.uuid,
+                    remainingSeconds = null,
+                    onPage = shown.uuid == climb.uuid,
+                    lampTarget = here == null && lit.size > 1 && shown == replaced,
+                    blocking = false,
+                    resendable = lit.size > 1,
+                )
+            },
+            plusOffered = nextColor != null,
+            plusArmed = armed && nextColor != null,
+            plusColor = nextColor?.argb,
+            oneColour = oneColour,
+            ownColor = here?.takeIf { showsPage }?.color?.argb,
+            blocked = blocked,
+            freeColors = WallClimbPolicy.palette(climb.brand).map(WallClimbColor::argb)
+                .filterNot { argb -> lit.any { it.color.argb == argb } },
+        )
+    }
+
+    /** Whether the plus would add this climb to [lit]: the rule of the list and of the lamp. */
+    fun fits(lit: List<WallClimb>, candidate: WallCandidate, limits: WallLimits): Boolean = misfit(
+        lit, candidate, WallClimbPolicy.nextColor(candidate.climb.brand, lit.map { it.color }), limits,
+    ) == null
+
+    private fun misfit(
+        others: List<WallClimb>,
+        candidate: WallCandidate,
+        color: WallClimbColor?,
+        limits: WallLimits,
+    ): WallMisfit? {
+        val climb = candidate.climb
+        val wall = others.first()
+        return when {
+            climb.brand != wall.brand || climb.layoutId != wall.layoutId ||
+                climb.productSizeId != wall.productSizeId || candidate.ledsByHold.isEmpty() -> WallMisfit.BOARD
+            !candidate.onePicture -> WallMisfit.ROUTE
+            others.any { it.angle != climb.angle } -> WallMisfit.ANGLE
+            blockedHolds(others, candidate, limits).isNotEmpty() -> WallMisfit.HOLDS
+            color == null || others.size >= limits.maxClimbs ||
+                !limits.takes(others + climb.copy(color = color)) -> WallMisfit.TOO_MANY
+            else -> null
+        }
+    }
+
+    private fun blockedHolds(
+        others: List<WallClimb>,
+        candidate: WallCandidate,
+        limits: WallLimits,
+    ): Map<Int, Int> = buildMap {
+        others.forEach { other ->
+            WallClimbPolicy.blockedHolds(candidate.ledsByHold, limits.leds(other))
+                .forEach { putIfAbsent(it, other.color.argb) }
+        }
+    }
+}

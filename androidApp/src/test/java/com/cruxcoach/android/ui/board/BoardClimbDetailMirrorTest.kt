@@ -77,6 +77,8 @@ class BoardClimbDetailMirrorTest {
     fun setUp() {
         Dispatchers.setMain(dispatcher)
         every { bleConnection.connectionState } returns connection
+        every { bleConnection.wallClimbs } returns MutableStateFlow(emptyList())
+        every { bleConnection.wallChoice } returns MutableStateFlow(com.cruxcoach.android.ble.WallChoice())
         every { bleConnection.connectedBoardDescriptor } returns MutableStateFlow(null)
         every { bleConnection.connectedBoardBrand } returns MutableStateFlow(BoardBrand.KILTER)
         every { bleConnection.connectedQuantumModel } returns MutableStateFlow(null)
@@ -84,7 +86,7 @@ class BoardClimbDetailMirrorTest {
         every { bleConnection.automaticProjectionPaused } returns false
         coEvery {
             bleConnection.sendClimb(
-                holds = any(), placementToLed = any(), roleColors = any(), climbUuid = any(), expectedBrand = any(),
+                holds = any(), placementToLed = any(), roleColors = any(), climbUuid = any(), expectedBrand = any(), shows = any(),
             )
         } answers {
             sent += firstArg<List<BoardHold>>().map { it.placementId }
