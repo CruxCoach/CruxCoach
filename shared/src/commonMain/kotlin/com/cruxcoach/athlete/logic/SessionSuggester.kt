@@ -633,18 +633,29 @@ object SessionSuggester {
         return result
     }
 
-    /** Why a finger day found no finger exercise: nothing at the place to train them on, or an injury that rules it out. */
+    /**
+     * Why a finger day found no finger exercise: an injury that rules it out, a way back that keeps the hard hangs out
+     * for now, or nothing at the place to train them on.
+     */
     private fun noFingerReason(input: SuggestionInput): SuggestionReason {
         val place = CatalogFilter(ownedEquipment = if (input.profile.equipmentConfigured) input.profile.equipment
             else setOf(EquipmentV2.NONE, EquipmentV2.MAT), withoutClimbing = true)
         val there = input.catalog.all.filter { fits(Slot.FINGER_MAIN, it, fingerFocus = true) && place.matches(it) }
         val level = level(input, SuggestionFocus.FINGER_STRENGTH)
-        return if (there.isNotEmpty() && there.all { def ->
-                val verdict = InjuryAdvisor.assess(def, input.injuries).verdict
-                verdict == InjuryVerdict.AVOID || InjuryAdvisor.coachLeavesOut(def, input.injuries) || tooHardForOneSide(input, def, verdict, level)
-            }) SuggestionReason.NO_FINGERS_INJURY
-        else SuggestionReason.NO_FINGER_EQUIPMENT
+        val left = there.filter { def ->
+            val verdict = InjuryAdvisor.assess(def, input.injuries).verdict
+            verdict != InjuryVerdict.AVOID && !InjuryAdvisor.coachLeavesOut(def, input.injuries) && !tooHardForOneSide(input, def, verdict, level)
+        }
+        val back = input.returnState
+        return when {
+            there.isNotEmpty() && left.isEmpty() -> SuggestionReason.NO_FINGERS_INJURY
+            back != null && back.noMaxFinger && left.any { ReadinessModifiers.isMaxFinger(it) } -> returnReason(back)
+            else -> SuggestionReason.NO_FINGER_EQUIPMENT
+        }
     }
+
+    private fun returnReason(back: ReturnState): SuggestionReason =
+        if (back.reason == ReturnReason.FINGER_INJURY_HEALED) SuggestionReason.RETURN_FINGER else SuggestionReason.RETURN_AFTER_BREAK
 
     // ── Weekly volume plan ───────────────────────────────────────────
 
@@ -1489,8 +1500,7 @@ object SessionSuggester {
         // Re-entry applies to every path — generated, planned, board warm-up, add-on — after all other rules.
         val back = input.returnState
         val routine = if (back == null) routine else {
-            ctx.reasons += if (back.reason == ReturnReason.FINGER_INJURY_HEALED) SuggestionReason.RETURN_FINGER
-                else SuggestionReason.RETURN_AFTER_BREAK
+            ctx.reasons += returnReason(back)
             ctx.evidence.add(0, Evidence.Return(back))
             val eased = routine.items.mapNotNull { item ->
                 ReturnToTraining.applyToItem(item, input.catalog.fallbackFor(item.slug), back)
