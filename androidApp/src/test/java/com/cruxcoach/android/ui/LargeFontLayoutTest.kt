@@ -43,6 +43,7 @@ import com.cruxcoach.android.ui.theme.Typography
 import com.cruxcoach.data.repository.ClimbHistoryEntry
 import com.cruxcoach.data.repository.ClimbWithStats
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -69,21 +70,30 @@ class LargeFontLayoutTest {
 
     private fun text(text: String) = compose.onNodeWithText(text, useUnmergedTree = true)
 
-    /** What each line of a text shows. */
-    private fun SemanticsNodeInteraction.lines(): List<String> {
+    private fun SemanticsNodeInteraction.layout(): TextLayoutResult {
         val results = mutableListOf<TextLayoutResult>()
         fetchSemanticsNode().config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(results)
-        val layout = results.single()
-        return (0 until layout.lineCount).map {
+        return results.single()
+    }
+
+    /** What each line of a text shows. */
+    private fun SemanticsNodeInteraction.lines(): List<String> = layout().let { layout ->
+        (0 until layout.lineCount).map {
             layout.layoutInput.text.text.substring(layout.getLineStart(it), layout.getLineEnd(it))
         }
     }
 
-    private fun assertWholeWords(node: SemanticsNodeInteraction) = node.lines().let { lines ->
+    private fun assertWholeWords(node: SemanticsNodeInteraction) {
+        val lines = node.lines()
         lines.dropLast(1).forEach { assertTrue("breaks inside a word: $lines", it.endsWith(" ") || it.endsWith("-")) }
+        assertFalse("cut off with an ellipsis: $lines", node.layout().isLineEllipsized(lines.lastIndex))
     }
 
+    /** What is visible of a text: parents that clip or scroll cut it off at their edge. */
     private fun bounds(text: String) = text(text).fetchSemanticsNode().boundsInRoot
+
+    /** Where a text ends, also when that is beyond the edge of what clips it. */
+    private fun end(text: String) = text(text).fetchSemanticsNode().let { it.positionInRoot.x + it.size.width }
 
     @Test fun `every text style hyphenates`() {
         val styles = with(Typography) {
@@ -123,12 +133,12 @@ class LargeFontLayoutTest {
     @Test fun `the climb page shows the ascents of a climb without scrolling`() {
         val climb = ClimbWithStats(
             uuid = "c", layoutId = 1, setterUsername = "setter", name = "Moon girl", frames = "", framesCount = 1,
-            difficultyAverage = 15.0, qualityAverage = 2.9, ascensionistCount = 5656, storedMoveCount = 8,
+            difficultyAverage = 15.0, qualityAverage = 2.9, ascensionistCount = 5656, storedMoveCount = 8, benchmarkDifficulty = 15.0,
         )
         show { CompactClimbOverview(ClimbDetailState(isLoading = false, climb = climb), {}, {}, {}, {}, isSharingEnabled = false) }
         text("5656").assertIsDisplayed()
         val card = compose.onNodeWithTag("boarddetail_compact_overview").fetchSemanticsNode().boundsInRoot
-        assertTrue(bounds("5656").right <= card.right)
+        assertTrue("${end("5656")} $card", end("5656") <= card.right)
     }
 
     @Test fun `the history gives the climb's name the width the date took`() {
@@ -156,9 +166,9 @@ class LargeFontLayoutTest {
     }
 
     @Test fun `a hold role and its LED colour both stay whole`() {
-        show(width = 288.dp) { Column { LedColorSection(LedHoldColors(), { _, _ -> }, {}, {}) } }
+        show(width = 288.dp) { Column { LedColorSection(LedHoldColors(hand = 0x57), { _, _ -> }, {}, {}) } }
         assertEquals(1, text("Zwischengriffe").lines().size)
-        assertEquals(1, text("Blau").lines().size)
+        assertEquals(1, text("Himmelblau").lines().size)
     }
 
     /** Beside each other only from 360 dp on; below that the ascents have their own line. */
