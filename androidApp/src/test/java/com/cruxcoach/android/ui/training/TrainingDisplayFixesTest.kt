@@ -141,7 +141,8 @@ class TrainingDisplayFixesTest : AthleteScreenTest() {
 
     @Test
     fun `a switch toggles from its label`() {
-        repo.saveInjury(Injury("i", InjuryRegion.FINGER, InjurySide.LEFT, severity = 4, startedOn = day, updatedAt = 1))
+        // A new injury pauses climbing by default; the switch starts off here.
+        repo.saveInjury(Injury("i", InjuryRegion.FINGER, InjurySide.LEFT, severity = 4, climbingPaused = false, startedOn = day, updatedAt = 1))
         val vm = loaded(InjuriesViewModel(service))
         render { InjuriesScreen(onBack = {}, onOpenRoutines = {}, viewModel = vm) }
         waitForTag("injury_i")
