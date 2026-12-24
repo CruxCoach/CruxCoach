@@ -380,6 +380,22 @@ class SprayWallDetailsViewModelTest {
     }
 
     @Test
+    fun `a choice of who sees the wall counts as a change until it is saved`() = runTest {
+        val id = publishedWall()
+        withdrawalEnds(id, SprayWithdrawal.NOT_CONFIRMED)
+        val vm = detailsOf(id)
+        assertFalse(vm.state.value.dirty)
+        vm.chooseVisibility(SprayWallVisibility.PRIVATE)
+        vm.confirmDialog()
+        assertTrue(vm.state.value.dirty)
+
+        // The details were saved with the try to withdraw it, and it is public as before: nothing is left to save.
+        vm.setName("Wall B")
+        vm.save()
+        assertFalse(vm.state.first { it.withdrawFailed != null && it.stored?.name == "Wall B" }.dirty)
+    }
+
+    @Test
     fun `making a public wall private does not ask to delete it`() = runTest {
         val id = publishedWall()
         withdrawalEnds(id, SprayWithdrawal.DONE) { repository.updateWallDetails(id, "Wall", 40, SprayWallVisibility.PRIVATE, null) }

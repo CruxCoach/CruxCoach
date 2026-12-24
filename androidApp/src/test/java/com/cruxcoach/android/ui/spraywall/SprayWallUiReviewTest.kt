@@ -31,6 +31,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import com.cruxcoach.android.data.DarkModeSetting
+import com.cruxcoach.android.data.IntensityZoneManager
 import com.cruxcoach.android.fakes.createTestUserPreferences
 import com.cruxcoach.android.nostr.profile.ImageProcessor
 import com.cruxcoach.android.payment.NostrProfileManager
@@ -45,6 +46,7 @@ import com.cruxcoach.android.ui.map.MapVenue
 import com.cruxcoach.android.ui.settings.SprayModelStorageSection
 import com.cruxcoach.android.ui.theme.CruxCoachTheme
 import com.cruxcoach.db.secure.SecureDatabase
+import com.cruxcoach.domain.board.IntensityZoneEngine
 import com.cruxcoach.domain.spraywall.EditableHold
 import com.cruxcoach.domain.spraywall.SprayGym
 import com.cruxcoach.domain.spraywall.SprayHoldRole
@@ -110,6 +112,9 @@ abstract class SprayWallUiReview(private val variant: String) {
         every { it.hasIdentity() } returns true
     }
     private val fetcher = mockk<SprayWallFetcher>(relaxed = true)
+    private val zones = mockk<IntensityZoneManager>().also {
+        every { it.zones } returns MutableStateFlow(IntensityZoneEngine.computeFallbackZones(null))
+    }
     // Owners have account names, as most people who share a wall will.
     private val profiles = mockk<NostrProfileManager>().also {
         coEvery { it.getProfile(any()) } answers { NostrProfileData(pubkey = firstArg(), displayName = "Mara K.", lightningAddress = null, pictureUrl = null) }
@@ -345,7 +350,7 @@ abstract class SprayWallUiReview(private val variant: String) {
         shoot("list-empty", ready = { !vm.state.value.loading }) { SprayWallListScreen({}, {}, {}, viewModel = vm) }
     }
 
-    private fun wallVm(id: String) = SprayWallViewModel(saved(SprayWallRoutes.ARG_WALL to id), repository, photos, preferences, publisher, fetcher, profiles).tracked()
+    private fun wallVm(id: String) = SprayWallViewModel(saved(SprayWallRoutes.ARG_WALL to id), repository, photos, preferences, publisher, fetcher, profiles, zones).tracked()
 
     private fun wallShot(name: String, id: String, act: () -> Unit = {}) {
         val vm = wallVm(id)
@@ -556,7 +561,7 @@ abstract class SprayWallUiReview(private val variant: String) {
         }) { SprayClimbEditorScreen({}, {}, {}, viewModel = vm) }
     }
 
-    private fun climbDetailVm(uuid: String) = SprayClimbDetailViewModel(saved(SprayWallRoutes.ARG_CLIMB to uuid), repository, photos, preferences).tracked()
+    private fun climbDetailVm(uuid: String) = SprayClimbDetailViewModel(saved(SprayWallRoutes.ARG_CLIMB to uuid), repository, photos, preferences, zones).tracked()
 
     @Test fun climbDetail() {
         val id = mainWall()
@@ -599,7 +604,7 @@ abstract class SprayWallUiReview(private val variant: String) {
 
     private fun venueShot(name: String, walls: List<SprayWallFetcher.Listing>?, load: Boolean) {
         if (walls != null) coEvery { fetcher.wallsAt(any()) } returns walls
-        val vm = SprayVenueWallsViewModel(fetcher, profiles).tracked()
+        val vm = SprayVenueWallsViewModel(fetcher, profiles, repository).tracked()
         vm.select(venues[0].id)
         if (load) vm.load()
         shoot(name, ready = { !vm.state.value.loading }) {

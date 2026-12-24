@@ -8,16 +8,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.lifecycle.SavedStateHandle
 import com.cruxcoach.android.spraywall.SprayWallPublisher
 import com.cruxcoach.android.spraywall.SprayWallRepository
 import com.cruxcoach.android.spraywall.SprayWithdrawal
+import com.cruxcoach.domain.spraywall.SprayGym
 import com.cruxcoach.domain.spraywall.SprayVersionKind
 import com.cruxcoach.domain.spraywall.SprayWall
 import com.cruxcoach.domain.spraywall.SprayWallVersion
@@ -103,6 +107,39 @@ class SprayWallDeleteTextTest {
         compose.waitForIdle()
         coVerify(exactly = 1) { repository.deleteWall(ID) }
         assertEquals(1, deleted)
+        // Until the screen has closed: still at it, not back to an idle "Speichern" with a red "Wand löschen".
+        compose.onNodeWithTag("spray_wall_save").assert(hasText("Wand wird gelöscht …")).assertIsNotEnabled()
+        compose.onNodeWithTag("spray_wall_delete").assertIsNotEnabled()
+    }
+
+    @Test
+    fun `leaving with a change that is not saved asks first`() {
+        var left = 0
+        val viewModel = SprayWallDetailsViewModel(SavedStateHandle(mapOf(SprayWallRoutes.ARG_WALL to ID)), repository, publisher, mockk(relaxed = true))
+        compose.setContent { MaterialTheme { SprayWallDetailsScreen({ left++ }, {}, {}, viewModel = viewModel) } }
+        viewModel.pickGym(SprayGym("venue-1", "Boulderhalle"))
+        compose.waitForIdle()
+
+        compose.onNodeWithContentDescription("Zurück").performClick()
+        compose.onNodeWithText("Änderungen verwerfen?").assertExists()
+        assertEquals(0, left)
+        // "Verwerfen"
+        click("spray_confirm")
+        assertEquals(1, left)
+    }
+
+    @Test
+    fun `leaving without a change asks nothing`() {
+        var left = 0
+        val viewModel = SprayWallDetailsViewModel(SavedStateHandle(mapOf(SprayWallRoutes.ARG_WALL to ID)), repository, publisher, mockk(relaxed = true))
+        compose.setContent { MaterialTheme { SprayWallDetailsScreen({ left++ }, {}, {}, viewModel = viewModel) } }
+        viewModel.pickGym(SprayGym("venue-1", "Boulderhalle"))
+        viewModel.pickGym(null)
+        compose.waitForIdle()
+
+        compose.onNodeWithContentDescription("Zurück").performClick()
+        compose.onNodeWithText("Änderungen verwerfen?").assertDoesNotExist()
+        assertEquals(1, left)
     }
 
     @Test

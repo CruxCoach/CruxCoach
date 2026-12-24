@@ -14,6 +14,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
@@ -27,10 +28,14 @@ import com.cruxcoach.android.R
 import com.cruxcoach.android.data.GradeScale
 import com.cruxcoach.android.payment.NostrProfileManager
 import com.cruxcoach.android.ui.theme.DarkBackground
-import com.cruxcoach.android.ui.theme.gradeColorForDifficulty
+import com.cruxcoach.android.ui.theme.zoneColorForDifficulty
+import com.cruxcoach.domain.board.IntensityZones
 import com.cruxcoach.domain.board.KilterGradeMapper
 import com.cruxcoach.domain.spraywall.SprayHold
 import com.cruxcoach.domain.spraywall.SprayHoldRole
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.min
@@ -88,11 +93,17 @@ suspend fun NostrProfileManager.sprayOwnerName(pubkey: String): String? = withCo
     runCatching { getProfile(pubkey)?.displayName?.trim()?.takeIf { it.isNotEmpty() } }.getOrNull()
 }
 
-/** The board browser's grade square: the grade on its difficulty colour, "?" on a plain square for a project. */
+/** Date and time, the same in the versions and the logbook. */
+fun sprayDateTime(at: LocalDateTime): String = at.format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT))
+
+/** The colour of a grade in the board browser and the logbook: how hard it is for this climber ([zones]). */
+fun sprayGradeColor(difficulty: Int, zones: IntensityZones?): Color = zoneColorForDifficulty(difficulty.toDouble(), zones)
+
+/** The board browser's grade square: the grade on its colour there, "?" on a plain square for a project. */
 @Composable
-fun SprayGradeBadge(difficulty: Int?, scale: GradeScale, modifier: Modifier = Modifier) {
+fun SprayGradeBadge(difficulty: Int?, scale: GradeScale, zones: IntensityZones?, modifier: Modifier = Modifier) {
     Surface(
-        color = difficulty?.let { gradeColorForDifficulty(it.toDouble()) } ?: MaterialTheme.colorScheme.surfaceVariant,
+        color = difficulty?.let { sprayGradeColor(it, zones) } ?: MaterialTheme.colorScheme.surfaceVariant,
         shape = RoundedCornerShape(8.dp),
         modifier = modifier.size(48.dp),
     ) {

@@ -74,6 +74,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.cruxcoach.android.R
 import com.cruxcoach.android.data.GradeScale
+import com.cruxcoach.android.data.IntensityZoneManager
 import com.cruxcoach.android.data.UserPreferences
 import com.cruxcoach.android.payment.NostrProfileManager
 import com.cruxcoach.android.spraywall.SprayWallFetcher
@@ -82,6 +83,7 @@ import com.cruxcoach.android.spraywall.SprayWallPublisher
 import com.cruxcoach.android.spraywall.SprayWallRepository
 import com.cruxcoach.android.spraywall.SprayWithdrawal
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
+import com.cruxcoach.domain.board.IntensityZones
 import com.cruxcoach.domain.spraywall.SprayClimb
 import com.cruxcoach.domain.spraywall.SprayClimbFilter
 import com.cruxcoach.domain.spraywall.SprayClimbList
@@ -115,6 +117,7 @@ data class SprayWallUiState(
     val sort: SprayClimbSort = SprayClimbSort.NEWEST,
     val query: String = "",
     val gradeScale: GradeScale = GradeScale.FRENCH,
+    val zones: IntensityZones? = null,
     /** Why a public wall of mine is not on Nostr yet (null = nothing pending or no attempt). */
     val publishProblem: PublishProblem? = null,
     val publishing: Boolean = false,
@@ -150,6 +153,7 @@ class SprayWallViewModel @Inject constructor(
     private val publisher: SprayWallPublisher,
     private val fetcher: SprayWallFetcher,
     private val profiles: NostrProfileManager,
+    private val intensityZones: IntensityZoneManager,
 ) : ViewModel() {
     private val wallId: String = savedState[SprayWallRoutes.ARG_WALL] ?: ""
     private var ownerAsked: String? = null
@@ -160,6 +164,7 @@ class SprayWallViewModel @Inject constructor(
     init {
         viewModelScope.launch { repository.changes.collect { reload() } }
         viewModelScope.launch { preferences.gradeScale.collect { scale -> _state.update { it.copy(gradeScale = scale) } } }
+        viewModelScope.launch { intensityZones.zones.collect { zones -> _state.update { it.copy(zones = zones) } } }
         viewModelScope.launch {
             publisher.last.collect { outcome ->
                 val problem = when (outcome) {
@@ -438,7 +443,7 @@ fun SprayWallScreen(
                 }
             }
             items(rows, key = { it.climb.uuid }) { row ->
-                ClimbRow(row, state.gradeScale) { onOpenClimb(row.climb.uuid) }
+                ClimbRow(row, state.gradeScale, state.zones) { onOpenClimb(row.climb.uuid) }
             }
         }
     }
@@ -617,7 +622,7 @@ private fun SortChip(sort: SprayClimbSort, onSort: (SprayClimbSort) -> Unit) {
 /** A climb in the board browser's card style: grade badge, name, then sends and what is special about it. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ClimbRow(row: SprayClimbRow, scale: GradeScale, onClick: () -> Unit) {
+private fun ClimbRow(row: SprayClimbRow, scale: GradeScale, zones: IntensityZones?, onClick: () -> Unit) {
     Card(
         onClick = onClick,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)),
@@ -625,7 +630,7 @@ private fun ClimbRow(row: SprayClimbRow, scale: GradeScale, onClick: () -> Unit)
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).testTag("spray_climb_row"),
     ) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            SprayGradeBadge(row.climb.difficulty, scale)
+            SprayGradeBadge(row.climb.difficulty, scale, zones)
             Column(Modifier.padding(start = 12.dp).weight(1f)) {
                 Text(row.climb.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

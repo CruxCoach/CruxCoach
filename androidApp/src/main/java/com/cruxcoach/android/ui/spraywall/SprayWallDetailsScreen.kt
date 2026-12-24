@@ -1,5 +1,6 @@
 package com.cruxcoach.android.ui.spraywall
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -95,10 +97,19 @@ data class SprayWallDetailsState(
     val venues: List<MapVenue>? = null,
     val pickingGym: Boolean = false,
     val dialog: Dialog? = null,
+    /** Delete was confirmed: from there until the screen closes, or until it did not work. */
+    val deleteAsked: Boolean = false,
+    /** What is stored; leaving with something else on the screen asks first (null = not read yet). */
+    val stored: Stored? = null,
     /** The last withdrawal did not work: the wall is still public (and still here, when it was to be deleted). */
     val withdrawFailed: WithdrawFailure? = null,
 ) {
     enum class Dialog { CONFIRM_PUBLIC, NO_IDENTITY, CONFIRM_WITHDRAW }
+
+    data class Stored(val name: String, val angle: Int, val gym: SprayGym?, val visibility: SprayWallVisibility)
+
+    /** Something here is not saved; not while it is being saved, withdrawn or deleted. */
+    val dirty: Boolean get() = stored != null && !saving && !withdrawing && stored != Stored(name.trim(), angle, gym, visibility)
 
     /**
      * [keptEdits]: the name, angle or gym changes were saved all the same. [started]: the relays took part of the
@@ -162,6 +173,7 @@ class SprayWallDetailsViewModel @Inject constructor(
                 wall != null && wall.isMine -> {
                     val read = if (s.loading) s.copy(loading = false, name = wall.name, angle = wall.angle, gym = wall.gym) else s
                     read.copy(
+                        stored = SprayWallDetailsState.Stored(wall.name, wall.angle, wall.gym, wall.visibility),
                         visibility = if (visibilityChosen) s.visibility else wall.visibility,
                         published = wall.visibility == SprayWallVisibility.PUBLIC && wall.publishedVersion != null,
                         // A withdrawal marks the wall when it starts: while it runs, the screen stays as it was.
@@ -257,7 +269,7 @@ class SprayWallDetailsViewModel @Inject constructor(
 
     fun delete() {
         if (_state.value.saving || _state.value.withdrawing) return
-        _state.update { it.copy(saving = true) }
+        _state.update { it.copy(saving = true, deleteAsked = true) }
         viewModelScope.launch {
             // A public wall is taken back first (also when a publish failed partway); afterwards nothing here could
             // withdraw it, so it stays until that worked. The withdrawal deletes it, also when this screen was left.
@@ -287,7 +299,10 @@ class SprayWallDetailsViewModel @Inject constructor(
             wallRead.withLock {
                 visibilityChosen = false
                 _state.update {
-                    it.copy(saving = false, visibility = SprayWallVisibility.PRIVATE, published = false, withdrawStarted = false)
+                    it.copy(
+                        saving = false, visibility = SprayWallVisibility.PRIVATE, published = false, withdrawStarted = false,
+                        stored = it.stored?.copy(visibility = SprayWallVisibility.PRIVATE),
+                    )
                 }
             }
         }
@@ -312,6 +327,7 @@ class SprayWallDetailsViewModel @Inject constructor(
         _state.update {
             it.copy(
                 saving = false,
+                deleteAsked = false,
                 visibility = SprayWallVisibility.PUBLIC,
                 withdrawStarted = started,
                 withdrawFailed = SprayWallDetailsState.WithdrawFailure(result, deleting, keptEdits, started),
@@ -334,6 +350,9 @@ fun SprayWallDetailsScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     var confirmDelete by remember { mutableStateOf(false) }
+    var confirmLeave by remember { mutableStateOf(false) }
+    val leave: () -> Unit = { if (state.dirty) confirmLeave = true else onBack() }
+    BackHandler(enabled = state.dirty) { confirmLeave = true }
     LaunchedEffect(viewModel) {
         viewModel.events.collect {
             when (it) {
@@ -348,7 +367,7 @@ fun SprayWallDetailsScreen(
             TopAppBar(
                 title = { SprayBarTitle(stringResource(if (state.first) R.string.spray_wall_new_title else R.string.spray_wall_edit_title)) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = leave) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.action_back))
                     }
                 },
@@ -423,17 +442,24 @@ fun SprayWallDetailsScreen(
                 modifier = Modifier.fillMaxWidth().testTag("spray_wall_save"),
             ) {
                 // Withdrawing waits for the relays and the photo servers, up to half a minute: show that it is working.
-                if (state.withdrawing) {
+                // Deleting shows it until the screen closes, also once the withdrawal before it is done.
+                if (state.withdrawing || state.deleteAsked) {
                     CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                    Text(withdrawingText(state.deleting), modifier = Modifier.padding(start = 8.dp))
+                    Text(
+                        if (state.withdrawing) withdrawingText(state.deleting) else stringResource(R.string.spray_wall_deleting),
+                        modifier = Modifier.padding(start = 8.dp),
+                    )
                 } else {
                     Text(stringResource(if (state.first) R.string.action_done else R.string.action_save))
                 }
             }
             if (!state.first && !state.loading) {
-                TextButton(onClick = { confirmDelete = true }, enabled = !state.saving, modifier = Modifier.testTag("spray_wall_delete")) {
-                    Text(stringResource(R.string.spray_wall_delete), color = MaterialTheme.colorScheme.error)
-                }
+                TextButton(
+                    onClick = { confirmDelete = true },
+                    enabled = !state.saving && !state.withdrawing,
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag("spray_wall_delete"),
+                ) { Text(stringResource(R.string.spray_wall_delete)) }
             }
         }
     }
@@ -486,6 +512,9 @@ fun SprayWallDetailsScreen(
             onDismiss = viewModel::dismissWithdrawFailure,
             dismissLabel = null,
         )
+    }
+    if (confirmLeave) {
+        SprayDiscardDialog(onDiscard = { confirmLeave = false; onBack() }, onKeep = { confirmLeave = false })
     }
     if (confirmDelete) {
         SprayConfirmDialog(

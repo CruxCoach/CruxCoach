@@ -197,6 +197,7 @@
     <string name="spray_withdraw_confirm">Zurückziehen</string>
     <string name="spray_wall_withdrawing">Wand wird zurückgezogen …</string>
     <string name="spray_wall_withdrawing_then_deleting">Wand wird zurückgezogen und danach gelöscht …</string>
+    <string name="spray_wall_deleting">Wand wird gelöscht …</string>
     <string name="spray_withdraw_failed_title">Wand nicht zurückgezogen</string>
     <string name="spray_delete_failed_title">Wand nicht gelöscht</string>
     <string name="spray_withdraw_failed_relays">Die Server haben das Zurückziehen nicht bestätigt, die Wand ist also noch öffentlich. Prüfe die Verbindung und versuch es noch einmal.</string>
@@ -212,9 +213,10 @@
     <string name="spray_withdraw_failed_kept_edits">Deine anderen Änderungen sind gespeichert.</string>
     <string name="spray_gym_title">Halle</string>
     <string name="spray_gym_pick_title">Wo hängt die Wand?</string>
-    <string name="spray_gym_search">Hallen nach Name oder Ort suchen</string>
+    <string name="spray_gym_search">Halle oder Ort</string>
     <string name="spray_gym_hint">Eine öffentliche Wand in einer Halle erscheint auf der Karte bei dieser Halle. Wo eine Heimwand hängt, wird nie veröffentlicht.</string>
     <string name="spray_gym_none">Heimwand, keine Halle</string>
+    <string name="spray_gym_none_hint">Ihr Ort wird nie veröffentlicht</string>
     <string name="spray_gym_no_match">Keine Halle gefunden. Die Liste enthält die Orte der Boardkarte.</string>
     <string name="spray_climb_public_note">Wird mit deinem CruxCoach-Account veröffentlicht.</string>
     <string name="spray_climb_withdrawing_note">Wird nicht veröffentlicht, solange die Wand zurückgezogen wird.</string>

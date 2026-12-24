@@ -197,6 +197,7 @@
     <string name="spray_withdraw_confirm">Withdraw</string>
     <string name="spray_wall_withdrawing">Withdrawing the wall …</string>
     <string name="spray_wall_withdrawing_then_deleting">Withdrawing the wall, then deleting it …</string>
+    <string name="spray_wall_deleting">Deleting the wall …</string>
     <string name="spray_withdraw_failed_title">Wall not withdrawn</string>
     <string name="spray_delete_failed_title">Wall not deleted</string>
     <string name="spray_withdraw_failed_relays">The servers did not confirm the withdrawal, so the wall is still public. Check the connection and try again.</string>
@@ -212,9 +213,10 @@
     <string name="spray_withdraw_failed_kept_edits">Your other changes are saved.</string>
     <string name="spray_gym_title">Gym</string>
     <string name="spray_gym_pick_title">Where is the wall?</string>
-    <string name="spray_gym_search">Search gyms by name or town</string>
+    <string name="spray_gym_search">Gym or town</string>
     <string name="spray_gym_hint">A public wall at a gym shows up at that gym on the map. Home wall locations are never published.</string>
     <string name="spray_gym_none">Home wall, no gym</string>
+    <string name="spray_gym_none_hint">Its place is never published</string>
     <string name="spray_gym_no_match">No gym found. The list has the places of the board map.</string>
     <string name="spray_climb_public_note">Published with your CruxCoach account.</string>
     <string name="spray_climb_withdrawing_note">Not published while the wall is being withdrawn.</string>

@@ -63,9 +63,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.cruxcoach.android.R
 import com.cruxcoach.android.data.GradeScale
+import com.cruxcoach.android.data.IntensityZoneManager
 import com.cruxcoach.android.data.UserPreferences
 import com.cruxcoach.android.spraywall.SprayWallPhotoStore
 import com.cruxcoach.android.spraywall.SprayWallRepository
+import com.cruxcoach.domain.board.IntensityZones
 import com.cruxcoach.domain.spraywall.SprayAscent
 import com.cruxcoach.domain.spraywall.SprayClimb
 import com.cruxcoach.domain.spraywall.SprayClimbRules
@@ -84,8 +86,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 import javax.inject.Inject
 
 data class SprayClimbDetailState(
@@ -100,6 +100,7 @@ data class SprayClimbDetailState(
     val lastKnown: Map<Long, SprayHold> = emptyMap(),
     val ascents: List<SprayAscent> = emptyList(),
     val gradeScale: GradeScale = GradeScale.FRENCH,
+    val zones: IntensityZones? = null,
 ) {
     /** Set before the wall was reset with a new photo. */
     val earlier: Boolean get() = wall != null && version != null && version.photoFile != wall.current.photoFile
@@ -113,6 +114,7 @@ class SprayClimbDetailViewModel @Inject constructor(
     private val repository: SprayWallRepository,
     private val photos: SprayWallPhotoStore,
     private val preferences: UserPreferences,
+    private val intensityZones: IntensityZoneManager,
 ) : ViewModel() {
     private val climbUuid: String = savedState[SprayWallRoutes.ARG_CLIMB] ?: ""
     private val _state = MutableStateFlow(SprayClimbDetailState())
@@ -124,6 +126,7 @@ class SprayClimbDetailViewModel @Inject constructor(
     init {
         viewModelScope.launch { repository.changes.collect { reload() } }
         viewModelScope.launch { preferences.gradeScale.collect { scale -> _state.update { it.copy(gradeScale = scale) } } }
+        viewModelScope.launch { intensityZones.zones.collect { zones -> _state.update { it.copy(zones = zones) } } }
     }
 
     private suspend fun reload() {
@@ -221,7 +224,7 @@ fun SprayClimbDetailScreen(
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     // The board browser's grade square, then the angle (and "Project" for an ungraded climb).
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        SprayGradeBadge(climb.difficulty, state.gradeScale, Modifier.testTag("spray_climb_grade_label"))
+                        SprayGradeBadge(climb.difficulty, state.gradeScale, state.zones, Modifier.testTag("spray_climb_grade_label"))
                         Text(
                             listOfNotNull(stringResource(R.string.spray_climb_project).takeIf { climb.difficulty == null }, "${wall.angle}°").joinToString(" · "),
                             style = MaterialTheme.typography.titleMedium,
@@ -299,7 +302,7 @@ private fun LogButtons(onSend: () -> Unit, onAttempt: () -> Unit) {
 @Composable
 private fun AscentRow(ascent: SprayAscent, scale: GradeScale, onDelete: () -> Unit) {
     val date = runCatching {
-        LocalDateTime.parse(ascent.climbedAt).format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT))
+        sprayDateTime(LocalDateTime.parse(ascent.climbedAt))
     }.getOrDefault(ascent.climbedAt)
     var confirm by remember { mutableStateOf(false) }
     // The attempts are said once: in the headline of an attempts entry, under it for a send.
