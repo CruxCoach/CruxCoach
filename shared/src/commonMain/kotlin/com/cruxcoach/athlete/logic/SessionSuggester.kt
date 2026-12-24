@@ -366,6 +366,8 @@ object SessionSuggester {
      * grow. A 90-minute day listed 14 exercises ("+ 9 more", render review 2026-10-16).
      */
     const val MAX_GROWN_EXERCISES = 8
+    /** From this difficulty on, one-sided work without weights has one arm or leg carry the whole body ([tooHardForOneSide]). */
+    private const val HARD_ON_ONE_SIDE = 4
 
     /** Mutable working state of one suggestion. */
     private class Ctx(val input: SuggestionInput) {
@@ -631,15 +633,29 @@ object SessionSuggester {
         return result
     }
 
-    /** Why a finger day found no finger exercise: nothing at the place to train them on, or an injury that rules it out. */
+    /**
+     * Why a finger day found no finger exercise: an injury that rules it out, a way back that keeps the hard hangs out
+     * for now, or nothing at the place to train them on.
+     */
     private fun noFingerReason(input: SuggestionInput): SuggestionReason {
         val place = CatalogFilter(ownedEquipment = if (input.profile.equipmentConfigured) input.profile.equipment
             else setOf(EquipmentV2.NONE, EquipmentV2.MAT), withoutClimbing = true)
         val there = input.catalog.all.filter { fits(Slot.FINGER_MAIN, it, fingerFocus = true) && place.matches(it) }
-        return if (there.isNotEmpty() && there.all { InjuryAdvisor.assess(it, input.injuries).verdict == InjuryVerdict.AVOID ||
-                InjuryAdvisor.coachLeavesOut(it, input.injuries) }) SuggestionReason.NO_FINGERS_INJURY
-        else SuggestionReason.NO_FINGER_EQUIPMENT
+        val level = level(input, SuggestionFocus.FINGER_STRENGTH)
+        val left = there.filter { def ->
+            val verdict = InjuryAdvisor.assess(def, input.injuries).verdict
+            verdict != InjuryVerdict.AVOID && !InjuryAdvisor.coachLeavesOut(def, input.injuries) && !tooHardForOneSide(input, def, verdict, level)
+        }
+        val back = input.returnState
+        return when {
+            there.isNotEmpty() && left.isEmpty() -> SuggestionReason.NO_FINGERS_INJURY
+            back != null && back.noMaxFinger && left.any { ReadinessModifiers.isMaxFinger(it) } -> returnReason(back)
+            else -> SuggestionReason.NO_FINGER_EQUIPMENT
+        }
     }
+
+    private fun returnReason(back: ReturnState): SuggestionReason =
+        if (back.reason == ReturnReason.FINGER_INJURY_HEALED) SuggestionReason.RETURN_FINGER else SuggestionReason.RETURN_AFTER_BREAK
 
     // ── Weekly volume plan ───────────────────────────────────────────
 
@@ -1484,8 +1500,7 @@ object SessionSuggester {
         // Re-entry applies to every path — generated, planned, board warm-up, add-on — after all other rules.
         val back = input.returnState
         val routine = if (back == null) routine else {
-            ctx.reasons += if (back.reason == ReturnReason.FINGER_INJURY_HEALED) SuggestionReason.RETURN_FINGER
-                else SuggestionReason.RETURN_AFTER_BREAK
+            ctx.reasons += returnReason(back)
             ctx.evidence.add(0, Evidence.Return(back))
             val eased = routine.items.mapNotNull { item ->
                 ReturnToTraining.applyToItem(item, input.catalog.fallbackFor(item.slug), back)
@@ -1650,7 +1665,7 @@ object SessionSuggester {
                 val allowed = if (focus == SuggestionFocus.INJURY_SAFE) verdict == InjuryVerdict.OK || verdict == InjuryVerdict.ONE_SIDE_ONLY
                     else verdict != InjuryVerdict.AVOID
                 def.slug !in taken && def.slug !in input.excluded && fits(slot, def, fingerFocus) && filter.matches(def) && allowed &&
-                    !InjuryAdvisor.coachLeavesOut(def, input.injuries) &&
+                    !InjuryAdvisor.coachLeavesOut(def, input.injuries) && !tooHardForOneSide(input, def, verdict, level) &&
                     (slot != Slot.WARMUP || warmupFits(def, mains)) &&
                     !(guard.restrictFinger && slot != Slot.WARMUP && restrictedByGuard(def)) &&
                     // No easier/harder neighbour of a pick, and for main work nothing else from its chain.
@@ -1695,6 +1710,15 @@ object SessionSuggester {
         }
         return result
     }
+
+    /**
+     * An injury never makes the training harder: with one side hurt, the hang, lock-off or pull-up on one arm (or the
+     * pistol squat) can be all that is left for a slot, and [ceiling] would then take it above the athlete's [level].
+     * The coach leaves the slot empty instead, unless the athlete knows the exercise.
+     */
+    private fun tooHardForOneSide(input: SuggestionInput, def: ExerciseDefinition, verdict: InjuryVerdict, level: Int): Boolean =
+        verdict == InjuryVerdict.ONE_SIDE_ONLY && def.load != LoadMode.EXTERNAL && def.difficulty >= HARD_ON_ONE_SIDE &&
+            def.difficulty > level && !ExerciseFamiliarity.isKnown(input, def)
 
     /** Not above the athlete's level, while anything fits. */
     private fun ceiling(list: List<ExerciseDefinition>, level: Int): List<ExerciseDefinition> =
