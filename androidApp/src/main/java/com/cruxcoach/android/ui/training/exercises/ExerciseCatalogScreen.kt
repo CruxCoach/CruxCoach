@@ -39,6 +39,7 @@ import com.cruxcoach.android.R
 import com.cruxcoach.android.athlete.AthleteService
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
 import com.cruxcoach.android.ui.training.*
+import com.cruxcoach.android.ui.training.common.chipCheck
 import com.cruxcoach.athlete.catalog.CatalogFilter
 import com.cruxcoach.athlete.catalog.EquipmentV2
 import com.cruxcoach.athlete.catalog.ExerciseCatalog
@@ -300,6 +301,7 @@ fun ExerciseCatalogScreen(
                             CategoryPicker(state.categories, onToggle = viewModel::toggleCategory)
                             FilterChip(
                                 selected = state.mineOnly && state.profile.equipmentConfigured,
+                                leadingIcon = chipCheck(state.mineOnly && state.profile.equipmentConfigured),
                                 onClick = {
                                     if (state.profile.equipmentConfigured) viewModel.toggleMine()
                                     // Not set up yet: say so and offer the equipment right here.
@@ -315,18 +317,21 @@ fun ExerciseCatalogScreen(
                             )
                             FilterChip(
                                 selected = state.withoutClimbing,
+                                leadingIcon = chipCheck(state.withoutClimbing),
                                 onClick = viewModel::toggleWithoutClimbing,
                                 label = { Text(stringResource(R.string.trx_filter_no_climbing)) },
                                 modifier = Modifier.testTag("exercise_filter_no_climbing"),
                             )
                             FilterChip(
                                 selected = state.fingerFree,
+                                leadingIcon = chipCheck(state.fingerFree),
                                 onClick = viewModel::toggleFingerFree,
                                 label = { Text(stringResource(R.string.trx_filter_finger_free)) },
                                 modifier = Modifier.testTag("exercise_filter_finger_free"),
                             )
                             FilterChip(
                                 selected = state.favoritesOnly,
+                                leadingIcon = chipCheck(state.favoritesOnly),
                                 onClick = viewModel::toggleFavorites,
                                 label = { Text(stringResource(R.string.trx_filter_favorites)) },
                                 modifier = Modifier.testTag("exercise_filter_favorites"),
@@ -534,6 +539,7 @@ private fun CategoryPicker(selected: Set<ExerciseCategoryV2>, onToggle: (Exercis
         FilterChip(
             selected = selected.isNotEmpty(),
             onClick = { open = true },
+            leadingIcon = chipCheck(selected.isNotEmpty()),
             label = { Text(label, maxLines = 1) },
             trailingIcon = { Icon(Icons.Default.ArrowDropDown, null, Modifier.size(18.dp)) },
             modifier = Modifier.testTag("exercise_category_picker"),

@@ -116,6 +116,7 @@
     <string name="trf_scan">Scan barcode</string>
     <string name="trf_scan_hint">Hold the barcode inside the frame. The code is looked up on this device only.</string>
     <string name="trf_scan_permission">Scanning needs the camera. Nothing is recorded or sent.</string>
+    <string name="trf_scan_no_picture">No picture. Is the camera switched off, covered or in use by another app?</string>
     <string name="trf_scan_not_found_title">Product not found</string>
     <string name="trf_scan_not_found">%1$s is not in the product database on this device. You can add it as your own food.</string>
     <string name="trf_scan_create">Add it myself</string>
