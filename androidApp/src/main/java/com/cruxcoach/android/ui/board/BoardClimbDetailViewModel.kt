@@ -1880,7 +1880,7 @@ class BoardClimbDetailViewModel @Inject constructor(
         cancelQuantumFollow()
         when (plan) {
             is QuantumLampPlan.Off -> turnOffQuantumRoute(plan.slot)
-            is QuantumLampPlan.Theirs -> Unit
+            is QuantumLampPlan.Theirs, is QuantumLampPlan.NoFit -> Unit
             is QuantumLampPlan.Waiting -> stopQuantumWaiting()
             is QuantumLampPlan.Light -> {
                 val request = QuantumWaitingClimb(

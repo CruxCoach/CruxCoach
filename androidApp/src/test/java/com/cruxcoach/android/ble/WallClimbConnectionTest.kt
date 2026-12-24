@@ -2,20 +2,12 @@ package com.cruxcoach.android.ble
 
 import android.app.Application
 import android.bluetooth.BluetoothGatt
-import android.bluetooth.BluetoothGattCallback
-import android.bluetooth.BluetoothGattCharacteristic
 import com.cruxcoach.domain.board.BoardBrand
 import com.cruxcoach.domain.board.BoardHold
 import com.cruxcoach.domain.board.BoardPacketEncoder
 import com.cruxcoach.domain.board.MoonBoardVariant
 import com.cruxcoach.domain.board.WallClimbColor
-import io.mockk.every
-import io.mockk.mockk
-import java.util.UUID
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -24,7 +16,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /**
@@ -36,44 +27,6 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [28])
 class WallClimbConnectionTest {
-
-    private class Link(val brand: BoardBrand = BoardBrand.KILTER, apiLevel: Int = 3) {
-        val connection = BoardBleConnection(RuntimeEnvironment.getApplication())
-        val board = DiscoveredBoard("Test board", "123", apiLevel, "00:11:22:33:44:55", -40, brand)
-        val writes = mutableListOf<ByteArray>()
-        var status = BluetoothGatt.GATT_SUCCESS
-        private val gatt = mockk<BluetoothGatt>(relaxed = true)
-        private val characteristic = BluetoothGattCharacteristic(UUID.randomUUID(), 8, 16)
-
-        init {
-            get<CoroutineScope>("scope").cancel()
-            set("currentBoard", board)
-            set("gatt", gatt)
-            set("writeCharacteristic", characteristic)
-            get<MutableStateFlow<ConnectionState>>("_connectionState").value = ConnectionState.CONNECTED
-            get<MutableStateFlow<BoardBrand?>>("_connectedBoardBrand").value = brand
-            set("encoder", BoardPacketEncoder(apiLevel, BoardPacketEncoder.ledsPerHoldFor(brand)))
-            get<BoardCleaningSession>("cleaning").attach(BoardCleaningStorage.key(board))
-            val callback = get<BluetoothGattCallback>("gattCallback")
-            every { gatt.writeCharacteristic(any()) } answers {
-                writes += characteristic.value.copyOf()
-                callback.onCharacteristicWrite(gatt, characteristic, status)
-                true
-            }
-        }
-
-        private fun set(name: String, value: Any) {
-            BoardBleConnection::class.java.getDeclaredField(name).apply { isAccessible = true }.set(connection, value)
-        }
-
-        @Suppress("UNCHECKED_CAST")
-        private fun <T> get(name: String): T =
-            BoardBleConnection::class.java.getDeclaredField(name).apply { isAccessible = true }.get(connection) as T
-
-        fun bytes(): ByteArray = writes.flatMap { it.toList() }.toByteArray()
-
-        val lit: List<String> get() = connection.wallClimbs.value.map { it.uuid }
-    }
 
     private fun climb(
         uuid: String,
@@ -96,7 +49,7 @@ class WallClimbConnectionTest {
         .encodeClimb(listOf(5 to 0x1F, 8 to 0x1F, 11 to 0xE3, 14 to 0xE3))
         .flatMap { it.toList() }.toByteArray()
 
-    private suspend fun Link.lightPair() {
+    private suspend fun FakeBoardLink.lightPair() {
         assertTrue(connection.sendClimb(holdsA, ledMap, shows = listOf(a)))
         assertTrue(
             connection.sendClimb(
@@ -107,7 +60,7 @@ class WallClimbConnectionTest {
     }
 
     @Test fun `two climbs go out in one picture, each in its colour`() = runTest {
-        val link = Link()
+        val link = FakeBoardLink()
         assertTrue(link.connection.sendClimb(holdsA, ledMap, shows = listOf(a)))
         assertEquals(listOf("a"), link.lit)
         link.writes.clear()
@@ -130,7 +83,7 @@ class WallClimbConnectionTest {
             "clear" to { clearBoard() },
         )
         writers.forEach { (name, write) ->
-            val link = Link()
+            val link = FakeBoardLink()
             link.lightPair()
             assertTrue(name, link.connection.write())
             assertEquals(name, emptyList<String>(), link.lit)
@@ -144,7 +97,7 @@ class WallClimbConnectionTest {
             "clear" to { clearBoard() },
         )
         writers.forEach { (name, write) ->
-            val link = Link()
+            val link = FakeBoardLink()
             link.lightPair()
             link.status = BluetoothGatt.GATT_FAILURE
             assertFalse(name, link.connection.write())
@@ -153,7 +106,7 @@ class WallClimbConnectionTest {
     }
 
     @Test fun `an effect frame keeps the climbs`() = runTest {
-        val link = Link()
+        val link = FakeBoardLink()
         link.lightPair()
         val frame = requireNotNull(link.connection.litFrame.value)
         assertEquals(
@@ -168,7 +121,7 @@ class WallClimbConnectionTest {
     }
 
     @Test fun `a send built on an older wall is not sent`() = runTest {
-        val link = Link()
+        val link = FakeBoardLink()
         link.lightPair()
         assertTrue(link.connection.sendRawChunks(BoardPacketEncoder(3).encodeClimb(listOf(9 to 0x1c))))
         link.writes.clear()
@@ -180,7 +133,7 @@ class WallClimbConnectionTest {
     }
 
     @Test fun `new colours in the settings keep both climbs`() = runTest {
-        val link = Link()
+        val link = FakeBoardLink()
         link.lightPair()
         link.writes.clear()
         assertTrue(link.connection.resendWithColors(mapOf(12 to 0xE0, 14 to 0xFF)))
@@ -189,14 +142,14 @@ class WallClimbConnectionTest {
     }
 
     @Test fun `new colours in the settings do not bring a climb back`() = runTest {
-        val guest = Link()
+        val guest = FakeBoardLink()
         guest.lightPair()
         assertTrue(guest.connection.sendRawChunks(BoardPacketEncoder(3).encodeClimb(listOf(9 to 0x1c))))
         guest.writes.clear()
         assertFalse(guest.connection.resendWithColors(mapOf(12 to 0xE0)))
         assertTrue("the guest's climb stays", guest.writes.isEmpty())
 
-        val off = Link()
+        val off = FakeBoardLink()
         off.lightPair()
         assertTrue(off.connection.clearBoard())
         off.writes.clear()
@@ -205,14 +158,14 @@ class WallClimbConnectionTest {
     }
 
     @Test fun `a disconnect ends it`() = runTest {
-        val link = Link()
+        val link = FakeBoardLink()
         link.lightPair()
         link.connection.disconnect()
         assertEquals(emptyList<String>(), link.lit)
     }
 
     @Test fun `a MoonBoard shows two climbs in blue and red`() = runTest {
-        val link = Link(BoardBrand.MOONBOARD)
+        val link = FakeBoardLink(BoardBrand.MOONBOARD)
         val variant = MoonBoardVariant.MOONBOARD_2016
         val left = climb("left", WallClimbColor.BLUE, frames = "p1r42p12r44", brand = BoardBrand.MOONBOARD)
         val right = climb("right", WallClimbColor.RED, frames = "p3r42p14r44", brand = BoardBrand.MOONBOARD)

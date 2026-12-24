@@ -2948,6 +2948,8 @@ class BoardBleConnection(
     }
 
     suspend fun resendWithColors(roleColors: Map<Int, Int>): Boolean {
+        // Read first: a guest who writes from here on makes the send below stop.
+        val shown = lastWallClimbs
         val holds = lastHolds ?: return false
         val ledMap = lastPlacementToLed ?: return false
         if (lastSendBoardBrand != _connectedBoardBrand.value ||
@@ -2956,7 +2958,8 @@ class BoardBleConnection(
         return sendClimb(
             holds, ledMap, roleColors,
             climbUuid = lastClimbUuid,
-            shows = lastWallClimbs,
+            shows = shown,
+            onWall = shown.ifEmpty { null },
             holdColors = lastHoldColors,
         )
     }
