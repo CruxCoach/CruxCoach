@@ -40,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -53,6 +54,7 @@ import com.cruxcoach.android.updater.CheckResult
 import com.cruxcoach.android.updater.PipelineStage
 import com.cruxcoach.android.updater.UpdateAutomationMode
 import com.cruxcoach.android.updater.UpdateNotificationReliabilityHelper
+import com.cruxcoach.android.updater.UpdateNotifier
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
@@ -308,6 +310,7 @@ internal fun UpdaterSettingsSection(
                     stage = state.pipelineStage,
                     downloadProgress = downloadProgress,
                     releaseNotesMarkdown = info.releaseNotesMarkdown,
+                    downloadError = state.lastDownloadError,
                     onDownload = { downloadConfirmFor = info },
                     onInstall = viewModel::installPending,
                 )
@@ -379,12 +382,13 @@ private fun UpdateInstallPermissionInfo(
 }
 
 @Composable
-private fun PendingUpdateRow(
+internal fun PendingUpdateRow(
     version: String,
     sizeBytes: Long,
     stage: PipelineStage,
     downloadProgress: Int?,
     releaseNotesMarkdown: String?,
+    downloadError: UpdateNotifier.DownloadError?,
     onDownload: () -> Unit,
     onInstall: () -> Unit,
 ) {
@@ -471,6 +475,15 @@ private fun PendingUpdateRow(
                     )
                 }
                 else -> {
+                    // Said only by a notification before: with those off, a rejected download just offered itself again.
+                    downloadError?.let {
+                        Text(
+                            text = stringResource(it.text),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.testTag("updater_download_error"),
+                        )
+                    }
                     OutlinedButton(onClick = onDownload) {
                         Text(stringResource(R.string.updater_notif_action_download))
                     }

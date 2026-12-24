@@ -175,6 +175,28 @@ class UpdaterRepositoryFallbackTest {
     }
 
     @Test
+    fun `an update that every source delivers broken keeps its reason for the update page`() = runTest {
+        val state = persist(downloadingState(sourceIndex = info.downloadUrls.lastIndex))
+        val apk = File("build/tmp/pending-update-${info.versionName}.apk")
+        every { downloader.query(42L) } returns status(apk)
+        every { downloader.targetFileFor(info.versionName) } returns apk
+        every { verifier.verify(apk, info.apkSha256, info.versionName) } returns
+            IntegrityVerifier.Result.PayloadMismatch
+
+        val repository = repository()
+        repository.onDownloadManagerCompleted(42L)
+
+        assertEquals(PipelineStage.PENDING_DOWNLOAD, state.value.pipelineStage)
+        assertEquals(UpdateNotifier.DownloadError.CORRUPT, state.value.lastDownloadError)
+
+        every { downloader.start(any(), any(), sourceIndex = 0) } returns
+            ApkDownloader.StartResult.Enqueued(id = 78L, target = apk)
+        repository.startDownload(info, allowMobile = false)
+
+        assertNull(state.value.lastDownloadError)
+    }
+
+    @Test
     fun `the walk stops at the first source that enqueues`() = runTest {
         every { downloader.start(info, allowMobile = false, sourceIndex = 0) } returns
             ApkDownloader.StartResult.Error("primary unavailable")

@@ -490,6 +490,10 @@ class BackupRepository @Inject constructor(
         // 4 — cache dataKey for future backups (self-encrypt via NIP-44)
         val wrappedFresh = nip44EncryptToSelf(dataKeyHex)
         preferences.setWrappedDataKey(wrappedFresh)
+        // This file is now the account's current backup on this phone too: the next backup replaces
+        // it and "delete remote backups" removes it. Without this it stayed on the servers for good,
+        // one encrypted file per change of phone.
+        preferences.setPreviousBlobSha256(pointer.sha256)
 
         val rowsImported = with(importResult) {
             assessments + bodyStats + workoutLogs + climbLogs + trainingPlans +
