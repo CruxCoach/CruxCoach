@@ -40,6 +40,12 @@ class WallClimbPagesTest {
         WallLimits(max, turnsOffAlone, takes = takes),
     )
 
+    private fun stats(climb: WallClimb) = ClimbWithStats(
+        uuid = climb.uuid, layoutId = climb.layoutId, setterUsername = null, name = climb.name, frames = climb.frames,
+        framesCount = 1, difficultyAverage = null, qualityAverage = null, ascensionistCount = null,
+    )
+
+    private val unlit = Color.White
     private val a = climb("a", 1, 2)
     private val b = climb("b", 3, 4, color = WallClimbColor.MAGENTA)
     private val c = climb("c", 5, 6)
@@ -67,11 +73,6 @@ class WallClimbPagesTest {
     }
 
     @Test fun `the picture shows what the wall shows`() {
-        fun stats(climb: WallClimb) = ClimbWithStats(
-            uuid = climb.uuid, layoutId = climb.layoutId, setterUsername = null, name = climb.name, frames = climb.frames,
-            framesCount = 1, difficultyAverage = null, qualityAverage = null, ascensionistCount = null,
-        )
-        val unlit = Color.White
         assertNull("role colours while it is alone", page(listOf(a), a)?.picture(stats(a), a.holds, unlit))
         assertNull("also with the plus on", page(listOf(a), a, plus = true)?.picture(stats(a), a.holds, unlit))
         val next = requireNotNull(page(listOf(a), c, plus = true)?.picture(stats(c), c.holds, unlit))
