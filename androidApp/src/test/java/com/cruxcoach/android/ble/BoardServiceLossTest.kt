@@ -15,6 +15,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -70,6 +71,38 @@ class BoardServiceLossTest {
         link.asked.clear()
         assertTrue(link.send())
         assertTrue(link.asked.none { it })
+    }
+
+    @Test
+    fun `a board that never answers loses the first link and is written as before from the next on`() = runTest {
+        val link = FakeBoardLink(properties = 12, keepScope = true)
+        link.silent = true
+        assertFalse(link.connection.sendClimb(holds, ledMap))
+        assertEquals(ConnectionState.DISCONNECTED, link.connection.connectionState.value)
+
+        link.connectAgain()
+        assertTrue(link.connection.sendClimb(holds, ledMap))
+        assertEquals(ConnectionState.CONNECTED, link.connection.connectionState.value)
+        assertTrue(link.asked.isNotEmpty() && link.asked.none { it })
+        link.connection.disconnect()
+    }
+
+    @Test
+    fun `a board that answered before it fell silent is asked again`() = runTest {
+        val link = FakeBoardLink(properties = 12, keepScope = true)
+        assertTrue(link.connection.sendClimb(holds, ledMap))
+        link.silent = true
+        assertFalse(link.connection.sendClimb(holds, ledMap))
+
+        link.connectAgain()
+        // No answer on this link either: nobody is there, and it still does not count as sent.
+        assertFalse(link.connection.sendClimb(holds, ledMap))
+        assertTrue(link.asked.last())
+        link.silent = false
+        link.connectAgain()
+        assertTrue(link.connection.sendClimb(holds, ledMap))
+        assertTrue(link.asked.last())
+        link.connection.disconnect()
     }
 
     @Test

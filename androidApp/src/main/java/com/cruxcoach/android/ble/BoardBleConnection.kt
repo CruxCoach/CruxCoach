@@ -27,6 +27,7 @@ import com.cruxcoach.domain.board.QuantumBroadcast
 import com.cruxcoach.domain.board.QuantumActivePlayer
 import com.cruxcoach.domain.board.QuantumCommand
 import kotlinx.coroutines.CancellationException
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -558,6 +559,8 @@ class BoardBleConnection(
     private companion object {
         const val TAG = "BoardBleConnection"
         const val WRITE_TIMEOUT_MS = 5000L
+        /** In place of a GATT status: nothing came within [WRITE_TIMEOUT_MS]. */
+        const val NO_ANSWER = -1
         const val QUANTUM_CONFIRM_TIMEOUT_MS = 3000L
         const val QUANTUM_REFRESH_INTERVAL_MS = 10_000L
         const val CLOSE_SAFETY_TIMEOUT_MS = 5000L
@@ -680,8 +683,10 @@ class BoardBleConnection(
     private var writeCharacteristic: BluetoothGattCharacteristic? = null
     /** Default gap between chunks for this link; see [auroraWritePacingMs]. */
     private var writePacingMs = 0L
-    /** The board offers writes with an answer but refuses them; see [writeLastChunk]. */
+    /** The board offers writes with an answer but refuses them, or never gave one; see [writeLastChunk]. */
     private var refusesAnswers = false
+    /** By address: whether a board that offers writes with an answer ever gave one, or stayed silent when first asked. */
+    private val answersWrites = ConcurrentHashMap<String, Boolean>()
     /** Completed [writeChunks] calls; with [animationFrameWrite] it tells whether
      *  the wall shows an LED-animation frame. Written under [writeMutex]. */
     private var writeCount = 0L
@@ -2069,7 +2074,7 @@ class BoardBleConnection(
 
         gatt = newGatt
         linkUpGatt = null
-        refusesAnswers = false
+        refusesAnswers = answersWrites[board.address] == false
         serviceDiscoveryGatt = null
         serviceDiscoveryHandledGatt = null
         mtuRequestGatt = null
@@ -2101,7 +2106,8 @@ class BoardBleConnection(
     /**
      * Write a single BLE chunk with flow control.
      * Waits for onCharacteristicWrite callback before returning its status;
-     * null when the chunk never went out or its link is gone.
+     * [NO_ANSWER] when none came in time, which ends the link, and null when
+     * the chunk never went out or its link is gone.
      */
     @SuppressLint("MissingPermission")
     private suspend fun writeChunkForStatus(
@@ -2133,8 +2139,9 @@ class BoardBleConnection(
             // Android does not give write callbacks an operation token. Retire
             // this GATT so a late callback cannot acknowledge a later write on
             // the same characteristic.
-            if (gatt === currentGatt) disconnect()
-            return null
+            if (gatt !== currentGatt) return null
+            disconnect()
+            return NO_ANSWER
         }
         if (gatt !== currentGatt) return null
         // Nothing sent over this link can reach a board any more. Staying "connected" would let
@@ -2146,6 +2153,11 @@ class BoardBleConnection(
     /**
      * The last chunk of a frame, with an answer where the board offers one ([lastChunkAsksForAnswer]).
      * A board that offers it and then refuses gets the chunk the way it takes the others.
+     *
+     * One that says nothing at all costs the link, because a late answer could pass for the next
+     * write's. If it has never answered, that is how it is built: from the next link on it is
+     * written without asking, or no climb would ever count as sent. One that has answered before
+     * is out of reach or gone, and is asked again.
      */
     private suspend fun writeLastChunk(
         currentGatt: BluetoothGatt,
@@ -2155,12 +2167,21 @@ class BoardBleConnection(
         if (refusesAnswers || !lastChunkAsksForAnswer(characteristic.writeType, characteristic.properties)) {
             return writeChunk(currentGatt, characteristic, chunk)
         }
+        val address = currentBoard?.address
         val status = try {
             characteristic.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
             writeChunkForStatus(currentGatt, characteristic, chunk)
         } finally {
             characteristic.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
         } ?: return false
+        if (status == NO_ANSWER) {
+            if (address != null && answersWrites[address] != true) {
+                Log.w(TAG, "The board has never answered a write; it is not asked from the next link on")
+                answersWrites[address] = false
+            }
+            return false
+        }
+        if (address != null) answersWrites[address] = true
         if (status == BluetoothGatt.GATT_SUCCESS) return true
         if (gatt !== currentGatt) return false
         Log.w(TAG, "The board refuses writes with an answer (status=$status); going on without")
