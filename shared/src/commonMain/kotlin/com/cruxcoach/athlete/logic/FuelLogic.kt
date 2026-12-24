@@ -170,7 +170,8 @@ object FuelTargets {
      *
      * The rule under it (#153): protein and the 20 % of fat are minimums, the carbohydrate per kg is the top of a range,
      * so the carbohydrates give way until the three add up to the target. After a very hard day that is the whole need
-     * ([WeightPlan.dayDeficit] leaves no deficit there): 506 g became 475 g, 6.6 instead of 7 g per kg. A weight-loss
+     * ([WeightPlan.dayDeficit] leaves no deficit there): 506 g became 475 g, 6.6 instead of 7 g per kg; a
+     * hard day of someone who sits otherwise can lie a little over it too (420 g became about 400 g). A weight-loss
      * deficit never takes them; only an own calorie target below the day's macros does.
      */
     fun compute(weightKg: Double, activity: DayActivity?, proteinPerKg: Double, energyKcal: Int? = null): Targets {

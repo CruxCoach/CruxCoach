@@ -118,7 +118,9 @@ class FuelDisplayFixesTest : AthleteScreenTest() {
     fun `the piece buttons of a typed meal stand in one row`() {
         val photo = FoodPhotoViewModel(context, service, VisionModelStore(context), BlsRepository(context), DeviceFactsReader(context)).tracked()
         photo.onText("2 Bananen")
-        compose.waitUntil(WAIT_MS) { photo.state.value.phase is PhotoPhase.Review }
+        // Nothing is on screen yet, so nothing runs the main looper the view model answers on.
+        val main = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+        compose.waitUntil(WAIT_MS) { main.idle(); photo.state.value.phase is PhotoPhase.Review }
         render { ReviewPane(photo.state.value.phase as PhotoPhase.Review, Meal.LUNCH, photo) {} }
         compose.waitUntil(WAIT_MS) { compose.onAllNodes(tagPrefix("fuel_photo_piece_more_")).fetchSemanticsNodes().size == 1 }
         compose.onNode(tagPrefix("fuel_photo_piece_more_")).performScrollTo()
