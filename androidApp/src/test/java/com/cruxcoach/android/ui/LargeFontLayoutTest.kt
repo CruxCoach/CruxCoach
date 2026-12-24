@@ -126,7 +126,7 @@ class LargeFontLayoutTest {
 
     @Test fun `the logbook overview names its link at a large font`() {
         val send = SentGrade("7a", 20.0, "kilter", "Boulder", null)
-        show { LogbookOverviewCard(AtAGlance(hardestSend = send), emptyList(), listOf("kilter"), onOpenStats = {}) }
+        show { LogbookOverviewCard(AtAGlance(hardestSend = send), emptyList(), listOf("kilter"), zones = null, onOpenStats = {}) }
         text("Statistiken").assertIsDisplayed()
         assertWholeWords(text("Statistiken"))
     }

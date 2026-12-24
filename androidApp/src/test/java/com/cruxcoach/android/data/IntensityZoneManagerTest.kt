@@ -19,8 +19,8 @@ class IntensityZoneManagerTest {
     @Test
     fun `personal zones are there without any page asking for them`() = runBlocking {
         val repo = mockk<PersonalBoardRepository> {
-            every { getUserSendDifficulties(any()) } returns difficulties.take(3)
-            every { getUserBidDifficulties(any()) } returns difficulties.drop(3)
+            every { getUserSendDifficulties(any(), any()) } returns difficulties.take(3)
+            every { getUserBidDifficulties(any(), any()) } returns difficulties.drop(3)
         }
 
         val zones = withTimeout(5_000) { IntensityZoneManager(repo).zones.first { it.isPersonalized } }
@@ -32,10 +32,10 @@ class IntensityZoneManagerTest {
     fun `a failed first read keeps the fallback and a later one still works`() = runBlocking {
         var locked = true
         val repo = mockk<PersonalBoardRepository> {
-            every { getUserSendDifficulties(any()) } answers {
+            every { getUserSendDifficulties(any(), any()) } answers {
                 if (locked) throw IllegalStateException("locked") else difficulties
             }
-            every { getUserBidDifficulties(any()) } returns emptyList()
+            every { getUserBidDifficulties(any(), any()) } returns emptyList()
         }
         val firstRead = Job()
         val manager = IntensityZoneManager(repo, CoroutineScope(firstRead + Dispatchers.IO))
