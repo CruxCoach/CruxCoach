@@ -38,6 +38,7 @@ import com.cruxcoach.android.ui.theme.rgb332ColorName
 import com.cruxcoach.android.ui.theme.rgb332ToComposeColor
 import androidx.compose.ui.res.stringResource
 import com.cruxcoach.android.R
+import com.cruxcoach.android.ui.training.LabelBesideOrAbove
 import com.cruxcoach.domain.board.HoldRole
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -109,33 +110,27 @@ private fun LedColorRow(
     currentByte: Int,
     onClick: () -> Unit
 ) {
-    Row(
+    // The colour below its role when both do not fit: at a large font "Zwischengriffe" leaves its name no room.
+    LabelBesideOrAbove(
         modifier = Modifier
-            .fillMaxWidth()
             .clickable { onClick() }
             .padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        label = { Text(label, style = MaterialTheme.typography.bodyMedium) },
     ) {
-        Text(label, style = MaterialTheme.typography.bodyMedium)
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(
-                rgb332ColorName(LocalContext.current, currentByte),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .background(rgb332ToComposeColor(currentByte))
-                    .border(2.dp, OrangeAccent.copy(alpha = 0.5f), CircleShape)
-            )
-        }
+        Text(
+            rgb332ColorName(LocalContext.current, currentByte),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 8.dp).weight(1f, fill = false)
+        )
+        Box(
+            modifier = Modifier
+                .padding(start = 8.dp)
+                .size(32.dp)
+                .clip(CircleShape)
+                .background(rgb332ToComposeColor(currentByte))
+                .border(2.dp, OrangeAccent.copy(alpha = 0.5f), CircleShape)
+        )
     }
 }
 

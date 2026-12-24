@@ -233,7 +233,10 @@ internal fun ClimbCard(
                         Spacer(modifier = Modifier.width(2.dp))
                     }
 
-                    if (!stackStats) ClimbCatalogueStats(climb, qualityText)
+                    // The "+" keeps its own distance; without it a long setter pushed "6 moves" against the ascents.
+                    if (!stackStats) {
+                        ClimbCatalogueStats(climb, qualityText, modifier = Modifier.padding(start = if (onAddToBoardPlaylist == null) 8.dp else 0.dp))
+                    }
                 }
                 if (stackStats && (logStatus != null || qualityText != null || climb.ascensionistCount != null || climb.benchmarkDifficulty > 0.0)) {
                     ClimbCatalogueStats(
