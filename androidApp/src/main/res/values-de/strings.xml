@@ -1846,6 +1846,7 @@
     <string name="cd_pause">Pausieren</string>
     <string name="cd_play">Abspielen</string>
     <string name="route_playback_board_busy">Eine Playlist liegt auf dem Board — die Wiedergabe bleibt auf dem Bildschirm.</string>
+    <string name="route_playback_climbs_lit">Es leuchten andere Boulder — die Route bleibt auf dem Bildschirm.</string>
     <string name="cd_preview_off">Vorschau aus</string>
     <string name="cd_preview_on">Vorschau an</string>
     <string name="cd_previous">Zurück</string>
@@ -3066,6 +3067,7 @@
     <string name="wall_climbs_all_off">Alle aus</string>
     <string name="wall_climb_swap">Tauschen</string>
     <string name="cd_wall_climb_swap">Leuchten lassen anstelle von %1$s</string>
+    <string name="wall_climb_role_colors">Normale Farben</string>
     <plurals name="wall_climb_misfit_holds">
         <item quantity="one">%1$d Griff ist belegt.</item>
         <item quantity="other">%1$d Griffe sind belegt.</item>

@@ -1805,6 +1805,7 @@
     <string name="cd_pause">Pause</string>
     <string name="cd_play">Play</string>
     <string name="route_playback_board_busy">A playlist is on the board — playback stays on screen.</string>
+    <string name="route_playback_climbs_lit">Other climbs are lit — the route stays on screen.</string>
     <string name="cd_preview_off">Preview off</string>
     <string name="cd_preview_on">Preview on</string>
     <string name="cd_previous">Previous</string>
@@ -3069,6 +3070,7 @@
     <string name="wall_climbs_all_off">All off</string>
     <string name="wall_climb_swap">Swap</string>
     <string name="cd_wall_climb_swap">Light in place of %1$s</string>
+    <string name="wall_climb_role_colors">Normal colours</string>
     <plurals name="wall_climb_misfit_holds">
         <item quantity="one">%1$d hold is taken.</item>
         <item quantity="other">%1$d holds are taken.</item>

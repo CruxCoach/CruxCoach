@@ -1456,6 +1456,7 @@ internal fun boardLayerColorName(@ColorInt color: Int): Int = when (color) {
     BoardLayerManager.LAYER_COLORS[3] -> R.string.board_layer_color_yellow
     WallClimbColor.BLUE.argb -> R.string.board_layer_color_blue
     WallClimbColor.RED.argb -> R.string.board_layer_color_red
+    WallClimbPages.ALONE -> R.string.wall_climb_role_colors
     else -> R.string.board_layer_custom_color
 }
 

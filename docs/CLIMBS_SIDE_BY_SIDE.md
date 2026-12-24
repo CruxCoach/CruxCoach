@@ -12,7 +12,8 @@ its own layers in the controller ([QUANTUM_MULTI_CLIMB.md](QUANTUM_MULTI_CLIMB.m
 - **Two climbs fit when no LED belongs to both.** On a MoonBoard that lights the
   LED above *and* below a hold, neighbouring holds can share an LED, so LEDs are
   compared, not holds.
-- Same board, layout, size and angle, and an LED for every hold. Routes with several frames stay alone.
+- Same board, layout, size and angle, and an LED for every hold of the climb that joins. Routes with
+  several frames stay alone; while climbs are lit side by side a route plays on the screen only.
 - **One climb looks as it always did**, in its role colours. From two on each has
   one colour, on the wall and in the app; the picture names START and TOP. Back
   to one, the role colours return.
@@ -23,13 +24,14 @@ its own layers in the controller ([QUANTUM_MULTI_CLIMB.md](QUANTUM_MULTI_CLIMB.m
   climb, swiping and logging leave the wall alone.
 - **Several lit, plus off:** the lamp says "Swap" with the colour that changes hands, and
   the climb that goes off is faded in the picture. It is the one picked in the
-  overview, else the one this phone lit last.
+  overview, else the one lit last; after one was turned off, the first.
 - A climb that does not fit is shown before the press: the lamp says so and the
   taken holds have a ring. Nothing is sent and nothing waits.
 - The lamp of a lit climb turns that one off. The others are sent again without it,
   and the plus goes on: the free place is for the next climb, nobody else's is taken.
 - With the plus on, the list shows only climbs that fit beside the lit ones. The plus
-  ends a search that found the lit climb, and sets the list to the angle of the wall.
+  ends a search that found the lit climb, and sets the list to the angle of the wall, again
+  when the wall is tilted.
 
 ## Colours
 
@@ -65,9 +67,10 @@ Shiny Wall was not measured: two on 12 columns, three on 18.
 `BoardBleConnection.wallClimbs` lists only what this phone wrote in full. It is
 set and cleared under the lock of the write itself. Every other writer ends it: a
 relay guest (also a guest who turns the board off), a playlist, the editor, a
-picture, a game, a clear. So do a failed write and a disconnect. Afterwards
-nothing brings an old climb back, not a new colour in the settings and not an
-LED effect.
+picture, a game, a clear. So do a failed write and a disconnect. Several
+climbs never come back by themselves. After a guest or after the lamp turned the
+wall off, neither does a single one. Otherwise a new colour in the settings sends
+the last single climb again, as it always did.
 
 - A board that takes several connections can be written by another phone without
   this one noticing. There the lamp sends a single climb again, as before; the

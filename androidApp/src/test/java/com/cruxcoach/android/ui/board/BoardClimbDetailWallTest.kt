@@ -8,6 +8,8 @@ import com.cruxcoach.domain.board.BoardHold
 import com.cruxcoach.domain.board.WallClimbColor
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.verify
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -91,6 +93,38 @@ class BoardClimbDetailWallTest : BoardClimbDetailTestBase() {
                 shows = listOf(other), onWall = listOf(here, other), holdColors = null,
             )
         }
+    }
+
+    @Test
+    fun whileSeveralAreLit_aRouteStaysOnTheScreen() = runBlocking<Unit> {
+        connection.value = ConnectionState.CONNECTED
+        every { boardRepository.getClimbByUuid(climbUuid, 40) } returns
+            climb(climbUuid).copy(frames = "p1r12,p3r14", framesCount = 2L)
+        lit.value = listOf(wall("first", WallClimbColor.CYAN, 2), other)
+        val vm = buildViewModel()
+        withTimeout(5_000) { vm.state.first { it.playback.isRoute && it.playback.climbsLit } }
+        vm.nextFrame()
+        settle()
+        assertEquals(1, vm.state.value.playback.currentFrameIndex)
+        assertEquals(false, vm.state.value.playback.canReachBoard)
+        assertEquals(emptyList<List<Int>>(), sent.toList())
+
+        lit.value = emptyList()
+        withTimeout(5_000) { vm.state.first { it.playback.canReachBoard } }
+        vm.previousFrame()
+        awaitSends(1)
+    }
+
+    @Test
+    fun choosingTheOnlyLitClimb_keepsThePlus() = runBlocking<Unit> {
+        lit.value = listOf(other)
+        wallChoice.value = WallChoice(plus = true)
+        val vm = buildViewModel()
+        vm.chooseWallClimb("lit elsewhere")
+        verify(exactly = 0) { bleConnection.chooseOnWall(any()) }
+        lit.value = listOf(here, other)
+        vm.chooseWallClimb("lit elsewhere")
+        verify { bleConnection.chooseOnWall(WallChoice(replaces = "lit elsewhere")) }
     }
 
     @Test

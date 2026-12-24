@@ -324,6 +324,8 @@ class BoardBrowserFilterCombinationsTest {
         lit.value = lit.value + litClimb("second", 1050, 1051).copy(angle = 45)
         settle()
         assertEquals("a pick of the climber stays", 40, viewModel.state.value.filter.angle)
+        lit.value = lit.value.map { it.copy(angle = 50) }
+        await("the tilted wall's angle") { viewModel.state.value.filter.angle == 50 }
     }
 
     @Test

@@ -1689,6 +1689,8 @@ class BoardBrowserViewModel @Inject constructor(
 
     private fun observeWallFit() {
         viewModelScope.safeLaunch(TAG) {
+            // The angle is stored with the filters: not before the stored ones are here.
+            _state.first { filtersLoaded }
             combine(
                 bleConnection.wallClimbs,
                 bleConnection.wallChoice.map { it.plus }.distinctUntilChanged(),
@@ -1703,9 +1705,12 @@ class BoardBrowserViewModel @Inject constructor(
                 } to wall
             }.distinctUntilChanged().collectLatest { (lit, _) ->
                 val before = wallFitActive
-                // The wall has one angle, and what is added is climbed at it.
                 val started = lit != null && wallFit == null
-                val angle = lit?.first()?.angle?.takeIf { started && it != _state.value.filter.angle }
+                // The wall has one angle, and what is added is climbed at it. The list follows
+                // when the wall is tilted; a pick of the climber in the list stays until then.
+                val angle = lit?.first()?.angle?.takeIf {
+                    it != wallFit?.lit?.first()?.angle && it != _state.value.filter.angle
+                }
                 // The search that found the lit climb would leave the list empty.
                 val query = _state.value.filter.searchQuery.trim()
                 if (started && query.isNotEmpty() && lit.orEmpty().any { it.name.contains(query, ignoreCase = true) }) {
