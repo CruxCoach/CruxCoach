@@ -1105,6 +1105,48 @@ class SessionQueueManagerTest {
     }
 
     @Test
+    fun `an external climb that is not shared stays out of the session's advertisement`() {
+        queueManager.startQueue("Host")
+        queueManager.addClimb("playlist-climb", 40)
+
+        queueManager.markExternalBoardWrite("external-climb", 35, shared = false)
+        assertEquals("external-climb", queueManager.state.value.projectedClimb?.climbUuid)
+        assertNull(queueManager.state.value.advertisedClimb)
+
+        queueManager.markExternalBoardWrite("external-climb", 35)
+        assertEquals("external-climb", queueManager.state.value.advertisedClimb?.climbUuid)
+    }
+
+    @Test
+    fun `with a guest on the shared board the next climb waits for the lamp`() {
+        every { userPreferences.singleConnectionBoardSendMode } returns flowOf(BoardSendMode.AUTOMATIC)
+        every { userPreferences.multiConnectionBoardSendMode } returns flowOf(BoardSendMode.EXPLICIT)
+        every { bleConnection.connectionState } returns MutableStateFlow(ConnectionState.CONNECTED)
+        every { bleConnection.connectedBoardBrand } returns MutableStateFlow(BoardBrand.MOONBOARD)
+        every { bleConnection.connectedBoard } returns null
+        every { boardRepository.getClimbByUuid(any(), any()) } answers { moonBoardClimb(firstArg()) }
+        coEvery { bleConnection.sendMoonBoardClimb(any(), any(), any(), shows = any()) } returns true
+        var guests = 0
+        val manager = SessionQueueManager(
+            bleConnection, boardRepository, climbNameResolver, userPreferences, managerScope,
+            climbAdvertiser = climbAdvertiser, relayGuests = { guests },
+        )
+        val first = "305ecf35-4ab5-4c9c-afd5-91af0848004b"
+        val second = "305ecf35-4ab5-4c9c-afd5-91af0848004c"
+        manager.loadPlaylist("Playlist", listOf(QueueItem(first, 40), QueueItem(second, 40), QueueItem(first, 40)))
+        manager.nextClimb()
+        coVerify(exactly = 2) { bleConnection.sendMoonBoardClimb(any(), any(), any(), shows = any()) }
+
+        guests = 1
+        manager.nextClimb()
+
+        coVerify(exactly = 2) { bleConnection.sendMoonBoardClimb(any(), any(), any(), shows = any()) }
+        assertTrue(manager.state.value.awaitingExplicitSend)
+        manager.resendCurrentClimb()
+        coVerify(exactly = 3) { bleConnection.sendMoonBoardClimb(any(), any(), any(), shows = any()) }
+    }
+
+    @Test
     fun `participant applies external override without writing the physical board`() {
         every { bleConnection.connectionState } returns MutableStateFlow(ConnectionState.CONNECTED)
         queueManager.setParticipantRole(0, "Host")

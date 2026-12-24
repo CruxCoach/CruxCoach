@@ -366,6 +366,8 @@ class FakeBoardRepository : BoardRepository {
         anchor1: String?,
         anchor2: String?,
     ): List<com.cruxcoach.data.repository.RelayClimbCandidate> = emptyList()
+    override fun findCompactClimbCandidates(boardBrand: String, layoutId: Int, placements: Set<Int>) =
+        emptyList<com.cruxcoach.data.repository.RelayClimbCandidate>()
     override fun ensureRelayLookupIndex(): Boolean = false
     override fun getRoleColorMapForBrand(boardBrand: String): Map<Int, Int> = emptyMap()
     override fun getMirrorPlacementMap(productSizeId: Int, boardBrand: String): Map<Int, Int> = emptyMap()

@@ -2,20 +2,22 @@ package com.cruxcoach.android.ui.board
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.cruxcoach.android.data.ClimbAtAngle
+import com.cruxcoach.android.data.ClimbDisplayInfo
+import com.cruxcoach.android.data.ClimbNameResolver
 import com.cruxcoach.android.data.SessionGattBridge
 import com.cruxcoach.android.data.SessionQueueManager
 import com.cruxcoach.android.data.SessionQueueState
 import com.cruxcoach.android.data.SessionRole
+import com.cruxcoach.android.data.gradeLabel
 import com.cruxcoach.android.ui.navigation.ClimbNavigationState
-import com.cruxcoach.android.util.GradeDisplayHelper
-import com.cruxcoach.data.repository.BoardRepository
-import com.cruxcoach.data.repository.getClimbByUuidAnySpelling
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
@@ -27,7 +29,7 @@ data class QueueRowInfo(val name: String, val gradeLabel: String?)
 class SessionQueueViewModel @Inject constructor(
     private val queueManager: SessionQueueManager,
     private val gattBridge: SessionGattBridge,
-    private val boardRepository: BoardRepository,
+    private val climbNameResolver: ClimbNameResolver,
     private val playback: com.cruxcoach.android.data.PlaylistPlaybackCoordinator,
     private val userPreferences: com.cruxcoach.android.data.UserPreferences,
     val climbNavState: ClimbNavigationState
@@ -37,35 +39,28 @@ class SessionQueueViewModel @Inject constructor(
     val pendingCommandCount = gattBridge.pendingCommandCount
     val commandFeedback = gattBridge.commandFeedback
 
-    private val _climbInfos = MutableStateFlow<Map<String, QueueRowInfo>>(emptyMap())
-    /** uuid → (name, formatted grade) for the queue rows. */
-    val climbInfos: StateFlow<Map<String, QueueRowInfo>> = _climbInfos.asStateFlow()
+    /** Null: looked up and not found. */
+    private val looked = MutableStateFlow<Map<ClimbAtAngle, ClimbDisplayInfo?>>(emptyMap())
+
+    /** Name and grade for the queue rows, in the scale set now. The grade belongs to the row's angle. */
+    val climbInfos: StateFlow<Map<ClimbAtAngle, QueueRowInfo>> =
+        combine(looked, userPreferences.gradeScale) { infos, scale ->
+            buildMap<ClimbAtAngle, QueueRowInfo> {
+                infos.forEach { (climb, info) ->
+                    if (info != null) put(climb, QueueRowInfo(info.name, info.gradeLabel(scale)))
+                }
+            }
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
     init {
         // Resolve climb names + grades whenever the queue changes.
         viewModelScope.launch {
             queueManager.state.collect { s ->
-                val newUuids = s.queue.map { it.climbUuid }.toSet()
-                val existing = _climbInfos.value
-                val missing = newUuids - existing.keys
+                val missing = s.queue.mapTo(mutableSetOf()) { ClimbAtAngle(it.climbUuid, it.angle) } - looked.value.keys
                 if (missing.isNotEmpty()) {
-                    val gradeScale = userPreferences.gradeScale.first()
-                    val resolved = withContext(Dispatchers.IO) {
-                        missing.associateWith { uuid ->
-                            val angle = s.queue.firstOrNull { it.climbUuid == uuid }?.angle ?: 40
-                            // Spelling-blind: the three case variants tried here
-                            // could not reach a stored dashed row at all, so a
-                            // queued climb showed as its first 8 characters.
-                            val climb = boardRepository.getClimbByUuidAnySpelling(uuid, angle)
-                            QueueRowInfo(
-                                name = climb?.name ?: uuid.take(8),
-                                gradeLabel = climb?.difficultyAverage?.let {
-                                    GradeDisplayHelper.formatDifficulty(it, gradeScale)
-                                },
-                            )
-                        }
+                    looked.value += withContext(Dispatchers.IO) {
+                        missing.associateWith { climbNameResolver.resolveInfo(it.uuid, it.angle) }
                     }
-                    _climbInfos.value = existing + resolved
                 }
             }
         }

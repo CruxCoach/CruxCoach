@@ -586,9 +586,23 @@ class BleShareManager @Inject constructor(
         // overwriteSessionUuid is cleared when: (a) session advances, (b) session ends.
 
         // 3. Session remote climb for session members — use GATT-synced queue data
+        //    unless another app has lit the wall through the shared board since.
+        val otherAppLit = queueState.externalBoardOverride && queueState.role != SessionRole.NONE
+        if (otherAppLit && queueState.role == SessionRole.HOST) {
+            val external = queueState.externalBoardClimb ?: return null
+            val info = infoOf(external.climbUuid, external.angle)
+            // Lit right now, through this phone: not a "last climb".
+            return OnBoardClimbEntry(
+                climbUuid = external.climbUuid,
+                angle = external.angle,
+                name = info?.name,
+                grade = info.grade(),
+                source = OnBoardSource.LOCAL_ACTIVE,
+            )
+        }
         if (queueState.role == SessionRole.PARTICIPANT || queueState.role == SessionRole.HOST) {
             val currentItem = queueState.currentClimb
-            if (currentItem != null) {
+            if (currentItem != null && !otherAppLit) {
                 val info = infoOf(currentItem.climbUuid, currentItem.angle)
                 val sessionInfo = sessionQueueManager.currentClimbInfo.value
                 return OnBoardClimbEntry(
@@ -604,7 +618,7 @@ class BleShareManager @Inject constructor(
         // 4. Local active climb — user is connected and sending, that's what's on the board
         //    Must come before non-participant session check: MY active send is authoritative.
         //    Skip if we just cleared the active climb due to session overwrite detection.
-        if (lastClimb != null && climbAdvertiser.hasActiveClimb() && !activeClimbCleared) {
+        if (lastClimb != null && climbAdvertiser.hasActiveClimb() && !activeClimbCleared && !otherAppLit) {
             val info = infoOf(lastClimb.uuid, lastClimb.angle)
             return OnBoardClimbEntry(
                 climbUuid = lastClimb.uuid,
@@ -653,6 +667,9 @@ class BleShareManager @Inject constructor(
                 rssi = sessionClimb.rssi
             )
         }
+
+        // What is older than the other app's climb is not on the wall any more.
+        if (otherAppLit) return null
 
         // 6. Remote last climb (no overwrite tracking — stale signal)
         if (remoteLast != null && !climbAdvertiser.hasActiveClimb()) {

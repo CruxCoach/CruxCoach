@@ -786,6 +786,13 @@ interface BoardLayoutQueries {
         anchor1: String?,
         anchor2: String?,
     ): List<RelayClimbCandidate>
+    /** FEAT-044: the same for climbs the app stored itself, own drafts and
+     *  community climbs, whose frames are in the compact form. */
+    fun findCompactClimbCandidates(
+        boardBrand: String,
+        layoutId: Int,
+        placements: Set<Int>,
+    ): List<RelayClimbCandidate>
     /** FEAT-044: creates the expression index the candidate query needs, if it
      *  does not exist yet (~12 s over the full catalogue, once). Returns false
      *  when the index could not be created — the query still works, slowly. */

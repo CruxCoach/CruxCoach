@@ -7,6 +7,7 @@ import com.cruxcoach.domain.board.BoardBrand
 import com.cruxcoach.domain.board.ClimbUuid
 import com.cruxcoach.domain.board.QuantumBoardModel
 import com.cruxcoach.domain.board.SupportedBoard
+import com.cruxcoach.domain.relay.RelayClimbMatcher
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -861,6 +862,23 @@ class BoardRepositoryImpl(
         anchor2 = anchor2,
     ).executeAsList().map {
         RelayClimbCandidate(uuid = it.uuid, frames = it.frames, popularity = it.popularity)
+    }
+
+    override fun findCompactClimbCandidates(
+        boardBrand: String,
+        layoutId: Int,
+        placements: Set<Int>,
+    ): List<RelayClimbCandidate> {
+        if (placements.isEmpty()) return emptyList()
+        return q.selectCompactClimbCandidates(
+            boardBrand = boardBrand,
+            layoutId = layoutId.toLong(),
+            length = RelayClimbMatcher.compactFrameLength(placements).toLong(),
+            anchor1 = RelayClimbMatcher.compactAnchorPattern(placements.min()),
+            anchor2 = RelayClimbMatcher.compactAnchorPattern(placements.max()),
+        ).executeAsList().map {
+            RelayClimbCandidate(uuid = it.uuid, frames = it.frames, popularity = it.popularity)
+        }
     }
 
     override fun ensureRelayLookupIndex(): Boolean {
