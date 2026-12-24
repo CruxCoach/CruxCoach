@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -381,6 +382,8 @@ internal data class QuantumDockLamp(
     val onStopWaiting: () -> Unit,
     /** When the plan's times were true, see [rememberQuantumCountdown]. */
     val asOfElapsedMs: Long? = null,
+    /** The lit climb that goes off when this one lights, on boards whose lamp names that. */
+    val swapsFor: String? = null,
 )
 
 /**
@@ -473,11 +476,17 @@ internal fun RowScope.QuantumDockLampSeat(
                 shadowElevation = 4.dp,
             ) {
                 if (inProgress) LampSpinner(CruxCoachDesign.colors.onBrandAccent) else LampContent(
-                    icon = if (plan.later) Icons.Default.Schedule else Icons.Default.Lightbulb,
-                    label = stringResource(R.string.board_dock_light),
-                    description = stringResource(
-                        if (plan.later) R.string.cd_quantum_wall_light_later else R.string.cd_light_climb_on_board,
-                    ),
+                    icon = when {
+                        plan.later -> Icons.Default.Schedule
+                        lamp.swapsFor != null -> Icons.Default.SwapHoriz
+                        else -> Icons.Default.Lightbulb
+                    },
+                    label = stringResource(if (lamp.swapsFor != null) R.string.wall_climb_swap else R.string.board_dock_light),
+                    description = when {
+                        plan.later -> stringResource(R.string.cd_quantum_wall_light_later)
+                        lamp.swapsFor != null -> stringResource(R.string.cd_wall_climb_swap, lamp.swapsFor)
+                        else -> stringResource(R.string.cd_light_climb_on_board)
+                    },
                     pip = plan.color,
                 )
             }

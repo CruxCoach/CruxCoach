@@ -114,6 +114,19 @@ class WallClimbPagesTest {
         assertEquals(WallLampAction.No(WallMisfit.BOARD), page?.action)
     }
 
+    @Test fun `the climb that goes off with the next press is named and fades in the picture`() {
+        val swap = requireNotNull(page(listOf(a, b), c, replaces = "b"))
+        assertEquals("b", swap.leaving?.uuid)
+        val rings = requireNotNull(swap.picture(stats(c), c.holds, unlit)).otherHolds
+        assertEquals(1f, rings.getValue(1).alpha)
+        assertTrue(rings.getValue(3).alpha < 0.5f)
+        assertNull("the plus adds", page(listOf(a, b), c, plus = true)?.leaving)
+        assertNull("one climb is replaced as ever", page(listOf(a), c)?.leaving)
+        assertNull("the page of a lit climb turns it off", page(listOf(a, b), a)?.leaving)
+        val neighbour = requireNotNull(swap.picture(stats(climb("d", 7, 8)), climb("d", 7, 8).holds, unlit)).otherHolds
+        assertEquals("nothing is decided for the next page yet", 1f, neighbour.getValue(3).alpha)
+    }
+
     @Test fun `the lamp of a lit climb turns only that one off`() {
         assertEquals(listOf(b), (page(listOf(a, b), a)?.action as WallLampAction.Off).rest)
         assertEquals(emptyList<WallClimb>(), (page(listOf(a), a)?.action as WallLampAction.Off).rest)

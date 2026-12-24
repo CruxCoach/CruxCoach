@@ -334,9 +334,9 @@ private fun roleColor(roleCode: Int): Color? = when (roleCode) {
  * Both edges remain visible on blue holds, dark holds and the light panel.
  * Only display strokes change; frames and the controller's role tokens do not. */
 internal fun DrawScope.drawMoonBoardHoldMarker(centre: Offset, color: Color, radius: Float) {
-    drawCircle(color = color.copy(alpha = 0.22f), radius = radius, center = centre, style = Fill)
-    drawCircle(color = Color.Black, radius = radius, center = centre, style = Stroke(radius * 0.72f))
-    drawCircle(color = Color.White, radius = radius, center = centre, style = Stroke(radius * 0.52f))
+    drawCircle(color = color.copy(alpha = 0.22f * color.alpha), radius = radius, center = centre, style = Fill)
+    drawCircle(color = Color.Black.copy(alpha = color.alpha), radius = radius, center = centre, style = Stroke(radius * 0.72f))
+    drawCircle(color = Color.White.copy(alpha = color.alpha), radius = radius, center = centre, style = Stroke(radius * 0.52f))
     drawCircle(
         color = color,
         radius = radius,

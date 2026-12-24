@@ -1043,7 +1043,7 @@ internal fun rememberMeasuredHoldLabels(
 
 /** A ring in [color] on the dark halo every hold ring has. */
 private fun DrawScope.drawHoldRing(center: Offset, color: Color, radius: Float, strokeWidth: Float) {
-    drawCircle(RingHaloColor, radius, center, style = Stroke(width = strokeWidth + RING_HALO_EXTRA_DP.dp.toPx()))
+    drawCircle(RingHaloColor.copy(alpha = RingHaloColor.alpha * color.alpha), radius, center, style = Stroke(width = strokeWidth + RING_HALO_EXTRA_DP.dp.toPx()))
     drawCircle(color, radius, center, style = Stroke(width = strokeWidth))
 }
 

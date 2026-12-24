@@ -1,6 +1,6 @@
 package com.cruxcoach.android.ui.board
 
-import androidx.annotation.StringRes
+import android.content.res.Resources
 import androidx.compose.ui.graphics.Color
 import com.cruxcoach.android.R
 import com.cruxcoach.android.ble.WallChoice
@@ -14,21 +14,31 @@ import com.cruxcoach.domain.board.WallClimbColor
 import com.cruxcoach.domain.board.WallClimbPolicy
 
 /** Why a climb cannot light beside the lit ones. */
-internal enum class WallMisfit(@StringRes val text: Int) {
+internal enum class WallMisfit {
     /** A hold, or on a MoonBoard its LED, belongs to another lit climb. */
-    HOLDS(R.string.wall_climb_misfit_holds),
+    HOLDS,
 
     /** The lit climbs are at another angle. */
-    ANGLE(R.string.wall_climb_misfit_angle),
+    ANGLE,
 
     /** Another board, layout or size. */
-    BOARD(R.string.wall_climb_misfit_board),
+    BOARD,
 
     /** A route with several pictures. */
-    ROUTE(R.string.wall_climb_misfit_route),
+    ROUTE,
 
     /** More LEDs than the controller takes or can power. */
-    TOO_MANY(R.string.wall_climb_misfit_too_many),
+    TOO_MANY;
+
+    /** One short sentence; [page] has the numbers. */
+    fun message(resources: Resources, page: WallClimbPage?): String = when (this) {
+        HOLDS -> (page?.blocked?.size ?: 0).coerceAtLeast(1)
+            .let { resources.getQuantityString(R.plurals.wall_climb_misfit_holds, it, it) }
+        ANGLE -> resources.getString(R.string.wall_climb_misfit_angle, page?.lit?.firstOrNull()?.angle ?: 0)
+        BOARD -> resources.getString(R.string.wall_climb_misfit_board)
+        ROUTE -> resources.getString(R.string.wall_climb_misfit_route)
+        TOO_MANY -> resources.getString(R.string.wall_climb_misfit_too_many)
+    }
 }
 
 /** What a press on the lamp does while climbs of this phone are lit. */
@@ -88,6 +98,8 @@ internal data class WallClimbPage(
     val blocked: Map<Int, Int>,
     /** Colours a lit climb can change to. */
     val freeColors: List<Int>,
+    /** One of several lit climbs, which this page's climb would take the place of. */
+    val leaving: WallClimb?,
 ) {
     val ghostColor: Int? get() = plusColor.takeIf { plusArmed }
 
@@ -105,7 +117,10 @@ internal data class WallClimbPage(
         return WallPicture(
             ownColor = here?.let { Color(it.color.argb) } ?: unlit,
             otherHolds = buildMap {
-                lit.filterNot { it == here }.forEach { other -> other.holdIds().forEach { put(it, Color(other.color.argb)) } }
+                lit.filterNot { it == here }.forEach { other ->
+                    val color = Color(other.color.argb).copy(alpha = if (onPage && other == leaving) LEAVING_ALPHA else 1f)
+                    other.holdIds().forEach { put(it, color) }
+                }
             },
             otherFeet = lit.filterNot { it == here }.flatMap { it.holds }
                 .filter { HoldRole.roleClass(it.roleId) == HoldRole.FOOT }.map { it.placementId }.toSet(),
@@ -113,6 +128,9 @@ internal data class WallClimbPage(
         )
     }
 }
+
+/** How strongly the climb that goes off with the next press is drawn. */
+private const val LEAVING_ALPHA = 0.4f
 
 /** A climb and the ones lit beside it, each in one colour. */
 internal data class WallPicture(
@@ -167,6 +185,7 @@ internal object WallClimbPages {
                 )
             }
         }
+        val leaving = replaced.takeIf { here == null && lit.size > 1 }
         val oneColour = lit.size > 1 || armed
         val roomLeft = lit.size < limits.maxClimbs
         val nextColor = WallClimbPolicy.nextColor(climb.brand, lit.map { it.color }).takeIf { roomLeft }
@@ -201,7 +220,7 @@ internal object WallClimbPages {
                     climbUuid = shown.uuid,
                     remainingSeconds = null,
                     onPage = shown.uuid == climb.uuid,
-                    lampTarget = here == null && lit.size > 1 && shown == replaced,
+                    lampTarget = shown == leaving,
                     blocking = false,
                     resendable = lit.size > 1,
                 )
@@ -213,6 +232,7 @@ internal object WallClimbPages {
             blocked = blocked,
             freeColors = WallClimbPolicy.palette(climb.brand).map(WallClimbColor::argb)
                 .filterNot { argb -> lit.any { it.color.argb == argb } },
+            leaving = leaving,
         )
     }
 

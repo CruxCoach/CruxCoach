@@ -655,11 +655,7 @@ fun BoardClimbDetailScreen(
         val why = wallMisfit ?: return@LaunchedEffect
         snackbarHostState.currentSnackbarData?.dismiss()
         shareScope.launch {
-            snackbarHostState.showSnackbar(
-                if (why == WallMisfit.ANGLE) resources.getString(why.text, wall?.lit?.firstOrNull()?.angle ?: 0)
-                else resources.getString(why.text),
-                duration = SnackbarDuration.Short,
-            )
+            snackbarHostState.showSnackbar(why.message(resources, wall), duration = SnackbarDuration.Short)
         }
         viewModel.consumeWallMisfit()
     }
@@ -787,6 +783,7 @@ fun BoardClimbDetailScreen(
                             plusColor = shown.plusColor,
                             onPlus = viewModel::toggleWallPlus,
                             onStopWaiting = {},
+                            swapsFor = shown.leaving?.name,
                         )
                     },
                 )

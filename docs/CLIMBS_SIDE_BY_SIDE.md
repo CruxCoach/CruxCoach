@@ -21,6 +21,9 @@ its own layers in the controller ([QUANTUM_MULTI_CLIMB.md](QUANTUM_MULTI_CLIMB.m
   the dot and the plus beside it.
 - With the plus on, or several climbs lit, nothing is sent by itself: opening a
   climb, swiping and logging leave the wall alone.
+- **Several lit, plus off:** the lamp says "Swap" with the colour that changes hands, and
+  the climb that goes off is faded in the picture. It is the first one, or the one
+  picked in the overview.
 - A climb that does not fit is shown before the press: the lamp says so and the
   taken holds have a ring. Nothing is sent and nothing waits.
 - The lamp of a lit climb turns that one off. The others are sent again without it,

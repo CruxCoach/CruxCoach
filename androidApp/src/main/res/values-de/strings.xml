@@ -3064,7 +3064,12 @@
     <string name="wall_climb_no_fit">Passt nicht</string>
     <string name="cd_wall_climb_no_fit">Passt nicht neben die leuchtenden Boulder</string>
     <string name="wall_climbs_all_off">Alle aus</string>
-    <string name="wall_climb_misfit_holds">Die umringten Griffe sind belegt.</string>
+    <string name="wall_climb_swap">Tauschen</string>
+    <string name="cd_wall_climb_swap">Leuchten lassen anstelle von %1$s</string>
+    <plurals name="wall_climb_misfit_holds">
+        <item quantity="one">%1$d Griff ist belegt.</item>
+        <item quantity="other">%1$d Griffe sind belegt.</item>
+    </plurals>
     <string name="wall_climb_misfit_angle">Die leuchtenden Boulder sind bei %1$d°.</string>
     <string name="wall_climb_misfit_board">Dieser Boulder gehört zu einem anderen Board oder einer anderen Größe.</string>
     <string name="wall_climb_misfit_route">Eine Route braucht das Board für sich.</string>
