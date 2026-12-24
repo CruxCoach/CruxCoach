@@ -1178,6 +1178,7 @@ private fun suggestionReasonText(reason: SuggestionReason): String = stringResou
     SuggestionReason.SKIN_LOW -> R.string.trsg_reason_skin
     SuggestionReason.FINGERS_RESTED -> R.string.trsg_reason_fingers_rested
     SuggestionReason.NO_FINGER_EQUIPMENT -> R.string.trsg_reason_no_finger_equipment
+    SuggestionReason.NO_FINGERS_INJURY -> R.string.trsg_reason_no_fingers_injury
     SuggestionReason.PULL_LONGER_AGO -> R.string.trsg_reason_pull_longer_ago
     SuggestionReason.LEGS_LONGER_AGO -> R.string.trsg_reason_legs_longer_ago
     SuggestionReason.LOW_ENERGY -> R.string.trsg_reason_low_energy
@@ -1290,6 +1291,13 @@ private fun suggestionReasonText(reason: SuggestionReason, state: TodayState): S
         weeklyTargetMeant(state.suggestion?.basedOn.orEmpty())?.let { w ->
             return stringResource(weeklyReasonRes(w), com.cruxcoach.android.ui.training.workouts.volumeAreaLabel(w.area))
         }
+    }
+    // The areas that are full: the line below may name another one with nothing done yet (#153).
+    val weekFull = state.suggestion?.weekFull.orEmpty()
+    if (reason == SuggestionReason.WEEK_VOLUME_FULL && weekFull.isNotEmpty()) {
+        val full = com.cruxcoach.athlete.logic.VolumeArea.entries.filter { it in weekFull }
+            .map { com.cruxcoach.android.ui.training.workouts.volumeAreaLabel(it) }.joinToString(", ")
+        return stringResource(R.string.trv_reason_week_full_area, full)
     }
     // A comeback stage says how to climb (owner 2026-10-20): its own words, and why lighter.
     val comebackStage = state.injuries.firstNotNullOfOrNull { i ->

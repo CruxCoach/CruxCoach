@@ -1,6 +1,7 @@
 package com.cruxcoach.android.ui.playlist
 
 import androidx.lifecycle.SavedStateHandle
+import com.cruxcoach.android.ui.board.endViewModels
 import com.cruxcoach.android.fakes.FakePersonalBoardRepository
 import com.cruxcoach.android.util.PlaylistShareLink
 import com.cruxcoach.data.repository.ListPlaybackAdvance
@@ -25,8 +26,14 @@ import org.junit.Test
 class PlaylistImportConfirmationTest {
     private val dispatcher = UnconfinedTestDispatcher()
 
+    /** Ended before Main goes away ([endViewModels]). */
+    private val built = mutableListOf<androidx.lifecycle.ViewModel>()
+
     @Before fun setUp() = Dispatchers.setMain(dispatcher)
-    @After fun tearDown() = Dispatchers.resetMain()
+    @After fun tearDown() {
+        endViewModels(built)
+        Dispatchers.resetMain()
+    }
 
     @Test
     fun `opening a valid app link previews without writing and confirmation persists once`() = runTest {
@@ -36,7 +43,7 @@ class PlaylistImportConfirmationTest {
             SavedStateHandle(mapOf("payload" to payload)),
             repo,
             dispatcher,
-        )
+        ).also { built += it }
 
         val preview = viewModel.state.value.preview
         assertNotNull(preview)
@@ -64,7 +71,7 @@ class PlaylistImportConfirmationTest {
             SavedStateHandle(mapOf("payload" to "damaged")),
             repo,
             dispatcher,
-        )
+        ).also { built += it }
 
         assertTrue(viewModel.state.value.error)
         assertEquals(null, viewModel.state.value.preview)

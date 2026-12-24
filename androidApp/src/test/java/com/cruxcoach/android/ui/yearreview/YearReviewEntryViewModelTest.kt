@@ -1,5 +1,6 @@
 package com.cruxcoach.android.ui.yearreview
 
+import com.cruxcoach.android.ui.board.endViewModels
 import com.cruxcoach.android.data.UserPreferences
 import com.cruxcoach.data.repository.AscentWithClimb
 import com.cruxcoach.domain.yearreview.YearReviewComputer
@@ -42,13 +43,19 @@ class YearReviewEntryViewModelTest {
     }
     private val preferences = mockk<UserPreferences> { every { yearReviewHiddenYears } returns MutableStateFlow(emptySet()) }
 
+    /** Ended before Main goes away ([endViewModels]). */
+    private val built = mutableListOf<androidx.lifecycle.ViewModel>()
+
     @Before fun setUp() = Dispatchers.setMain(UnconfinedTestDispatcher())
-    @After fun tearDown() = Dispatchers.resetMain()
+    @After fun tearDown() {
+        endViewModels(built)
+        Dispatchers.resetMain()
+    }
 
     @Test
     fun theDecemberCardReadsTheLogbookAgainOnlyAfterItChanged() {
         input = days(2026, 3)
-        val viewModel = YearReviewEntryViewModel(source, preferences)
+        val viewModel = YearReviewEntryViewModel(source, preferences).also { built += it }
         viewModel.checkCard()
         settle()
         // Scrolled back into view, back on the start screen: nothing new, nothing read.
@@ -68,7 +75,7 @@ class YearReviewEntryViewModelTest {
     fun theStatisticsReadAgainWhenTheyOpenAfterANewSession() {
         today = LocalDate(2026, 6, 10)
         input = days(2025, 10) + days(2026, 2)
-        val viewModel = YearReviewEntryViewModel(source, preferences)
+        val viewModel = YearReviewEntryViewModel(source, preferences).also { built += it }
         viewModel.startStats()
         await { viewModel.state.value.current?.volume?.climbingDays == 2 }
         viewModel.startStats()
@@ -85,7 +92,7 @@ class YearReviewEntryViewModelTest {
     fun aYearTappedWhileTheStatisticsReadStaysPicked() {
         today = LocalDate(2027, 1, 10)
         input = days(2025, 10) + days(2026, 10)
-        val viewModel = YearReviewEntryViewModel(source, preferences)
+        val viewModel = YearReviewEntryViewModel(source, preferences).also { built += it }
         viewModel.startStats()
         await { viewModel.state.value.selected?.year == 2026 }
 

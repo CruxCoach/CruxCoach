@@ -11,6 +11,7 @@ import com.cruxcoach.domain.board.ShinyWallVariant
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.coVerify
+import io.mockk.verify
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -133,6 +134,19 @@ class BleShareManagerTest {
         rackFlow.value = live.copy(layers = emptyList())
 
         coVerify(exactly = 1) { boardStateManager.clearLastClimb() }
+    }
+
+    @Test
+    fun `a no ends the request for the board at once, here and on the air`() = runTest(testDispatcher) {
+        sharingEnabledFlow.value = true
+        nearbyClimbsFlow.value = listOf(NearbyClimb("climb", 40, -50, 0L, "AA:01"))
+        manager.requestDisconnect()
+        assertTrue(manager.uiState.value.isRequestingDisconnect)
+        verify(exactly = 0) { climbAdvertiser.endDisconnectRequest() }
+
+        disconnectResponsesFlow.emit(false)
+        assertFalse(manager.uiState.value.isRequestingDisconnect)
+        verify(exactly = 1) { climbAdvertiser.endDisconnectRequest() }
     }
 
     @Test

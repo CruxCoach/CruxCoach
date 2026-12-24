@@ -97,6 +97,9 @@ class BoardClimbDetailLedRestartTest {
         syncStatus = "synced",
     )
 
+    /** Ended before Main goes away ([endViewModels]). */
+    private val built = mutableListOf<androidx.lifecycle.ViewModel>()
+
     @Before
     fun setUp() {
         Dispatchers.setMain(dispatcher)
@@ -136,9 +139,7 @@ class BoardClimbDetailLedRestartTest {
 
     @After
     fun tearDown() {
-        // Let the load's IO tail resume onto Main before Main goes away
-        // (see BoardClimbDetailOwnPublishTest).
-        Thread.sleep(200)
+        endViewModels(built)
         Dispatchers.resetMain()
     }
 
@@ -184,7 +185,7 @@ class BoardClimbDetailLedRestartTest {
             ledEffectsController = ledEffectsController,
             playbackCoordinator = playbackCoordinator,
             context = mockk<Context>(relaxed = true),
-        )
+        ).also { built += it }
         vm.state.first { !it.isLoading && it.climb != null }
         return vm
     }

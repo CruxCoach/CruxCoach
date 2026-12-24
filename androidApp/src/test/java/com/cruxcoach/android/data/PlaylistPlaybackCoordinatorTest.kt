@@ -1,5 +1,6 @@
 package com.cruxcoach.android.data
 
+import com.cruxcoach.android.ui.board.endScope
 import com.cruxcoach.android.ble.BoardBleConnection
 import com.cruxcoach.android.ble.ConnectionState
 import com.cruxcoach.android.ble.QueueItem
@@ -11,7 +12,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -89,14 +89,13 @@ class PlaylistPlaybackCoordinatorTest {
 
     @After
     fun tearDown() {
-        scope.cancel()
         // The queue manager's name-resolve collector hops through
-        // Dispatchers.IO; give that continuation a beat to observe the
+        // Dispatchers.IO; wait until that continuation has seen the
         // cancellation BEFORE resetMain(), otherwise it resumes onto a
         // torn-down Main and leaks UncaughtExceptionsBeforeTest into
         // whichever test runs next in this JVM (same race the
         // SessionQueueManagerTest tearDown comment describes).
-        Thread.sleep(50)
+        endScope(scope)
         Dispatchers.resetMain()
     }
 

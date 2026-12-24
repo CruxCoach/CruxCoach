@@ -53,6 +53,8 @@ interface PersonalBoardRepository {
     /** Every angle each climb was sent at, keyed by the climb uuid as the logbook stores it (aliases are not
      *  canonicalised here; the board DB knows them). Feeds the browser's "sent at another angle" row badge. */
     fun getUserSentClimbAngles(): Map<String, Set<Int>>
+    /** Every angle each climb was tried at, sent there or not, keyed like [getUserSentClimbAngles]. */
+    fun getUserTriedClimbAngles(): Map<String, Set<Int>>
     /** When each climb was last logged at [angle] — a send or an attempt, whichever is later — keyed by the
      *  climb uuid as the logbook stores it (aliases are not canonicalised here; the board DB knows them).
      *  The values are the logbook's `climbed_at` texts with one date-time separator, "T", so they order as

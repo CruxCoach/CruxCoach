@@ -22,6 +22,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /** What the wall games screen shows and offers in each state, without the view model. */
@@ -115,6 +116,16 @@ class WallGamesContentTest {
         show(idle, connected = false)
         compose.onNodeWithText("Not connected: screen only.").assertIsDisplayed()
         compose.onNodeWithTag("wall_games_start").assertIsDisplayed()
+    }
+
+    @Test fun `while a game runs at a large font the wall gets the room of the second way to connect`() {
+        RuntimeEnvironment.setFontScale(2f)
+        show(idle, connected = false)
+        compose.onNodeWithText("Connect board").assertIsDisplayed()
+        state = idle.copy(run = GameRun(GamePhase.RUNNING, elapsedMs = 12_300, step = 4, steps = 11))
+        compose.onNodeWithText("Not connected: screen only.").assertIsDisplayed()
+        compose.onNodeWithText("Connect board").assertDoesNotExist()
+        compose.onNodeWithTag("wall_games_connect").assertIsDisplayed()
     }
 
     @Test fun `the round's last Out can be undone from the result, a stopped round cannot`() {

@@ -48,13 +48,19 @@ class BoardCleaningViewModelTest {
     private val relay = mockk<CruxRelayManager> { every { state } returns relayState }
     private val log = mockk<BoardCleaningLog> { coEvery { load(any(), any()) } returns entries }
 
+    /** Ended before Main goes away ([endViewModels]). */
+    private val built = mutableListOf<androidx.lifecycle.ViewModel>()
+
     @Before fun setUp() = Dispatchers.setMain(UnconfinedTestDispatcher())
-    @After fun tearDown() = Dispatchers.resetMain()
+    @After fun tearDown() {
+        endViewModels(built)
+        Dispatchers.resetMain()
+    }
 
     private val remembered = MutableStateFlow(emptyList<RememberedBoardController>())
     private val preferences = mockk<UserPreferences> { every { rememberedBoards } returns remembered }
 
-    private fun viewModel() = BoardCleaningViewModel(connection, relay, log, preferences)
+    private fun viewModel() = BoardCleaningViewModel(connection, relay, log, preferences).also { built += it }
 
     @Test fun `the sheet names the board as the climber did`() = runTest {
         val viewModel = viewModel()

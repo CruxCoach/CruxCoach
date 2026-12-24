@@ -308,10 +308,11 @@ fun PaintBoxScreen(onBack: () -> Unit, onDownloadBoards: () -> Unit, viewModel: 
             { Text(stringResource(R.string.paintbox_board_changed)) }
         } else null,
         confirmButton = { TextButton(onClick = { askUnsaved = false; openSave(copy = false) }) { Text(stringResource(R.string.paintbox_save)) } },
-        dismissButton = { Row {
+        // No row of their own: the dialog wraps the buttons one by one, so none breaks at a large font.
+        dismissButton = {
             TextButton(onClick = { askUnsaved = false; runPending() }) { Text(stringResource(R.string.paintbox_discard)) }
             TextButton(onClick = { askUnsaved = false; cancelPending() }) { Text(stringResource(R.string.action_cancel)) }
-        } })
+        })
     switchTo?.let { picture -> AlertDialog(onDismissRequest = { switchTo = null },
         title = { Text(stringResource(R.string.paintbox_switch_board)) },
         text = { Text(stringResource(R.string.paintbox_switch_board_text,

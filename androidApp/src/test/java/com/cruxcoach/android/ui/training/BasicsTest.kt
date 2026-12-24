@@ -1,14 +1,17 @@
 package com.cruxcoach.android.ui.training
 
 import android.app.Application
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTouchInput
 import com.cruxcoach.android.ui.training.basics.BasicsGateViewModel
 import com.cruxcoach.android.ui.training.basics.BasicsScreen
 import com.cruxcoach.android.ui.training.basics.BasicsViewModel
@@ -110,6 +113,26 @@ class BasicsTest : AthleteScreenTest() {
         compose.onNodeWithTag("basics_age_y18_39").assertIsNotSelected()
         click("basics_done")
         compose.waitUntil(WAIT_MS) { repo.profile().coach.ageBand == AgeBand.UNDER_16 }
+    }
+
+    @Test
+    fun `a tap on the visible half of the cut last grade picks it`() {
+        val vm = loaded(BasicsViewModel(service))
+        render { BasicsScreen(onDone = {}, viewModel = vm) }
+        waitForTag("basics_page")
+        click("basics_grade")
+        waitForTag("basics_grade_list")
+        val list = compose.onNodeWithTag("basics_grade_list").fetchSemanticsNode().boundsInRoot
+        val cut = compose.onAllNodes(SemanticsMatcher("grade row") {
+                it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("basics_grade_item_") == true
+            })
+            .fetchSemanticsNodes().first { it.positionInRoot.y < list.bottom && it.positionInRoot.y + it.size.height > list.bottom }
+        val tag = cut.config[SemanticsProperties.TestTag]
+        val visible = list.bottom - cut.positionInRoot.y
+        compose.onNodeWithTag(tag).performTouchInput { click(Offset(centerX, visible / 2f)) }
+        compose.waitUntil(WAIT_MS) { compose.onAllNodes(hasTestTag("basics_grade_list")).fetchSemanticsNodes().isEmpty() }
+        click("basics_done")
+        compose.waitUntil(WAIT_MS) { repo.profile().coach.currentGrade == tag.removePrefix("basics_grade_item_") }
     }
 
     @Test

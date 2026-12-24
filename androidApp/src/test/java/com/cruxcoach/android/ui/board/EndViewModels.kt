@@ -2,6 +2,7 @@ package com.cruxcoach.android.ui.board
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
@@ -15,4 +16,9 @@ internal fun endViewModels(models: Collection<ViewModel>) {
     runBlocking {
         withTimeoutOrNull(5_000) { models.forEach { it.viewModelScope.coroutineContext.job.cancelAndJoin() } }
     }
+}
+
+/** The same for a scope a test made itself, with work of its own on the IO dispatcher (the shared queue). */
+internal fun endScope(scope: CoroutineScope) {
+    runBlocking { withTimeoutOrNull(5_000) { scope.coroutineContext.job.cancelAndJoin() } }
 }

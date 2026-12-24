@@ -77,6 +77,9 @@ class BoardClimbDetailLogbookFallbackTest {
     private val missingUuid = "a30d8042-aeea-42ce-8015-239016c87769"
     private val angle = 25
 
+    /** Ended before Main goes away ([endViewModels]). */
+    private val built = mutableListOf<androidx.lifecycle.ViewModel>()
+
     @Before
     fun setUp() {
         Dispatchers.setMain(dispatcher)
@@ -111,6 +114,7 @@ class BoardClimbDetailLogbookFallbackTest {
 
     @After
     fun tearDown() {
+        endViewModels(built)
         Dispatchers.resetMain()
     }
 
@@ -142,7 +146,7 @@ class BoardClimbDetailLogbookFallbackTest {
             ledEffectsController = mockk(relaxed = true),
             playbackCoordinator = mockk(relaxed = true),
             context = context,
-        )
+        ).also { built += it }
     }
 
     @Test

@@ -1,6 +1,8 @@
 package com.cruxcoach.athlete.logic
 
 import com.cruxcoach.athlete.catalog.ExerciseDefinition
+import com.cruxcoach.athlete.catalog.ExerciseKind
+import com.cruxcoach.athlete.catalog.LoadDomain
 import com.cruxcoach.athlete.model.Checkin
 import com.cruxcoach.athlete.model.Injury
 import com.cruxcoach.athlete.model.InjuryRegion
@@ -119,7 +121,10 @@ object InjuryAdvisor {
     private fun assessOne(def: ExerciseDefinition, injury: Injury): InjuryAdvice {
         if (injury.climbingPaused && def.needsClimbingWall) return InjuryAdvice(InjuryVerdict.AVOID, injury = injury)
         val region = injury.region
-        if (!loads(def, region)) return InjuryAdvice(InjuryVerdict.OK)
+        if (!loads(def, region)) {
+            return if (region == InjuryRegion.WRIST && isTwoHandHang(def)) InjuryAdvice(InjuryVerdict.CAUTION, injury = injury)
+            else InjuryAdvice(InjuryVerdict.OK)
+        }
         val oneSided = def.unilateral && region.limb && (injury.side == InjurySide.LEFT || injury.side == InjurySide.RIGHT)
         // The other side carries part of the load too (the straight arm of an archer push-up, the kneeling knee of a
         // child's pose): not "the healthy side only" where the injury rules the exercise out (issue #59 follow-up).
@@ -151,6 +156,24 @@ object InjuryAdvisor {
      */
     fun loads(def: ExerciseDefinition, region: InjuryRegion): Boolean =
         def.contraindications.any { it in region.bodyRegions } || def.domains.any { it in region.domains }
+
+    /**
+     * A hang on the fingers with both hands (max hangs, repeaters, the finger ramp): body weight goes through both
+     * wrists, although the catalogue lists the fingers only. With a wrist injury it is a caution at any severity
+     * (maintainer's decision), and the coach does not pick it by itself ([coachLeavesOut]).
+     */
+    fun isTwoHandHang(def: ExerciseDefinition): Boolean =
+        !def.unilateral && LoadDomain.FINGER in def.domains && (def.kind == ExerciseKind.HANG || def.kind == ExerciseKind.INTERVAL)
+
+    /**
+     * What the coach never picks by itself although the athlete may add it (with the caution of [assess]): two-hand
+     * hangs while a wrist hurts, until a comeback plan opens the wrist again.
+     */
+    fun coachLeavesOut(def: ExerciseDefinition, activeInjuries: List<Injury>): Boolean =
+        isTwoHandHang(def) && activeInjuries.any { injury ->
+            injury.isActive && injury.region == InjuryRegion.WRIST &&
+                !(Comeback.climbingLevel(injury) != null && (injury.plan?.stage ?: 0) >= REGION_OPEN_STAGE)
+        }
 
     /** From this comeback stage on, training outside the plan may load the injured spot again (marked). */
     const val FINGER_OPEN_STAGE = 5
