@@ -16,8 +16,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Opening the board DB gives free pages back. A `VACUUM` builds the new file in memory on Android, so with
- * several catalogues it would end the app, and again at the next start.
+ * Opening the board DB gives free pages back in steps, and never with a `VACUUM`: that builds the new file in memory
+ * on Android, so with several catalogues it would end the app, and again at the next start.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
@@ -32,14 +32,12 @@ class BoardDbFreePagesTest {
     }
 
     /** A file with [free] free pages before the app opens it; [autoVacuum] as SQLite numbers it. */
-    private fun leaveFreePages(autoVacuum: Int, free: Int, keptBytes: Long = 0) {
+    private fun leaveFreePages(autoVacuum: Int, free: Int) {
         file.parentFile?.mkdirs()
         SQLiteDatabase.openDatabase(
             file.path, null, SQLiteDatabase.CREATE_IF_NECESSARY or SQLiteDatabase.NO_LOCALIZED_COLLATORS,
         ).use { db ->
             db.rawQuery("PRAGMA auto_vacuum = $autoVacuum", null).use { it.moveToFirst() }
-            db.execSQL("CREATE TABLE filler(id INTEGER PRIMARY KEY, x BLOB)")
-            if (keptBytes > 0) db.execSQL("INSERT INTO filler(id, x) VALUES (1, zeroblob($keptBytes))")
             db.execSQL("CREATE TABLE gone(x BLOB)")
             db.execSQL("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < $free) INSERT INTO gone SELECT zeroblob(4000) FROM n")
             db.execSQL("DROP TABLE gone")
@@ -61,15 +59,9 @@ class BoardDbFreePagesTest {
     }
 
     @Test
-    fun `a small file is rewritten at once`() {
+    fun `a file that cannot shrink in steps is left alone`() {
         leaveFreePages(autoVacuum = 0, free = 2_000)
-        assertTrue(openedByTheApp("PRAGMA freelist_count") < 100)
-    }
-
-    @Test
-    fun `a large file is left alone`() {
-        leaveFreePages(autoVacuum = 0, free = 2_000, keptBytes = 130L * 1024 * 1024)
         assertTrue(openedByTheApp("PRAGMA freelist_count") > 1_500)
-        assertEquals(130L * 1024 * 1024, openedByTheApp("SELECT length(x) FROM filler"))
+        assertEquals(0L, openedByTheApp("PRAGMA auto_vacuum"))
     }
 }
