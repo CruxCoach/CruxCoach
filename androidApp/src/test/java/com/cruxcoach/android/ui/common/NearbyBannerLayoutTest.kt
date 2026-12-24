@@ -39,6 +39,7 @@ import com.cruxcoach.android.data.PlaylistPlaybackCoordinator
 import com.cruxcoach.android.data.PlaylistPlaybackState
 import com.cruxcoach.android.data.SessionRole
 import com.cruxcoach.android.data.SessionVisibility
+import com.cruxcoach.android.ui.board.LocalPlaylistBrowserCard
 import com.cruxcoach.android.ui.board.ScanContent
 import com.cruxcoach.android.ui.theme.CruxCoachTheme
 import io.mockk.every
@@ -192,6 +193,50 @@ class NearbyBannerLayoutTest {
         assertWhole("7a+ 40°")
         text(LONG).assertIsDisplayed()
         capture("session-de-320-large")
+    }
+
+    @Test fun `what another app put on the wall is named under the session line`() {
+        val other = session("Alpha").copy(externalBoardOverride = true)
+        show {
+            BleStatusChip(
+                BleShareUiState(ownSession = other, boardShowsInstead = BoardMismatch("uuid", 40, LONG, "7a+")), null, {}, null,
+            )
+            BleStatusChip(BleShareUiState(ownSession = other), null, {}, null)
+        }
+        assertWhole("7a+ 40°")
+        text(string(R.string.ble_external_board_override)).assertIsDisplayed()
+        capture("session-other-app-en-360")
+    }
+
+    @Composable
+    private fun PlaylistCard(name: String) = LocalPlaylistBrowserCard(
+        currentClimbName = name, currentClimbGrade = "6b+", currentIndex = 0, totalCount = 12, hasPrevious = false,
+        hasNext = true, canLight = true, onPrevious = {}, onLight = {}, onNext = {}, onOpen = {},
+    )
+
+    @Test fun `the own playlist's banner shows the grade`() {
+        show {
+            PlaylistCard("Alpha")
+            PlaylistCard(LONG)
+            WallShowsInstead(BoardMismatch("uuid", 40, LONG, "7a+"), tooBig = false)
+            WallShowsInstead(null, tooBig = true)
+        }
+        assertEquals(2, compose.onAllNodesWithText("6b+", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertWhole("7a+ 40°")
+        capture("playlist-en-360")
+    }
+
+    @Test @Config(qualifiers = "de-w320dp-h640dp-xhdpi")
+    fun `the own playlist's banner keeps the grade on a small phone with a large font`() {
+        RuntimeEnvironment.setFontScale(2f)
+        show {
+            PlaylistCard(LONG)
+            WallShowsInstead(BoardMismatch("uuid", 40, LONG, "7a+"), tooBig = false, nameLines = 2)
+            WallShowsInstead(null, tooBig = false)
+        }
+        assertWhole("6b+")
+        assertWhole("7a+ 40°")
+        capture("playlist-de-320-large")
     }
 
     @Test fun `the opened banner names the session climb's grade too`() {

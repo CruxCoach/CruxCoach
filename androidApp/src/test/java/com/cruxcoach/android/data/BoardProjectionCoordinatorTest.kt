@@ -49,8 +49,8 @@ class BoardProjectionCoordinatorTest {
 
         coordinator.onExternalBoardWrite(climb)
 
-        verify(exactly = 1) { queue.markExternalBoardWrite(null, 0) }
-        verify(exactly = 1) { queue.markExternalBoardWrite("external-climb", 35) }
+        verify(exactly = 1) { queue.markExternalBoardWrite(null, 0, true) }
+        verify(exactly = 1) { queue.markExternalBoardWrite("external-climb", 35, true) }
         // Identified against the selected board's catalogue, so recorded on it.
         coVerify(exactly = 1) { boardState.setLastClimb("external-climb", 35, true, KILTER_ORIGINAL) }
         verify(exactly = 1) {
@@ -85,8 +85,9 @@ class BoardProjectionCoordinatorTest {
             CompleteClimb(byteArrayOf(1), listOf(byteArrayOf(1)), 7L, 1),
         )
 
-        verify(exactly = 1) { queue.markExternalBoardWrite(null, 0) }
-        verify(exactly = 0) { queue.markExternalBoardWrite("private-climb", 40) }
+        verify(exactly = 1) { queue.markExternalBoardWrite(null, 0, true) }
+        // The own banner names it; the session keeps it from phones nearby.
+        verify(exactly = 1) { queue.markExternalBoardWrite("private-climb", 40, shared = false) }
         coVerify(exactly = 1) { boardState.setLastClimb("private-climb", 40, true, KILTER_ORIGINAL) }
         verify(exactly = 1) {
             advertiser.advertiseClimb("private-climb", 40, false, true, KILTER_ORIGINAL)

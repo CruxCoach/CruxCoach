@@ -23,7 +23,7 @@ object FramesBinaryCodec {
 
     private const val MULTI_FRAME_MAGIC: Byte = 0xFF.toByte()
     private const val REMOVAL_MARKER: Byte = 0xFE.toByte()
-    private const val BYTES_PER_ENTRY = 3
+    internal const val BYTES_PER_ENTRY = 3
 
     // Three disjoint entry shapes in delta- and range-format frame strings:
     //   p{id}r{role}  — delta-format hold

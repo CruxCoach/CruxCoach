@@ -73,7 +73,6 @@ fun BleStatusArea(
     val queueState by sessionQueueManager.state.collectAsStateWithLifecycle()
     val pendingSuccessor by sessionGattBridge.pendingSuccessorJoin.collectAsStateWithLifecycle()
     val isLocalPlaylist = queueState.isActive && queueState.isPlaylist
-    val currentPlaylistClimbName by sessionQueueManager.currentClimbName.collectAsStateWithLifecycle()
     val playback = LocalPlaylistPlayback.current
     val playbackState by playback.state.collectAsStateWithLifecycle()
     val displayState = if (isLocalPlaylist) state.copy(ownSession = null) else state
@@ -108,7 +107,9 @@ fun BleStatusArea(
     // session mini-player everywhere, not just in the board browser.
     if (isLocalPlaylist) {
         LocalPlaylistBrowserCard(
-            currentClimbName = currentPlaylistClimbName,
+            // Both from one lookup, so a grade never stands beside another climb's name.
+            currentClimbName = state.ownSession?.currentClimbName,
+            currentClimbGrade = state.ownSession?.currentClimbGrade,
             currentIndex = queueState.currentIndex,
             totalCount = queueState.queue.size,
             hasPrevious = playbackState.hasPrevious,
@@ -119,6 +120,10 @@ fun BleStatusArea(
             onNext = playback::next,
             onOpen = LocalOpenPlaylistPlayer.current,
         )
+        val tooBig = playbackState.currentClimbTooBig
+        if (tooBig || queueState.externalBoardOverride) {
+            WallShowsInstead(state.boardShowsInstead, tooBig, Modifier.padding(horizontal = 16.dp))
+        }
     }
 
     // Suppress on-board climb on detail screen:

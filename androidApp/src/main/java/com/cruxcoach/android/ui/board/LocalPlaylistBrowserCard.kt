@@ -31,9 +31,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.cruxcoach.android.R
+import com.cruxcoach.android.ui.common.ClimbLine
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
 import com.cruxcoach.android.ui.theme.OrangeAccent
 
@@ -41,6 +41,7 @@ import com.cruxcoach.android.ui.theme.OrangeAccent
 @Composable
 internal fun LocalPlaylistBrowserCard(
     currentClimbName: String?,
+    currentClimbGrade: String?,
     currentIndex: Int,
     totalCount: Int,
     hasPrevious: Boolean,
@@ -85,14 +86,14 @@ internal fun LocalPlaylistBrowserCard(
                     )
                 }
                 Spacer(Modifier.width(8.dp))
-                Text(
-                    currentClimbName ?: stringResource(R.string.playlist_player_title),
+                ClimbLine(
+                    name = currentClimbName ?: stringResource(R.string.playlist_player_title),
+                    detail = currentClimbGrade.orEmpty(),
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                Spacer(Modifier.width(4.dp))
                 if (currentIndex >= 0 && totalCount > 0) {
                     Text(
                         "${currentIndex + 1}/$totalCount",

@@ -118,6 +118,8 @@ data class SessionQueueState(
      *  frame to the local catalogue. Kept outside [queue]: an external app
      *  must never silently mutate the host's playlist. */
     val externalBoardClimb: QueueItem? = null,
+    /** False: [externalBoardClimb] stays on this phone, sharing with phones nearby is off. */
+    val externalBoardClimbShared: Boolean = true,
     /** Recoverable board identity/configuration failure from playlist delivery. */
     val boardMismatch: BoardConfigurationMismatch? = null,
     /** The last climb the board refused for more LEDs than it lights at once; the wall kept what it showed. */
@@ -143,6 +145,9 @@ data class SessionQueueState(
     /** What is physically projected, including an identified external write. */
     val projectedClimb: QueueItem?
         get() = if (externalBoardOverride) externalBoardClimb else currentClimb
+    /** [projectedClimb] as far as phones nearby may know it. */
+    val advertisedClimb: QueueItem?
+        get() = projectedClimb.takeUnless { externalBoardOverride && !externalBoardClimbShared }
 }
 
 /**
@@ -172,6 +177,8 @@ class SessionQueueManager(
     /** Private playlists are not session-advertised, so successful physical
      * projections use the normal nearby-climb channel instead. */
     private val climbAdvertiser: ClimbBleAdvertiser? = null,
+    /** Phones that light the wall through this one right now (CruxRelay). */
+    private val relayGuests: () -> Int = { 0 },
 ) {
     companion object {
         private const val TAG = "SessionQueueManager"
@@ -651,13 +658,14 @@ class SessionQueueManager(
     }
 
     /** Marks a successful raw relay write without adding it to the host queue. */
-    fun markExternalBoardWrite(climbUuid: String? = null, angle: Int = 0) {
+    fun markExternalBoardWrite(climbUuid: String? = null, angle: Int = 0, shared: Boolean = true) {
         if (_state.value.role != SessionRole.HOST) return
         lastSentClimbKey = null
         _state.update {
             it.copy(
                 externalBoardOverride = true,
                 externalBoardClimb = climbUuid?.let { uuid -> QueueItem(uuid, angle) },
+                externalBoardClimbShared = shared,
             )
         }
         onCurrentClimbChanged?.invoke()
@@ -1294,7 +1302,9 @@ class SessionQueueManager(
         // A playlist is driven by its host. Participants do not turn a
         // physically single-connect controller into the generic relay case:
         // the host's preference for the actual controller capacity decides.
-        hostingForOthers = false,
+        // Guests of the shared board do, as on the climb page: the next step
+        // of the playlist would take the wall from them.
+        hostingForOthers = relayGuests() > 0,
     )
 
     private fun markCurrentClimbProjected(key: String) {

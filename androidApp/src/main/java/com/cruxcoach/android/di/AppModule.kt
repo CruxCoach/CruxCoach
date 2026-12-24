@@ -611,6 +611,7 @@ object AppModule {
         userPreferences: UserPreferences,
         boardLayerManager: com.cruxcoach.android.ble.BoardLayerManager,
         climbAdvertiser: ClimbBleAdvertiser,
+        relayServer: RelayGattServer,
     ): SessionQueueManager {
         return SessionQueueManager(
             bleConnection = bleConnection,
@@ -619,6 +620,7 @@ object AppModule {
             userPreferences = userPreferences,
             boardLayerManager = boardLayerManager,
             climbAdvertiser = climbAdvertiser,
+            relayGuests = relayServer::getConnectedCount,
         )
     }
 
