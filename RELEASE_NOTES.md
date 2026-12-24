@@ -104,15 +104,28 @@ makers' apps count them.
 - Dates and times follow the app language everywhere.
 - Connecting to a board that is switched off or out of reach ends with "Connection failed" instead of
   stopping without a word.
-- Saving a draft while catalogues load says that it waits, and no longer fails afterwards. Stay in the editor
-  until then.
-- After a CSV or Excel export the message counts only what is in the file. Training, body and nutrition
-  data are in the JSON backup only.
-
-## Known issue
-- "Share offline" with very many catalogues can end the app on a phone with little memory while it gets
-  ready: seen with eight catalogues on a phone with 3 GB. With two it works. Nothing is lost. This is so since
-  0.2.1.
+- A draft you save or a climb you publish while catalogues load waits for them, also after you leave the
+  editor, and is no longer lost.
+- After an export the message says how many entries the file holds. Training, body and nutrition data are
+  in the JSON backup only.
+- A climb counts as sent only once the board has answered. After a failed connection the next search
+  starts at once.
+- The climb list and the logbook keep their place, and your own and community climbs show the same grade
+  in the list and on their page.
+- The coach plans no hangs with an injured wrist, and an injury no longer brings one-arm exercises above
+  your level.
+- Finger strength reads the same on every training page, and after a hard day the nutrients add up to the
+  energy target.
+- "Share offline" works with many catalogues also on a phone with little memory, where it could end the
+  app. The file is about half as large. Gyms and walls you receive no longer replace your own newer
+  details.
+- After you restore an online backup, the next one replaces the old file on the servers. The update page
+  says why an update was refused.
+- At a large font words no longer break without a hyphen, and many labels and buttons are no longer cut
+  off. The keyboard no longer covers the buttons of a dialog.
+- Shared images of the year in review name no day when "Show exact dates" is off.
+- The hold check of the board size lights your climb again afterwards. The editor uses the colours of your
+  board.
 
 ## Compatibility
 CruxCoach 0.2.6 requires Android 9 or newer, like 0.2.5, and works without Google services. It
