@@ -57,6 +57,7 @@ class BoardBrowserLastClimbedOrderTest {
         override fun canonicalizeClimbUuids(uuids: Collection<String>) =
             uuids.mapTo(linkedSetOf()) { aliases[it] ?: it }
     }
+    private val built = mutableListOf<BoardBrowserViewModel>()
     private val logs = FakePersonalBoardRepository()
     private val personal = object : PersonalBoardRepository by logs {
         override fun getUserLastClimbedAtAngle(angle: Long): Map<String, String> =
@@ -77,7 +78,10 @@ class BoardBrowserLastClimbedOrderTest {
         lastClimbed["latest"] = "2026-12-01T18:00:00"
     }
 
-    @After fun tearDown() = Dispatchers.resetMain()
+    @After fun tearDown() {
+        endViewModels(built)
+        Dispatchers.resetMain()
+    }
 
     @Test
     fun `it opens on the never climbed, the most popular first, then the longest ago`() {
@@ -191,6 +195,6 @@ class BoardBrowserLastClimbedOrderTest {
             playbackCoordinator = mockk(relaxed = true),
             climbNavState = ClimbNavigationState(),
             ledAnimationEngine = mockk(relaxed = true),
-        )
+        ).also { built += it }
     }
 }
