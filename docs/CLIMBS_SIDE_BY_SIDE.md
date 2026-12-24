@@ -23,7 +23,10 @@ its own layers in the controller ([QUANTUM_MULTI_CLIMB.md](QUANTUM_MULTI_CLIMB.m
   climb, swiping and logging leave the wall alone.
 - A climb that does not fit is shown before the press: the lamp says so and the
   taken holds have a ring. Nothing is sent and nothing waits.
-- The lamp of a lit climb turns that one off. The others are sent again without it.
+- The lamp of a lit climb turns that one off. The others are sent again without it,
+  and the plus goes on: the free place is for the next climb, nobody else's is taken.
+- With the plus on, the list shows only climbs that fit beside the lit ones. The plus
+  ends a search that found the lit climb, and sets the list to the angle of the wall.
 
 ## Colours
 
