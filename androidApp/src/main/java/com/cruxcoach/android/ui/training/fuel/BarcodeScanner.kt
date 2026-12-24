@@ -116,8 +116,8 @@ private fun openAppSettings(context: Context) {
     runCatching { (context.findActivity() ?: context).startActivity(intent) }
 }
 
-/** How long the camera may show nothing before the scanner says so. */
-private const val NO_PICTURE_MS = 2_000L
+/** How long the camera may show nothing before the scanner says so. Slow phones need two seconds just to open it. */
+private const val NO_PICTURE_MS = 3_500L
 
 /**
  * The camera behind the frame. [onPicture] says whether it shows anything: another app can hold it, and with the camera
