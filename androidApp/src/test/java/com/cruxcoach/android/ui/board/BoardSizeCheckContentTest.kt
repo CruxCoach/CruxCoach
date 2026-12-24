@@ -104,7 +104,6 @@ class BoardSizeCheckContentTest {
     }
 
     @Test fun `lit again, the button says for a moment that the holds went out`() {
-        compose.mainClock.autoAdvance = false
         val state = mutableStateOf(ask())
         compose.setContent {
             MaterialTheme {
@@ -116,8 +115,9 @@ class BoardSizeCheckContentTest {
                 )
             }
         }
-        compose.mainClock.advanceTimeBy(500)
+        compose.onNodeWithTag("board_size_check_relight").performScrollTo()
         compose.onNodeWithText("Nochmal leuchten lassen").assertExists()
+        compose.mainClock.autoAdvance = false
         compose.onNodeWithTag("board_size_check_relight").performClick()
         compose.mainClock.advanceTimeBy(500)
         compose.onNodeWithText("An Board gesendet").assertExists()

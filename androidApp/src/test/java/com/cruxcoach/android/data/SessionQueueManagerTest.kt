@@ -882,7 +882,7 @@ class SessionQueueManagerTest {
         every { userPreferences.moonBoardLedMode } returns flowOf(com.cruxcoach.domain.board.MoonBoardLedMode.BELOW)
         every { bleConnection.connectionState } returns MutableStateFlow(ConnectionState.CONNECTED)
         every { bleConnection.connectedBoardBrand } returns MutableStateFlow(BoardBrand.MOONBOARD)
-        val climb = moonBoardClimb("resolved")
+        val climb = moonBoardClimb("resolved").copy(frames = "p1r42p20r43p190r44")
         every { boardRepository.getClimbByUuid(any(), any()) } returns climb
         val shown = mutableListOf<List<com.cruxcoach.android.ble.WallClimb>>()
         coEvery { bleConnection.sendMoonBoardClimb(any(), any(), any(), shows = capture(shown)) } returns true
