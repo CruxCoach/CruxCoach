@@ -366,6 +366,7 @@ object PreferenceKeys {
     val SHINY_VARIANT_HINT_ANSWERED = stringSetPreferencesKey("shiny_variant_hint_answered")
     /** Years whose year-in-review card the user closed (#64); the review itself stays in the statistics. */
     val YEAR_REVIEW_HIDDEN_YEARS = stringSetPreferencesKey("year_review_hidden_years")
+    val YEAR_REVIEW_CARD_YEAR = intPreferencesKey("year_review_card_year")
     val BOARD_BRAND = stringPreferencesKey("board_brand")
     val SYNC_INTERVAL = stringPreferencesKey("sync_interval")
     val CLIMB_HISTORY_RETENTION_DAYS = intPreferencesKey("climb_history_retention_days")
@@ -675,6 +676,15 @@ class UserPreferences(
     /** Years whose year-in-review card was closed. */
     val yearReviewHiddenYears: Flow<Set<Int>> = dataStore.data.map { prefs ->
         prefs[PreferenceKeys.YEAR_REVIEW_HIDDEN_YEARS].orEmpty().mapNotNull { it.toIntOrNull() }.toSet()
+    }
+
+    /** The year the year-in-review card invited to when it was last worked out, null when to none. */
+    val yearReviewCardYear: Flow<Int?> = dataStore.data.map { it[PreferenceKeys.YEAR_REVIEW_CARD_YEAR] }
+
+    suspend fun setYearReviewCardYear(year: Int?) {
+        dataStore.edit { prefs ->
+            if (year == null) prefs.remove(PreferenceKeys.YEAR_REVIEW_CARD_YEAR) else prefs[PreferenceKeys.YEAR_REVIEW_CARD_YEAR] = year
+        }
     }
 
     suspend fun hideYearReviewCard(year: Int) {

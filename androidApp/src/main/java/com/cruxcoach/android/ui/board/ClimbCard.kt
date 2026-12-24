@@ -98,15 +98,22 @@ internal fun ClimbCard(
                     Surface(
                         color = zoneColorForDifficulty(climb.difficultyAverage ?: 0.0, zones),
                         shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.size(48.dp)
+                        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
                             Text(
                                 grade,
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = DarkBackground
                             )
+                            // The grade of another angle says which.
+                            climb.statsAngle?.let {
+                                Text("$it°", style = MaterialTheme.typography.labelSmall, color = DarkBackground)
+                            }
                         }
                     }
 

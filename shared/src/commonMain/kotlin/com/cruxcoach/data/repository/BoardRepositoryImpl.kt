@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.emptyFlow
+import kotlin.math.abs
 
 class BoardRepositoryImpl(
     private val database: BoardDatabase,
@@ -781,6 +782,19 @@ class BoardRepositoryImpl(
     override fun getDefaultProductSizeForBrand(boardBrand: String): Pair<Int, String>? =
         q.getDefaultProductSizeForBrand(boardBrand).executeAsOneOrNull()?.let { it.id.toInt() to it.name }
 
+    /** One row per climb: the graded one at or nearest to [angle]. The climb names the angle when it is another. */
+    private fun List<com.cruxcoach.db.board.Climb_browse>.onePerClimb(angle: Int): List<ClimbWithStats> =
+        groupBy { it.uuid }.values.map { rows ->
+            val row = rows.minWith(
+                compareBy<com.cruxcoach.db.board.Climb_browse>(
+                    { it.difficulty_average == null }, { abs(it.angle - angle) }, { it.angle },
+                ),
+            )
+            mapBrowse(row).copy(
+                statsAngle = row.angle.toInt().takeIf { it != angle && row.difficulty_average != null },
+            )
+        }
+
     override fun getCruxCoachClimbs(
         layoutId: Int, boardBrand: String, angle: Int, minDifficulty: Double, maxDifficulty: Double,
         minAscensionists: Int, climbType: ClimbTypeFilter, selProductSizeId: Int,
@@ -797,9 +811,7 @@ class BoardRepositoryImpl(
             minAscensionists.toLong(),
             hsmExcludedMask,
             selProductSizeId.toLong(),
-        ).executeAsList()
-            .groupBy { it.uuid }
-            .map { (_, rows) -> mapBrowse(rows.firstOrNull { it.angle == angle.toLong() } ?: rows.first()) }
+        ).executeAsList().onePerClimb(angle)
     }
 
     override fun getBoardSeshClimbs(
@@ -817,9 +829,7 @@ class BoardRepositoryImpl(
             minAscensionists.toLong(),
             hsmExcludedMask,
             selProductSizeId.toLong(),
-        ).executeAsList()
-            .groupBy { it.uuid }
-            .map { (_, rows) -> mapBrowse(rows.firstOrNull { it.angle == angle.toLong() } ?: rows.first()) }
+        ).executeAsList().onePerClimb(angle)
     }
 
     override fun getQuantumOfficialClimbs(
@@ -1718,12 +1728,7 @@ class BoardRepositoryImpl(
         // would surface under a DIFFERENT active board.
         val all = q.getClimbsByPubkey(pubkey).executeAsList()
             .filter { it.layout_id == layoutId.toLong() && it.board_brand == boardBrand }
-        val grouped = all.groupBy { it.uuid }
-        val target = preferredAngle.toLong()
-        return grouped.values.map { rows ->
-            val pick = rows.firstOrNull { it.angle == target } ?: rows.first()
-            mapBrowse(pick)
-        }
+        return all.onePerClimb(preferredAngle)
     }
 
     override fun getCommunitySetterStats(
