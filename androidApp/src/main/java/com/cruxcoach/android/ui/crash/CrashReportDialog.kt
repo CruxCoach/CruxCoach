@@ -33,9 +33,10 @@ import com.cruxcoach.android.ui.theme.OrangeAccent
 import kotlinx.coroutines.launch
 
 /**
- * @param onSend Suspend function that sends the crash report. Returns true on success.
+ * @param onSend Suspend function that hands the crash report over for sending. Returns true once it is queued.
  * @param onDismiss Called when user dismisses without sending (deletes report).
- * @param onSendResult Called after send attempt with success/failure.
+ * @param onSendResult Called after the send attempt instead of [onDismiss]: the caller closes the dialog, and
+ *  after a failure the report stays for the next launch.
  * @param onRememberChoice Called when "Nicht mehr fragen" is checked. Boolean = user chose to send (true) or not (false).
  */
 @Composable
@@ -105,7 +106,6 @@ internal fun CrashReportDialog(
                         }
                         isSending = false
                         onSendResult(success)
-                        onDismiss()
                     }
                 },
                 enabled = !isSending
