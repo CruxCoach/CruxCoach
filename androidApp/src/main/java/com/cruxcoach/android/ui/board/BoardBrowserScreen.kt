@@ -833,6 +833,7 @@ fun BoardBrowserScreen(
                     )
                 }
 
+                Box {
                 LazyColumn(
                     state = listState,
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
@@ -879,6 +880,14 @@ fun BoardBrowserScreen(
                             }
                         }
                     }
+                }
+                // The list below is still that of the search before.
+                if (state.isUpdating) {
+                    LinearProgressIndicator(
+                        color = OrangeAccent,
+                        modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter).testTag("board_list_updating"),
+                    )
+                }
                 }
             }
         }

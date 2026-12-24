@@ -37,8 +37,10 @@ import io.mockk.mockk
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -62,6 +64,8 @@ class BoardBrowserFilterCombinationsTest {
     private var boardSeshClimbs = emptyList<ClimbWithStats>()
     private var aliases = emptyMap<String, String>()
     private val searches = AtomicInteger()
+    private val holdReads = AtomicInteger()
+    private val climbChanges = MutableSharedFlow<Unit>()
 
     /** The whole-set queries as in SQL: rows without frames, at any angle, with or without a grade. */
     private val repository = object : BoardRepository by fake {
@@ -84,6 +88,18 @@ class BoardBrowserFilterCombinationsTest {
                 sortDirection, limit, offset, climbType, selProductSizeId, hsmExcludedMask, showUngraded,
             )
         }
+        override fun forEachFramesForHeatmap(
+            angle: Int, layoutId: Int, boardBrand: String, minDifficulty: Double, maxDifficulty: Double,
+            minAscensionists: Int, climbType: ClimbTypeFilter, selProductSizeId: Int, hsmExcludedMask: Long,
+            onClimb: (uuid: String, frames: String) -> Unit,
+        ) {
+            holdReads.incrementAndGet()
+            super.forEachFramesForHeatmap(
+                angle, layoutId, boardBrand, minDifficulty, maxDifficulty, minAscensionists, climbType, selProductSizeId,
+                hsmExcludedMask, onClimb,
+            )
+        }
+        override fun climbChanges() = climbChanges
         override fun getOwnClimbsForBrowse(pubkey: String, layoutId: Int, preferredAngle: Int, boardBrand: String) =
             ownClimbs.map { it.copy(frames = "") }
         override fun getCruxCoachClimbs(
@@ -232,6 +248,62 @@ class BoardBrowserFilterCombinationsTest {
         settle()
         assertEquals(before, searches.get())
         assertEquals(ClimbLogStatus.Attempted, viewModel.badge("name"))
+    }
+
+    @Test
+    fun `hold after hold is searched with one read of the catalogue`() {
+        fourClimbs()
+        val viewModel = viewModel()
+        viewModel.awaitClimbs("name+hold", "name", "hold", "neither")
+        viewModel.toggleHoldSearchSheet()
+        await("the read when the sheet opens") { holdReads.get() == 1 }
+        viewModel.toggleHoldSelection(HOLD)
+        await("the climbs with the hold") { viewModel.state.value.holdSearch.matchCount == 2 }
+        viewModel.toggleHoldSelection(9999)
+        await("no climb with both") { viewModel.state.value.holdSearch.run { !isSearching && matchCount == 0 } }
+        viewModel.toggleHoldSelection(9999)
+        await("the climbs with the hold again") { viewModel.state.value.holdSearch.matchCount == 2 }
+        viewModel.setHeatmapMode(HeatmapMode.GLOBAL)
+        await("the heat map") { viewModel.state.value.holdSearch.heatmapData.isNotEmpty() }
+        assertEquals(1, holdReads.get())
+
+        // A climb that came since is found.
+        fake.addClimbs(climb("new", "New", USES_HOLD))
+        runBlocking { climbChanges.emit(Unit) }
+        viewModel.toggleHoldSelection(9999)
+        viewModel.toggleHoldSelection(9999)
+        await("the new climb too") { viewModel.state.value.holdSearch.matchCount == 3 }
+        assertEquals(2, holdReads.get())
+    }
+
+    @Test
+    fun `hidden and logged climbs are counted out without reading the whole list`() {
+        fake.addClimbs(*(100 until 300).map { climb("c$it", "Climb $it", OTHER_HOLDS) }.toTypedArray())
+        personal.markIgnored("c290")
+        personal.markIgnored("c291")
+        personal.markIgnored("not on this board")
+        personal.markSent("c291")
+        personal.markSent("c292")
+        personal.markAttempted("c293")
+        val viewModel = viewModel()
+        await("the first page") { viewModel.state.value.climbs.size == 50 && !viewModel.state.value.isLoadingMore }
+        assertEquals(198L, viewModel.count())
+        viewModel.updateStatusFilter(setOf(ClimbStatusFilter.NEW))
+        await("the first new climbs") { viewModel.state.value.run { climbs.size == 50 && !isLoadingMore && !isUpdating } }
+        assertEquals(196L, viewModel.count())
+        viewModel.updateStatusFilter(setOf(ClimbStatusFilter.NEW, ClimbStatusFilter.ATTEMPTED))
+        await("the list with the tried climb") { viewModel.state.value.run { climbs.size == 50 && !isLoadingMore && !isUpdating } }
+        assertEquals(197L, viewModel.count())
+    }
+
+    private fun BoardBrowserViewModel.count(): Long {
+        settle()
+        val before = searches.get()
+        requestFilteredCount()
+        main.scheduler.advanceTimeBy(COUNT_PAUSE_MS)
+        await("the count") { state.value.filteredCount >= 0 }
+        assertEquals("pages read to count", before, searches.get())
+        return state.value.filteredCount
     }
 
     @Test
@@ -473,6 +545,7 @@ class BoardBrowserFilterCombinationsTest {
     }
 
     private companion object {
+        const val COUNT_PAUSE_MS = 1_000L
         const val TYPING_PAUSE_MS = 500L
         const val HOLD = 1100
         const val USES_HOLD = "p1079r12p1100r13p1200r14"

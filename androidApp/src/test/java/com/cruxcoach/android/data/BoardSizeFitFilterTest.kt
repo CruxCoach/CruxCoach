@@ -67,7 +67,7 @@ class BoardSizeFitFilterTest {
         driver = JdbcSqliteDriver("jdbc:sqlite:${dbFile.absolutePath}")
         BoardDatabase.Schema.create(driver)
         db = BoardDatabase(driver, climbsAdapter = Climbs.Adapter(framesAdapter = framesAdapter))
-        repo = BoardRepositoryImpl(db)
+        repo = BoardRepositoryImpl(db, driver)
 
         // The selected product_size whose frame the fit-EXISTS references.
         repo.upsertProductSize(

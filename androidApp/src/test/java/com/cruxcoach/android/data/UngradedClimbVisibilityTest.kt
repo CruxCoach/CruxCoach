@@ -65,7 +65,7 @@ class UngradedClimbVisibilityTest {
         driver = JdbcSqliteDriver("jdbc:sqlite:${dbFile.absolutePath}")
         BoardDatabase.Schema.create(driver)
         db = BoardDatabase(driver, climbsAdapter = Climbs.Adapter(framesAdapter = framesAdapter))
-        repo = BoardRepositoryImpl(db)
+        repo = BoardRepositoryImpl(db, driver)
 
         // Two graded catalogue climbs (easy + hard) and one Aurora-style
         // ungraded stub: difficulty NULL, quality NULL, 0 ascents — exactly
