@@ -34,6 +34,9 @@ import com.cruxcoach.domain.board.WallClimbColor
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -64,6 +67,9 @@ class BoardBrowserFilterCombinationsTest {
     private val searches = AtomicInteger()
     private var hasSize = true
 
+    /** Runs after logged uuids were read and before they are mapped to their climbs. */
+    @Volatile private var beforeMapping: () -> Unit = {}
+
     /** The whole-set queries as in SQL: rows without frames, at any angle, with or without a grade. */
     private val repository = object : BoardRepository by fake {
         override fun hasAnyClimbs() = true
@@ -71,8 +77,10 @@ class BoardBrowserFilterCombinationsTest {
         override fun getProductSize(id: Int, boardBrand: String) =
             if (hasSize) BoardSize(id.toLong(), 1L, "Size", -1000L, 1000L, -1000L, 1000L, null) else null
         override fun getPlacementLedMap(productSizeId: Int, boardBrand: String) = (1000..1300).associateWith { it }
-        override fun canonicalizeClimbUuids(uuids: Collection<String>) =
-            uuids.mapTo(linkedSetOf()) { aliases[it] ?: it }
+        override fun canonicalizeClimbUuids(uuids: Collection<String>): Set<String> {
+            beforeMapping()
+            return uuids.mapTo(linkedSetOf()) { aliases[it] ?: it }
+        }
         override fun searchClimbsSorted(
             angle: Int, layoutId: Int, boardBrand: String, minDifficulty: Double, maxDifficulty: Double,
             minAscensionists: Int, sortField: ClimbSortField, sortDirection: SortDirection, limit: Int, offset: Int,
@@ -206,6 +214,36 @@ class BoardBrowserFilterCombinationsTest {
         viewModel.refreshBoardData()
         await("the sent badges to go") { viewModel.badge("hold") == null && viewModel.badge("neither") == null }
         viewModel.awaitClimbs("name+hold", "name", "hold", "neither")
+    }
+
+    @Test
+    fun `a climb logged while the logs are being read keeps its badge`() {
+        fourClimbs()
+        val viewModel = viewModel()
+        viewModel.awaitClimbs("name+hold", "name", "hold", "neither")
+        settle()
+        // This read has the logs from before the send, and ends only after it.
+        val reading = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val first = AtomicBoolean(true)
+        beforeMapping = {
+            if (first.compareAndSet(true, false)) {
+                reading.countDown()
+                release.await(5, TimeUnit.SECONDS)
+            }
+        }
+        viewModel.refreshBoardData()
+        assertTrue(reading.await(5, TimeUnit.SECONDS))
+        personal.markSent("name")
+        viewModel.refreshBoardData()
+        await("the badge") { viewModel.badge("name") == ClimbLogStatus.Sent }
+        release.countDown()
+        settle()
+
+        // The next list is put together from what was kept.
+        viewModel.type("needle")
+        viewModel.awaitClimbs("name+hold", "name")
+        assertEquals(ClimbLogStatus.Sent, viewModel.badge("name"))
     }
 
     @Test
