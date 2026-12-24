@@ -11,6 +11,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -24,11 +27,14 @@ import com.cruxcoach.data.repository.AccessType
 import com.cruxcoach.data.repository.Adjustability
 import com.cruxcoach.domain.board.BoardBrand
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, qualifiers = "de-w411dp-h891dp")
@@ -135,6 +141,21 @@ class MapScreenLayoutTest {
         compose.onNodeWithTag("map_brand_menu").assertIsDisplayed()
         compose.onNodeWithTag("map_brand_tension").performClick()
         assertEquals(BoardBrand.TENSION, toggled)
+    }
+
+    @Test
+    @Config(qualifiers = "de-w320dp-h640dp")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `at the largest font the number of places goes below the brand's name`() {
+        RuntimeEnvironment.setFontScale(2f)
+        show()
+        compose.onNodeWithTag("map_brand_chip").performClick()
+        val row = compose.onNodeWithTag("map_brand_tension").fetchSemanticsNode().boundsInRoot
+        val name = compose.onNode(hasText(BoardBrand.TENSION.displayName) and hasAnyAncestor(hasTestTag("map_brand_tension")), useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+        val count = compose.onNode(hasText("1") and hasAnyAncestor(hasTestTag("map_brand_tension")), useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+        assertTrue("$row $name $count", count.top >= name.bottom)
     }
 
     @Test

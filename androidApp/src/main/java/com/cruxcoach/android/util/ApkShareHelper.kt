@@ -121,6 +121,8 @@ object ApkShareHelper {
             // artifact it is not adopted as a persistent cache.
             LocalApkServer.V2_SNAPSHOT_NAME,
             LocalApkServer.V2_COMPRESSED_SNAPSHOT_NAME,
+            LocalApkServer.SNAPSHOT_NAME + COMPACT_SUFFIX,
+            LocalApkServer.V2_SNAPSHOT_NAME + COMPACT_SUFFIX,
             "${LocalApkServer.V2_SNAPSHOT_NAME}-wal",
             "${LocalApkServer.V2_SNAPSHOT_NAME}-shm",
             LocalApkServer.SHINYWALL_SHARE_NAME,
@@ -184,8 +186,8 @@ object ApkShareHelper {
  *     -wal pair into the main file (cannot stay partial, unlike on the
  *     live DB) and drops the snapshot back to a single file;
  *  2. [LocalShareSchema.SNAPSHOT_SCRUB] removes the sender's private rows;
- *  3. VACUUM rewrites the file so the scrubbed rows are not recoverable
- *     from free pages.
+ *  3. [LocalShareSnapshotCompactor] rewrites the file so the scrubbed rows
+ *     are not recoverable from free pages.
  *
  * File-level + internal so the Robolectric share test can exercise it
  * directly against a seeded DB file.
@@ -198,10 +200,15 @@ internal fun scrubAndCompactBoardDbSnapshot(snapshot: File, includeQuantum: Bool
     try {
         // This file is a throwaway private copy, rebuilt from scratch for
         // every share session — durability against a crash is worthless, so
-        // skip the fsync storm. This is what turns the VACUUM of an ~85 MB
-        // multi-catalogue DB from minutes into seconds on phone flash.
+        // skip the fsync storm, and once the WAL is folded the journal too.
         db.rawQuery("PRAGMA synchronous=OFF", null).use { it.moveToFirst() }
         db.rawQuery("PRAGMA journal_mode=DELETE", null).use { it.moveToFirst() }
+        db.rawQuery("PRAGMA journal_mode=OFF", null).use { it.moveToFirst() }
+        // The live DB is auto_vacuum=FULL: every scrub statement would move
+        // pages to shrink a file that is rewritten right afterwards.
+        db.rawQuery("PRAGMA auto_vacuum=INCREMENTAL", null).use { it.moveToFirst() }
+        LocalShareSnapshotCompactor.useOwnPageCache(db)
+        LocalShareSnapshotCompactor.dropSecondaryIndexes(db)
         val statements = if (includeQuantum) {
             com.cruxcoach.android.data.LocalShareSchema.V2_SNAPSHOT_SCRUB
         } else {
@@ -212,13 +219,21 @@ internal fun scrubAndCompactBoardDbSnapshot(snapshot: File, includeQuantum: Bool
         for (statement in statements) {
             db.execSQL(statement)
         }
-        db.execSQL("VACUUM")
     } finally {
         db.close()
     }
     File(snapshot.path + "-wal").delete()
     File(snapshot.path + "-shm").delete()
+    val compact = File(snapshot.path + COMPACT_SUFFIX)
+    LocalShareSnapshotCompactor.compact(snapshot, compact)
+    if (!snapshot.delete() || !compact.renameTo(snapshot)) {
+        compact.delete()
+        throw IOException("Could not replace the board snapshot with its compacted file")
+    }
 }
+
+/** The compacted copy while it is written, next to the snapshot it replaces. */
+internal const val COMPACT_SUFFIX = ".compact"
 
 /**
  * HTTP server that serves an HTML landing page, the APK, and optionally the
@@ -243,6 +258,7 @@ class LocalApkServer(
     /** The last imported Shiny Wall catalogue (ShinyWallCatalogueStore). Offered
      *  to v2 receivers as a family artifact, never inside the board snapshot. */
     private val shinyWallCatalogue: File? = null,
+    private val usableSpace: (File) -> Long = File::getUsableSpace,
 ) {
 
     private var serverSocket: ServerSocket? = null
@@ -251,7 +267,7 @@ class LocalApkServer(
     private val clientLock = Any()
     private val clientSockets = linkedSetOf<Socket>()
 
-    /** Snapshot lifecycle. The build (copy + scrub + VACUUM of an ~85 MB DB)
+    /** Snapshot lifecycle. The build (copy, scrub and rewrite of up to 750 MB)
      *  can take minutes on a phone, so /board.db must NEVER block on it —
      *  while BUILDING the request is answered 503 + Retry-After and the
      *  receiver polls. FAILED re-arms on the next request, so transient
@@ -316,6 +332,11 @@ class LocalApkServer(
         }
     }
 
+    /** Bytes missing on this phone to prepare the catalogues, null once they fit. Set by the last build. */
+    @Volatile private var missingSpace: Long? = null
+
+    /** The catalogues cannot be offered for want of [missingSpace], or (null) can again. */
+    var onMissingSpace: ((missingBytes: Long?) -> Unit)? = null
     var onAutoShutdown: (() -> Unit)? = null
     var onReceiverComplete: (() -> Unit)? = null
     /** Fires once before this session starts snapshot work or a large file. */
@@ -465,7 +486,7 @@ class LocalApkServer(
         }
         scheduleAutoShutdown(autoShutdownMs)
 
-        // Do not start the potentially minutes-long copy/VACUUM/gzip pass yet.
+        // Do not start the potentially minutes-long copy/rewrite/gzip pass yet.
         // A fresh-install receiver needs the APK first, and doing both against
         // the same phone storage made that download dramatically slower and
         // more likely to outlive an ordinary client's local-only Wi-Fi stay.
@@ -680,7 +701,10 @@ class LocalApkServer(
             "status",
             when {
                 boardDbFile == null || !boardDbFile.exists() -> "unavailable"
-                else -> if (view.state == SnapState.READY) "ready" else "preparing"
+                view.state == SnapState.READY -> "ready"
+                // Said once a build has found it out; a new request tries again.
+                view.state == SnapState.FAILED && missingSpace != null -> "unavailable"
+                else -> "preparing"
             },
         )
         if (view.state == SnapState.READY &&
@@ -1068,7 +1092,7 @@ class LocalApkServer(
      * is the only connection, so that checkpoint provably completes.
      *
      * The same private pass runs [LocalShareSchema.SNAPSHOT_SCRUB] and
-     * VACUUMs, so the served file is a single, complete, draft-free
+     * rewrites it, so the served file is a single, complete, draft-free
      * SQLite database.
      *
      * @return the snapshot, or null when it could not be produced —
@@ -1085,6 +1109,7 @@ class LocalApkServer(
         val snapWal = File(snap.path + "-wal")
         val snapShm = File(snap.path + "-shm")
         return try {
+            requireSpaceForSnapshot(live, snap)
             var copiedFingerprint: SourceFingerprint? = null
             val db = android.database.sqlite.SQLiteDatabase.openDatabase(
                 live.absolutePath, null,
@@ -1117,7 +1142,7 @@ class LocalApkServer(
             }
             scrubAndCompactBoardDbSnapshot(snap, includeQuantum = v2)
             // Compression happens only after SQLite has folded the copied WAL,
-            // scrubbed private rows and VACUUMed the result. Therefore both
+            // scrubbed private rows and rewritten the result. Therefore both
             // hashes describe one immutable, internally consistent snapshot.
             ShareCompression.gzip(snap, compressed)
             val schemaVersion = android.database.sqlite.SQLiteDatabase.openDatabase(
@@ -1156,6 +1181,7 @@ class LocalApkServer(
                     }
                 }
             }
+            reportMissingSpace(null)
             BuiltSnapshot(
                 raw = snap,
                 compressed = compressed,
@@ -1170,6 +1196,8 @@ class LocalApkServer(
             )
         } catch (e: Exception) {
             Log.w("LocalApkServer", "board-DB snapshot failed — refusing to serve the live file", e)
+            // A disk that filled up on the way counts the same as one that was too full to begin.
+            if (isOutOfSpace(e)) reportMissingSpace((e as? OutOfSpace)?.missingBytes ?: spaceForSnapshot(live) / 4)
             snap.delete()
             snapWal.delete()
             snapShm.delete()
@@ -1178,8 +1206,36 @@ class LocalApkServer(
         }
     }
 
+    private class OutOfSpace(val missingBytes: Long) : IOException("$missingBytes bytes short for the board snapshot")
+
+    /** The copy and its rewritten form stand side by side for a moment; the second has no lookup
+     *  indexes and is a good half of the first. The compressed file follows when the copy is gone. */
+    private fun spaceForSnapshot(live: File): Long {
+        val size = live.length() + File(live.path + "-wal").length()
+        return size + size * 3 / 4 + LocalTransferLimits.RESERVE_BYTES
+    }
+
+    private fun requireSpaceForSnapshot(live: File, snap: File) {
+        val dir = snapshotDir ?: return
+        // Leftovers of an earlier try make room.
+        File(snap.path + COMPACT_SUFFIX).delete()
+        val missing = spaceForSnapshot(live) - (usableSpace(dir) + snap.length())
+        if (missing > 0) throw OutOfSpace(missing)
+    }
+
+    private fun isOutOfSpace(error: Throwable): Boolean = generateSequence(error) { it.cause }.any {
+        it is OutOfSpace || it is android.database.sqlite.SQLiteFullException ||
+            (it as? android.system.ErrnoException)?.errno == android.system.OsConstants.ENOSPC
+    }
+
+    private fun reportMissingSpace(missingBytes: Long?) {
+        val before = missingSpace
+        missingSpace = missingBytes
+        if (before != missingBytes) onMissingSpace?.invoke(missingBytes)
+    }
+
     /**
-     * Reuses the expensive scrub/VACUUM/gzip result across share sessions.
+     * Reuses the expensive scrub/rewrite/gzip result across share sessions.
      * The cache is accepted only when every live SQLite file attribute still
      * matches the point at which the consistent main/WAL pair was copied.
      */

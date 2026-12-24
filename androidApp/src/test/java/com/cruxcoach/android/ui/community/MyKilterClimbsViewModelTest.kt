@@ -1,6 +1,7 @@
 package com.cruxcoach.android.ui.community
 
 import app.cash.turbine.test
+import com.cruxcoach.android.ui.board.endViewModels
 import com.cruxcoach.android.community.OwnKilterClimbPublisher
 import com.cruxcoach.android.ui.board.OwnPublishFeedback
 import com.cruxcoach.data.repository.BoardRepository
@@ -40,6 +41,9 @@ class MyKilterClimbsViewModelTest {
     private val unpublishedUuid = "11111111-aaaa-bbbb-cccc-000000000001"
     private val publishedUuid = "22222222-aaaa-bbbb-cccc-000000000002"
 
+    /** Ended before Main goes away ([endViewModels]). */
+    private val built = mutableListOf<androidx.lifecycle.ViewModel>()
+
     @Before
     fun setUp() {
         Dispatchers.setMain(dispatcher)
@@ -53,9 +57,7 @@ class MyKilterClimbsViewModelTest {
 
     @After
     fun tearDown() {
-        // Let IO-tail resumptions land while Main is still installed (see
-        // BoardClimbDetailOwnPublishTest.tearDown for the rationale).
-        Thread.sleep(200)
+        endViewModels(built)
         Dispatchers.resetMain()
     }
 
@@ -81,7 +83,7 @@ class MyKilterClimbsViewModelTest {
     private fun buildViewModel() = MyKilterClimbsViewModel(
         ownClimbPublisher = ownClimbPublisher,
         boardRepository = boardRepository,
-    )
+    ).also { built += it }
 
     @Test
     fun list_showsOwnAuthoredClimbs_withPublishState() = runTest {

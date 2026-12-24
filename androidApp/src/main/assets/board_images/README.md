@@ -51,6 +51,10 @@ Kilter Board app (2.11.3, 2026-11). The older copy showed placeholder discs at
 24 positions on the lower rows, where the current image shows the real holds.
 Its grey background was levelled to black, like the other Homewall images.
 
+`board_28.webp` (Original 16x12) has much lighter holds in its source than the
+other Original sizes and was hard to see on a light background. Its holds were
+darkened to the same average grey.
+
 ## Rights holder
 
 The Kilter Board product, its hardware layouts, and the official layout
@@ -168,6 +172,10 @@ configurations are CruxCoach-created renders. The PNG plate/layer bundles for
 MoonBoard 2010 and Mini MoonBoard 2025 are exceptions: they were extracted
 unchanged from the official MoonBoard Android app (`1.3.56`) because those
 complete configurations were not present in the existing asset pipeline.
+
+The Masters 2019 render showed holds of another set in the cells E2, J2 and E3.
+Since 2026-12 it shows a hold in the colour of the right set there (#74); the
+exact shape and rotation of these three holds are approximate.
 
 CruxCoach holds the rights to its own image files, but not to the underlying
 board designs or the official 2010/2025 PNGs. The MoonBoard product, hardware

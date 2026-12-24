@@ -12,6 +12,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -26,6 +27,7 @@ import com.cruxcoach.android.R
 import com.cruxcoach.android.data.BoardConstants
 import com.cruxcoach.android.data.GradeScale
 import com.cruxcoach.android.data.HistoryRetention
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.common.BleStatusArea
 import com.cruxcoach.android.ui.common.RestTimerBannerSlot
 import com.cruxcoach.android.ui.common.SyncStatusBannerSlot
@@ -158,16 +160,9 @@ fun BoardClimbHistoryScreen(
     }
 }
 
-private val retentionOptions = listOf(
-    HistoryRetention.OFF to "Aus",
-    HistoryRetention.DAYS_30 to "30 Tage",
-    HistoryRetention.DAYS_90 to "90 Tage",
-    HistoryRetention.DAYS_365 to "365 Tage",
-)
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun RetentionSelectorRow(
+internal fun RetentionSelectorRow(
     selected: HistoryRetention,
     onSelect: (HistoryRetention) -> Unit
 ) {
@@ -177,11 +172,16 @@ private fun RetentionSelectorRow(
             .padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        retentionOptions.forEach { (retention, label) ->
+        HistoryRetention.entries.forEach { retention ->
             FilterChip(
                 selected = selected == retention,
                 onClick = { onSelect(retention) },
-                label = { Text(label) },
+                label = {
+                    Text(
+                        if (retention == HistoryRetention.OFF) stringResource(R.string.history_retention_off)
+                        else stringResource(R.string.history_retention_days, retention.days)
+                    )
+                },
                 colors = FilterChipDefaults.filterChipColors(
                     selectedContainerColor = CruxCoachDesign.colors.brandAccentContainer,
                     selectedLabelColor = CruxCoachDesign.colors.onBrandAccentContainer
@@ -209,8 +209,9 @@ private fun boardLabel(boardBrand: String, layoutId: Long?): String {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun HistoryEntryCard(
+internal fun HistoryEntryCard(
     entry: ClimbHistoryEntry,
     gradeScale: GradeScale,
     isSelected: Boolean,
@@ -224,6 +225,15 @@ private fun HistoryEntryCard(
         GradeDisplayHelper.formatDifficulty(it, gradeScale)
     } ?: "?"
     val brandLabel = boardLabel(entry.boardBrand, entry.layoutId)
+    // At a large font the date joins the line below: beside the name it left the name a few letters.
+    val dateBelow = LocalDensity.current.fontScale >= 1.3f
+    val date: @Composable () -> Unit = {
+        Text(
+            formatDate(entry.recordedAt),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -266,10 +276,10 @@ private fun HistoryEntryCard(
                     entry.climbName,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
-                    maxLines = 1,
+                    maxLines = if (dateBelow) 2 else 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
                         "${entry.angle}°",
                         style = MaterialTheme.typography.bodySmall,
@@ -280,15 +290,14 @@ private fun HistoryEntryCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (dateBelow) date()
                 }
             }
 
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                formatDate(entry.recordedAt),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            if (!dateBelow) {
+                Spacer(modifier = Modifier.width(8.dp))
+                date()
+            }
         }
     }
 }

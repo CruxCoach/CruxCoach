@@ -64,10 +64,10 @@ class TopicDraft(open: Boolean = false, title: String = "", body: String = "", m
 
     companion object {
         val Saver = listSaver<TopicDraft, String>(
-            save = { d -> listOf(d.open.toString(), d.title.text, d.body.text, d.sentCount.toString(), d.restoredId.orEmpty()) + d.mentions.flatMap { listOf(it.pubkey, it.label) } },
+            save = { d -> listOf(d.open.toString(), LongTexts.save(d.title.text), LongTexts.save(d.body.text), d.sentCount.toString(), d.restoredId.orEmpty()) + d.mentions.flatMap { listOf(it.pubkey, it.label) } },
             restore = { s ->
                 TopicDraft(
-                    open = s[0].toBoolean(), title = s[1], body = s[2], sentCount = s[3].toIntOrNull() ?: 0, restoredId = s[4].ifEmpty { null },
+                    open = s[0].toBoolean(), title = LongTexts.restore(s[1]), body = LongTexts.restore(s[2]), sentCount = s[3].toIntOrNull() ?: 0, restoredId = s[4].ifEmpty { null },
                     mentions = s.drop(5).chunked(2).filter { it.size == 2 }.map { (pubkey, label) -> MentionCandidate(pubkey, label) },
                 )
             },

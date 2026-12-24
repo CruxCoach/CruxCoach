@@ -30,6 +30,7 @@ import com.cruxcoach.android.data.BoardSizeCheckPoints
 import com.cruxcoach.android.ui.board.BoardSizeCheckLink
 import com.cruxcoach.android.ui.board.BoardSizeCheckRequest
 import com.cruxcoach.android.ui.board.BoardSizeCheckSheet
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.data.repository.BoardSize
 import com.cruxcoach.domain.board.BoardBrand
 import com.cruxcoach.domain.board.MoonBoardVariant
@@ -301,6 +302,7 @@ internal fun BoardSelectionDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { BoardSelectionDialogTitle(onFindViaGym) },
+        textScrolls = false,
         text = {
             Column(
                 modifier = Modifier

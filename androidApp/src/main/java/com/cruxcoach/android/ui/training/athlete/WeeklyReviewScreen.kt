@@ -213,7 +213,9 @@ class WeeklyReviewViewModel @Inject constructor(
                     avg(checkins.map { it.skin })?.let { R.string.trt_q_skin to it },
                     avg(checkins.map { it.fingers })?.let { R.string.trt_q_fingers to it },
                 ),
-                pausedDays = ConsistencyStreak.weeksFrom(emptySet(), repo.pauses(), end.coerceAtMost(today), 1).firstOrNull()?.pausedDays ?: 0,
+                pausedDays = ConsistencyStreak.daysOffPaused(
+                    (climbDays + workoutDays).mapNotNull { runCatching { kotlinx.datetime.LocalDate.parse(it) }.getOrNull() }.toSet(),
+                    repo.pauses(), start, end.coerceAtMost(today)),
             )
         }
     }

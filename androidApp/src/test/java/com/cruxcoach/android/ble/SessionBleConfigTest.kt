@@ -66,17 +66,16 @@ class SessionBleConfigTest {
         val source = readSourceFile("ClimbBleAdvertiser.kt")
 
         // Verify startAdvertisingSet is called with scanResponse (not null)
-        // Pattern: adv.startAdvertisingSet(params, advData, scanResponse, null, null, ...
         assertTrue(
             "startAdvertisingSet must use scanResponse variable (not null literal) as 3rd argument.\n" +
                 "Samsung drops ADV_IND results when SCAN_RSP is missing.",
-            source.contains("adv.startAdvertisingSet(params, advData, scanResponse,")
+            source.contains("startAdvertisingSet(advertisingParameters(connectable = true), data, scanResponse,")
         )
 
         // Verify scanResponse is built (not hardcoded null)
         assertTrue(
             "buildSessionScanResponse must be called to create non-null scan response",
-            source.contains("buildSessionScanResponse(")
+            source.contains("sessionSet.show(advData, scanResponse)")
         )
     }
 
@@ -133,29 +132,6 @@ class SessionBleConfigTest {
             source.contains(".setConnectable(true)"))
         assertTrue("Session advertising must use setScannable(true)",
             source.contains(".setScannable(true)"))
-    }
-
-    // ===== Source code invariant: stopSessionAdvertisingInternal before new set =====
-
-    @Test
-    fun `advertiseSession calls stopSessionAdvertisingInternal before starting new set`() {
-        val source = readSourceFile("ClimbBleAdvertiser.kt")
-
-        // Find the advertiseSession method and verify stopSessionAdvertisingInternal
-        // is called before startAdvertisingSet
-        val methodStart = source.indexOf("fun advertiseSession(")
-        val stopCall = source.indexOf("stopSessionAdvertisingInternal()", methodStart)
-        val startCall = source.indexOf("adv.startAdvertisingSet(", methodStart)
-
-        assertTrue("stopSessionAdvertisingInternal must exist in advertiseSession",
-            stopCall > methodStart)
-        assertTrue("startAdvertisingSet must exist in advertiseSession",
-            startCall > methodStart)
-        assertTrue(
-            "stopSessionAdvertisingInternal() must be called BEFORE startAdvertisingSet() " +
-                "to prevent 'callback instance already associated' crash during BT recovery race",
-            stopCall < startCall
-        )
     }
 
     // ===== Source code invariant: climb advertising suppressed during session =====

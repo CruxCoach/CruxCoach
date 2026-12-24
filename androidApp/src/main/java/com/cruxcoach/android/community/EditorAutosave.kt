@@ -1,6 +1,7 @@
 package com.cruxcoach.android.community
 
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
@@ -55,30 +56,40 @@ class EditorAutosave @Inject constructor(
     }
 
     suspend fun load(boardKey: String): AutosaveSnapshot? {
-        val prefs = store.data.firstOrNull() ?: return null
-        val holds = prefs[holdsKey(boardKey)] ?: return null
-        val savedAt = prefs[savedAtKey(boardKey)] ?: return null
+        return store.data.firstOrNull()?.snapshot(boardKey)
+    }
+
+    private fun Preferences.snapshot(boardKey: String): AutosaveSnapshot? {
+        val holds = this[holdsKey(boardKey)] ?: return null
+        val savedAt = this[savedAtKey(boardKey)] ?: return null
         return AutosaveSnapshot(
             state = ClimbEditorState(
                 selectedHolds = decodeHolds(holds),
-                name = prefs[nameKey(boardKey)].orEmpty(),
-                description = prefs[descKey(boardKey)].orEmpty(),
-                setterGradeId = prefs[gradeKey(boardKey)],
-                angle = prefs[angleKey(boardKey)],
+                name = this[nameKey(boardKey)].orEmpty(),
+                description = this[descKey(boardKey)].orEmpty(),
+                setterGradeId = this[gradeKey(boardKey)],
+                angle = this[angleKey(boardKey)],
             ),
             savedAtEpochMs = savedAt,
         )
     }
 
     suspend fun clear(boardKey: String) {
-        store.edit { prefs ->
-            prefs.remove(holdsKey(boardKey))
-            prefs.remove(nameKey(boardKey))
-            prefs.remove(descKey(boardKey))
-            prefs.remove(gradeKey(boardKey))
-            prefs.remove(angleKey(boardKey))
-            prefs.remove(savedAtKey(boardKey))
-        }
+        store.edit { it.removeSlot(boardKey) }
+    }
+
+    /** Clears the slot of a climb that is written now, unless the editor went on to another state since. */
+    suspend fun clearIfHolding(boardKey: String, written: ClimbEditorState) {
+        store.edit { prefs -> if (prefs.snapshot(boardKey)?.state?.sameClimbAs(written) == true) prefs.removeSlot(boardKey) }
+    }
+
+    private fun MutablePreferences.removeSlot(boardKey: String) {
+        remove(holdsKey(boardKey))
+        remove(nameKey(boardKey))
+        remove(descKey(boardKey))
+        remove(gradeKey(boardKey))
+        remove(angleKey(boardKey))
+        remove(savedAtKey(boardKey))
     }
 
     /**

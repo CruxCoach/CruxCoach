@@ -64,6 +64,7 @@ import com.cruxcoach.android.ui.common.InfoHeading
 import com.cruxcoach.android.data.SyncInterval
 import com.cruxcoach.android.nostr.SignerMode
 import com.cruxcoach.android.ui.board.sync.BoardSyncInlineCard
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.common.BackupKeyWarningCard
 import com.cruxcoach.android.ui.theme.*
 import com.cruxcoach.domain.board.BoardBrand

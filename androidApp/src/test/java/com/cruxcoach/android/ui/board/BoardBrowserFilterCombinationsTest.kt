@@ -34,6 +34,9 @@ import com.cruxcoach.domain.board.WallClimbColor
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -62,17 +65,22 @@ class BoardBrowserFilterCombinationsTest {
     private var boardSeshClimbs = emptyList<ClimbWithStats>()
     private var aliases = emptyMap<String, String>()
     private val searches = AtomicInteger()
+    private var hasSize = true
+
+    /** Runs after logged uuids were read and before they are mapped to their climbs. */
+    @Volatile private var beforeMapping: () -> Unit = {}
 
     /** The whole-set queries as in SQL: rows without frames, at any angle, with or without a grade. */
     private val repository = object : BoardRepository by fake {
         override fun hasAnyClimbs() = true
         override fun hasClimbsForBrand(boardBrand: String) = true
-        /** Without a size every return to the list counts as a board switch and reads it again. */
         override fun getProductSize(id: Int, boardBrand: String) =
-            BoardSize(id.toLong(), 1L, "Size", -1000L, 1000L, -1000L, 1000L, null)
+            if (hasSize) BoardSize(id.toLong(), 1L, "Size", -1000L, 1000L, -1000L, 1000L, null) else null
         override fun getPlacementLedMap(productSizeId: Int, boardBrand: String) = (1000..1300).associateWith { it }
-        override fun canonicalizeClimbUuids(uuids: Collection<String>) =
-            uuids.mapTo(linkedSetOf()) { aliases[it] ?: it }
+        override fun canonicalizeClimbUuids(uuids: Collection<String>): Set<String> {
+            beforeMapping()
+            return uuids.mapTo(linkedSetOf()) { aliases[it] ?: it }
+        }
         override fun searchClimbsSorted(
             angle: Int, layoutId: Int, boardBrand: String, minDifficulty: Double, maxDifficulty: Double,
             minAscensionists: Int, sortField: ClimbSortField, sortDirection: SortDirection, limit: Int, offset: Int,
@@ -181,11 +189,19 @@ class BoardBrowserFilterCombinationsTest {
         personal.markAttempted("name")
         personal.markSent("hold")
         personal.markSent("neither", angle = 25)
+        personal.markAttempted("name+hold", angle = 30)
         val viewModel = viewModel()
         viewModel.awaitClimbs("name+hold", "name", "hold", "neither")
         assertEquals(ClimbLogStatus.Attempted, viewModel.badge("name"))
         assertEquals(ClimbLogStatus.Sent, viewModel.badge("hold"))
         assertEquals(ClimbLogStatus.SentElsewhere(listOf(25), listOf(25)), viewModel.badge("neither"))
+        assertEquals(ClimbLogStatus.TriedElsewhere(listOf(30), listOf(30)), viewModel.badge("name+hold"))
+        settle()
+
+        personal.attemptedLogs.removeAll { it.second == 30L }
+        viewModel.refreshBoardData()
+        await("the badge of the other angle to go") { viewModel.badge("name+hold") == null }
+        assertEquals(ClimbLogStatus.Attempted, viewModel.badge("name"))
         settle()
 
         personal.attemptedLogs.clear()
@@ -198,6 +214,36 @@ class BoardBrowserFilterCombinationsTest {
         viewModel.refreshBoardData()
         await("the sent badges to go") { viewModel.badge("hold") == null && viewModel.badge("neither") == null }
         viewModel.awaitClimbs("name+hold", "name", "hold", "neither")
+    }
+
+    @Test
+    fun `a climb logged while the logs are being read keeps its badge`() {
+        fourClimbs()
+        val viewModel = viewModel()
+        viewModel.awaitClimbs("name+hold", "name", "hold", "neither")
+        settle()
+        // This read has the logs from before the send, and ends only after it.
+        val reading = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val first = AtomicBoolean(true)
+        beforeMapping = {
+            if (first.compareAndSet(true, false)) {
+                reading.countDown()
+                release.await(5, TimeUnit.SECONDS)
+            }
+        }
+        viewModel.refreshBoardData()
+        assertTrue(reading.await(5, TimeUnit.SECONDS))
+        personal.markSent("name")
+        viewModel.refreshBoardData()
+        await("the badge") { viewModel.badge("name") == ClimbLogStatus.Sent }
+        release.countDown()
+        settle()
+
+        // The next list is put together from what was kept.
+        viewModel.type("needle")
+        viewModel.awaitClimbs("name+hold", "name")
+        assertEquals(ClimbLogStatus.Sent, viewModel.badge("name"))
     }
 
     @Test
@@ -232,6 +278,22 @@ class BoardBrowserFilterCombinationsTest {
         settle()
         assertEquals(before, searches.get())
         assertEquals(ClimbLogStatus.Attempted, viewModel.badge("name"))
+    }
+
+    @Test
+    fun `a board without a size keeps its list on the way back from a climb`() {
+        hasSize = false
+        fake.addClimbs(*(100 until 220).map { climb("c$it", "Climb $it", OTHER_HOLDS) }.toTypedArray())
+        val viewModel = viewModel()
+        await("the first page") { viewModel.state.value.run { climbs.size == 50 && !isLoadingMore } }
+        viewModel.loadMore()
+        await("the second page") { viewModel.state.value.run { climbs.size == 100 && !isLoadingMore } }
+        settle()
+        val before = searches.get()
+        viewModel.refreshBoardData()
+        settle()
+        assertEquals(before, searches.get())
+        assertEquals(100, viewModel.state.value.climbs.size)
     }
 
     @Test

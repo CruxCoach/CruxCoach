@@ -5,6 +5,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -21,6 +22,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /** What the wall games screen shows and offers in each state, without the view model. */
@@ -43,6 +45,7 @@ class WallGamesContentTest {
         override fun stop() { calls += "stop" }
         override fun reset() = Unit
         override fun setKnotPlayers(players: Int) { calls += "players:$players" }
+        override fun knotUndoEnd() { calls += "undo" }
     }
 
     private val board = WallGameBoard(
@@ -113,6 +116,40 @@ class WallGamesContentTest {
         show(idle, connected = false)
         compose.onNodeWithText("Not connected: screen only.").assertIsDisplayed()
         compose.onNodeWithTag("wall_games_start").assertIsDisplayed()
+    }
+
+    @Test fun `while a game runs at a large font the wall gets the room of the second way to connect`() {
+        RuntimeEnvironment.setFontScale(2f)
+        show(idle, connected = false)
+        compose.onNodeWithText("Connect board").assertIsDisplayed()
+        state = idle.copy(run = GameRun(GamePhase.RUNNING, elapsedMs = 12_300, step = 4, steps = 11))
+        compose.onNodeWithText("Not connected: screen only.").assertIsDisplayed()
+        compose.onNodeWithText("Connect board").assertDoesNotExist()
+        compose.onNodeWithTag("wall_games_connect").assertIsDisplayed()
+    }
+
+    @Test fun `the round's last Out can be undone from the result, a stopped round cannot`() {
+        val ended = KnotRun(
+            KnotPhase.FINISHED,
+            climbers = listOf(KnotClimber(out = true, part = 0), KnotClimber(held = 1, part = 1)),
+            winner = 1,
+            endUndoable = true,
+        )
+        show(idle.copy(game = WallGame.KNOT, knot = KnotState(run = ended)))
+        compose.onNodeWithText("Undo").performClick()
+        assertEquals(listOf("undo"), calls)
+        state = idle.copy(game = WallGame.KNOT, knot = KnotState(run = ended.copy(winner = null, stopped = true, endUndoable = false)))
+        compose.onNodeWithTag("knot_undo_end").assertDoesNotExist()
+    }
+
+    @Test fun `the Bluetooth button says whether the board is connected`() {
+        show(idle)
+        compose.onNodeWithTag("wall_games_connect").assertContentDescriptionEquals("Board connected")
+    }
+
+    @Test fun `without a connection the Bluetooth button offers one`() {
+        show(idle, connected = false)
+        compose.onNodeWithTag("wall_games_connect").assertContentDescriptionEquals("Connect board")
     }
 
     @Test fun `knot without a field for this many players keeps the stepper to go back to fewer`() {

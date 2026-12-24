@@ -65,6 +65,8 @@ enum class SuggestionReason {
     SKIN_LOW,
     FINGERS_RESTED,
     NO_FINGER_EQUIPMENT,
+    /** The place has what finger training needs, but an injury rules out all of it. */
+    NO_FINGERS_INJURY,
     PULL_LONGER_AGO,
     LEGS_LONGER_AGO,
     LOW_ENERGY,
@@ -323,6 +325,8 @@ data class SessionSuggestion(
      * youth rules, a comeback).
      */
     val heldBack: SuggestionFocus? = null,
+    /** The areas [SuggestionReason.WEEK_VOLUME_FULL] is about: another area of the week may still be at zero (#153). */
+    val weekFull: Set<VolumeArea> = emptySet(),
 ) {
     /** The whole session in minutes, the board part included. */
     val totalMinutes: Int get() = estimatedMinutes + (boardPlan?.minutes ?: 0)
@@ -362,6 +366,8 @@ object SessionSuggester {
      * grow. A 90-minute day listed 14 exercises ("+ 9 more", render review 2026-10-16).
      */
     const val MAX_GROWN_EXERCISES = 8
+    /** From this difficulty on, one-sided work without weights has one arm or leg carry the whole body ([tooHardForOneSide]). */
+    private const val HARD_ON_ONE_SIDE = 4
 
     /** Mutable working state of one suggestion. */
     private class Ctx(val input: SuggestionInput) {
@@ -371,6 +377,8 @@ object SessionSuggester {
         val evidence = mutableListOf<Evidence>()
         /** A planned board day the coach held back for tired fingers or skin ([SessionSuggestion.heldBack]). */
         var heldBack: SuggestionFocus? = null
+        /** The areas the week had no room for ([SessionSuggestion.weekFull]). */
+        val weekFull = mutableSetOf<VolumeArea>()
         val coach get() = input.coach
     }
 
@@ -613,7 +621,7 @@ object SessionSuggester {
         if (focus == SuggestionFocus.FINGER_STRENGTH && !hasFingerMain) {
             val replacement = when {
                 guard.restrictFinger && guard.reason != null -> guard.reason
-                else -> SuggestionReason.NO_FINGER_EQUIPMENT
+                else -> noFingerReason(input)
             }
             val kept = reasons.filter { it != SuggestionReason.FINGERS_RESTED }
             reasons.clear()
@@ -624,6 +632,30 @@ object SessionSuggester {
         }
         return result
     }
+
+    /**
+     * Why a finger day found no finger exercise: an injury that rules it out, a way back that keeps the hard hangs out
+     * for now, or nothing at the place to train them on.
+     */
+    private fun noFingerReason(input: SuggestionInput): SuggestionReason {
+        val place = CatalogFilter(ownedEquipment = if (input.profile.equipmentConfigured) input.profile.equipment
+            else setOf(EquipmentV2.NONE, EquipmentV2.MAT), withoutClimbing = true)
+        val there = input.catalog.all.filter { fits(Slot.FINGER_MAIN, it, fingerFocus = true) && place.matches(it) }
+        val level = level(input, SuggestionFocus.FINGER_STRENGTH)
+        val left = there.filter { def ->
+            val verdict = InjuryAdvisor.assess(def, input.injuries).verdict
+            verdict != InjuryVerdict.AVOID && !InjuryAdvisor.coachLeavesOut(def, input.injuries) && !tooHardForOneSide(input, def, verdict, level)
+        }
+        val back = input.returnState
+        return when {
+            there.isNotEmpty() && left.isEmpty() -> SuggestionReason.NO_FINGERS_INJURY
+            back != null && back.noMaxFinger && left.any { ReadinessModifiers.isMaxFinger(it) } -> returnReason(back)
+            else -> SuggestionReason.NO_FINGER_EQUIPMENT
+        }
+    }
+
+    private fun returnReason(back: ReturnState): SuggestionReason =
+        if (back.reason == ReturnReason.FINGER_INJURY_HEALED) SuggestionReason.RETURN_FINGER else SuggestionReason.RETURN_AFTER_BREAK
 
     // ── Weekly volume plan ───────────────────────────────────────────
 
@@ -770,7 +802,7 @@ object SessionSuggester {
             val sets = setsFor(left - (reserved[area] ?: 0.0))
             if (sets != item.sets) {
                 // Without the planned climbing more would have fitted.
-                if (setsFor(left) > sets) forClimbing = true else full = true
+                if (setsFor(left) > sets) forClimbing = true else { full = true; ctx.weekFull += area }
             }
             if (sets == 0) continue
             out += item.copy(sets = sets)
@@ -896,7 +928,7 @@ object SessionSuggester {
                         withFocusAreas(slotsFor(SuggestionFocus.FINGER_STRENGTH), SuggestionFocus.FINGER_STRENGTH, areas, ctx), budget, planned, weekly = false)
                     val hasFingerMain = result.routine.items.any { !it.warmup && ctx.input.catalog[it.slug]?.category == ExerciseCategoryV2.FINGER }
                     // No hangboard or block at this place: say so and train the rest.
-                    if (hasFingerMain) result else { reasons.add(0, SuggestionReason.NO_FINGER_EQUIPMENT); pullPush() }
+                    if (hasFingerMain) result else { reasons.add(0, noFingerReason(ctx.input)); pullPush() }
                 }
             }
             SuggestionFocus.PULL_PUSH, SuggestionFocus.LEGS_CORE ->
@@ -1088,6 +1120,7 @@ object SessionSuggester {
         var fingerRemoved = 0
         var guardRemoved = 0
         val youth = guard.kind == GuardrailKind.YOUTH
+        val template = planned.startsWith("builtin:")
         val safe = routine.items.filter { item ->
             val def = input.catalog.fallbackFor(item.slug)
             val verdict = InjuryAdvisor.assess(def, input.injuries).verdict
@@ -1095,6 +1128,8 @@ object SessionSuggester {
                 else verdict != InjuryVerdict.AVOID
             val fingerOk = item.warmup || fingerBlock == null || LoadDomain.FINGER !in def.domains
             when {
+                // In a workout of the athlete's own a two-hand hang stays with a sore wrist (added by hand, with its caution).
+                template && InjuryAdvisor.coachLeavesOut(def, input.injuries) -> { injuryRemoved++; false }
                 !injuryOk || (climbingPaused && def.needsClimbingWall) -> { injuryRemoved++; false }
                 !fingerOk -> { fingerRemoved++; false }
                 youth && !item.warmup && restrictedByGuard(def) -> { guardRemoved++; false }
@@ -1103,7 +1138,7 @@ object SessionSuggester {
         }
         // A starter workout is a template, not the athlete's own plan: it is fitted to the place and to what the
         // athlete knows ([fitTemplate]); what finds no replacement counts as removed. Own workouts stay as built.
-        val kept = if (planned.startsWith("builtin:")) fitTemplate(input, safe, SuggestionFocus.PLANNED) else safe
+        val kept = if (template) fitTemplate(input, safe, SuggestionFocus.PLANNED) else safe
         val removed = injuryRemoved + fingerRemoved + guardRemoved + (safe.size - kept.size)
         if (kept.any { !it.warmup } && removed * 2 <= routine.items.size) {
             reasons.add(0, why)
@@ -1131,6 +1166,8 @@ object SessionSuggester {
                 if (fitted != items) reasons += SuggestionReason.SHORTENED_TO_TIME
                 items = fitted
             }
+            // The ramp on the hangboard goes with the hangs; a template then gets another warm-up, an own workout stays its own.
+            items = withoutIdleWarmups(routine.items, items, input.catalog, input.takeIf { template }, SuggestionFocus.PLANNED)
             val r = routine.copy(id = "suggestion", items = items, builtinKey = "suggestion")
             return finish(ctx, SuggestionFocus.PLANNED, r, planned)
         }
@@ -1145,7 +1182,8 @@ object SessionSuggester {
 
     /** The fixed warm-up before climbing, fitted to the athlete ([fitTemplate]); the wall is there on a climbing day. */
     private fun climbingWarmup(input: SuggestionInput): List<RoutineItem> =
-        fitTemplate(input, BuiltinRoutines.byKey(BuiltinRoutines.WARMUP_BOARD)?.items.orEmpty().filter { it.slug !in input.excluded },
+        fitTemplate(input, BuiltinRoutines.byKey(BuiltinRoutines.WARMUP_BOARD)?.items.orEmpty()
+            .filter { it.slug !in input.excluded && !InjuryAdvisor.coachLeavesOut(input.catalog.fallbackFor(it.slug), input.injuries) },
             SuggestionFocus.BOARD_DAY, alsoThere = setOf(EquipmentV2.WALL))
 
     /**
@@ -1325,6 +1363,7 @@ object SessionSuggester {
         // taper week keeps the build week's exercises with fewer sets.
         if (grow) items = growToBudget(ctx, focus, items, budgetMinutes, growSlots(focus))
         if (training) items = applyBlock(ctx, items)
+        val picked = items
         if (weekly && focus in WEEKLY_FOCI) {
             val capped = capToWeeklyRoom(ctx, items)
             val minimum = if (switchFocus) MIN_WORK_SETS else MIN_OTHER_KIND_SETS
@@ -1334,6 +1373,7 @@ object SessionSuggester {
                 val other = otherWeeklyFocus(ctx, focus)?.takeIf { switchFocus }
                 if (other != null) {
                     ctx.reasons.removeAll(FOCUS_CHOICE_REASONS)
+                    ctx.weekFull.clear()
                     ctx.evidence.removeAll { it is Evidence.WeeklyTarget }
                     ctx.reasons.remove(SuggestionReason.WEEKLY_TARGET)
                     ctx.reasons.add(0, SuggestionReason.WEEKLY_TARGET)
@@ -1344,6 +1384,7 @@ object SessionSuggester {
                 // After a switch, the area that called for it no longer explains the day.
                 if (!switchFocus) { ctx.reasons.remove(SuggestionReason.WEEKLY_TARGET); ctx.evidence.removeAll { it is Evidence.WeeklyTarget } }
                 ctx.reasons.remove(SuggestionReason.WEEK_VOLUME_FULL)
+                ctx.weekFull.clear()
                 ctx.reasons.remove(SuggestionReason.WEEK_VOLUME_CLIMBING_AHEAD)
                 ctx.reasons.add(0, SuggestionReason.WEEK_VOLUME_DONE)
                 return build(ctx, SuggestionFocus.MOBILITY_RECOVERY, List(4) { Slot.MOBILITY }, min(budgetMinutes, EASY_MINUTES), planned,
@@ -1353,7 +1394,7 @@ object SessionSuggester {
         }
         val fitted = fitToBudget(items, budgetMinutes, input.catalog)
         if (fitted != items) ctx.reasons += SuggestionReason.SHORTENED_TO_TIME
-        return finish(ctx, focus, routineOf(focus, fitted), planned)
+        return finish(ctx, focus, routineOf(focus, withoutIdleWarmups(picked, fitted, input.catalog, input, focus)), planned)
     }
 
     /** What chose the first kind of training or trimmed it; gone once the week turns the day to the other kind. */
@@ -1459,12 +1500,12 @@ object SessionSuggester {
         // Re-entry applies to every path — generated, planned, board warm-up, add-on — after all other rules.
         val back = input.returnState
         val routine = if (back == null) routine else {
-            ctx.reasons += if (back.reason == ReturnReason.FINGER_INJURY_HEALED) SuggestionReason.RETURN_FINGER
-                else SuggestionReason.RETURN_AFTER_BREAK
+            ctx.reasons += returnReason(back)
             ctx.evidence.add(0, Evidence.Return(back))
-            routine.copy(items = routine.items.mapNotNull { item ->
+            val eased = routine.items.mapNotNull { item ->
                 ReturnToTraining.applyToItem(item, input.catalog.fallbackFor(item.slug), back)
-            })
+            }
+            routine.copy(items = withoutIdleWarmups(routine.items, eased, input.catalog, input, focus))
         }
         val boardPlan = if (back == null || boardPlan == null || !back.noMaxFinger) boardPlan else {
             // The first board sessions back are volume, not limit: shorter, no maximal attempts.
@@ -1503,6 +1544,7 @@ object SessionSuggester {
             boardPlan = boardPlan,
             addOn = addOn,
             heldBack = ctx.heldBack,
+            weekFull = ctx.weekFull.toSet(),
         )
     }
 
@@ -1623,6 +1665,7 @@ object SessionSuggester {
                 val allowed = if (focus == SuggestionFocus.INJURY_SAFE) verdict == InjuryVerdict.OK || verdict == InjuryVerdict.ONE_SIDE_ONLY
                     else verdict != InjuryVerdict.AVOID
                 def.slug !in taken && def.slug !in input.excluded && fits(slot, def, fingerFocus) && filter.matches(def) && allowed &&
+                    !InjuryAdvisor.coachLeavesOut(def, input.injuries) && !tooHardForOneSide(input, def, verdict, level) &&
                     (slot != Slot.WARMUP || warmupFits(def, mains)) &&
                     !(guard.restrictFinger && slot != Slot.WARMUP && restrictedByGuard(def)) &&
                     // No easier/harder neighbour of a pick, and for main work nothing else from its chain.
@@ -1667,6 +1710,15 @@ object SessionSuggester {
         }
         return result
     }
+
+    /**
+     * An injury never makes the training harder: with one side hurt, the hang, lock-off or pull-up on one arm (or the
+     * pistol squat) can be all that is left for a slot, and [ceiling] would then take it above the athlete's [level].
+     * The coach leaves the slot empty instead, unless the athlete knows the exercise.
+     */
+    private fun tooHardForOneSide(input: SuggestionInput, def: ExerciseDefinition, verdict: InjuryVerdict, level: Int): Boolean =
+        verdict == InjuryVerdict.ONE_SIDE_ONLY && def.load != LoadMode.EXTERNAL && def.difficulty >= HARD_ON_ONE_SIDE &&
+            def.difficulty > level && !ExerciseFamiliarity.isKnown(input, def)
 
     /** Not above the athlete's level, while anything fits. */
     private fun ceiling(list: List<ExerciseDefinition>, level: Int): List<ExerciseDefinition> =
@@ -1721,6 +1773,30 @@ object SessionSuggester {
         val gear = gear(def)
         if (def.load == LoadMode.NONE || gear.isEmpty()) return true
         return mains.any { m -> m.equipment.any { it in gear } }
+    }
+
+    /**
+     * A warm-up on equipment goes with the exercise it prepares: when the week, the time, a way back from a break or
+     * the athlete takes that exercise out of [before], the ramp on the hangboard does not stay behind alone (#153).
+     * Only what fitted before and no longer does counts; the fixed warm-up before climbing has no exercise after it
+     * and stays. Was it the session's only warm-up, another one for what is left comes in ([input] given).
+     */
+    private fun withoutIdleWarmups(
+        before: List<RoutineItem>, after: List<RoutineItem>, catalog: ExerciseCatalog, input: SuggestionInput?, focus: SuggestionFocus,
+    ): List<RoutineItem> {
+        fun mains(items: List<RoutineItem>) = items.filter { !it.warmup }.map { catalog.fallbackFor(it.slug) }
+        val had = mains(before)
+        val has = mains(after)
+        val idle = after.filter { it.warmup && catalog.fallbackFor(it.slug).let { def -> warmupFits(def, had) && !warmupFits(def, has) } }
+        if (idle.isEmpty()) return after
+        val left = after.filter { it !in idle }
+        if (input == null || has.isEmpty() || left.any { it.warmup }) return left
+        val group = familiarityGroup(input, focus)
+        val instead = swapCandidates(input, after, idle.first(), focus).filter { fits(Slot.WARMUP, it, fingerFocus = false) }
+            .let { all -> all.filter { !ExerciseFamiliarity.countsAsNew(input, it) }.ifEmpty { all } }
+            .maxWithOrNull(compareBy<ExerciseDefinition> { score(input, it, Slot.WARMUP, focus, has, group) }.thenBy { it.slug }) ?: return left
+        val item = WorkoutPlanner.itemFor(instead)
+        return listOf(item.copy(warmup = true, sets = min(item.sets, 4))) + left
     }
 
     private fun score(
@@ -1874,7 +1950,7 @@ object SessionSuggester {
             candidates.firstOrNull { it.slug == original.harder }?.let { Alternative(it, harder = true, variant = true) },
         )
         val chain = chainAll.filter { it.def.slug !in input.resting }
-        val rest = candidates.filter { c -> chain.none { it.def.slug == c.slug } }
+        val rest = sameJob(original, item, candidates).filter { c -> chain.none { it.def.slug == c.slug } }
             .sortedWith(compareBy<ExerciseDefinition> { it.slug in input.resting }
                 .thenByDescending { score(input, it, slot, focus, mains, group) }.thenBy { it.slug })
         // Device review 2026-10-16: a diamond push-up got only harder push-ups. An easier one comes first when the
@@ -1921,6 +1997,16 @@ object SessionSuggester {
             .firstOrNull()?.first
     }
 
+    /**
+     * Balance work is for one joint: the wrist curl does not stand in for the shoulder rotation, though both are
+     * "antagonists" (#153). Of [candidates] the ones that train a structure of [original] too; all of them where the
+     * catalogue names none or nothing else is left.
+     */
+    private fun sameJob(original: ExerciseDefinition, item: RoutineItem, candidates: List<ExerciseDefinition>): List<ExerciseDefinition> {
+        if (item.warmup || original.category != ExerciseCategoryV2.ANTAGONIST || original.domains.isEmpty()) return candidates
+        return candidates.filter { c -> c.domains.any { it in original.domains } }.ifEmpty { candidates }
+    }
+
     /** What may take [item]'s place: the same filters as a pick, and work that spares the fingers stays finger-free. */
     private fun swapCandidates(input: SuggestionInput, items: List<RoutineItem>, item: RoutineItem, focus: SuggestionFocus): List<ExerciseDefinition> {
         val catalog = input.catalog
@@ -1939,6 +2025,7 @@ object SessionSuggester {
             val allowed = if (focus == SuggestionFocus.INJURY_SAFE) verdict == InjuryVerdict.OK || verdict == InjuryVerdict.ONE_SIDE_ONLY
                 else verdict != InjuryVerdict.AVOID
             def.slug != slug && def.slug !in others && def.slug !in input.excluded && allowed && filter.matches(def) &&
+                !InjuryAdvisor.coachLeavesOut(def, input.injuries) &&
                 def.category == original.category && (def.kind == ExerciseKind.CLIMB) == (original.kind == ExerciseKind.CLIMB) &&
                 (!sparesFingers || LoadDomain.FINGER !in def.domains) &&
                 !(guard.restrictFinger && !item.warmup && restrictedByGuard(def)) &&
@@ -1951,9 +2038,12 @@ object SessionSuggester {
     /**
      * Today's swaps on top of a suggestion: [swaps] maps a suggested slug to the athlete's pick, or to ""
      * for "leave it out today". The pick keeps the item's number of sets and its warm-up role; a pick that
-     * is already in the session, or an unknown one, leaves the item out instead of doubling it.
+     * is already in the session, or an unknown one, leaves the item out instead of doubling it. A warm-up that only
+     * prepared for what went goes too ([withoutIdleWarmups]); with [input] another one takes its place.
      */
-    fun withSwaps(suggestion: SessionSuggestion, swaps: Map<String, String>, catalog: ExerciseCatalog): SessionSuggestion {
+    fun withSwaps(
+        suggestion: SessionSuggestion, swaps: Map<String, String>, catalog: ExerciseCatalog, input: SuggestionInput? = null,
+    ): SessionSuggestion {
         if (swaps.isEmpty() || suggestion.routine.items.none { it.slug in swaps }) return suggestion
         val items = mutableListOf<RoutineItem>()
         for (item in suggestion.routine.items) {
@@ -1965,7 +2055,14 @@ object SessionSuggester {
                 circuit = item.circuit, circuitRestS = item.circuitRestS, roundRestS = item.roundRestS)
         }
         // A pick that cannot be in a circuit, or one left out, may leave a circuit of one.
-        val normalized = Circuits.normalize(items, catalog)
+        val fitting = withoutIdleWarmups(suggestion.routine.items, items, catalog, input, suggestion.focus).mapNotNull { item ->
+            // The warm-up that came in here may have been swapped or left out on the card as well.
+            val to = swaps[item.slug]
+            if (to == null || item in items) return@mapNotNull item
+            val def = catalog[to]?.takeIf { d -> items.none { it.slug == d.slug } } ?: return@mapNotNull null
+            WorkoutPlanner.itemFor(def).copy(sets = item.sets, warmup = true)
+        }
+        val normalized = Circuits.normalize(fitting, catalog)
         return suggestion.copy(routine = suggestion.routine.copy(items = normalized), estimatedMinutes = estimateMinutes(normalized, catalog))
     }
 

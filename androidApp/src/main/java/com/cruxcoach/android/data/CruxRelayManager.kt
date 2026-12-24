@@ -201,6 +201,15 @@ class CruxRelayManager(
                 enabled to st
             }.collect { (enabled, st) -> reconcile(enabled, st) }
         }
+        // What went wrong with one board says nothing about the next. Only a car that
+        // is still connected keeps its reason: it holds sharing back there too.
+        scope.launch {
+            bleConnection.connectionState.collect { st ->
+                if (st == ConnectionState.DISCONNECTED &&
+                    (_state.value.error != RelayError.STOPPED_FOR_CAR || connectedCar == null)
+                ) clearError()
+            }
+        }
         // The capacity probe updates the live descriptor a few seconds after
         // connect. Observe it independently so an already-running relay or an
         // in-flight disclosure is withdrawn as soon as it proves unnecessary.
@@ -342,7 +351,8 @@ class CruxRelayManager(
         }
         if (bleConnection.connectionState.value != ConnectionState.CONNECTED ||
             availability != BoardRelayAvailability.AVAILABLE) {
-            rejectEnable(RelayError.UNSUPPORTED_BOARD)
+            // Nobody asked for it when sharing only follows the connection.
+            if (!pendingDisclosureIsAutomatic) rejectEnable(RelayError.UNSUPPORTED_BOARD)
             return
         }
         val expectedAddress = board.address

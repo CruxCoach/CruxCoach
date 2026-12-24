@@ -1,7 +1,5 @@
 package com.cruxcoach.android.ui.training.body
 
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -35,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cruxcoach.android.R
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.common.InfoButton
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
 import com.cruxcoach.android.ui.training.*
@@ -108,16 +107,7 @@ fun BodyScreen(
         },
         floatingActionButton = {
             // The frequent action, named: a weigh-in (other values from "Messwert" and the round).
-            // The FAB's merged node carries no text of its own (device dump 2026-10-19): TalkBack needs the label.
-            val fabLabel = stringResource(R.string.tru_enter_weight)
-            ExtendedFloatingActionButton(
-                onClick = { dialog = null to BodyMetric.WEIGHT },
-                icon = { Icon(Icons.Default.Add, null) },
-                text = { Text(stringResource(R.string.tru_enter_weight)) },
-                containerColor = com.cruxcoach.android.ui.theme.CruxCoachDesign.colors.brandAccent,
-                contentColor = com.cruxcoach.android.ui.theme.CruxCoachDesign.colors.onBrandAccent,
-                modifier = Modifier.testTag("body_add").semantics { contentDescription = fabLabel },
-            )
+            com.cruxcoach.android.ui.training.TrainingFab(stringResource(R.string.tru_enter_weight), "body_add", onClick = { dialog = null to BodyMetric.WEIGHT })
         },
         snackbarHost = { TrainingSnackbarHost(snackbar) },
     ) { padding ->
@@ -512,15 +502,14 @@ internal fun MeasurementDialog(
                 modifier = Modifier.testTag("body_entry_save"),
             ) { Text(stringResource(R.string.tr_action_save)) }
         },
+        // No row of their own: the dialog wraps the buttons one by one, so none breaks at a large font.
         dismissButton = {
-            Row {
-                if (onDelete != null) {
-                    TextButton(onClick = onDelete, modifier = Modifier.testTag("body_entry_delete")) {
-                        Text(stringResource(R.string.tr_action_delete), color = MaterialTheme.colorScheme.error)
-                    }
+            if (onDelete != null) {
+                TextButton(onClick = onDelete, modifier = Modifier.testTag("body_entry_delete")) {
+                    Text(stringResource(R.string.tr_action_delete), color = MaterialTheme.colorScheme.error)
                 }
-                TextButton(onClick = onDismiss) { Text(stringResource(R.string.tr_action_cancel)) }
             }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.tr_action_cancel)) }
         },
     )
 

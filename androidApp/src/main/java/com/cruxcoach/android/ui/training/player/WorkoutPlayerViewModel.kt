@@ -252,6 +252,9 @@ class WorkoutPlayerViewModel @Inject constructor(private val service: AthleteSer
     /** The catalogue with the athlete's own exercises, for typed lines. */
     fun catalog(): ExerciseCatalog = service.catalog
 
+    /** Open injuries, as adding an exercise to the training checks them. */
+    suspend fun injuries(): List<com.cruxcoach.athlete.model.Injury> = withContext(Dispatchers.IO) { service.repo.activeInjuries() }
+
     private fun def(slug: String): ExerciseDefinition = service.catalog.fallbackFor(slug)
 
     private fun item(sets: List<ExerciseSet>, set: ExerciseSet): PlayerItem =
@@ -701,7 +704,13 @@ class WorkoutPlayerViewModel @Inject constructor(private val service: AthleteSer
         replaceLocal(updated)
         pend(updated)
         enqueue {
-            service.updateSet(updated)
+            // "Starting value learned" names what is stored after the answer, not what the set alone had given (#153).
+            service.updateSet(updated)?.let { value ->
+                _state.update { s ->
+                    if (s.lastDone?.set?.id != updated.id || s.feedback?.raisedCapacity == null) s
+                    else s.copy(feedback = s.feedback.copy(raisedCapacity = value))
+                }
+            }
             written(updated)
             // The athlete set the next load by hand: that wins over the answer. Older sessions' sets never move anything.
             if (updated.id in manualAfter || !applied.containsKey(updated.id)) return@enqueue

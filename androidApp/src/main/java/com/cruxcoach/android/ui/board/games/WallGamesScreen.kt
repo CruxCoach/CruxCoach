@@ -89,6 +89,7 @@ import com.cruxcoach.android.ui.board.MoonBoardVisualization
 import com.cruxcoach.android.ui.board.rememberMoonBoardAsset
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
 import com.cruxcoach.android.ui.theme.OrangeAccent
+import com.cruxcoach.android.ui.theme.SuccessGreen
 import com.cruxcoach.domain.board.BoardBrand
 import com.cruxcoach.domain.board.games.EnduranceChallenge
 import com.cruxcoach.domain.board.games.FloorIsLava
@@ -125,6 +126,7 @@ interface WallGamesActions {
     fun knotSafetySeen() {}
     fun startKnotCalls() {}
     fun knotOut(climber: Int) {}
+    fun knotUndoEnd() {}
 }
 
 /** Wall games on the active board. */
@@ -206,8 +208,8 @@ internal fun WallGamesContent(
                     IconButton(onClick = onConnect, modifier = Modifier.testTag("wall_games_connect")) {
                         Icon(
                             if (connected) Icons.Default.BluetoothConnected else Icons.Default.Bluetooth,
-                            contentDescription = stringResource(R.string.board_browser_connect),
-                            tint = if (connected) OrangeAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                            contentDescription = stringResource(if (connected) R.string.cd_board_connected else R.string.cd_board_connect),
+                            tint = if (connected) SuccessGreen else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 },
@@ -637,7 +639,14 @@ private fun ProgressLine(state: WallGamesState) {
 }
 
 @Composable
-private fun WallStatus(problem: WallSendProblem?, game: WallGame, connected: Boolean, onConnect: () -> Unit) {
+private fun WallStatus(
+    problem: WallSendProblem?,
+    game: WallGame,
+    connected: Boolean,
+    /** Without it, the Bluetooth button in the app bar is the way to connect. */
+    offerConnect: Boolean,
+    onConnect: () -> Unit,
+) {
     val text = when {
         !connected || problem == WallSendProblem.NOT_CONNECTED -> R.string.wall_games_not_connected
         problem == WallSendProblem.OTHER_BOARD -> R.string.wall_games_other_board
@@ -659,7 +668,7 @@ private fun WallStatus(problem: WallSendProblem?, game: WallGame, connected: Boo
         )
     }
     val connect: @Composable () -> Unit = {
-        if (!connected || problem == WallSendProblem.FAILED) {
+        if ((!connected && offerConnect) || problem == WallSendProblem.FAILED) {
             TextButton(onClick = onConnect, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(stringResource(R.string.board_browser_connect))
             }
@@ -761,7 +770,9 @@ private fun GameActionBar(
 ) {
     Surface(tonalElevation = 3.dp) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-            WallStatus(state.sendProblem, state.game, connected, onConnect = onConnect)
+            // While a game runs at a large font, the wall needs the room more than a second way to connect.
+            val playing = if (state.game == WallGame.KNOT) state.knot.run.phase != KnotPhase.IDLE else state.run.phase != GamePhase.IDLE
+            WallStatus(state.sendProblem, state.game, connected, offerConnect = !(playing && compactLayout()), onConnect = onConnect)
             // Two actions side by side; at the largest font above each other, so no label breaks.
             val buttons: @Composable (Modifier) -> Unit = { slot ->
                 if (state.game == WallGame.KNOT) KnotButtons(state, actions, slot) else when (state.run.phase) {

@@ -21,6 +21,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -33,6 +34,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.cruxcoach.android.R
 import com.cruxcoach.android.athlete.AthleteService
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.common.InfoButton
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
 import com.cruxcoach.android.ui.training.*
@@ -311,10 +313,17 @@ fun ExerciseDetailScreen(
                     item { History(def, state.sessions, state.profile) }
                     item { Spacer(Modifier.height(16.dp)) }
                 }
-                Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Side by side, above each other at a large font: there the main button's label broke into letters.
+                val large = LocalDensity.current.fontScale >= 1.3f
+                FlowRow(
+                    Modifier.fillMaxWidth().padding(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    maxItemsInEachRow = if (large) 1 else 2,
+                ) {
                     OutlinedButton(
                         onClick = { addSheet = true },
-                        modifier = Modifier.heightIn(min = 48.dp).testTag("exercise_detail_add_workout"),
+                        modifier = (if (large) Modifier.fillMaxWidth() else Modifier).heightIn(min = 48.dp).testTag("exercise_detail_add_workout"),
                     ) {
                         Icon(Icons.Default.PlaylistAdd, contentDescription = null)
                         Spacer(Modifier.width(6.dp))

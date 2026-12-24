@@ -98,15 +98,22 @@ internal fun ClimbCard(
                     Surface(
                         color = zoneColorForDifficulty(climb.difficultyAverage ?: 0.0, zones),
                         shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.size(48.dp)
+                        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
                             Text(
                                 grade,
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = DarkBackground
                             )
+                            // The grade of another angle says which.
+                            climb.statsAngle?.let {
+                                Text("$it°", style = MaterialTheme.typography.labelSmall, color = DarkBackground)
+                            }
                         }
                     }
 
@@ -151,17 +158,14 @@ internal fun ClimbCard(
                             }
                         }
                         // Setter line: prefer the Kind-0/setter_username already
-                        // resolved into the row; else fall back to a short
-                        // `npub:<…>` stub for cruxcoach/local rows so own drafts
+                        // resolved into the row; else fall back to the short
+                        // npub for cruxcoach/local rows so own drafts
                         // and own published climbs always show *something* even
                         // when the local Kind-0 profile hasn't been published
                         // yet (cache miss → setter_username column is NULL).
                         // Mirrors BoardClimbDetailViewModel.seedSetterProfile.
-                        val setterDisplay = climb.setterUsername?.takeIf { it.isNotBlank() }
-                            ?: if (climb.origin == "cruxcoach" || climb.source == "local") {
-                                climb.createdByPubkey?.takeIf { it.isNotBlank() }
-                                    ?.let { "npub:${it.take(16)}" }
-                            } else null
+                        val setterDisplay = com.cruxcoach.android.community.setterName(climb.setterUsername,
+                            climb.createdByPubkey.takeIf { climb.origin == "cruxcoach" || climb.source == "local" })
                         // Click behaviour mirrors BoardClimbDetailScreen: only
                         // cruxcoach-origin rows with a known pubkey navigate to the
                         // setter's profile. Native Kilter rows render as plain
@@ -233,7 +237,10 @@ internal fun ClimbCard(
                         Spacer(modifier = Modifier.width(2.dp))
                     }
 
-                    if (!stackStats) ClimbCatalogueStats(climb, qualityText)
+                    // The "+" keeps its own distance; without it a long setter pushed "6 moves" against the ascents.
+                    if (!stackStats) {
+                        ClimbCatalogueStats(climb, qualityText, modifier = Modifier.padding(start = if (onAddToBoardPlaylist == null) 8.dp else 0.dp))
+                    }
                 }
                 if (stackStats && (logStatus != null || qualityText != null || climb.ascensionistCount != null || climb.benchmarkDifficulty > 0.0)) {
                     ClimbCatalogueStats(
@@ -298,8 +305,9 @@ private fun ClimbCatalogueStats(
 
 /**
  * The climber's own log of a browse row's climb (#120), always as an icon and a word or angle, never by colour
- * alone, and read out as one sentence. A send elsewhere is drawn weaker (outline, muted, no fill) than a send at
- * the angle on screen, because the status filter still counts that climb as new here.
+ * alone, and read out as one sentence. A log elsewhere is drawn weaker (outline, muted, no fill) than one at the
+ * angle on screen, because the status filter still counts that climb as new here. Sent and tried elsewhere differ as
+ * they do here: a check, or a dot.
  */
 @Composable
 internal fun ClimbLogStatusBadge(status: ClimbLogStatus, modifier: Modifier = Modifier) {
@@ -329,15 +337,16 @@ internal fun ClimbLogStatusBadge(status: ClimbLogStatus, modifier: Modifier = Mo
             emphasized = true,
             modifier = modifier,
         )
-        is ClimbLogStatus.SentElsewhere -> {
+        is ClimbLogStatus.Elsewhere -> {
             val muted = MaterialTheme.colorScheme.onSurfaceVariant
+            val sent = status is ClimbLogStatus.SentElsewhere
             LogStatusChip(
-                icon = Icons.Outlined.CheckCircle,
-                iconTint = muted,
-                iconSize = 13.dp,
+                icon = if (sent) Icons.Outlined.CheckCircle else Icons.Filled.FiberManualRecord,
+                iconTint = if (sent) muted else OrangeAccent,
+                iconSize = if (sent) 13.dp else 11.dp,
                 label = formatLogAngles(status.shown) + if (status.more > 0) " +${status.more}" else "",
                 description = stringResource(
-                    R.string.cd_climb_log_status_sent_elsewhere,
+                    if (sent) R.string.cd_climb_log_status_sent_elsewhere else R.string.cd_climb_log_status_tried_elsewhere,
                     formatLogAngles(status.angles),
                 ),
                 container = Color.Transparent,

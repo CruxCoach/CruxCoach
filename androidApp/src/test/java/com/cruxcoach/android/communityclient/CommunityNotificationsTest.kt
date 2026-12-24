@@ -105,6 +105,15 @@ class CommunityNotificationsTest {
     }
 
     @Test
+    fun aMessage_cannotTurnTheReadingDirectionOfItsNotification() {
+        val sink = CommunityNotifications(context)
+        val turned = sink.build(endpoint, RoomNotice(room, 1, item(1, content = "\u202Eetisbew\u202C \u2067ok\u2069"), "Mira\u202E Stein", null))
+        assertEquals("Mira Stein: etisbew ok", turned.text())
+        val nothing = sink.build(endpoint, RoomNotice(room, 1, item(2, content = "\u202E\u202C"), null, null))
+        assertEquals("", nothing.text())
+    }
+
+    @Test
     fun anExcerpt_isAtMost100Characters_andNamesAnAttachment() {
         val sink = CommunityNotifications(context)
         val hash = "cd".repeat(32)

@@ -49,6 +49,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cruxcoach.android.R
 import com.cruxcoach.android.foodvision.VisionModelStore
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.training.formatNumber
 import com.cruxcoach.athlete.logic.BlsFood
 import com.cruxcoach.athlete.logic.VisionCapability
@@ -375,12 +376,14 @@ private fun ReviewRow(item: ReviewItem, viewModel: FoodPhotoViewModel, onChoose:
     val grams = FoodPhotoViewModel.amountOf(item)
     val macros = if (choice != null && grams != null) {
         val f = grams / 100.0
-        stringResource(R.string.trf_entry_macros, formatNumber(choice.protein * f), formatNumber(choice.carbs * f), formatNumber(choice.fat * f))
+        // Rounded as the day list rounds it.
+        macrosText(choice.protein * f, choice.carbs * f, choice.fat * f, null, showCalories = false)
     } else null
     val detectedLine = item.detected?.let { d ->
         val shown = FoodPhotoViewModel.displayName(d)
         if (choice != null && !title.equals(shown, ignoreCase = true)) stringResource(R.string.fvp_detected_as, shown) else null
     }
+    Column {
     ListItem(
         leadingContent = {
             // Named after the food, so TalkBack says what is (not) logged.
@@ -407,14 +410,13 @@ private fun ReviewRow(item: ReviewItem, viewModel: FoodPhotoViewModel, onChoose:
                     else -> macros?.let { Text(it) }
                 }
                 detectedLine?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                if (grams != null) QuickAmounts(item, grams, viewModel)
             }
         },
         trailingContent = {
             OutlinedTextField(
                 value = item.amountText,
                 onValueChange = { viewModel.setAmount(item.key, it) },
-                suffix = { Text(unitLabel(item.unit)) },
+                suffix = { Text(unitLabel(item.unit), modifier = Modifier.padding(start = 4.dp)) },
                 singleLine = true,
                 isError = grams == null,
                 // Decimal: US amounts are tenths of an ounce ("4.5 oz").
@@ -424,6 +426,9 @@ private fun ReviewRow(item: ReviewItem, viewModel: FoodPhotoViewModel, onChoose:
         },
         modifier = Modifier.clickable(enabled = !item.water, onClick = onChoose).testTag("fuel_photo_item_${item.key}"),
     )
+    // Across the whole row: between the checkbox and the amount "−1" and "+1" fell onto two lines (#153).
+    if (grams != null) QuickAmounts(item, grams, viewModel)
+    }
 }
 
 /**
@@ -437,7 +442,7 @@ private fun QuickAmounts(item: ReviewItem, grams: Double, viewModel: FoodPhotoVi
     androidx.compose.foundation.layout.FlowRow(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalArrangement = Arrangement.Center,
-        modifier = Modifier.padding(top = 4.dp).testTag("fuel_photo_quick_${item.key}"),
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp).testTag("fuel_photo_quick_${item.key}"),
     ) {
         if (piece != null) {
             val pieces = kotlin.math.round(grams / piece).toInt().coerceAtLeast(1)
@@ -485,6 +490,7 @@ private fun ChooseFoodDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("fuel_photo_choose"),
         title = { Text(stringResource(R.string.fvp_choose_title)) },
+        textScrolls = false,
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
@@ -499,8 +505,7 @@ private fun ChooseFoodDialog(
                         val desc = if (FoodPhotoViewModel.isProduct(food)) stringResource(R.string.fvp_product_label, name) else name
                         ListItem(
                             headlineContent = { Text(desc) },
-                            supportingContent = { Text(stringResource(R.string.fvp_per_100, formatNumber(food.kcal),
-                                formatNumber(food.protein), formatNumber(food.carbs), formatNumber(food.fat))) },
+                            supportingContent = { Text(per100Text(food.kcal, food.protein, food.carbs, food.fat, viewModel.units)) },
                             modifier = Modifier.clickable { onPick(food) }.semantics { contentDescription = desc }
                                 .testTag("fuel_photo_pick_${food.code}"),
                         )

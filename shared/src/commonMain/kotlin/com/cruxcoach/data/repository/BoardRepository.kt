@@ -110,7 +110,13 @@ data class ClimbWithStats(
      *  rows ISO-8601. Lexicographic comparison is date-correct across both —
      *  backs the NEWEST sort. NULL = unknown (sorts last). */
     val createdAt: String? = null,
+    /** The angle grade and stats belong to, when it is not the angle asked for. Climbs with
+     *  [isListedAtEveryAngle] have them at one angle only, mostly the one their setter chose. */
+    val statsAngle: Int? = null,
 ) {
+    /** Own and community climbs are listed whatever the angle, catalogue climbs only where they have stats. */
+    val isListedAtEveryAngle: Boolean get() = origin == "cruxcoach" || origin == "boardsesh" || source == "local"
+
     /** True when this climb is a multi-frame route (not a boulder). */
     val isRoute: Boolean get() = framesCount > 1
 
@@ -785,6 +791,13 @@ interface BoardLayoutQueries {
         maxLength: Int,
         anchor1: String?,
         anchor2: String?,
+    ): List<RelayClimbCandidate>
+    /** FEAT-044: the same for climbs the app stored itself, own drafts and
+     *  community climbs, whose frames are in the compact form. */
+    fun findCompactClimbCandidates(
+        boardBrand: String,
+        layoutId: Int,
+        placements: Set<Int>,
     ): List<RelayClimbCandidate>
     /** FEAT-044: creates the expression index the candidate query needs, if it
      *  does not exist yet (~12 s over the full catalogue, once). Returns false

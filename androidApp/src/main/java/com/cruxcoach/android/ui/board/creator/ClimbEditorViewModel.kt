@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.cruxcoach.android.ble.BoardBleConnection
+import com.cruxcoach.android.ble.WallContent
 import com.cruxcoach.android.community.ClimbCreatorRepository
 import com.cruxcoach.android.community.EditorAutosave
 import com.cruxcoach.android.data.LedHoldColors
@@ -59,6 +60,8 @@ data class ClimbEditorUiState(
     val placements: Map<Int, BoardPlacement> = emptyMap(),
     val boardImages: List<BoardImage> = emptyList(),
     val placementToLed: Map<Int, Int> = emptyMap(),
+    /** The board's own LED colours by role; empty when its catalogue brings none. */
+    val boardRoleColors: Map<Int, Int> = emptyMap(),
     val editor: ClimbEditorState = ClimbEditorState(),
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
@@ -181,6 +184,7 @@ class ClimbEditorViewModel @Inject constructor(
     private val userPreferences: UserPreferences,
     private val bleConnection: BoardBleConnection,
     private val autosave: EditorAutosave,
+    private val saves: com.cruxcoach.android.community.EditorSaves,
     private val savedStateHandle: androidx.lifecycle.SavedStateHandle,
     private val nostrSigner: com.cruxcoach.android.nostr.NostrSigner,
     private val nostrProfileManager: com.cruxcoach.android.payment.NostrProfileManager,
@@ -201,6 +205,11 @@ class ClimbEditorViewModel @Inject constructor(
 
     /** Debounced autosave job — restarted on every editor mutation. */
     private var autosaveJob: kotlinx.coroutines.Job? = null
+    /** The editor's state is newer than the autosave; written in [onCleared] if the debounce did not get to it. */
+    private var autosavePending = false
+    /** Counts the climbs this editor held: a save that ends after "Clear" or after another draft was loaded
+     *  must not attach its draft to the new one, or the next save would replace the first climb. */
+    private var climbSession = 0
     /** Exact-board key (brand_layout_size) the autosave reads/writes/clears
      *  under, so each board keeps its own in-flight draft. Set in loadBoardData. */
     private var autosaveBoardKey: String = ""
@@ -371,6 +380,10 @@ class ClimbEditorViewModel @Inject constructor(
                         angle = snapshot.state.angle ?: _state.value.editor.angle,
                     )
                 )
+                // Saved, then closed while the save still waits for a catalogue: go on with that same climb.
+                saves.uuidOfWaiting(snapshot.state, autosaveBoardKey)?.let { uuid ->
+                    _state.update { it.copy(loadedDraftUuid = uuid) }
+                }
             }
         }
         // Seed validationIssues against whatever final state we landed
@@ -519,7 +532,7 @@ class ClimbEditorViewModel @Inject constructor(
         }
 
         val brandWire = brand.wireValue
-        val (size, placements, images, ledMap, supportedAngles) = withContext(Dispatchers.IO) {
+        val (size, placements, images, ledMap, supportedAngles, roleColors) = withContext(Dispatchers.IO) {
             val size = boardRepository.getProductSize(sizeId, brandWire)
             // Filter to set_ids actually rendered for this (brand, layout) —
             // see BoardRepository.getPlacementsForLayout for the why. Without
@@ -533,7 +546,7 @@ class ClimbEditorViewModel @Inject constructor(
             // scoped, incl. negatives) — the same source the browse angle
             // chips read. Empty only for a brand-new board with no climbs yet.
             val angles = boardRepository.getSupportedAnglesForLayout(layoutId, brandWire)
-            BoardLoad(size, placements, images, led, angles)
+            BoardLoad(size, placements, images, led, angles, boardRepository.getRoleColorMapForBrand(brandWire))
         }
         _state.update {
             val options = CreatorAnglePicker.optionsFor(brand, layoutIdLong, supportedAngles)
@@ -546,6 +559,7 @@ class ClimbEditorViewModel @Inject constructor(
                 placements = placements,
                 boardImages = images,
                 placementToLed = ledMap,
+                boardRoleColors = roleColors,
                 editor = it.editor.copy(angle = seedAngle, boardBrand = brand.wireValue),
             )
         }
@@ -557,6 +571,7 @@ class ClimbEditorViewModel @Inject constructor(
         val images: List<BoardImage>,
         val ledMap: Map<Int, Int>,
         val supportedAngles: List<Int>,
+        val roleColors: Map<Int, Int>,
     )
 
     /**
@@ -668,21 +683,16 @@ class ClimbEditorViewModel @Inject constructor(
                 ))
             }
         }
+        val session = climbSession
+        val existing = _state.value.loadedDraftUuid
         viewModelScope.launch {
             try {
-                val uuid = withContext(Dispatchers.IO) {
-                    val existing = _state.value.loadedDraftUuid
-                    if (existing != null) {
-                        repository.updateDraft(existing, current)
-                        existing
-                    } else {
-                        repository.saveDraft(current)
-                    }
-                }
+                val uuid = saves.saveDraft(current, existing, autosaveBoardKey)
                 // Edits made while the save was waiting are not in the draft; their autosave stays.
                 if (_state.value.editor == current) {
                     // Cancel pending debounce before clearing — see [clearEditor].
                     autosaveJob?.cancel()
+                    autosavePending = false
                     autosave.clear(autosaveBoardKey)
                 }
                 // Refresh the drafts list so the drawer shows the new
@@ -696,14 +706,11 @@ class ClimbEditorViewModel @Inject constructor(
                     boardRepository.getDraftClimbs(pubkey, brand)
                 }
                 _state.update { s ->
-                    s.copy(drafts = drafts, loadedDraftUuid = uuid)
+                    s.copy(drafts = drafts, loadedDraftUuid = if (session == climbSession) uuid else s.loadedDraftUuid)
                 }
-                // Tell the browser its cached page is stale. Without this,
-                // an in-place edit (e.g. rename) wouldn't show up on
-                // back-nav because refreshBoardData only re-runs the
-                // search on count changes. See ClimbNavigationState.
-                climbNavState.creatorDataChanged = true
                 onSaved(uuid)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e // The editor was closed; the save goes on without it.
             } catch (e: Exception) {
                 Log.w(TAG, "saveDraft failed", e)
                 _state.update {
@@ -922,21 +929,11 @@ class ClimbEditorViewModel @Inject constructor(
         } else null
         viewModelScope.launch {
             val outcome = try {
-                withContext(Dispatchers.IO) {
-                    repository.saveAndPublish(current, sizeLabel, existingUuid = existingUuid, autoNote = noteSpec)
-                }
+                saves.publish(current, sizeLabel, existingUuid, noteSpec, autosaveBoardKey)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e // The editor was closed; the publish goes on without it.
             } catch (e: Exception) {
                 Log.w(TAG, "publish failed", e)
-                // The publisher's `accepted == 0` path persisted the
-                // climb as `sync_status='failed'` AND threw — so the
-                // climb's bytes are durable in the DB. Schedule a
-                // retry-now so the user's "I just tapped publish"
-                // intent gets the next attempt before the periodic
-                // 6h tick. Periodic schedule is wired in CruxCoachApp;
-                // this is the immediate-retry nudge.
-                runCatching {
-                    com.cruxcoach.android.community.CommunityPublishRetryWorker.runOnce(appContext)
-                }
                 _state.update {
                     it.copy(
                         isPublishing = false,
@@ -947,7 +944,9 @@ class ClimbEditorViewModel @Inject constructor(
             }
             // Cancel pending debounce before clearing — see [clearEditor].
             autosaveJob?.cancel()
-            autosave.clear(autosaveBoardKey)
+            autosavePending = false
+            // An edit of a published climb never wrote the slot; what is in there is another, unfinished climb.
+            if (!_state.value.isEditingExisting) autosave.clear(autosaveBoardKey)
             _state.update {
                 it.copy(
                     isPublishing = false,
@@ -957,11 +956,6 @@ class ClimbEditorViewModel @Inject constructor(
                     autoNotePublished = outcome.autoNotePublished,
                 )
             }
-            // Browser cache is stale: a publish may have transitioned
-            // the row from source='local' to source='nostr', dropped
-            // the draft badge, or changed the name/description. See
-            // ClimbNavigationState.creatorDataChanged.
-            climbNavState.creatorDataChanged = true
         }
     }
 
@@ -1007,6 +1001,7 @@ class ClimbEditorViewModel @Inject constructor(
         // doesn't write the still-current state back to DataStore
         // right after we clear it.
         autosaveJob?.cancel()
+        climbSession++
         viewModelScope.launch { autosave.clear(autosaveBoardKey) }
         // Clear the climb, not the board it is set on. A bare ClimbEditorState()
         // is a Kilter one: on a MoonBoard the editor turned into a Kilter wall
@@ -1085,6 +1080,7 @@ class ClimbEditorViewModel @Inject constructor(
                 )
                 // Reset undo stacks — we're starting from a fresh draft snapshot.
                 undoStack.clear(); redoStack.clear()
+                climbSession++
                 // Recompute validation against the loaded snapshot. Without
                 // this, the publish-ready banner (and Save / Publish enable
                 // gates) keep whatever issues the editor had BEFORE the
@@ -1211,6 +1207,10 @@ class ClimbEditorViewModel @Inject constructor(
 
     fun dismissError() = _state.update { it.copy(errorMessage = null) }
 
+    override fun onCleared() {
+        if (autosavePending) saves.autosaveOnClose(_state.value.editor, autosaveBoardKey)
+    }
+
     /** Mutate the editor state via a copy lambda + push to undo stack. */
     private fun mutate(transform: ClimbEditorState.() -> ClimbEditorState) {
         val cur = _state.value.editor
@@ -1268,10 +1268,12 @@ class ClimbEditorViewModel @Inject constructor(
         // next "Neuer Climb" via autosave-restore.
         if (_state.value.isEditingExisting) return
         autosaveJob?.cancel()
+        autosavePending = true
         autosaveJob = viewModelScope.launch {
             kotlinx.coroutines.delay(AUTOSAVE_DEBOUNCE_MS)
             try {
                 withContext(Dispatchers.IO) { autosave.save(autosaveBoardKey, next) }
+                autosavePending = false
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1327,6 +1329,7 @@ class ClimbEditorViewModel @Inject constructor(
                     frames,
                     variant,
                     userPreferences.moonBoardLedMode.first(),
+                    content = WallContent.OTHER_PICTURE,
                 )
             }
             result.fold(
@@ -1356,20 +1359,16 @@ class ClimbEditorViewModel @Inject constructor(
         if (holds.isEmpty()) {
             Log.d(TAG, "syncLeds: no holds selected — sending empty frame to clear board")
         }
-        // Pass the user's customised hold-colour palette through. Without
-        // this, sendClimb falls back to BoardPacketEncoder.roleToColor's
-        // hardcoded defaults so a user who picked custom colours in
-        // Settings (red starts, etc.) saw their editor preview render
-        // those colours on screen but the BLE-mirrored board lit up in
-        // the unchanged factory palette. Same pattern as
-        // BoardSendController.kt:83.
-        val roleColors = cur.ledColors.toRoleColorMap()
+        // The colours the saved climb will light in. Without them sendClimb
+        // falls back to BoardPacketEncoder.roleToColor's Kilter defaults.
+        val roleColors = cur.wallColors()
         val result = runCatching {
             bleConnection.sendClimb(
                 holds,
                 ledMap,
                 roleColors,
                 expectedBrand = cur.editor.brand,
+                content = WallContent.OTHER_PICTURE,
             )
         }
         result.fold(
@@ -1408,12 +1407,15 @@ internal fun <T> MutableStateFlow<T>.consumePending(isPending: (T) -> Boolean, c
 internal fun MutableStateFlow<ClimbEditorUiState>.claimDraftSave(): Boolean =
     consumePending({ !it.isSavingDraft && !it.isPublishing }) { it.copy(isSavingDraft = true, errorMessage = null) }
 
-/** Colours the editor draws: Shiny Wall and Quantum in the palette their climb detail
- *  uses, so a colour means the same role on both screens (red is the top on a
- *  Quantum climb's page, and was the foot here); every other board in the user's
- *  configured palette, as before. */
+/** Colours the editor draws, the same as the climb's page: a colour means the same role on both screens.
+ *  Only Kilter has a palette of the user's own; every other board has its standard one. */
 internal fun ClimbEditorUiState.displayColors(): LedHoldColors =
     when (val brand = BoardBrand.fromWire(editor.boardBrand)) {
-        BoardBrand.SHINYWALL, BoardBrand.QUANTUM -> LedHoldColors.standardFor(brand)
-        else -> ledColors
+        BoardBrand.KILTER -> ledColors
+        else -> LedHoldColors.standardFor(brand)
     }
+
+/** Colours the live preview lights, by role, the same as sending the saved climb from its page. */
+internal fun ClimbEditorUiState.wallColors(): Map<Int, Int> =
+    if (BoardBrand.fromWire(editor.boardBrand) == BoardBrand.KILTER) ledColors.toRoleColorMap()
+    else boardRoleColors.ifEmpty { displayColors().toRoleColorMap() }

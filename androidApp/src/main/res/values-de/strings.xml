@@ -77,8 +77,8 @@
     <string name="climb_creator_save_failed">Entwurf konnte nicht gespeichert werden. Bitte versuche es erneut.</string>
     <string name="climb_creator_publish_failed">Veröffentlichen fehlgeschlagen. Bitte versuche es erneut.</string>
     <string name="climb_creator_publish_failed_will_retry">Kein Relay hat den Climb angenommen — der Entwurf bleibt gespeichert und CruxCoach versucht es im Hintergrund weiter.</string>
-    <string name="climb_creator_publish_waiting_for_sync">Board-Sync läuft. Bleib im Editor, dein Climb wird danach veröffentlicht.</string>
-    <string name="climb_creator_draft_waiting_for_sync">Board-Sync läuft. Bleib im Editor, dein Entwurf wird danach gespeichert.</string>
+    <string name="climb_creator_publish_waiting_for_sync">Board-Sync läuft. Dein Climb wird veröffentlicht, sobald er fertig ist.</string>
+    <string name="climb_creator_draft_waiting_for_sync">Board-Sync läuft. Dein Entwurf wird gespeichert, sobald er fertig ist.</string>
     <string name="climb_creator_auto_note_text_label">Notiz-Text</string>
     <string name="climb_creator_auto_note_placeholders_hint">Platzhalter bleiben unverändert: {name}, {naddr}, {npub_cruxcoach}, {cruxcoach_url}</string>
     <string name="climb_creator_auto_note_zero_relays">Climb veröffentlicht, aber die Auto-Note hat kein Relay erreicht.</string>
@@ -194,7 +194,10 @@
 
     <!-- Setter-Detail / Liste (Community) -->
     <string name="setter_detail_title_fallback">Setter</string>
-    <string name="setter_detail_climb_count">%1$d Climbs</string>
+    <plurals name="setter_detail_climb_count">
+        <item quantity="one">%1$d Climb</item>
+        <item quantity="other">%1$d Climbs</item>
+    </plurals>
     <string name="setter_detail_no_climbs">Keine Climbs dieses Setters in deinem lokalen Katalog.</string>
     <string name="setter_detail_load_failed">Climbs konnten nicht geladen werden.</string>
     <string name="setters_list_load_failed">Setter-Liste konnte nicht geladen werden.</string>
@@ -202,15 +205,18 @@
     <string name="setters_list_title">CruxCoach-Setter</string>
     <string name="setters_list_empty">Noch keine CruxCoach-Community-Climbs. Schau später wieder rein oder leg selbst los.</string>
     <string name="setters_list_empty_board">Noch keine CruxCoach-Community-Climbs für %1$s. Schau später wieder rein oder leg selbst los.</string>
-    <string name="setters_list_count">%1$d Climbs</string>
+    <plurals name="setters_list_count">
+        <item quantity="one">%1$d Climb</item>
+        <item quantity="other">%1$d Climbs</item>
+    </plurals>
     <string name="setters_list_browse_button">Setter durchstöbern</string>
-    <string name="board_lists_community_banner_title">CruxCoach-Community</string>
-    <string name="board_lists_community_banner_subtitle">Setter und ihre Climbs entdecken</string>
+    <string name="board_lists_community_banner_title">Setter entdecken</string>
+    <string name="board_lists_community_banner_subtitle">Setter und ihre Climbs aus der CruxCoach-Community</string>
     <string name="board_lists_section_title">Deine Listen</string>
 
     <!-- Profil-Hinweis vor erstem Publish -->
     <string name="profile_hint_dialog_title">Profil einrichten?</string>
-    <string name="profile_hint_dialog_body">Dein Climb wird für alle sichtbar. Ohne Profil sehen andere nur eine kurze Kennung (npub:abc…). Ein Anzeigename ist in einer Minute eingerichtet.</string>
+    <string name="profile_hint_dialog_body">Dein Climb wird für alle sichtbar. Ohne Profil sehen andere nur eine kurze Kennung (npub1abc…). Ein Anzeigename ist in einer Minute eingerichtet.</string>
     <string name="profile_hint_dialog_setup">Profil einrichten</string>
     <string name="profile_hint_dialog_later">Jetzt nicht</string>
 
@@ -250,7 +256,7 @@
     <string name="onboarding_board_setup_subtitle">CruxCoach lädt die öffentlichen Kataloge einmal herunter. Danach funktionieren Browsen und Board-Steuerung ohne Internet. Du kannst währenddessen fortfahren.</string>
     <string name="onboarding_board_skip_hint">Du kannst beide Schritte überspringen und jederzeit in den Einstellungen nachholen.</string>
     <string name="onboarding_kilter_title">Kilter-Logbuch importieren</string>
-    <string name="onboarding_kilter_desc">Hast du einen Kilter Account? Importiere deine Begehungen und Projekte.</string>
+    <string name="onboarding_kilter_desc">Hast du einen Kilter-Account? Importiere deine Begehungen und Projekte.</string>
     <string name="onboarding_kilter_credentials_hint">Deine Zugangsdaten werden nur für den Import verwendet und können danach verworfen werden.</string>
     <string name="onboarding_kilter_logged_in">Angemeldet als %s</string>
     <string name="onboarding_kilter_preview">%1$d Einträge gefunden: %2$d Begehungen, %3$d Projekte (%4$d bereits vorhanden)</string>
@@ -567,6 +573,7 @@
     <string name="settings_share_error">Fehler: %s</string>
     <string name="settings_share_server_error">Server-Fehler: %s</string>
     <string name="settings_share_active_title">Offline-Freigabe bereit</string>
+    <string name="settings_share_missing_space">Zu wenig Speicher frei: Um die Boulder zu teilen, fehlen noch %d MB. Die App selbst lässt sich trotzdem teilen.</string>
     <string name="settings_share_install_step1">1. Mit dem Share-WLAN verbinden</string>
     <string name="settings_share_install_step2">2. Lokale Seite öffnen</string>
     <string name="settings_share_install_step3">QR-Code scannen. Dort CruxCoach installieren oder – falls bereits vorhanden – direkt öffnen.</string>
@@ -767,7 +774,7 @@
     <string name="stats_grade_pyramid">Grad-Pyramide</string>
     <string name="stats_rpe_trend">RPE-Trend (letzte Workouts)</string>
     <string name="stats_style_dist">Stil-Verteilung</string>
-    <string name="stats_sends">Sends</string>
+    <string name="stats_sends">Begehungen</string>
     <string name="stats_no_data">Noch keine Daten</string>
     <string name="stats_no_data_hint">Logge deine Workouts und Boulder, um Statistiken zu sehen.</string>
     <string name="stats_body_data">Körperdaten</string>
@@ -797,10 +804,9 @@
     <string name="board_filter_grade">Grad: V%1$d – V%2$d</string>
     <string name="board_filter_min_ascents">Min. Begehungen: %d</string>
     <string name="board_show_on_board">Auf Board anzeigen</string>
-    <string name="board_log_send">Send loggen</string>
+    <string name="board_log_send">Top loggen</string>
     <string name="board_log_attempt">Attempt loggen</string>
     <string name="board_browser_search_hint">Name oder Schrauber suchen…</string>
-    <string name="board_browser_climbs_count">%d Climbs</string>
     <string name="board_browser_climbs_loaded">%1$d Climbs (%2$d geladen)</string>
     <string name="board_browser_preparing_db">Climb-Datenbank wird vorbereitet…</string>
     <string name="board_browser_preparing_db_hint">Beim ersten Start und nach einem Update kann das auf langsameren Geräten ein, zwei Minuten dauern. Bitte die App offen lassen — beim Schließen beginnt die Vorbereitung später von vorn.</string>
@@ -875,7 +881,7 @@
     <string name="board_session_connecting">Playlist wird verbunden…</string>
     <string name="board_session_end_title">Session beenden?</string>
     <string name="board_session_end_confirm">Beenden</string>
-    <string name="board_session_end_summary">Gesamtzeit: %1$s\nAktiv: %2$s\nPausen: %3$s\nSends: %4$d / Versuche: %5$d</string>
+    <string name="board_session_end_summary">Gesamtzeit: %1$s\nAktiv: %2$s\nPausen: %3$s\nBegehungen: %4$d / Versuche: %5$d</string>
     <string name="board_ble_disconnect_request_title">Verbindungsanfrage</string>
     <string name="board_ble_disconnect_request_message">Jemand in der Nähe möchte sich mit dem Board verbinden. Verbindung freigeben?</string>
     <string name="board_ble_disconnect_request_confirm">Freigeben</string>
@@ -900,7 +906,7 @@
     <string name="crash_dialog_dont_ask_again">Auswahl merken</string>
     <string name="crash_viewer_title">Crash-Bericht</string>
     <string name="crash_viewer_close">Schließen</string>
-    <string name="crash_send_success">Crash-Bericht gesendet</string>
+    <string name="crash_send_success">Crash-Bericht wird gesendet</string>
     <string name="crash_send_failure">Senden fehlgeschlagen — Bericht wird beim nächsten Start erneut angeboten</string>
     <string name="crash_section_title">Crash-Berichte</string>
     <string name="crash_opt_in_label">Crash-Berichte anbieten</string>
@@ -946,8 +952,9 @@
     <string name="payment_zap_title_private">Lightning-Geschenk</string>
     <string name="payment_zap_title_public">Lightning Zap</string>
     <string name="payment_zap_amount">Betrag in Sats:</string>
-    <string name="payment_zap_message_private">Nachricht (optional, verschlüsselt)</string>
-    <string name="payment_zap_message_public">Nachricht (optional, öffentlich)</string>
+    <string name="payment_zap_message">Nachricht</string>
+    <string name="payment_zap_message_private">Optional, verschlüsselt</string>
+    <string name="payment_zap_message_public">Optional, öffentlich</string>
     <string name="payment_open">Öffnen</string>
     <string name="payment_invoice_title">Lightning-Rechnung</string>
     <string name="payment_invoice_qr">QR-Code der Lightning-Rechnung</string>
@@ -970,7 +977,7 @@
     <string name="queue_crash_queued">Crash-Bericht wird gesendet sobald Netzwerk verfügbar</string>
 
     <!-- Nostr Key Management -->
-    <string name="keys_title">CruxCoach Account</string>
+    <string name="keys_title">CruxCoach-Account</string>
     <string name="keys_login_method">Login-Methode</string>
     <string name="keys_login_local">Lokaler Schlüssel</string>
     <string name="keys_login_amber">Amber Signer</string>
@@ -990,7 +997,7 @@
     <string name="keys_import_overwrite_warning">Du hast bereits einen Schlüssel. Der Import ersetzt ihn. Hast du ein Backup?</string>
     <string name="keys_biometric_title">Privaten Schlüssel anzeigen</string>
     <string name="keys_biometric_subtitle">Authentifiziere dich</string>
-    <string name="keys_copy_warning">Dieser Schlüssel kontrolliert deinen gesamten CruxCoach Account. Die Zwischenablage wird nach 60 Sekunden geleert.</string>
+    <string name="keys_copy_warning">Dieser Schlüssel kontrolliert deinen gesamten CruxCoach-Account. Die Zwischenablage wird nach 60 Sekunden geleert.</string>
     <string name="keys_copied_toast">Schlüssel kopiert. Zwischenablage wird in 60s geleert.</string>
     <string name="keys_backup_password_title">Verschlüsseltes Backup erstellen</string>
     <string name="keys_backup_password_hint">Starkes Passwort wählen</string>
@@ -1108,7 +1115,7 @@
     <!-- Board: Session Summary -->
     <string name="board_session_summary_title">Session beendet</string>
     <string name="board_session_summary_attempts">Versuche</string>
-    <string name="board_session_summary_hardest_send">Härtester Send</string>
+    <string name="board_session_summary_hardest_send">Schwerste Begehung</string>
     <string name="board_session_summary_total_time">Gesamtzeit</string>
     <string name="board_session_summary_active_time">Aktive Zeit</string>
     <string name="board_session_summary_pause_time">Pausenzeit</string>
@@ -1249,7 +1256,7 @@
     <string name="board_sync_local_update_install">Installieren</string>
     <string name="action_not_now">Später</string>
 
-    <!-- Kilter Account -->
+    <!-- Kilter-Account -->
     <string name="kilter_section_title">Kilter-Konto</string>
     <string name="kilter_connect_button">Kilter-Konto verbinden</string>
     <string name="kilter_connect_desc">Übernimmt dein Kilter-Logbuch und deine Boulderlisten („Circuits“) in CruxCoach: einmalig oder mit regelmäßigem Abruf neuer Einträge. Einträge hochladen und eigene Boulder veröffentlichen aktivierst du separat.</string>
@@ -1297,7 +1304,7 @@
     <string name="kilter_import_retry">Erneut versuchen</string>
     <string name="kilter_import_board_sync_pending">Der Board-Katalog wird noch geladen. Du kannst jetzt importieren — Namen und Schwierigkeiten erscheinen automatisch, sobald er fertig ist.</string>
     <string name="kilter_preview_failed">Anmeldung erfolgreich, aber dein Kilter-Logbuch konnte nicht geladen werden: %1$s</string>
-    <string name="kilter_sync_upload_failed">Sync abgeschlossen — %1$d Einträge importiert, aber der Upload deiner lokalen Sends ist fehlgeschlagen. Wird beim nächsten Sync erneut versucht.</string>
+    <string name="kilter_sync_upload_failed">Sync abgeschlossen — %1$d Einträge importiert, aber der Upload deiner lokalen Begehungen ist fehlgeschlagen. Wird beim nächsten Sync erneut versucht.</string>
     <string name="kilter_no_new">Keine neuen Begehungen gefunden</string>
 
     <string name="board_sync_step_prepare_db">Datenbank vorbereiten</string>
@@ -1324,7 +1331,7 @@
 
     <!-- Climb Labels -->
     <string name="climb_label_boulder">Boulder</string>
-    <string name="climb_label_sends">Sends</string>
+    <string name="climb_label_sends">Begehungen</string>
     <string name="climb_label_flashes">Flashes</string>
 
     <!-- Plan -->
@@ -1391,7 +1398,7 @@
 
     <!-- Identity Reset Dialog -->
     <string name="keys_identity_reset_title">Account zurückgesetzt</string>
-    <string name="keys_identity_reset_message">Dein CruxCoach Account musste neu erstellt werden. Bisherige Chat-Verläufe mit dem Entwickler können nicht fortgesetzt werden.</string>
+    <string name="keys_identity_reset_message">Dein CruxCoach-Account musste neu erstellt werden. Bisherige Chat-Verläufe mit dem Entwickler können nicht fortgesetzt werden.</string>
 
     <!-- Notifications -->
     <string name="notification_rest_timer_title">Pause vorbei!</string>
@@ -1478,7 +1485,7 @@
     <string name="updater_settings_nudge_enable">Aktivieren</string>
 
     <!-- Board Ascent Types -->
-    <string name="board_ascent_send">Send</string>
+    <string name="board_ascent_send">Top</string>
     <string name="board_ascent_attempt">Versuch</string>
     <string name="board_dock_attempt">Versuch</string>
     <string name="board_dock_top">Top</string>
@@ -1561,7 +1568,7 @@
     </plurals>
     <string name="board_detail_benchmark">Benchmark</string>
     <string name="board_detail_more_information">Climb-Details und Log-Verlauf</string>
-    <string name="board_detail_quick_send_logged">Send geloggt</string>
+    <string name="board_detail_quick_send_logged">Top geloggt</string>
     <string name="board_detail_quick_attempt_logged">Versuch geloggt</string>
     <string name="board_detail_quick_log_failed">Log konnte nicht gespeichert werden. Versuche es erneut.</string>
     <string name="board_detail_personal_note">Persönliche Notiz</string>
@@ -1584,7 +1591,7 @@
     <string name="board_heatmap_less">Weniger</string>
     <string name="board_heatmap_more">Mehr</string>
     <string name="board_heatmap_off">Aus</string>
-    <string name="board_heatmap_personal">Meine Sends</string>
+    <string name="board_heatmap_personal">Meine Begehungen</string>
     <string name="board_heatmap_start">Start-Holds</string>
     <!-- %1$s: die Griffe, aus board_holdsearch_count_holds; %2$s: die Boulder, aus board_holdsearch_count_climbs -->
     <string name="board_holdsearch_filter_summary">%1$s → %2$s</string>
@@ -1705,9 +1712,9 @@
     <string name="board_filter_info_sort_grade">Sortiert nach dem Grad im gewählten Winkel. Aufsteigend stehen die leichtesten zuerst.</string>
     <string name="board_filter_info_sort_name">Sortiert alphabetisch nach dem Namen des Boulders.</string>
     <string name="board_stats_activity">Aktivität</string>
-    <string name="board_stats_personal_heatmap">Meine Sends — Heatmap</string>
+    <string name="board_stats_personal_heatmap">Meine Begehungen — Heatmap</string>
     <string name="board_stats_heatmap_section">Heatmap — %1$s</string>
-    <string name="board_stats_heatmap_empty">Noch keine Daten für diesen Heatmap-Modus. Logge ein paar Sends oder probiere einen anderen Modus.</string>
+    <string name="board_stats_heatmap_empty">Noch keine Daten für diesen Heatmap-Modus. Trag ein paar Begehungen ein oder probiere einen anderen Modus.</string>
     <string name="board_stats_heatmap_loading">Griffe werden gezählt…</string>
     <string name="board_stats_heatmap_board_label">Board</string>
     <string name="board_stats_heatmap_pick_board">Wähle ein Board, um die Hold-Heatmap zu sehen.</string>
@@ -1881,7 +1888,7 @@
     <string name="devcontact_app_version">App-Version</string>
     <string name="devcontact_badge_bug">[FEHLER]</string>
     <string name="devcontact_badge_wish">[WUNSCH]</string>
-    <string name="devcontact_bug_sent">Fehlerbericht gesendet</string>
+    <string name="devcontact_bug_sent">Fehlerbericht wird gesendet</string>
     <string name="devcontact_bugs_empty">Keine Fehlerberichte gesendet</string>
     <string name="devcontact_category_general">Allgemein</string>
     <string name="devcontact_category_issue">Problem</string>
@@ -1892,7 +1899,7 @@
     <string name="devcontact_developer">Entwickler</string>
     <string name="devcontact_device">Gerät</string>
     <string name="devcontact_device_info">Geräteinformationen</string>
-    <string name="devcontact_feature_sent">Wunsch gesendet</string>
+    <string name="devcontact_feature_sent">Wunsch wird gesendet</string>
     <string name="devcontact_language">Sprache</string>
     <string name="devcontact_message">Nachricht</string>
     <string name="devcontact_messages">Nachrichten</string>
@@ -1959,6 +1966,10 @@
         <item quantity="one">%d Kategorie exportiert</item>
         <item quantity="other">%d Kategorien exportiert</item>
     </plurals>
+    <plurals name="export_entries">
+        <item quantity="one">%d Eintrag</item>
+        <item quantity="other">%d Einträge</item>
+    </plurals>
     <string name="export_category_profile">Profil &amp; Einstellungen</string>
     <string name="export_category_assessments">Fitness-Assessments</string>
     <string name="export_category_body_stats">Körperdaten</string>
@@ -1995,8 +2006,8 @@
         <item quantity="other">%1$d Trainingspläne</item>
     </plurals>
     <plurals name="import_result_board_sends">
-        <item quantity="one">%1$d Board-Send</item>
-        <item quantity="other">%1$d Board-Sends</item>
+        <item quantity="one">%1$d Board-Begehung</item>
+        <item quantity="other">%1$d Board-Begehungen</item>
     </plurals>
     <plurals name="import_result_board_bids">
         <item quantity="one">%1$d Board-Versuch</item>
@@ -2026,7 +2037,7 @@
         <item quantity="other">(%1$d Duplikate übersprungen)</item>
     </plurals>
     <string name="import_select_categories">Kategorien zum Importieren auswählen:</string>
-    <string name="import_pubkey_mismatch_title">Anderer CruxCoach Account</string>
+    <string name="import_pubkey_mismatch_title">Anderer CruxCoach-Account</string>
     <string name="import_pubkey_mismatch_body">Dieses Backup wurde mit einem anderen CruxCoach-Schlüssel erstellt (%1$s). Die Daten werden in deinen aktuellen Account übernommen. Genau richtig, wenn du deinen alten nsec verloren hast oder bewusst die Identität wechselst. Hinweis: Climbs, die du importierst und später erneut zu Kilter publishst, erscheinen unter deinem aktuellen Kilter-Account.</string>
     <string name="import_pubkey_mismatch_confirm">Trotzdem importieren</string>
     <string name="import_pubkey_override_banner_title">Import aus anderem Schlüssel</string>
@@ -2334,7 +2345,7 @@
     <string name="backup_key_warning_ack_dialog_body">Mit „Bestätigen“ sagst du zu, dass du deinen Schlüssel an einem Ort außerhalb dieses Geräts gespeichert hast — Passwort-Manager, Amber-Backup, Zettel, etc. Wir können ihn nicht wiederherstellen, wenn du dieses Gerät verlierst, ohne ihn vorher gesichert zu haben. Lokale Daten auf diesem Gerät sind nicht betroffen.</string>
     <string name="backup_key_warning_ack_confirm">Bestätigen</string>
     <string name="backup_key_warning_ack_cancel">Noch nicht</string>
-    <string name="backup_key_warning_post_onboarding_hint">Nach Abschluss des Onboardings findest du deinen Schlüssel unter Einstellungen → CruxCoach Account.</string>
+    <string name="backup_key_warning_post_onboarding_hint">Nach Abschluss des Onboardings findest du deinen Schlüssel unter Einstellungen → CruxCoach-Account.</string>
 
     <!-- Onboarding-Frequenzpicker (zusätzlich zum Toggle). Lässt den User direkt
          eine Kadenz wählen, statt nach dem Aktivieren in den Einstellungen zu suchen.
@@ -2598,6 +2609,8 @@
     <string name="history_empty_body">Geschickte Boulder erscheinen hier, sobald du sie kletterst.</string>
     <string name="history_backup_local_only">Nur auf diesem Gerät gespeichert — nicht im Backup enthalten.</string>
     <string name="history_subtitle">Zuletzt ans Board gesendet</string>
+    <string name="history_retention_off">Aus</string>
+    <string name="history_retention_days">%1$d Tage</string>
     <string name="history_delete_title">Einträge löschen</string>
     <string name="cd_navigate_back">Zurück</string>
     <string name="cd_clear_selection">Auswahl löschen</string>
@@ -2673,7 +2686,7 @@
     <string name="playlist_generator_profile">Dein Logbuch: Max %1$s · Flash %2$s</string>
     <string name="playlist_generator_profile_empty">Auf diesem Board sind noch zu wenige Begehungen geloggt — die Grade starten mit einem allgemeinen Standardwert. Logge hier ein paar Boulder mehr für persönliche Empfehlungen.</string>
     <string name="playlist_generator_downgraded">Trainingsende: Maximalkraft wird auf Volume heruntergestuft — ermüdete Limit-Versuche sind ein Verletzungsrisiko.</string>
-    <string name="playlist_generator_default_profile">Die Empfehlungen nutzen Standard-Grade, bis dein Logbuch ein paar Sends enthält.</string>
+    <string name="playlist_generator_default_profile">Die Empfehlungen nutzen Standard-Grade, bis dein Logbuch ein paar Begehungen enthält.</string>
     <string name="playlist_generator_error">Nicht genug passende Climbs auf diesem Board — probiere einen anderen Typ, Winkel oder weniger Boulder.</string>
     <string name="playlist_generator_error_manual">Auf diesem Board gibt es keine Climbs in diesem Gradbereich — mach ihn weiter, oder probiere einen anderen Winkel.</string>
     <string name="playlist_type_pyramid">Pyramide</string>
@@ -2710,9 +2723,9 @@
     <string name="playlist_attempts_badge">%1$d Versuche</string>
     <string name="playlist_add_to_running">Zur laufenden Playlist hinzufügen</string>
     <string name="playlist_added_to_running">Zur Playlist hinzugefügt</string>
-    <string name="playlist_log_send">Geschafft</string>
+    <string name="playlist_log_send">Top</string>
     <string name="playlist_log_attempt">Versuch</string>
-    <string name="playlist_logged_send">Send geloggt</string>
+    <string name="playlist_logged_send">Top geloggt</string>
     <string name="playlist_logged_attempt">Versuch geloggt</string>
     <string name="playlist_player_add_climbs">Climbs hinzufügen</string>
     <string name="playlist_generator_selection">Climb-Auswahl</string>
@@ -2731,7 +2744,7 @@
     <string name="list_playback_default_rest">Pause zwischen Climbs</string>
     <string name="list_playback_advance">Weiter</string>
     <string name="list_playback_advance_manual">Manuell</string>
-    <string name="list_playback_advance_send">Nach einem Send</string>
+    <string name="list_playback_advance_send">Nach einem Top</string>
     <string name="list_playback_advance_log">Nach jedem geloggten Versuch</string>
     <string name="list_playback_plan_info">Reihenfolge, Wiederholungen, Winkel und Pausen kommen aus dem Trainingsablauf dieser Liste.</string>
     <string name="list_playback_edit_plan">Trainingsablauf bearbeiten</string>
@@ -3009,10 +3022,10 @@
     <string name="board_detail_log_ascent_detailed">Mit Details loggen…</string>
     <string name="board_layers_open">Board-Ebenen öffnen</string>
     <string name="board_layer_group_owns_board">Diese geteilte Session steuert die Wand. Layer können geändert werden, wenn keine geteilte Session sie steuert – auch in einer lokalen, nicht beitretbaren Playlist.</string>
-    <string name="export_category_climb_notes">Private Climb-Notizen</string>
+    <string name="export_category_climb_notes">Private Boulder-Notizen</string>
     <plurals name="import_result_notes">
-        <item quantity="one">%1$d Climb-Notiz</item>
-        <item quantity="other">%1$d Climb-Notizen</item>
+        <item quantity="one">%1$d Boulder-Notiz</item>
+        <item quantity="other">%1$d Boulder-Notizen</item>
     </plurals>
     <plurals name="import_result_athlete">
         <item quantity="one">%d Eintrag aus Training, Körper oder Ernährung</item>
@@ -3134,7 +3147,7 @@
     <string name="board_filter_quantum_overlap_one">Höchstens 1</string>
     <string name="board_filter_quantum_overlap_hint">Gemessen an den Ebenen, die der Controller gerade bestätigt. „Ohne Überschneidung“ ist direkt sendbar; bei „höchstens 1“ muss ein gemeinsames Hold entfernt werden.</string>
     <string name="board_filter_quantum_overlap_inert">Es liegt nichts an der Wand, also passt jeder Climb.</string>
-    <string name="board_filter_quantum_overlap_incomplete">Eine Ebene an der Wand konnte nicht aufgelöst werden. Die Liste filtert nur nach bekannten Holds; ein konfliktfreier Send ist daher nicht garantiert.</string>
+    <string name="board_filter_quantum_overlap_incomplete">Eine Ebene an der Wand konnte nicht aufgelöst werden. Die Liste filtert nur nach bekannten Holds; konfliktfreies Senden ist daher nicht garantiert.</string>
     <string name="board_filter_quantum_overlap_count">%1$d Climbs passen</string>
     <plurals name="board_playlist_already_queued">
         <item quantity="one">Schon einmal in der Playlist</item>
@@ -3792,6 +3805,7 @@
     <string name="cd_climb_log_status_sent">Bei diesem Winkel geschafft</string>
     <string name="cd_climb_log_status_tried">Bei diesem Winkel versucht, noch nicht geschafft</string>
     <string name="cd_climb_log_status_sent_elsewhere">Geschafft bei %1$s, bei diesem Winkel noch nicht</string>
+    <string name="cd_climb_log_status_tried_elsewhere">Versucht bei %1$s, bei diesem Winkel noch nichts geloggt</string>
     <string name="board_detail_other_angles_sent">Geschafft bei %1$s</string>
     <string name="board_detail_other_angles_tried">Versucht bei %1$s</string>
     <string name="board_detail_other_angles_both">Geschafft bei %1$s · versucht bei %2$s</string>

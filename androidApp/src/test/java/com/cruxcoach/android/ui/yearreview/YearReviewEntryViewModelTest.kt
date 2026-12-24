@@ -1,5 +1,6 @@
 package com.cruxcoach.android.ui.yearreview
 
+import com.cruxcoach.android.ui.board.endViewModels
 import com.cruxcoach.android.data.UserPreferences
 import com.cruxcoach.data.repository.AscentWithClimb
 import com.cruxcoach.domain.yearreview.YearReviewComputer
@@ -40,15 +41,26 @@ class YearReviewEntryViewModelTest {
         every { writes() } answers { writes }
         coEvery { load() } answers { input }
     }
-    private val preferences = mockk<UserPreferences> { every { yearReviewHiddenYears } returns MutableStateFlow(emptySet()) }
+    private val cardYear = MutableStateFlow<Int?>(null)
+    private val preferences = mockk<UserPreferences> {
+        every { yearReviewHiddenYears } returns MutableStateFlow(emptySet())
+        every { yearReviewCardYear } returns cardYear
+        coEvery { setYearReviewCardYear(any()) } answers { cardYear.value = firstArg() }
+    }
+
+    /** Ended before Main goes away ([endViewModels]). */
+    private val built = mutableListOf<androidx.lifecycle.ViewModel>()
 
     @Before fun setUp() = Dispatchers.setMain(UnconfinedTestDispatcher())
-    @After fun tearDown() = Dispatchers.resetMain()
+    @After fun tearDown() {
+        endViewModels(built)
+        Dispatchers.resetMain()
+    }
 
     @Test
     fun theDecemberCardReadsTheLogbookAgainOnlyAfterItChanged() {
         input = days(2026, 3)
-        val viewModel = YearReviewEntryViewModel(source, preferences)
+        val viewModel = YearReviewEntryViewModel(source, preferences).also { built += it }
         viewModel.checkCard()
         settle()
         // Scrolled back into view, back on the start screen: nothing new, nothing read.
@@ -65,10 +77,30 @@ class YearReviewEntryViewModelTest {
     }
 
     @Test
+    fun theCardOfTheLastScreenShowsBeforeTheLogbookIsRead() {
+        input = days(2026, 8)
+        val first = YearReviewEntryViewModel(source, preferences).also { built += it }
+        first.checkCard()
+        await { first.state.value.cardYear == 2026 }
+        await { cardYear.value == 2026 }
+
+        val logbook = CompletableDeferred<Unit>()
+        coEvery { source.load() } coAnswers { logbook.await(); input }
+        val next = YearReviewEntryViewModel(source, preferences).also { built += it }
+        next.checkCard()
+        await { next.state.value.cardYear == 2026 }
+        // The days are gone, and with them the card.
+        input = days(2026, 2)
+        logbook.complete(Unit)
+        await { next.state.value.cardYear == null }
+        await { cardYear.value == null }
+    }
+
+    @Test
     fun theStatisticsReadAgainWhenTheyOpenAfterANewSession() {
         today = LocalDate(2026, 6, 10)
         input = days(2025, 10) + days(2026, 2)
-        val viewModel = YearReviewEntryViewModel(source, preferences)
+        val viewModel = YearReviewEntryViewModel(source, preferences).also { built += it }
         viewModel.startStats()
         await { viewModel.state.value.current?.volume?.climbingDays == 2 }
         viewModel.startStats()
@@ -85,7 +117,7 @@ class YearReviewEntryViewModelTest {
     fun aYearTappedWhileTheStatisticsReadStaysPicked() {
         today = LocalDate(2027, 1, 10)
         input = days(2025, 10) + days(2026, 10)
-        val viewModel = YearReviewEntryViewModel(source, preferences)
+        val viewModel = YearReviewEntryViewModel(source, preferences).also { built += it }
         viewModel.startStats()
         await { viewModel.state.value.selected?.year == 2026 }
 

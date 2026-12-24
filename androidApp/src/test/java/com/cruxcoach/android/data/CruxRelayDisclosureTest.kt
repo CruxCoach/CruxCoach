@@ -468,4 +468,55 @@ class CruxRelayDisclosureTest {
                 .getBoolean(CruxRelayManager.KEY_NAME_DIRTY, false),
         )
     }
+
+    private class Boards(val manager: CruxRelayManager, val connect: (DiscoveredBoard?) -> Unit)
+
+    private fun kotlinx.coroutines.test.TestScope.boards(manualStart: Boolean): Boards {
+        val connection = mockk<BoardBleConnection>(relaxed = true)
+        val connectionState = MutableStateFlow(ConnectionState.DISCONNECTED)
+        val connected = MutableStateFlow<DiscoveredBoard?>(null)
+        every { connection.connectionState } returns connectionState
+        every { connection.connectedBoardDescriptor } returns connected
+        every { connection.connectedBoard } answers { connected.value }
+        val preferences = mockk<UserPreferences>(relaxed = true)
+        every { preferences.relayManualStart } returns flowOf(manualStart)
+        every { preferences.relayDisclosureSeen } returns flowOf(false)
+        val manager = CruxRelayManager(
+            context = context,
+            relayServer = mockk<RelayGattServer>(relaxed = true),
+            advertiser = mockk<ClimbBleAdvertiser>(relaxed = true),
+            bleConnection = connection,
+            projectionCoordinator = mockk<BoardProjectionCoordinator>(relaxed = true),
+            userPreferences = preferences,
+            scope = backgroundScope,
+        )
+        runCurrent()
+        return Boards(manager) { board ->
+            connected.value = board
+            connectionState.value = if (board == null) ConnectionState.DISCONNECTED else ConnectionState.CONNECTED
+            runCurrent()
+        }
+    }
+
+    private val quantum
+        get() = board("00:11:22:33:44:01", advertisesWhileConnected = true).copy(boardBrand = BoardBrand.QUANTUM)
+
+    @Test
+    fun `a board that cannot be shared reports nothing when nobody asked to share it`() = runTest {
+        val boards = boards(manualStart = false)
+        boards.connect(quantum)
+        assertTrue("error: ${boards.manager.state.value.error}", boards.manager.state.value.error == null)
+    }
+
+    @Test
+    fun `what one board could not do is not said about the next`() = runTest {
+        val boards = boards(manualStart = true)
+        boards.connect(quantum)
+        boards.manager.requestEnable()
+        runCurrent()
+        assertTrue(boards.manager.state.value.error == RelayError.UNSUPPORTED_BOARD)
+        boards.connect(null)
+        boards.connect(board("00:11:22:33:44:02", advertisesWhileConnected = false))
+        assertTrue("error: ${boards.manager.state.value.error}", boards.manager.state.value.error == null)
+    }
 }

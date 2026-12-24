@@ -566,6 +566,21 @@ class AthleteLogicTest {
         val veryHardPlan = WeightPlan.plan(0.5, null, 60.0, 165.0, Sex.FEMALE, veryHardNeed)
         assertEquals(0, veryHardPlan.dailyDeficitKcal)
         assertEquals(veryHardNeed.totalKcal, veryHardPlan.targetKcal)
+        // There the carbohydrates give way, just as far as the need holds them (#153: 506/116/66 g were 3082 kcal
+        // beside "of 2958"). Protein and the 20 % of fat stay, and the g per kg are the ones of the target.
+        val veryHardRings = FuelTargets.compute(60.0, veryHard, 1.6, veryHardPlan.targetKcal)
+        assertEquals(96, veryHardRings.proteinG)
+        assertTrue(veryHardRings.fatG >= veryHardRings.fatRangeG.first)
+        assertTrue(4 * veryHardRings.proteinG + 4 * veryHardRings.carbsG + 9 * veryHardRings.fatG in
+            (veryHardNeed.totalKcal - 12)..veryHardNeed.totalKcal, "$veryHardRings of ${veryHardNeed.totalKcal}")
+        assertTrue(veryHardRings.carbsPerKg in FuelTargets.carbsPerKg(DayLoad.HARD)..FuelTargets.carbsPerKg(DayLoad.VERY_HARD), "$veryHardRings")
+        assertEquals(veryHardRings.carbsG / 60.0, veryHardRings.carbsPerKg, 1e-9)
+        // An own calorie target below the day's macros: the rings fit it too, down to no carbohydrates at all.
+        for (kcal in listOf(1500, 800, 300)) {
+            val low = FuelTargets.compute(60.0, days[2].second, 1.6, kcal)
+            assertEquals(96, low.proteinG)
+            assertTrue(low.carbsG >= 0 && (low.carbsG == 0 || 4 * low.proteinG + 4 * low.carbsG + 9 * low.fatG <= kcal), "$kcal: $low")
+        }
         // Own protein or carbohydrate targets count in the room the day needs.
         val own = EnergyBalance.need(profile.copy(ownCarbsG = 200), 60.0, 165.0, days[2].second, 2026)!!
         assertEquals(FuelTargets.macroFloorKcal(96, 200), own.macroFloorKcal)

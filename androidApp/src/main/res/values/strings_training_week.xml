@@ -7,7 +7,7 @@
     <string name="trw_reminder_title">Training reminder</string>
     <string name="trw_reminder_info">On days with a workout in your week plan, CruxCoach reminds you at the time you choose. No reminder on rest days, on days you already trained or climbed, or during a pause.</string>
     <string name="trw_reminder_switch">Remind me on planned training days</string>
-    <string name="trw_reminder_board_days">Also on board days</string>
+    <string name="trw_reminder_board_days">Also on climbing days</string>
     <string name="trw_reminder_no_plan">No week plan yet – without a plan there is nothing to remind you of.</string>
 
     <!-- Week view -->

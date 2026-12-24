@@ -411,7 +411,9 @@ object WeekPlanSuggester {
                 .distinct()
         }
         val fingerOk = CoachLogic.fingerMaxAllowed(coach) && coach.fingerPreference != FingerPreference.NONE &&
-            (EquipmentV2.HANGBOARD in equipment) && injuries.none { it.region == InjuryRegion.FINGER }
+            (EquipmentV2.HANGBOARD in equipment) &&
+            // The finger workout is hangs with both hands: not while a wrist hurts either ([InjuryAdvisor.coachLeavesOut]).
+            injuries.none { it.region == InjuryRegion.FINGER || it.region == InjuryRegion.WRIST }
         val list = mutableListOf<String>()
         // The athlete's own standard workout comes first.
         routines.maxByOrNull { it.updatedAt }?.let { list += it.id }

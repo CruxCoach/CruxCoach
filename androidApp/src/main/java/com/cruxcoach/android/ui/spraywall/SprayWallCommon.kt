@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -26,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import com.cruxcoach.android.R
 import com.cruxcoach.android.data.GradeScale
 import com.cruxcoach.android.payment.NostrProfileManager
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.theme.DarkBackground
 import com.cruxcoach.android.ui.theme.gradeColorForDifficulty
 import com.cruxcoach.domain.board.KilterGradeMapper
@@ -128,6 +128,7 @@ fun SprayConfirmDialog(
         // At the largest font the dialog fills the screen: the text scrolls, so its last sentence (on the publish
         // dialog: no people in the photos) stays readable before the button.
         text = { Text(text, Modifier.verticalScroll(rememberScrollState())) },
+        textScrolls = false,
         confirmButton = {
             TextButton(onClick = onConfirm, modifier = Modifier.testTag("spray_confirm")) { Text(confirmLabel) }
         },

@@ -506,7 +506,7 @@ object CruxCoachBackup {
          *  CLIMB_LISTS: the catalogue can be re-downloaded and the logbook
          *  re-derived, but nothing anywhere can reconstruct what the user
          *  wrote, so it must be selectable — and visible — on its own. */
-        CLIMB_NOTES("Private Climb-Notizen"),
+        CLIMB_NOTES("Private Boulder-Notizen"),
         /** Off-board training log, routines, own exercises, check-ins and
          *  pauses (athlete database, FEAT-066). Body measurements of the
          *  athlete database travel with [BODY_STATS], injuries with [HEALTH]. */
@@ -807,6 +807,26 @@ object CruxCoachBackup {
             if (fuelRows > 0) cats.add(Category.FUEL)
             if (healthRows > 0) cats.add(Category.HEALTH)
             return cats
+        }
+
+        /** How many entries the backup holds in [categories], counted like the lines of the import preview. */
+        fun entries(categories: Set<Category>): Int = categories.sumOf { category ->
+            when (category) {
+                Category.PROFILE -> if (hasProfile) 1 else 0
+                Category.ASSESSMENTS -> assessments
+                Category.BODY_STATS -> bodyStats + athleteBodyRows
+                Category.WORKOUT_LOGS -> workoutLogs
+                Category.CLIMB_LOGS -> climbLogs
+                Category.TRAINING_PLANS -> trainingPlans
+                Category.BOARD_LOGBOOK -> boardAscents + boardBids
+                Category.BOARD_SESSIONS -> boardSessions
+                Category.CLIMB_LISTS -> climbLists
+                Category.OWN_CLIMBS -> ownClimbs
+                Category.CLIMB_NOTES -> climbNotes
+                Category.TRAINING -> trainingRows
+                Category.FUEL -> fuelRows
+                Category.HEALTH -> healthRows
+            }
         }
 
         fun summaryLine(category: Category): String = when (category) {

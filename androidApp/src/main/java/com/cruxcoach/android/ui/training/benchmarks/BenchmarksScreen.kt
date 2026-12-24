@@ -26,6 +26,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.cruxcoach.android.R
 import com.cruxcoach.android.athlete.AthleteService
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.common.InfoButton
 import com.cruxcoach.android.ui.training.*
 import com.cruxcoach.athlete.catalog.ExerciseCatalog
@@ -423,12 +424,13 @@ fun BenchmarkEntryDialog(
         bodyweightKg = bodyweight, source = BenchmarkSource.MANUAL, measuredAt = System.currentTimeMillis(),
         sets = sets,
     )
+    val loadRange = if (def.load == LoadMode.BODYWEIGHT_PLUS) com.cruxcoach.android.ui.training.ADDED_LOAD_RANGE_KG else com.cruxcoach.android.ui.training.LOAD_RANGE_KG
     val valid = (!several || (sets ?: 0) in 1..20) && when (kind) {
         CapacityKind.E1RM_TOTAL -> draft.loadKg != null && (reps ?: 0) in 1..30
         CapacityKind.TEN_SECOND_MAX -> draft.loadKg != null && (seconds ?: 0.0) in 3.0..60.0
         CapacityKind.MAX_REPS -> (reps ?: 0) in 1..500
         CapacityKind.MAX_SECONDS -> (seconds ?: 0.0) in 1.0..3600.0
-    } && !(def.load == LoadMode.EXTERNAL && (draft.loadKg ?: 0.0) <= 0.0)
+    } && !(def.load == LoadMode.EXTERNAL && (draft.loadKg ?: 0.0) <= 0.0) && !(needsLoad && com.cruxcoach.android.ui.training.massInvalid(loadText, units, loadRange))
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -473,7 +475,9 @@ fun BenchmarkEntryDialog(
                     OutlinedTextField(
                         value = loadText, onValueChange = { loadText = it.take(8) }, singleLine = true,
                         label = { Text(weightInputTitle(def, units)) },
-                        supportingText = if (def.load == LoadMode.BODYWEIGHT_PLUS) ({ Text(stringResource(R.string.trbm_load_added_hint)) }) else null,
+                        isError = com.cruxcoach.android.ui.training.massInvalid(loadText, units, loadRange),
+                        supportingText = com.cruxcoach.android.ui.training.massHint(loadText, units, loadRange,
+                            otherwise = if (def.load == LoadMode.BODYWEIGHT_PLUS) ({ Text(stringResource(R.string.trbm_load_added_hint)) }) else null),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("benchmark_load"),
                     )

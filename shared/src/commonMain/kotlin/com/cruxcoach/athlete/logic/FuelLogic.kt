@@ -167,6 +167,12 @@ object FuelTargets {
      * while losing weight); without it fat follows body weight. Fat takes
      * the whole grams the energy leaves, so protein, carbohydrate and fat
      * stay within the target whenever it is at least [macroFloorKcal].
+     *
+     * The rule under it (#153): protein and the 20 % of fat are minimums, the carbohydrate per kg is the top of a range,
+     * so the carbohydrates give way until the three add up to the target. After a very hard day that is the whole need
+     * ([WeightPlan.dayDeficit] leaves no deficit there): 506 g became 475 g, 6.6 instead of 7 g per kg; a
+     * hard day of someone who sits otherwise can lie a little over it too (420 g became about 400 g). A weight-loss
+     * deficit never takes them; only an own calorie target below the day's macros does.
      */
     fun compute(weightKg: Double, activity: DayActivity?, proteinPerKg: Double, energyKcal: Int? = null): Targets {
         val load = dayLoad(activity)
@@ -174,8 +180,10 @@ object FuelTargets {
         val cpk = carbsPerKg(load)
         val water = weightKg * 35 + trainingMinutes(activity) / 60.0 * 500
         val proteinG = (weightKg * ppk).roundToInt()
-        val carbsG = (weightKg * cpk).roundToInt()
         val energy = energyKcal?.takeIf { it > 0 }
+        val dayCarbsG = (weightKg * cpk).roundToInt()
+        val carbsG = if (energy == null) dayCarbsG
+            else dayCarbsG.coerceAtMost((energy - 4 * proteinG - 9 * fatFloorG(energy)).floorDiv(4).coerceAtLeast(0))
         val fatRange = if (energy != null) {
             fatFloorG(energy)..(energy * MacroTotals.FAT_SHARE_MAX / 9).roundToInt()
         } else (weightKg * 0.8).roundToInt()..(weightKg * 1.2).roundToInt()
@@ -185,7 +193,8 @@ object FuelTargets {
             dayLoad = load,
             proteinG = proteinG,
             proteinRangeG = (weightKg * 1.4).roundToInt()..(weightKg * 2.0).roundToInt(),
-            carbsPerKg = cpk,
+            // What the day's target really is, so the info text and the ring name one number.
+            carbsPerKg = if (carbsG < dayCarbsG && weightKg > 0) carbsG / weightKg else cpk,
             carbsG = carbsG,
             waterMl = (water / 50).roundToInt() * 50,
             fatG = fatG,

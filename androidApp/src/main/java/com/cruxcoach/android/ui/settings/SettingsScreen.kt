@@ -41,6 +41,7 @@ import androidx.compose.ui.res.stringResource
 import com.cruxcoach.android.R
 import com.cruxcoach.android.spraywall.HoldModelStore
 import com.cruxcoach.android.data.BoardConstants
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.domain.board.BoardBrand
 
 @OptIn(ExperimentalLayoutApi::class)

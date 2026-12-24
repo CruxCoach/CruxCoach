@@ -146,7 +146,7 @@ fun SettersListScreen(
         ) {
             items(items = state.setters, key = { it.pubkey }) { setter ->
                 SetterRow(
-                    displayName = setter.displayName ?: "npub:${setter.pubkey.take(16)}",
+                    displayName = com.cruxcoach.android.community.setterName(setter.displayName, setter.pubkey).orEmpty(),
                     pubkey = setter.pubkey,
                     climbCount = setter.climbCount,
                     onClick = { onSetterClick(setter.pubkey) },
@@ -164,10 +164,7 @@ private fun SetterRow(
     climbCount: Long,
     onClick: () -> Unit,
 ) {
-    val initial = displayName
-        .takeIf { !it.startsWith("npub:") && it.isNotBlank() }
-        ?.first()?.uppercaseChar()
-        ?: '?'
+    val initial = com.cruxcoach.android.community.setterInitial(displayName)
     ListItem(
         leadingContent = {
             Box(
@@ -195,7 +192,7 @@ private fun SetterRow(
         },
         supportingContent = {
             Text(
-                text = stringResource(R.string.setters_list_count, climbCount.toInt()),
+                text = androidx.compose.ui.res.pluralStringResource(R.plurals.setters_list_count, climbCount.toInt(), climbCount.toInt()),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

@@ -49,7 +49,7 @@ actual class BoardDriverFactory(private val context: Context) {
                     db.pragma("PRAGMA temp_store = MEMORY")
                     ensureHotPathIndexes(db)
                     addMissingRelayIndexStatistics(db)
-                    vacuumIfNeeded(db)
+                    giveBackFreePages(db)
                 }
             }
         )
@@ -90,6 +90,9 @@ actual class BoardDriverFactory(private val context: Context) {
     }
 
     companion object {
+        /** 8 MB, about half a second on an old phone. */
+        private const val PAGES_FREED_PER_OPEN = 2_000
+
         /**
          * Hot-path index DDLs — must stay byte-identical to the index list
          * rebuilt in [com.cruxcoach.android.data.BoardDatabaseImporter]'s
@@ -125,9 +128,9 @@ actual class BoardDriverFactory(private val context: Context) {
         )
     }
 
-    private fun vacuumIfNeeded(db: SupportSQLiteDatabase) {
+    private fun giveBackFreePages(db: SupportSQLiteDatabase) {
         try {
-            // Skip VACUUM when a post-migration forced full board re-sync
+            // Not while a post-migration forced full board re-sync
             // is pending. The schema migration leaves a *_force_resync
             // marker; BoardSyncManager then re-downloads + re-imports the
             // whole board DB (BoardDatabaseImporter drops indexes, bulk-
@@ -154,7 +157,7 @@ actual class BoardDriverFactory(private val context: Context) {
             if (resyncPending) {
                 Log.i(
                     "DatabaseFactory",
-                    "Skipping VACUUM: post-migration force-resync pending (re-import rewrites the DB)"
+                    "Free pages stay: post-migration force-resync pending (re-import rewrites the DB)"
                 )
                 return
             }
@@ -164,18 +167,14 @@ actual class BoardDriverFactory(private val context: Context) {
             cursor.close()
             if (freePages < 1000) return
 
-            val dbFile = context.getDatabasePath("cruxcoach.db")
-            val freeSpace = dbFile.parentFile?.usableSpace ?: 0L
-            val dbSize = dbFile.length()
-            if (freeSpace > dbSize * 2) {
-                db.query("PRAGMA auto_vacuum = INCREMENTAL").close()
-                db.query("VACUUM").close()
-                Log.i("DatabaseFactory", "VACUUM completed, freed $freePages pages")
-            } else {
-                Log.w("DatabaseFactory", "Skipping VACUUM: insufficient space (need ${dbSize * 2}, have $freeSpace)")
-            }
+            // Shrinks the file in place, a little at each start and without a copy. No VACUUM for a file in
+            // another mode: Android's SQLite builds the new file in memory, with several catalogues more than
+            // a phone gives one app. The next import uses the free pages again.
+            val incremental = db.query("PRAGMA auto_vacuum").use { it.moveToFirst() && it.getInt(0) == 2 }
+            if (!incremental) return
+            db.query("PRAGMA incremental_vacuum($PAGES_FREED_PER_OPEN)").use { while (it.moveToNext()) Unit }
         } catch (e: Exception) {
-            Log.e("DatabaseFactory", "VACUUM failed", e)
+            Log.e("DatabaseFactory", "Free pages not given back", e)
         }
     }
 }

@@ -182,6 +182,8 @@ data class BoardLogbookState(
     // the badges, over all boards and the whole logbook.
     val atAGlance: AtAGlance = AtAGlance(),
     val milestones: List<Milestone> = emptyList(),
+    /** The place to keep for the overview while it is computed the first time; null once it is there. */
+    val overviewOutline: AtAGlance? = null,
     // The rolling level per board, for the progress chart when the statistics
     // show all of several boards; empty otherwise.
     val progressionByBoard: Map<String, List<GradeProgressionPoint>> = emptyMap(),
@@ -197,7 +199,10 @@ data class BoardLogbookState(
     val ownPublishInProgressUuid: String? = null,
     /** One-shot own-climb publish feedback (snackbar). */
     val ownPublishFeedback: OwnPublishFeedback? = null,
-)
+) {
+    /** From the start, so that a tap while the entries load is not lost. An empty logbook has nothing to filter. */
+    val offersFiltersAndStats: Boolean get() = hasData || isLoading
+}
 
 /**
  * Resolve a denormalized logbook row to a concrete heatmap board.
@@ -423,12 +428,16 @@ class BoardLogbookViewModel @Inject constructor(
             val limit = if (silent) maxOf(PAGE_SIZE, _state.value.ascents.size) else PAGE_SIZE
             if (!silent) _state.update { it.copy(isLoading = true, error = null) }
             val page = try {
-                val (ascents, count) = withContext(Dispatchers.IO) {
-                    personalBoardRepo.getUserLogbookPage(limit, 0) to personalBoardRepo.countUserLogbook()
+                val (ascents, count, flashes) = withContext(Dispatchers.IO) {
+                    val rows = personalBoardRepo.getUserLogbookPage(limit, 0)
+                    Triple(rows, personalBoardRepo.countUserLogbook(), flashesAmong(rows))
                 }
                 _state.update { it.copy(
                     isLoading = false,
                     ascents = ascents,
+                    flashUuids = it.flashUuids - ascents.map { row -> row.uuid }.toSet() + flashes,
+                    overviewOutline = if (logbookLoaded) it.overviewOutline
+                        else StatsHighlightsComputer.outline(ascents, it.gradeScale, more = ascents.size >= limit),
                     totalCount = count,
                     canLoadMore = ascents.size >= limit,
                     hasData = ascents.isNotEmpty()
@@ -455,6 +464,14 @@ class BoardLogbookViewModel @Inject constructor(
                 Log.w(TAG, "repairMissingDenormalized failed", e)
             }
         }
+    }
+
+    /** The flashes among [rows], by the whole history of their climbs. The overview finds all of them a moment
+     *  later; without these, a flash read as "Top · 1st try" until then. */
+    private fun flashesAmong(rows: List<AscentWithClimb>): Set<String> {
+        val firstTries = rows.filter { it.isSend && it.bidCount <= 1L }
+        val histories = firstTries.map { it.climbUuid }.distinct().flatMap(personalBoardRepo::getUserHistoryForClimb)
+        return BoardStatsComputer.trueFlashUuids(histories) intersect firstTries.map { it.uuid }.toSet()
     }
 
     private fun preloadStats() {
@@ -557,7 +574,7 @@ class BoardLogbookViewModel @Inject constructor(
                 Log.w(TAG, "preloadStats failed; stats sheet may show stale", e)
                 logbookLoadFailed = true
                 // The statistics wait for this load: end their loading sign.
-                _state.update { it.copy(statsReady = true) }
+                _state.update { it.copy(statsReady = true, overviewOutline = null) }
             }
         }
     }
@@ -783,12 +800,14 @@ class BoardLogbookViewModel @Inject constructor(
                         flashUuids = result.flashUuids,
                         atAGlance = result.atAGlance,
                         milestones = result.milestones,
+                        overviewOutline = null,
                     )
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.w(TAG, "recomputeOverview failed", e)
+                _state.update { it.copy(overviewOutline = null) }
             }
         }
     }

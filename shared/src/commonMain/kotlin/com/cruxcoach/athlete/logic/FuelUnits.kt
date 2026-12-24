@@ -35,6 +35,17 @@ object FuelUnits {
         if (system == UnitSystem.IMPERIAL) listOf(ML_PER_CUP.toInt() + 1, 500) else listOf(250, 500)
 
     /**
+     * How many of [glasses] stand full for [waterMl]: to the nearest glass, because amounts logged in the other unit
+     * system never add up to whole ones (four of 250 ml and a US cup are five glasses, not four, #153). Water that was
+     * logged fills at least one, and the last one waits for the target.
+     */
+    fun fullGlasses(waterMl: Int, glassMl: Int, glasses: Int, targetMl: Int?): Int = when {
+        waterMl <= 0 || glassMl <= 0 || glasses <= 0 -> 0
+        targetMl != null && waterMl >= targetMl -> glasses
+        else -> ((waterMl + glassMl / 2) / glassMl).coerceIn(1, if (targetMl != null) (glasses - 1).coerceAtLeast(1) else glasses)
+    }
+
+    /**
      * Whether a food is drunk rather than eaten, so US amounts are fl oz and
      * cups make sense. From the BLS group (N non-alcoholic, P alcoholic
      * beverages), a serving given in ml, or the name in German or English.

@@ -61,6 +61,21 @@ class CommunityRemovalTest {
     }
 
     @Test
+    fun aReadMarkStillOnItsWay_doesNotComeBackAfterTheWipe() {
+        val prefs = RuntimeEnvironment.getApplication().getSharedPreferences(CommunityClientHolder.PREFS, Context.MODE_PRIVATE)
+        val key = "read_state:${"b0".repeat(32)}@community.example"
+        val store = PrefsReadStateStore(prefs, key)
+        val state = store.load()
+        assertTrue(prefs.contains(key))
+
+        store.end()
+        CommunityLocalData.wipe(prefs)
+        store.save(state.copy(contexts = mapOf("room" to 1_800_000_000L), unpublished = true))
+
+        assertFalse(prefs.contains(key))
+    }
+
+    @Test
     fun wipeMedia_leavesNoMediaOfAnyCommunity() = runBlocking<Unit> {
         val context = RuntimeEnvironment.getApplication()
         val endpoint = CommunityEndpoint("community.example")

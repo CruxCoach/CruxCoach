@@ -29,6 +29,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.cruxcoach.android.R
 import com.cruxcoach.android.athlete.AthleteService
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.training.*
 import com.cruxcoach.android.ui.training.workouts.planEntryLabel
 import com.cruxcoach.android.ui.training.workouts.weekdayName
@@ -1106,6 +1107,7 @@ internal fun GradeStepper(value: String?, startFrom: Double?, tag: String, onCha
         AlertDialog(
             onDismissRequest = { picking = false },
             title = { Text(stringResource(R.string.trc_grade_pick)) },
+            textScrolls = false,
             text = {
                 androidx.compose.foundation.lazy.LazyColumn(state = listState, modifier = Modifier.endsOnHalfRow(GRADE_ROW, maxRows = 7).testTag("${tag}_list")) {
                     items(scale.size) { i ->

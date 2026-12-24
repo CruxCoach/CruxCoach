@@ -17,7 +17,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BluetoothConnected
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -52,6 +51,7 @@ import com.cruxcoach.android.data.BoardSetup
 import com.cruxcoach.android.data.limitBoardName
 import com.cruxcoach.android.data.setup
 import com.cruxcoach.android.data.shownName
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.settings.boardSetupLabel
 import com.cruxcoach.android.ui.theme.OrangeAccent
 

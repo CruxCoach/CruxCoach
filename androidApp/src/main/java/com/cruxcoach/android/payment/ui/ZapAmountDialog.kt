@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -26,8 +25,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.cruxcoach.android.R
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
 import com.cruxcoach.android.ui.theme.OrangeAccent
 
@@ -98,7 +99,7 @@ internal fun ZapAmountDialog(
                             isCustom = true
                         }
                     },
-                    label = { Text(stringResource(R.string.payment_custom_amount)) },
+                    label = { Text(stringResource(R.string.payment_custom_amount), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     enabled = !isSending,
@@ -109,7 +110,9 @@ internal fun ZapAmountDialog(
                 OutlinedTextField(
                     value = message,
                     onValueChange = { message = it },
-                    label = {
+                    label = { Text(stringResource(R.string.payment_zap_message)) },
+                    // Below the field, where it wraps: in the label a large font cut off who can read the message.
+                    supportingText = {
                         Text(
                             stringResource(
                                 if (`private`) R.string.payment_zap_message_private

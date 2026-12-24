@@ -43,6 +43,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.core.location.LocationManagerCompat
 import com.cruxcoach.android.BuildConfig
 import com.cruxcoach.android.R
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.common.ErrorCard
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
 import com.cruxcoach.android.ui.theme.OrangeAccent
@@ -311,6 +312,7 @@ internal fun AppShareSection(
             hotspotSsid = activeShare.ssid,
             hotspotPassword = activeShare.password,
             landingUrl = activeShare.baseUrl,
+            missingSpaceMb = activeShare.missingSpaceMb,
             onStop = { LocalShareService.stop(context) },
         )
     } else if (errorMessage == null) {
@@ -358,6 +360,7 @@ private fun AppShareActiveCard(
     hotspotSsid: String,
     hotspotPassword: String,
     landingUrl: String,
+    missingSpaceMb: Long?,
     onStop: () -> Unit
 ) {
     var showManualDetails by remember(hotspotSsid) { mutableStateOf(false) }
@@ -375,6 +378,14 @@ private fun AppShareActiveCard(
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
                 color = SuccessGreen)
+
+            if (missingSpaceMb != null) {
+                Text(
+                    stringResource(R.string.settings_share_missing_space, missingSpaceMb.toInt()),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
 
             Text(
                 stringResource(R.string.settings_share_install_step1),

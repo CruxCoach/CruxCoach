@@ -1,5 +1,6 @@
 package com.cruxcoach.android.spraywall
 
+import android.content.Context
 import android.util.Log
 import com.cruxcoach.android.nostr.NostrKeyStore
 import com.cruxcoach.android.nostr.NostrRelayPool
@@ -7,20 +8,26 @@ import com.cruxcoach.android.nostr.NostrSigner
 import com.cruxcoach.android.nostr.SignerMode
 import com.cruxcoach.android.nostr.backup.BlossomUploader
 import com.cruxcoach.android.nostr.profile.ProfileImageUploader
+import com.cruxcoach.android.util.observeNetworkStatus
 import com.cruxcoach.domain.spraywall.SprayNostrEvent
 import com.cruxcoach.domain.spraywall.SprayWallVersion
 import com.vitorpamplona.quartz.nip01Core.core.Event
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -46,6 +53,7 @@ class SprayWallPublisher @Inject constructor(
     private val pool: NostrRelayPool,
     private val uploader: ProfileImageUploader,
     private val blossom: BlossomUploader,
+    @param:ApplicationContext private val context: Context,
 ) {
     sealed interface Outcome {
         data class Done(val versions: Int, val climbs: Int) : Outcome
@@ -141,16 +149,18 @@ class SprayWallPublisher @Inject constructor(
      * in the publisher's own scope: leaving the screen that asked for it does not cut it off. [before] runs first,
      * where no publish run comes between it and the withdrawal's mark (the details saved with it). [delete]: the wall
      * is deleted once it is private ([SprayWallPublishing.withdrawWall]); [withdrawing] says so while it runs.
+     * [leavePhotos]: also when a photo stays on its server, after the climber was told so.
      */
     suspend fun withdrawWall(
         wallId: String,
         before: suspend () -> Unit = {},
         delete: Boolean = false,
+        leavePhotos: Boolean = false,
     ): SprayWithdrawal {
         running.started(wallId, delete)
         return scope.async {
             try {
-                mutex.withLock { publishing.withdrawWall(::myPubkey, wallId, before, delete) }
+                mutex.withLock { publishing.withdrawWall(::myPubkey, wallId, before, delete, leavePhotos) }
             } finally {
                 running.ended(wallId, delete)
             }
@@ -215,6 +225,11 @@ class SprayWallPublisher @Inject constructor(
         }
         // What was still pending when the app closed (versions, a head with new details, climbs) goes out now.
         scope.launch { publishPending() }
+        // And what did not get out offline, once the connection is back.
+        scope.launch {
+            val online = observeNetworkStatus(context).map { it.available }.catch { Log.w(TAG, "no connection updates", it) }
+            onConnectionBack(online) { publishPending() }
+        }
     }
 
     private companion object {
@@ -222,3 +237,14 @@ class SprayWallPublisher @Inject constructor(
         const val PUBLISH_DELAY_MS = 1500L
     }
 }
+
+/**
+ * Runs [publish] each time [online] turns true, a moment later so the relays are connected again. With nothing pending
+ * a publish run asks nobody, and what the signer declined is not asked for again.
+ */
+@OptIn(FlowPreview::class)
+internal suspend fun onConnectionBack(online: Flow<Boolean>, publish: suspend () -> Unit) {
+    online.distinctUntilChanged().debounce(CONNECTION_SETTLES_MS).collect { if (it) publish() }
+}
+
+private const val CONNECTION_SETTLES_MS = 3_000L

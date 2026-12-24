@@ -79,7 +79,7 @@ class WallClimbConnectionTest {
             "relay guest" to { sendRawChunks(packet) },
             "relay guest turns off" to { sendRawChunks(BoardPacketEncoder(3).encodeClear()) },
             "picture, game or animation" to { sendRawLeds(listOf(9 to 0x1c), BoardBrand.KILTER) },
-            "a climb that names none (editor, playlist)" to { sendClimb(listOf(BoardHold(1, 12)), ledMap) },
+            "holds that name no climb (editor, game)" to { sendClimb(listOf(BoardHold(1, 12)), ledMap) },
             "clear" to { clearBoard() },
         )
         writers.forEach { (name, write) ->
