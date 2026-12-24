@@ -10,6 +10,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
@@ -163,6 +164,19 @@ class LargeFontLayoutTest {
     @Test fun `the gift dialog says below the field who can read the message`() {
         show { ZapAmountDialog(`private` = true, isSending = false, onSend = { _, _ -> }, onDismiss = {}) }
         assertWholeWords(text("Optional, verschlüsselt"))
+    }
+
+    /** In a dialog that does not scroll the last field was pressed to half its height. */
+    @Test fun `the gift dialog keeps its fields and their labels whole`() {
+        show { ZapAmountDialog(`private` = true, isSending = false, onSend = { _, _ -> }, onDismiss = {}) }
+        assertWholeWords(text("Eigener Betrag"))
+        fun field(label: String) = compose.onNodeWithText(label).fetchSemanticsNode()
+        fun top(node: SemanticsNode) = node.positionInRoot.y
+        val amount = field("Eigener Betrag")
+        val label = text("Eigener Betrag").fetchSemanticsNode()
+        assertTrue(top(label) >= top(amount) && top(label) + label.size.height <= top(amount) + amount.size.height)
+        val message = top(text("Optional, verschlüsselt").fetchSemanticsNode()) - top(field("Nachricht"))
+        assertTrue("$message", message >= 56f)
     }
 
     @Test fun `a hold role and its LED colour both stay whole`() {
