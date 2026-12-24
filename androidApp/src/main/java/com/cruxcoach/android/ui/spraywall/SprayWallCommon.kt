@@ -92,7 +92,7 @@ suspend fun NostrProfileManager.sprayOwnerName(pubkey: String): String? = withCo
 @Composable
 fun SprayGradeBadge(difficulty: Int?, scale: GradeScale, modifier: Modifier = Modifier) {
     Surface(
-        color = difficulty?.let { gradeColorForDifficulty(it.toDouble()) } ?: MaterialTheme.colorScheme.surfaceVariant,
+        color = difficulty?.let { gradeColorForDifficulty(it) } ?: MaterialTheme.colorScheme.surfaceVariant,
         shape = RoundedCornerShape(8.dp),
         modifier = modifier.size(48.dp),
     ) {

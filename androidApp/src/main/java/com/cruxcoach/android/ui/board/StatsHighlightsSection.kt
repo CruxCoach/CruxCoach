@@ -67,7 +67,8 @@ import com.cruxcoach.android.ui.common.InfoButton
 import com.cruxcoach.android.ui.theme.ErrorRed
 import com.cruxcoach.android.ui.theme.OrangeAccent
 import com.cruxcoach.android.ui.theme.SuccessGreen
-import com.cruxcoach.android.ui.theme.gradeColorForDifficulty
+import com.cruxcoach.android.ui.theme.zoneColorForDifficulty
+import com.cruxcoach.domain.board.IntensityZones
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
@@ -86,6 +87,7 @@ internal fun LogbookOverviewCard(
     glance: AtAGlance,
     milestones: List<Milestone>,
     boards: List<String>,
+    zones: IntensityZones?,
     onOpenStats: () -> Unit,
     outline: Boolean = false,
 ) {
@@ -137,8 +139,8 @@ internal fun LogbookOverviewCard(
                     spacing = 8.dp,
                     slack = 24.dp,
                     cells = listOf<@Composable (Modifier) -> Unit>(
-                        { column -> RecordTile(glance.hardestSend, sendLabel, boardColors, column) },
-                        { column -> RecordTile(glance.hardestFlash, flashLabel, boardColors, column) },
+                        { column -> RecordTile(glance.hardestSend, sendLabel, boardColors, zones, column) },
+                        { column -> RecordTile(glance.hardestFlash, flashLabel, boardColors, zones, column) },
                     ),
                 )
             }
@@ -168,7 +170,7 @@ internal fun LogbookOverviewCard(
                         // How regularly, then the badges.
                         if (glance.sessionsPerWeek > 0.0) PerWeekChip(glance.sessionsPerWeek, Modifier.widthIn(max = chipMax))
                         milestones.forEach { milestone ->
-                            MilestoneChip(milestone, colors.takeIf { boards.size > 1 }, Modifier.widthIn(max = chipMax))
+                            MilestoneChip(milestone, colors.takeIf { boards.size > 1 }, zones, Modifier.widthIn(max = chipMax))
                         }
                     }
                 }
@@ -262,8 +264,8 @@ internal fun NumberGrid(
 }
 
 @Composable
-private fun RecordTile(record: SentGrade?, label: String, boardColors: Map<String, Color>?, modifier: Modifier) {
-    val tint = record?.let { gradeColorForDifficulty(it.difficulty) } ?: MaterialTheme.colorScheme.onSurface
+private fun RecordTile(record: SentGrade?, label: String, boardColors: Map<String, Color>?, zones: IntensityZones?, modifier: Modifier) {
+    val tint = record?.let { zoneColorForDifficulty(it.difficulty, zones) } ?: MaterialTheme.colorScheme.onSurface
     Column(
         modifier
             .background(tint.copy(alpha = if (record != null) 0.16f else 0.05f), RoundedCornerShape(12.dp))
@@ -443,14 +445,14 @@ private fun PerWeekChip(perWeek: Double, modifier: Modifier = Modifier) {
 
 /** A milestone as one small chip: its icon, what it is and when. */
 @Composable
-private fun MilestoneChip(milestone: Milestone, boardColors: Map<String, Color>?, modifier: Modifier = Modifier) {
+private fun MilestoneChip(milestone: Milestone, boardColors: Map<String, Color>?, zones: IntensityZones?, modifier: Modifier = Modifier) {
     val value = milestone.grade?.grade ?: "${milestone.count}"
     val caption = milestoneCaption(milestone)
     val date = milestone.date?.let { milestoneDate(it) }
     val board = milestone.grade?.board
     OverviewChip(
         icon = milestoneIcon(milestone.kind),
-        tint = milestone.grade?.let { gradeColorForDifficulty(it.difficulty) } ?: OrangeAccent,
+        tint = milestone.grade?.let { zoneColorForDifficulty(it.difficulty, zones) } ?: OrangeAccent,
         value = value,
         caption = caption,
         date = date,
@@ -531,8 +533,8 @@ internal fun milestoneDate(date: LocalDate): String {
 
 /** One badge: its icon, the number or grade it is about, what it is and when. */
 @Composable
-internal fun MilestoneBadge(milestone: Milestone, boardColors: Map<String, Color>?, showDate: Boolean = true) {
-    val accent = milestone.grade?.let { gradeColorForDifficulty(it.difficulty) } ?: MaterialTheme.colorScheme.primary
+internal fun MilestoneBadge(milestone: Milestone, boardColors: Map<String, Color>?, zones: IntensityZones?, showDate: Boolean = true) {
+    val accent = milestone.grade?.let { zoneColorForDifficulty(it.difficulty, zones) } ?: MaterialTheme.colorScheme.primary
     val value = milestone.grade?.grade ?: "${milestone.count}"
     val caption = milestoneCaption(milestone)
     val date = milestone.date?.takeIf { showDate }?.let { milestoneDate(it) }

@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import com.cruxcoach.domain.board.IntensityZone
 import com.cruxcoach.domain.board.IntensityZones
+import com.cruxcoach.domain.board.KilterGradeMapper
 
 // Primary: Orange accent for climbing energy
 val Orange80 = Color(0xFFFFB74D)
@@ -85,40 +86,23 @@ val GradeHard = Color(0xFFEF5350)
 val GradeElite = Color(0xFFAB47BC)
 
 /**
- * Returns a color based on V-Grade, so the same grade always gets the same color.
- * Converts Kilter difficulty_average → V-Grade number → color band.
- *   V0-V2  (4 – 5+)    → green
- *   V3-V5  (6a – 6c)   → orange
- *   V6-V8  (7a – 7b+)  → red
- *   V9+    (7c+)        → purple
+ * The grade colour of a spray wall climb: a band of V grades, the same for everyone. Board climbs have
+ * [zoneColorForDifficulty] instead.
+ *   V0-V2  (4a - 5c)   → green
+ *   V3-V5  (6a - 6c+)  → orange
+ *   V6-V8  (7a - 7b+)  → red
+ *   V9+    (7c and up) → purple
  */
-fun gradeColorForDifficulty(difficultyAverage: Double): Color {
-    // Use the same mapping as KilterGradeMapper.DIFFICULTY_TO_VSCALE
-    val vNum = when {
-        difficultyAverage < 13 -> 0
-        difficultyAverage < 15 -> 1
-        difficultyAverage < 16 -> 2
-        difficultyAverage < 18 -> 3
-        difficultyAverage < 20 -> 4
-        difficultyAverage < 22 -> 5
-        difficultyAverage < 23 -> 6
-        difficultyAverage < 24 -> 7
-        difficultyAverage < 26 -> 8
-        difficultyAverage < 27 -> 9
-        difficultyAverage < 28 -> 10
-        else -> 11
-    }
-    return when {
-        vNum <= 2 -> GradeEasy
-        vNum <= 5 -> GradeMedium
-        vNum <= 8 -> GradeHard
-        else -> GradeElite
-    }
+fun gradeColorForDifficulty(difficulty: Int): Color = when (KilterGradeMapper.difficultyToVScale(difficulty).removePrefix("V").toInt()) {
+    in 0..2 -> GradeEasy
+    in 3..5 -> GradeMedium
+    in 6..8 -> GradeHard
+    else -> GradeElite
 }
 
 /**
- * Returns a personalized zone color (green/orange/red) based on the user's
- * intensity zones. Falls back to green if zones are null.
+ * The colour of a board climb's grade, wherever it is shown: green, orange or red by the climber's own
+ * intensity zones. One grade has one colour ([IntensityZones.classify]). Green without zones.
  */
 fun zoneColorForDifficulty(difficultyAverage: Double, zones: IntensityZones?): Color {
     if (zones == null) return GradeEasy

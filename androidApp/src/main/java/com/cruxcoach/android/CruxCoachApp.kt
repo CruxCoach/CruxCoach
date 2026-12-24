@@ -88,6 +88,9 @@ class CruxCoachApp : Application(), Configuration.Provider {
     @Inject
     lateinit var communityForeground: dagger.Lazy<com.cruxcoach.android.communityclient.CommunityForeground>
 
+    @Inject
+    lateinit var intensityZoneManager: dagger.Lazy<com.cruxcoach.android.data.IntensityZoneManager>
+
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
 
@@ -240,8 +243,19 @@ class CruxCoachApp : Application(), Configuration.Provider {
 
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             private var lastForegroundPoll = 0L
+            private var lastForegroundDay: java.time.LocalDate? = null
 
             override fun onStart(owner: LifecycleOwner) {
+                // The grade colours follow the climbs of the days before. Not at the app's start: they are
+                // read then anyway, and this would open the logbook ahead of the first page.
+                val today = java.time.LocalDate.now()
+                if (lastForegroundDay != null && lastForegroundDay != today) {
+                    appScope.launch {
+                        runCatching { intensityZoneManager.get().startDay() }
+                            .onFailure { Log.w("CruxCoachApp", "Grade colours of the new day not read", it) }
+                    }
+                }
+                lastForegroundDay = today
                 // Re-evaluate "system" locale on every foreground — picks up
                 // changes to the device's primary language without a full restart.
                 applySystemLocaleIfNeeded()

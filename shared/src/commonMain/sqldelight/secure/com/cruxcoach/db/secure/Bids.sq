@@ -81,7 +81,7 @@ SELECT climb_uuid, MAX(replace(climbed_at, ' ', 'T')) AS last_climbed_at FROM bi
 -- ═══ Difficulty queries (for grade pyramid) ═══
 
 getUserBidDifficulties:
-SELECT difficulty_average FROM bids WHERE climbed_at >= ?;
+SELECT difficulty_average FROM bids WHERE climbed_at >= :since AND climbed_at < :until;
 
 -- ═══ Kilter sync ═══
 

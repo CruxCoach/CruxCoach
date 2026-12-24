@@ -191,7 +191,7 @@ fun BoardLogbookScreen(
     }
 
     state.sessionRecap?.let { recap ->
-        SessionRecapSheet(recap = recap, onDismiss = { viewModel.closeSessionRecap() })
+        SessionRecapSheet(recap = recap, zones = state.zones, onDismiss = { viewModel.closeSessionRecap() })
     }
 
     if (showFilters) {
@@ -349,6 +349,7 @@ fun BoardLogbookScreen(
                                 glance = outline ?: state.atAGlance,
                                 milestones = state.milestones,
                                 boards = if (outline == null) state.availableBoardBrands else state.ascents.map { it.boardBrand }.distinct(),
+                                zones = state.zones,
                                 onOpenStats = { viewModel.toggleStatsSheet() },
                                 outline = outline != null,
                             )

@@ -68,7 +68,7 @@ internal fun SessionSummaryContent(
         )
 
         if (recap != null) {
-            SessionRecapImage(recap, recapLayer)
+            SessionRecapImage(recap, zones, recapLayer)
         } else {
             // Highlight cards, in as many columns as keep their labels whole
             val tiles = buildList<Triple<String, String, androidx.compose.ui.graphics.Color>> {

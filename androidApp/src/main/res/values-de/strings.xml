@@ -1777,7 +1777,7 @@
     <string name="board_logbook_filter_period">Zeitraum</string>
     <string name="board_stats_period_versus">Änderung gegenüber dem gleich langen Zeitraum davor</string>
     <string name="board_stats_grade_sends_title">Begehungen je Grad</string>
-    <string name="board_stats_grade_sends_help">Jede Begehung im gewählten Zeitraum zählt, auch Wiederholungen.\n\nDie Farben sind deine Intensitätszonen: Aufwärmen, optimal und Limit, berechnet aus den Graden, die du loggst.\n\nTippe auf einen Grad, um seine Begehungen und die Boulder dahinter zu sehen: der Unterschied sind deine Wiederholungen.</string>
+    <string name="board_stats_grade_sends_help">Jede Begehung im gewählten Zeitraum zählt, auch Wiederholungen.\n\nDie Farben sind deine Intensitätszonen: Aufwärmen, optimal und Limit, berechnet aus den Graden, die du bis gestern geloggt hast.\n\nTippe auf einen Grad, um seine Begehungen und die Boulder dahinter zu sehen: der Unterschied sind deine Wiederholungen.</string>
     <string name="board_stats_days_per_week">Klettertage pro Woche</string>
     <string name="board_stats_days_per_week_average">Ø %1$.1f pro Woche</string>
     <string name="board_stats_bests">Bestwerte im Zeitraum</string>
