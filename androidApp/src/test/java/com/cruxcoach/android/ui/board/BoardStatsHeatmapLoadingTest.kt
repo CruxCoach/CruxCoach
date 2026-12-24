@@ -30,7 +30,7 @@ class BoardStatsHeatmapLoadingTest {
 
     private val kilter = BoardConstants.HeatmapBoardOption("kilter", 1, 10, "Kilter Original")
 
-    private fun sheet(loading: () -> Boolean, heat: () -> Map<Int, Float> = { emptyMap() }) {
+    private fun sheet(loading: () -> Boolean, heat: Map<Int, Float> = emptyMap()) {
         // The loading sign spins forever; move the clock by hand.
         compose.mainClock.autoAdvance = false
         compose.setContent {
@@ -41,7 +41,7 @@ class BoardStatsHeatmapLoadingTest {
                     gradeScale = GradeScale.FRENCH,
                     heatmapMode = HeatmapMode.GLOBAL,
                     heatmapLoading = loading(),
-                    heatmapData = heat(),
+                    heatmapData = heat,
                     placements = mapOf(1145 to BoardPlacement(1145L, 1145L, 1L, 8L, 8L)),
                     boardSize = BoardSize(
                         id = 10L, productId = 1L, name = "12x12",
@@ -62,12 +62,16 @@ class BoardStatsHeatmapLoadingTest {
 
     @Test
     fun sendsOnHoldsThisBoardDoesNotDrawAreNoDataEither() {
-        val heat = mutableStateOf(mapOf(4711 to 1f))
-        sheet(loading = { false }, heat = { heat.value })
+        sheet(loading = { false }, heat = mapOf(4711 to 1f))
         compose.mainClock.advanceTimeBy(500)
         assertEquals(1, compose.onAllNodesWithText(empty).fetchSemanticsNodes().size)
-        heat.value = mapOf(4711 to 1f, 1145 to 1f)
+    }
+
+    @Test
+    fun oneSendOnADrawnHoldIsEnoughForTheHeatmap() {
+        sheet(loading = { false }, heat = mapOf(4711 to 1f, 1145 to 1f))
         compose.mainClock.advanceTimeBy(500)
+        assertEquals("the card is there", 1, compose.onAllNodesWithText(kilter.displayName).fetchSemanticsNodes().size)
         assertEquals(0, compose.onAllNodesWithText(empty).fetchSemanticsNodes().size)
     }
 
