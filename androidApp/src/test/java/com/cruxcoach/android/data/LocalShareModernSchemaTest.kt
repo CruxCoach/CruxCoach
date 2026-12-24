@@ -256,6 +256,8 @@ class LocalShareModernSchemaTest {
                         "AND media_id='offline-share' AND angle=40",
                 ),
             )
+            // An earlier version still sends the address of a preview picture.
+            assertEquals(0, countWhere(db, "climb_beta_links", "thumbnail IS NOT NULL"))
             assertEquals(
                 1,
                 countWhere(
@@ -472,6 +474,31 @@ class LocalShareModernSchemaTest {
      * NULL) rather than failing with "no such column: method".
      */
     @Test
+    fun sourceWithoutPictureColumn_stillBringsItsBetaVideos() {
+        SQLiteDatabase.openDatabase(srcPath.absolutePath, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+            db.execSQL(
+                "CREATE TABLE slim AS SELECT board_brand,climb_uuid,url,provider,media_id," +
+                    "foreign_username,angle,created_at FROM climb_beta_links",
+            )
+            db.execSQL("DROP TABLE climb_beta_links")
+            db.execSQL("ALTER TABLE slim RENAME TO climb_beta_links")
+        }
+
+        importer.importFromLocalDb(srcPath)
+
+        openTarget().use { db ->
+            assertEquals(
+                1,
+                countWhere(
+                    db, "climb_beta_links",
+                    "climb_uuid='$moonUuid' AND media_id='offline-share' AND foreign_username='setter_beta' " +
+                        "AND angle=40 AND thumbnail IS NULL",
+                ),
+            )
+        }
+    }
+
+    @Test
     fun olderSourceWithoutMethodColumn_stillImports_andStoresNull() {
         degradeSourceClimbsToPre25Shape()
 
@@ -671,6 +698,7 @@ class LocalShareModernSchemaTest {
                 countWhere(db, "climbs", "kilter_error IS NOT NULL"),
             )
             assertSenderPublishStateScrubbed(db, "v1")
+            assertBetaLinksWithoutPictures(snapshot, db, "v1")
             // Everything shareable is untouched.
             assertEquals(1, countWhere(db, "climbs", "uuid = '$kilterUuid'"))
             assertEquals(1, countWhere(db, "climbs", "uuid = '$communityUuid' AND created_by_pubkey = '$authorPubkey'"))
@@ -705,12 +733,14 @@ class LocalShareModernSchemaTest {
             }
             assertEquals("v2 shiny stats gone", 0, countWhere(db, "climb_stats", "climb_uuid = '$shinyUuid'"))
             assertSenderPublishStateScrubbed(db, "v2")
+            assertBetaLinksWithoutPictures(v2Snapshot, db, "v2")
         }
         v2Snapshot.delete()
 
         // The live source is untouched — scrub only ever runs on the copy.
         SQLiteDatabase.openDatabase(srcPath.absolutePath, null, SQLiteDatabase.OPEN_READONLY).use { db ->
             assertEquals(1, countWhere(db, "climbs", "uuid = '$draftUuid'"))
+            assertEquals(1, countWhere(db, "climb_beta_links", "thumbnail = 'https://example.com/thumb.jpg'"))
             assertEquals(
                 "live sender state preserved", 1,
                 countWhere(
@@ -726,6 +756,20 @@ class LocalShareModernSchemaTest {
                 ),
             )
         }
+    }
+
+    /** The link travels, the address of its preview picture does not, not even in a free page. */
+    private fun assertBetaLinksWithoutPictures(file: File, db: SQLiteDatabase, generation: String) {
+        assertEquals(
+            "$generation beta link", 1,
+            countWhere(
+                db, "climb_beta_links",
+                "climb_uuid = '$moonUuid' AND media_id = 'offline-share' AND thumbnail IS NULL",
+            ),
+        )
+        val bytes = String(file.readBytes(), Charsets.ISO_8859_1)
+        assertTrue("$generation file holds the link", "reel/offline-share" in bytes)
+        assertTrue("$generation file holds no picture address", "example.com/thumb.jpg" !in bytes)
     }
 
     private fun assertSenderPublishStateScrubbed(db: SQLiteDatabase, generation: String) {

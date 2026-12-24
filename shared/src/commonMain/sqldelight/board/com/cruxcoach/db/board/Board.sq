@@ -105,6 +105,8 @@ CREATE INDEX idx_quantum_route_refs_external
 
 -- Optional board-scoped beta-video metadata. MoonBoard synchronizes this in
 -- an independent media lane; Aurora-family catalogues may carry it inline.
+-- `thumbnail` is unused: the app shows links only and writes NULL. The column
+-- stays because released receivers of an offline share require it.
 CREATE TABLE climb_beta_links (
     board_brand TEXT NOT NULL,
     climb_uuid TEXT NOT NULL,
@@ -149,7 +151,7 @@ WHERE alias_uuid IN :uuids;
 
 getClimbBetaLinks:
 SELECT board_brand, climb_uuid, url, provider, media_id, foreign_username,
-       angle, thumbnail, created_at
+       angle, created_at
 FROM climb_beta_links
 WHERE board_brand = :boardBrand
   AND climb_uuid = COALESCE(
@@ -158,7 +160,6 @@ WHERE board_brand = :boardBrand
     :climbUuid
   )
 ORDER BY CASE WHEN angle = :angle THEN 0 WHEN angle IS NULL THEN 1 ELSE 2 END,
-         CASE WHEN NULLIF(TRIM(thumbnail), '') IS NOT NULL THEN 0 ELSE 1 END,
          julianday(created_at) DESC,
          angle, provider, url;
 

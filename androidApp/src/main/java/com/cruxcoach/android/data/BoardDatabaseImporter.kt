@@ -621,8 +621,7 @@ class BoardDatabaseImporter(
                 targetDb,
                 "SELECT COUNT(*) FROM mb_beta.moonboard_beta_links " +
                     "WHERE problem_id <= 0 OR climb_uuid = '' OR video_id = '' OR provider = '' " +
-                    "OR TRIM(url) NOT LIKE 'https://%' OR TRIM(url) LIKE '% %' " +
-                    "OR (thumbnail IS NOT NULL AND TRIM(thumbnail) NOT LIKE 'https://%')"
+                    "OR TRIM(url) NOT LIKE 'https://%' OR TRIM(url) LIKE '% %'"
             )
             require(invalidCount == 0L) { "MoonBoard beta snapshot contains invalid rows" }
             logBetaPhase("validate-rows", phaseStarted)
@@ -641,8 +640,7 @@ class BoardDatabaseImporter(
                 SELECT LOWER(b.climb_uuid) AS climb_uuid,
                        b.url AS url,
                        LOWER(b.provider) AS provider,
-                       b.video_id AS video_id,
-                       b.thumbnail AS thumbnail
+                       b.video_id AS video_id
                 FROM mb_beta.moonboard_beta_links b
                 CROSS JOIN climbs c ON c.uuid = LOWER(b.climb_uuid)
                 WHERE c.board_brand = 'moonboard' AND c.is_deleted = 0
@@ -670,9 +668,9 @@ class BoardDatabaseImporter(
                 targetDb.execSQL(
                     """
                     INSERT INTO climb_beta_links(
-                        board_brand, climb_uuid, url, provider, media_id, thumbnail
+                        board_brand, climb_uuid, url, provider, media_id
                     )
-                    SELECT 'moonboard', climb_uuid, url, provider, video_id, thumbnail
+                    SELECT 'moonboard', climb_uuid, url, provider, video_id
                     FROM resolved_moonboard_beta_links
                     """.trimIndent()
                 )
@@ -1221,8 +1219,7 @@ class BoardDatabaseImporter(
             val invalid = queryLong(db,
                 "SELECT COUNT(*) FROM bm.climb_beta_links WHERE board_brand IS NULL OR board_brand<>? " +
                     "OR climb_uuid IS NULL OR TRIM(climb_uuid)='' OR provider IS NULL OR TRIM(provider)='' " +
-                    "OR url IS NULL OR url NOT LIKE 'https://%' OR url LIKE '% %' " +
-                    "OR (thumbnail IS NOT NULL AND (thumbnail NOT LIKE 'https://%' OR thumbnail LIKE '% %'))",
+                    "OR url IS NULL OR url NOT LIKE 'https://%' OR url LIKE '% %'",
                 arrayOf(board))
             require(invalid == 0L) { "Invalid beta media rows" }
             // Resolve once without holding the writer lock. A small fraction of
@@ -1244,8 +1241,8 @@ class BoardDatabaseImporter(
                 db.execSQL("DELETE FROM main.climb_beta_links WHERE board_brand=?", arrayOf(board))
                 db.execSQL("""
                     INSERT INTO main.climb_beta_links(
-                        board_brand,climb_uuid,url,provider,media_id,foreign_username,angle,thumbnail,created_at)
-                    SELECT board_brand,LOWER(climb_uuid),url,provider,media_id,foreign_username,angle,thumbnail,created_at
+                        board_brand,climb_uuid,url,provider,media_id,foreign_username,angle,created_at)
+                    SELECT board_brand,LOWER(climb_uuid),url,provider,media_id,foreign_username,angle,created_at
                     FROM resolved_beta_media
                 """.trimIndent())
                 db.setTransactionSuccessful()
@@ -1303,10 +1300,7 @@ class BoardDatabaseImporter(
             db,
             "SELECT COUNT(*) FROM $sourceAlias.$table WHERE TRIM(climb_uuid)='' " +
                 "OR TRIM($urlColumn) NOT LIKE 'https://%' OR TRIM($urlColumn) LIKE '% %' " +
-                (if ("provider" in columns) "OR TRIM(provider)='' " else "") +
-                (if ("thumbnail" in columns) {
-                    "OR (thumbnail IS NOT NULL AND (TRIM(thumbnail) NOT LIKE 'https://%' OR TRIM(thumbnail) LIKE '% %')) "
-                } else ""),
+                (if ("provider" in columns) "OR TRIM(provider)='' " else ""),
         )
         require(invalid == 0L) { "$table contains invalid beta links" }
         val orphaned = queryLong(
@@ -1325,12 +1319,12 @@ class BoardDatabaseImporter(
                 """
                 INSERT OR IGNORE INTO climb_beta_links(
                     board_brand, climb_uuid, url, provider, media_id,
-                    foreign_username, angle, thumbnail, created_at
+                    foreign_username, angle, created_at
                 )
                 SELECT ?, LOWER(TRIM(climb_uuid)), TRIM($urlColumn), $providerExpr,
                        ${text("media_id", text("video_id"))},
                        ${text("foreign_username")}, ${text("angle")},
-                       ${text("thumbnail")}, ${text("created_at")}
+                       ${text("created_at")}
                 FROM $sourceAlias.$table
                 """.trimIndent(),
                 arrayOf(boardBrand),
@@ -3167,7 +3161,7 @@ class BoardDatabaseImporter(
             "climb_beta_links",
             setOf(
                 "board_brand", "climb_uuid", "url", "provider", "media_id",
-                "foreign_username", "angle", "thumbnail", "created_at",
+                "foreign_username", "angle", "created_at",
             ),
         )
         requireColumns(
@@ -3209,11 +3203,11 @@ class BoardDatabaseImporter(
             if (has("climb_beta_links")) add(
                 """INSERT OR IGNORE INTO climb_beta_links(
                        board_brand,climb_uuid,url,provider,media_id,
-                       foreign_username,angle,thumbnail,created_at)
+                       foreign_username,angle,created_at)
                    SELECT LOWER(TRIM(b.board_brand)),LOWER(TRIM(b.climb_uuid)),TRIM(b.url),
                           LOWER(TRIM(b.provider)),NULLIF(TRIM(b.media_id),''),
                           NULLIF(TRIM(b.foreign_username),''),b.angle,
-                          NULLIF(TRIM(b.thumbnail),''),NULLIF(TRIM(b.created_at),'')
+                          NULLIF(TRIM(b.created_at),'')
                    FROM src.climb_beta_links b
                    JOIN main.climbs c
                      ON c.uuid=LOWER(TRIM(b.climb_uuid))
@@ -3222,9 +3216,6 @@ class BoardDatabaseImporter(
                      AND TRIM(b.provider)!=''
                      AND LOWER(TRIM(b.url)) LIKE 'https://%'
                      AND TRIM(b.url) NOT LIKE '% %'
-                     AND (b.thumbnail IS NULL OR
-                          (LOWER(TRIM(b.thumbnail)) LIKE 'https://%'
-                           AND TRIM(b.thumbnail) NOT LIKE '% %'))
                      AND (b.angle IS NULL OR b.angle BETWEEN 0 AND 90)
                      ${if (!includeQuantum) "AND LOWER(TRIM(b.board_brand))!='quantum'" else ""}""".trimIndent(),
             )

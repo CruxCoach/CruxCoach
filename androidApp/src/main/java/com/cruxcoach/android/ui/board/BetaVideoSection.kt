@@ -1,16 +1,13 @@
 package com.cruxcoach.android.ui.board
 
 import android.net.Uri
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlayCircleOutline
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -20,16 +17,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
 import com.cruxcoach.android.R
 import com.cruxcoach.data.repository.ClimbBetaLink
 
@@ -60,7 +53,7 @@ internal fun BetaVideoAction(count: Int, onClick: () -> Unit) {
     }
 }
 
-/** The gallery has its own scroll area so opening beta never shrinks the board. */
+/** The list has its own scroll area so opening beta never shrinks the board. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun BetaVideoSheet(
@@ -132,32 +125,13 @@ internal fun BetaVideoSheet(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            Box(
-                                modifier = Modifier.size(width = 80.dp, height = 96.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceContainerHighest),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                val thumbnail = link.thumbnail
-                                if (thumbnail != null) {
-                                    val request = remember(context, thumbnail) {
-                                        betaThumbnailRequest(context, thumbnail)
-                                    }
-                                    AsyncImage(
-                                        model = request,
-                                        contentDescription = null,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                }
-                                Box(
-                                    Modifier.size(36.dp).background(Color.Black.copy(alpha = 0.65f), CircleShape),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.White)
-                                }
-                            }
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Icon(
+                                Icons.Default.PlayCircleOutline,
+                                contentDescription = null,
+                                modifier = Modifier.size(28.dp),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
                                     link.foreignUsername?.takeIf { it.isNotBlank() }
                                         ?: stringResource(R.string.beta_video_number, index + 1),

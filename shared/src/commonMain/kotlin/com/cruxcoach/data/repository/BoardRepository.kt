@@ -168,7 +168,6 @@ data class ClimbBetaLink(
     val videoId: String? = null,
     val foreignUsername: String? = null,
     val angle: Int? = null,
-    val thumbnail: String? = null,
     val createdAt: String? = null,
 )
 
