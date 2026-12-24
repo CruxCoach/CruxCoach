@@ -100,9 +100,13 @@ class BoardBrowserFilterCombinationsTest {
     private val personal = FakePersonalBoardRepository()
 
     private val main = UnconfinedTestDispatcher()
+    private val built = mutableListOf<BoardBrowserViewModel>()
 
     @Before fun setUp() = Dispatchers.setMain(main)
-    @After fun tearDown() = Dispatchers.resetMain()
+    @After fun tearDown() {
+        endViewModels(built)
+        Dispatchers.resetMain()
+    }
 
     @Test
     fun `my climbs apply the hold search and the text search`() {
@@ -465,7 +469,7 @@ class BoardBrowserFilterCombinationsTest {
             playbackCoordinator = mockk(relaxed = true),
             climbNavState = ClimbNavigationState(),
             ledAnimationEngine = mockk(relaxed = true),
-        )
+        ).also { built += it }
     }
 
     private companion object {
