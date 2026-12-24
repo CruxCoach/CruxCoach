@@ -811,6 +811,7 @@ class BleConnectionViewModel @Inject constructor(
             // Other user disconnected (stopped advertising) — now connect to
             // the board we were waiting for, not whatever advertises first.
             disconnectTimeoutJob?.cancel()
+            climbAdvertiser.endDisconnectRequest()
             bleScanner.startScan()
             val board = awaitAutomaticTarget()
             _state.update { it.copy(
@@ -827,10 +828,11 @@ class BleConnectionViewModel @Inject constructor(
             connectToBoard(board)
         }
 
-        // Timeout: no response after 20s
+        // Over after 20s without a response, or at once when the other phone keeps the board.
         disconnectTimeoutJob?.cancel()
         disconnectTimeoutJob = viewModelScope.safeLaunch(TAG) {
-            delay(20_000L)
+            withTimeoutOrNull(20_000L) { nearbyClimbScanner.disconnectResponses.first { accepted -> !accepted } }
+            climbAdvertiser.endDisconnectRequest()
             autoConnectJob?.cancel()
             bleScanner.stopScan()
             _state.update { it.copy(
