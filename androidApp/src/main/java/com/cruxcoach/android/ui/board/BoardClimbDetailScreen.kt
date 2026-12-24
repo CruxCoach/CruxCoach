@@ -2535,6 +2535,7 @@ private fun ClimbDetailPageContent(
                             blockedPlacements = wallPicture?.blocked ?: quantumBlocked,
                             unlitHoldColor = wallPicture?.ownColor ?: UnlitWallHold.takeIf { quantumColourModel },
                             litHolds = wallPicture?.otherHolds.orEmpty(),
+                            litFeet = wallPicture?.otherFeet.orEmpty(),
                             modifier = Modifier
                                 .testTag("boarddetail_visualization")
                         )

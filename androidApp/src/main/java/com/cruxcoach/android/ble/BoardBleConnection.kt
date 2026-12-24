@@ -1087,8 +1087,14 @@ class BoardBleConnection(
     }
 
     private fun wallShows(climbs: List<WallClimb>) {
+        val before = _wallClimbs.value
         _wallClimbs.value = climbs
-        if (climbs.isEmpty()) _wallChoice.value = WallChoice()
+        when {
+            climbs.isEmpty() -> _wallChoice.value = WallChoice()
+            // One of several went off: its place is free for the next one. Without the plus
+            // the next climb would take the place of somebody else's, by itself even.
+            climbs.size < before.size && before.containsAll(climbs) -> _wallChoice.value = WallChoice(plus = true)
+        }
     }
 
     /** The climbs [lastHolds] belong to, for [resendWithColors]. */

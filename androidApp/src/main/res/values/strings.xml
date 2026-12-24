@@ -3073,6 +3073,8 @@
     <string name="wall_climb_misfit_route">A route needs the board to itself.</string>
     <string name="wall_climb_misfit_too_many">Too many holds for this board at once.</string>
     <string name="wall_fits_filter">Fits beside</string>
+    <string name="wall_fits_none">Nothing here fits beside the lit climbs</string>
+    <string name="wall_fits_show_all">Show all</string>
     <string name="quantum_wall_occupancy">Wall %1$d/%2$d active</string>
     <string name="quantum_wall_occupancy_stale">Last known: %1$d/%2$d active</string>
     <string name="quantum_wall_unsynced">Connect to read board state</string>

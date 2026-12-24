@@ -291,6 +291,25 @@ class BoardBrowserFilterCombinationsTest {
     }
 
     @Test
+    fun `the plus ends the search that found the lit climb, no other`() {
+        fake.addClimbs(climb("lit", "Alpha", "p1010r12p1011r14"), climb("fits", "Beta", "p1020r12p1021r14"))
+        val viewModel = viewModel()
+        viewModel.updateSearchQuery("alph")
+        viewModel.awaitClimbs("lit")
+        lit.value = listOf(litClimb("lit", 1010, 1011).copy(name = "Alpha"))
+        wallChoice.value = WallChoice(plus = true)
+        viewModel.awaitClimbs("fits")
+        assertEquals("", viewModel.state.value.filter.searchQuery)
+
+        wallChoice.value = WallChoice()
+        viewModel.updateSearchQuery("beta")
+        viewModel.awaitClimbs("fits")
+        wallChoice.value = WallChoice(plus = true)
+        settle()
+        assertEquals("beta", viewModel.state.value.filter.searchQuery)
+    }
+
+    @Test
     fun `the plus sets the list to the angle of the wall`() {
         fake.addClimbs(climb("fits", "B", "p1020r12p1021r14"))
         val viewModel = viewModel()

@@ -3070,6 +3070,8 @@
     <string name="wall_climb_misfit_route">Eine Route braucht das Board für sich.</string>
     <string name="wall_climb_misfit_too_many">Zu viele Griffe auf einmal für dieses Board.</string>
     <string name="wall_fits_filter">Passt daneben</string>
+    <string name="wall_fits_none">Hier passt nichts neben die leuchtenden Boulder</string>
+    <string name="wall_fits_show_all">Alle zeigen</string>
     <string name="quantum_wall_occupancy">Wand: %1$d/%2$d aktiv</string>
     <string name="quantum_wall_occupancy_stale">Letzter Stand: %1$d/%2$d aktiv</string>
     <string name="quantum_wall_unsynced">Verbinden, um Boardzustand zu lesen</string>

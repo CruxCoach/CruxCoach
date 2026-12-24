@@ -7,6 +7,7 @@ import com.cruxcoach.android.ble.WallChoice
 import com.cruxcoach.android.ble.WallClimb
 import com.cruxcoach.data.repository.ClimbWithStats
 import com.cruxcoach.domain.board.BoardHold
+import com.cruxcoach.domain.board.HoldRole
 import com.cruxcoach.data.repository.brand
 import com.cruxcoach.domain.board.MoonBoardFrameEncoder
 import com.cruxcoach.domain.board.WallClimbColor
@@ -106,6 +107,8 @@ internal data class WallClimbPage(
             otherHolds = buildMap {
                 lit.filterNot { it == here }.forEach { other -> other.holdIds().forEach { put(it, Color(other.color.argb)) } }
             },
+            otherFeet = lit.filterNot { it == here }.flatMap { it.holds }
+                .filter { HoldRole.roleClass(it.roleId) == HoldRole.FOOT }.map { it.placementId }.toSet(),
             blocked = if (onPage) blocked else emptyMap(),
         )
     }
@@ -115,6 +118,8 @@ internal data class WallClimbPage(
 internal data class WallPicture(
     val ownColor: Color,
     val otherHolds: Map<Int, Color>,
+    /** Those of [otherHolds] that are feet only: smaller rings, as on the climb's own page. */
+    val otherFeet: Set<Int>,
     /** This climb's holds another one needs, with that one's colour. */
     val blocked: Map<Int, Int>,
 )
@@ -188,7 +193,8 @@ internal object WallClimbPages {
             },
             dots = lit.mapIndexed { index, shown ->
                 QuantumWallDot(
-                    color = if (oneColour) shown.color.argb else ALONE,
+                    // As the picture on this page: alone, a climb has its role colours on its own page.
+                    color = if (lit.size > 1 || armed && here == null) shown.color.argb else ALONE,
                     own = true,
                     slot = index,
                     name = shown.name,

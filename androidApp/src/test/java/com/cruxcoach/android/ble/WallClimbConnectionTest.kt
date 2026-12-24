@@ -160,6 +160,18 @@ class WallClimbConnectionTest {
         assertEquals(listOf("a"), link.lit)
     }
 
+    @Test fun `one of several off leaves its place to the next climb`() = runTest {
+        val link = FakeBoardLink()
+        link.lightPair()
+        assertFalse(link.connection.wallChoice.value.plus)
+        assertTrue(link.connection.sendClimb(holdsA, ledMap, shows = listOf(a), onWall = listOf(a, b)))
+        assertEquals(WallChoice(plus = true), link.connection.wallChoice.value)
+        // The climber can still take the plus away, and the next climb replaces this one.
+        link.connection.chooseOnWall(WallChoice())
+        assertTrue(link.connection.sendClimb(holdsA, ledMap, shows = listOf(b)))
+        assertFalse(link.connection.wallChoice.value.plus)
+    }
+
     @Test fun `another angle holds for every lit climb, the last pick wins`() = runTest {
         val link = FakeBoardLink()
         link.lightPair()

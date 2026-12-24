@@ -83,6 +83,17 @@ class WallClimbPagesTest {
         assertNull("another board's climb", page(listOf(a, b), a)?.picture(stats(a).copy(layoutId = 8), a.holds, unlit))
     }
 
+    @Test fun `a climb lit alone keeps the white dot on its own page, and its colour beside the next one`() {
+        assertEquals(WallClimbPages.ALONE, page(listOf(a), a, plus = true)?.dots?.single()?.color)
+        assertEquals(WallClimbColor.CYAN.argb, page(listOf(a), c, plus = true)?.dots?.single()?.color)
+    }
+
+    @Test fun `the feet of the other climbs are told apart in the picture`() {
+        val withFoot = a.copy(holds = listOf(BoardHold(1, HoldRole.HAND), BoardHold(2, HoldRole.FOOT)))
+        val picture = page(listOf(withFoot, b), c)?.picture(stats(c), c.holds, unlit)
+        assertEquals(setOf(2), picture?.otherFeet)
+    }
+
     @Test fun `the other side of a lit climb is not lit`() {
         val otherSide = a.copy(holds = listOf(BoardHold(8, HoldRole.HAND)), leds = setOf(8))
         val stats = ClimbWithStats(

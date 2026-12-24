@@ -767,6 +767,8 @@ class BoardBrowserViewModel @Inject constructor(
         private const val TAG = "BoardBrowserVM"
         private const val PAGE_SIZE = 50
         private const val MAX_STATUS_SCAN_PAGES = 10
+        /** Climbs that fit beside the lit ones before the list shows them: more than a screen holds. */
+        private const val WALL_FIT_SCREENFUL = 20
         // Dice re-rolls to skip an ignored climb before giving up (see fetchRandomClimb).
         private const val RANDOM_PICK_MAX_ROLLS = 8
         private const val RANDOM_PICK_SAMPLE = 50
@@ -1696,7 +1698,13 @@ class BoardBrowserViewModel @Inject constructor(
             }.distinctUntilChanged().collectLatest { lit ->
                 val before = wallFitActive
                 // The wall has one angle, and what is added is climbed at it.
-                val angle = lit?.first()?.angle?.takeIf { wallFit == null && it != _state.value.filter.angle }
+                val started = lit != null && wallFit == null
+                val angle = lit?.first()?.angle?.takeIf { started && it != _state.value.filter.angle }
+                // The search that found the lit climb would leave the list empty.
+                val query = _state.value.filter.searchQuery.trim()
+                if (started && query.isNotEmpty() && lit.orEmpty().any { it.name.contains(query, ignoreCase = true) }) {
+                    _state.update { it.copy(filter = it.filter.copy(searchQuery = "")) }
+                }
                 wallFit = lit?.let { WallFit(it, wallBoards.board(it.first().brand)) }
                 _state.update {
                     it.copy(
@@ -1845,6 +1853,8 @@ class BoardBrowserViewModel @Inject constructor(
         countJob = viewModelScope.safeLaunch(TAG) {
             delay(750)
             val snapshot = _state.value
+            // How many of a whole catalogue fit beside the lit climbs would take minutes to count.
+            if (wallFitActive && snapshot.canLoadMore) return@safeLaunch
             val count = if (!snapshot.canLoadMore) snapshot.climbs.size.toLong() else {
                 withContext(Dispatchers.IO) { resolveCount(filter) }
             }
@@ -2094,10 +2104,13 @@ class BoardBrowserViewModel @Inject constructor(
         if (f.statusFilter.isEmpty()) {
             val collected = mutableListOf<ClimbWithStats>()
             var offset = dbOffset
-            // Beside lit climbs a page can hold few that fit or none: read on, an empty list loads no more.
-            repeat(if (wallFitActive) MAX_STATUS_SCAN_PAGES else 1) {
+            val fitting = wallFitActive
+            // Beside lit climbs a page can hold few that fit or none: read on, an empty list loads no
+            // more. One large page costs hardly more than a small one; random pages have a fixed size.
+            val dbPage = if (fitting && f.sortField != ClimbSortField.RANDOM) pageSize * 2 else pageSize
+            repeat(if (fitting) MAX_STATUS_SCAN_PAGES else 1) {
                 currentCoroutineContext().ensureActive()
-                val rawPage = fetchPage(f, offset, pageSize)
+                val rawPage = fetchPage(f, offset, dbPage)
                 offset += rawPage.size
                 collected += applyQuantumOverlapFilter(
                     applyHiddenFilter(
@@ -2107,8 +2120,8 @@ class BoardBrowserViewModel @Inject constructor(
                     ),
                     f,
                 )
-                if (rawPage.size < pageSize) return Triple(collected, offset, true)
-                if (collected.size >= pageSize) return Triple(collected, offset, false)
+                if (rawPage.size < dbPage) return Triple(collected, offset, true)
+                if (collected.size >= WALL_FIT_SCREENFUL) return Triple(collected, offset, false)
             }
             return Triple(collected, offset, false)
         }

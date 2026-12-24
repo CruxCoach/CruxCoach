@@ -15,9 +15,12 @@ import com.cruxcoach.domain.board.MoonBoardLedMode
 import com.cruxcoach.domain.board.MoonBoardVariant
 import com.cruxcoach.domain.board.ShinyWallVariant
 import com.cruxcoach.domain.board.WallClimbPolicy
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import java.util.Collections
+import java.util.WeakHashMap
 
 /** The connected board as several climbs at once need it: which LEDs a climb
  *  takes, how many climbs have room, and what the controller accepts. */
@@ -78,7 +81,7 @@ internal class WallClimbBoard(
     }
 }
 
-/** Reads [WallClimbBoard]; the LED map of a board size is kept, a page asks for it on every swipe. */
+/** Reads [WallClimbBoard]; the LED map of a board size is kept for all pages, each asks for it on every swipe. */
 internal class WallClimbBoards(
     private val boardRepository: BoardRepository,
     private val userPreferences: UserPreferences,
@@ -88,8 +91,17 @@ internal class WallClimbBoards(
     private data class Size(val brand: BoardBrand, val id: Int)
     private data class SizeData(val size: Size, val leds: Map<Int, Int>, val width: Long?)
 
-    @Volatile
-    private var cached: SizeData? = null
+    /** Reads the LED map ahead: later it would wait behind the list's search, seconds on a slow phone. */
+    suspend fun prepare(brand: BoardBrand) {
+        if (!brand.usesAuroraProtocol) return
+        try {
+            load(Size(brand, userPreferences.boardProductSizeId.first()))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Only ahead of time: [board] reads it again and says what is wrong.
+        }
+    }
 
     suspend fun board(brand: BoardBrand): WallClimbBoard {
         val connected = bleConnection.connectedBoard
@@ -108,14 +120,19 @@ internal class WallClimbBoards(
     }
 
     private suspend fun load(size: Size): SizeData {
-        cached?.takeIf { it.size == size && it.leds.isNotEmpty() }?.let { return it }
+        cache[boardRepository]?.takeIf { it.size == size && it.leds.isNotEmpty() }?.let { return it }
         return withContext(ioDispatcher) {
             SizeData(
                 size = size,
                 leds = boardRepository.getPlacementLedMap(size.id, size.brand.wireValue),
                 width = boardRepository.getProductSize(size.id, size.brand.wireValue)?.let { it.edgeRight - it.edgeLeft },
             )
-        }.also { cached = it }
+        }.also { cache[boardRepository] = it }
+    }
+
+    private companion object {
+        /** The size read last, per catalogue. */
+        val cache: MutableMap<BoardRepository, SizeData> = Collections.synchronizedMap(WeakHashMap())
     }
 }
 

@@ -613,6 +613,9 @@ class BoardClimbDetailViewModel @Inject constructor(
 
     private fun observeWallClimbs() {
         viewModelScope.launch {
+            _state.map { it.climb?.brand }.distinctUntilChanged().collect { brand -> brand?.let { wallBoards.prepare(it) } }
+        }
+        viewModelScope.launch {
             combine(
                 _state.map { s ->
                     s.climb?.takeIf { !s.isLoading }?.let { WallPageKey(it, s.holds, s.angle, s.playback.isRoute) }

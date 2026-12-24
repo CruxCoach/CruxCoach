@@ -196,6 +196,8 @@ internal fun KilterBoardVisualization(
     /** Holds of other climbs that are lit beside this one, on boards that show one
      *  picture, by placement and in the colour each climb has on the wall. */
     litHolds: Map<Int, Color> = emptyMap(),
+    /** Those of [litHolds] that are feet only: smaller rings. */
+    litFeet: Set<Int> = emptySet(),
     // Heatmap support
     heatmapData: Map<Int, Float>? = null,
     // Interactive hold selection
@@ -690,7 +692,8 @@ internal fun KilterBoardVisualization(
                     // A climb lit beside this one. A hold both need belongs to this
                     // picture's climb; the ring of [blockedPlacements] names the other.
                     litHolds[pid]?.takeIf { pid !in activeHoldMap }?.let { color ->
-                        drawHoldRing(Offset(px, py), color, markerScale * 4f, markerScale * 1.2f)
+                        val radius = markerScale * 4f * if (pid in litFeet) FOOT_RING_SCALE else 1f
+                        drawHoldRing(Offset(px, py), color, radius, markerScale * 1.2f)
                     }
                     // Layer 4: Active hold circles (existing behavior — colored ring).
                     if (holds.isNotEmpty() && !(quantumModel != null && currentClimbIsLayered)) {
@@ -870,6 +873,9 @@ internal fun KilterBoardVisualization(
     }
 }
 
+/** A foot hold where the ring's colour does not say so. */
+private const val FOOT_RING_SCALE = 0.68f
+
 /**
  * Draw an active hold — climbdex-style colored ring with a transparent
  * fill so the board image shows through. The role colour itself is the
@@ -890,7 +896,7 @@ private fun DrawScope.drawActiveHold(
     val color = (oneColor ?: holdColorForRole(roleId, ledColors)).copy(alpha = alpha)
     // Without role colours a foot hold is told by its size: a smaller ring.
     val foot = oneColor != null && HoldRole.roleClass(roleId) == HoldRole.FOOT
-    val radius = xScale * 4f * if (foot) 0.68f else 1f
+    val radius = xScale * 4f * if (foot) FOOT_RING_SCALE else 1f
     // Dark halo first, slightly wider than the ring at the same centre and
     // radius: a white or light ring (Quantum's start) stays visible on the
     // white S Fitness / Belay pictures, and every colour gains contrast on a

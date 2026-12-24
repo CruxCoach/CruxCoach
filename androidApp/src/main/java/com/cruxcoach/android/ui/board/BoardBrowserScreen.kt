@@ -726,6 +726,19 @@ fun BoardBrowserScreen(
                         ) {
                             Text(stringResource(R.string.board_browser_empty_change_board))
                         }
+                    } else if (state.wallFit?.on == true) {
+                        Text(
+                            text = stringResource(R.string.wall_fits_none),
+                            style = MaterialTheme.typography.titleMedium,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        OutlinedButton(
+                            onClick = viewModel::toggleWallFit,
+                            modifier = Modifier.testTag("board_empty_wall_fit_off")
+                        ) {
+                            Text(stringResource(R.string.wall_fits_show_all))
+                        }
                     } else {
                         Text(
                             text = stringResource(R.string.board_browser_empty_no_results),
