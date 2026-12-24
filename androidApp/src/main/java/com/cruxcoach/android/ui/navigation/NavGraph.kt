@@ -128,6 +128,7 @@ import com.cruxcoach.android.ui.settings.KeyManagementScreen
 import com.cruxcoach.android.ui.settings.KeyImportScreen
 import com.cruxcoach.android.nostr.NostrConfig
 import com.cruxcoach.android.payment.ui.PaymentViewModel
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.util.PerfLogger
 import com.cruxcoach.android.ui.training.openTrainingArea
 

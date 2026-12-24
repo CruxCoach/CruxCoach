@@ -16,6 +16,7 @@ import com.cruxcoach.android.data.BoardConstants
 import com.cruxcoach.android.data.BoardGymShares
 import com.cruxcoach.android.data.UserPreferences
 import com.cruxcoach.android.data.QuantumCatalogueSync
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.data.repository.BoardLocationRepository
 import com.cruxcoach.data.repository.BoardRepository
 import com.cruxcoach.data.repository.BoardSize

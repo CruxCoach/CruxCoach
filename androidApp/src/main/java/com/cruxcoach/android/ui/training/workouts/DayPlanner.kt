@@ -25,6 +25,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.cruxcoach.android.R
 import com.cruxcoach.android.athlete.AthleteService
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
 import com.cruxcoach.android.ui.training.today.climbIntensityLabel
 import com.cruxcoach.android.ui.training.today.climbingDayKindLabel
@@ -469,6 +470,7 @@ internal fun PlanChooserDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
+        textScrolls = false,
         text = {
             LazyColumn(Modifier.heightIn(max = 520.dp).testTag("week_plan_chooser")) {
                 if (standardLabel != null) {

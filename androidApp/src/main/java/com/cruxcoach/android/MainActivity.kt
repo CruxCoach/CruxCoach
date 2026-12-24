@@ -61,6 +61,7 @@ import kotlinx.coroutines.withContext
 import java.util.UUID
 import com.cruxcoach.android.nostr.NostrKeyStore
 import com.cruxcoach.android.nostr.NostrSigner
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.util.PerfLogger
 import javax.inject.Inject
 
@@ -270,7 +271,7 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 if (showIdentityResetDialog) {
-                    androidx.compose.material3.AlertDialog(
+                    AlertDialog(
                         onDismissRequest = { showIdentityResetDialog = false },
                         title = { androidx.compose.material3.Text(stringResource(R.string.keys_identity_reset_title)) },
                         text = {

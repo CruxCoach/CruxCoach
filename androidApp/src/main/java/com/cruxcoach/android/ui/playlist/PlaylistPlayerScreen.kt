@@ -104,6 +104,7 @@ import com.cruxcoach.android.ble.ConnectionState
 import com.cruxcoach.android.ble.BoardClimbLayer
 import com.cruxcoach.android.ble.BoardLayerState
 import com.cruxcoach.android.ble.routeOn
+import com.cruxcoach.android.ui.common.AlertDialog
 
 /** Preserve multi-layer overlays only for the board family that supports them. */
 internal fun playlistProjectionLayers(
@@ -222,7 +223,7 @@ fun PlaylistPlayerScreen(
     }
 
     if (state.showStopConfirm) {
-        androidx.compose.material3.AlertDialog(
+        AlertDialog(
             onDismissRequest = { viewModel.dismissStopConfirm() },
             title = {
                 Text(

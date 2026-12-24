@@ -11,8 +11,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PersistableBundle
-import android.view.Window
-import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -26,7 +24,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -38,7 +35,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,7 +44,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -58,9 +53,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.window.SecureFlagPolicy
 import com.cruxcoach.android.R
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 
@@ -126,8 +121,7 @@ internal fun AccountSection(mode: CommunityAccountMode, hasOwnKey: Boolean, edit
 /**
  * Takes a key brought from the Buzz app (nsec as text or as its file, also ncryptsec or hex).
  * The key lives only in memory here, never in saved state; a pasted key leaves the clipboard
- * once it is taken. The keyboard's Done takes it as the button does; the dialog makes room for
- * the keyboard ([MakeRoomForKeyboard]) and its fields scroll, so the buttons stay reachable.
+ * once it is taken. The keyboard's Done takes it as the button does.
  */
 @Composable
 internal fun ImportAccountDialog(edit: AccountEdit, onImport: (String, String?) -> Unit, onClearError: () -> Unit, onDismiss: () -> Unit) {
@@ -166,7 +160,6 @@ internal fun ImportAccountDialog(edit: AccountEdit, onImport: (String, String?) 
         properties = SecureDialog,
         title = { Text(stringResource(R.string.community_account_member_import)) },
         text = {
-            MakeRoomForKeyboard()
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.community_account_import_body), style = MaterialTheme.typography.bodyMedium)
                 OutlinedTextField(
@@ -220,26 +213,6 @@ internal fun ImportAccountDialog(edit: AccountEdit, onImport: (String, String?) 
         },
         dismissButton = { TextButton(onClick = onDismiss, enabled = !edit.importing) { Text(stringResource(R.string.action_cancel)) } },
     )
-}
-
-/**
- * Lets the dialog this runs in shrink above the keyboard instead of being pushed under it: its
- * window resizes, the text slot scrolls and the buttons stay on screen. Compose's dialog leaves
- * the window's mode alone after this (it only ever passes "unspecified").
- */
-@Composable
-private fun MakeRoomForKeyboard() {
-    val view = LocalView.current
-    SideEffect { (view.parent as? DialogWindowProvider)?.window?.resizeForKeyboard() }
-}
-
-@Suppress("DEPRECATION") // ADJUST_RESIZE: how a window that fits the system bars still makes room for the keyboard.
-private fun Window.resizeForKeyboard() {
-    val mode = attributes.softInputMode
-    val adjust = WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST
-    if (mode and adjust != WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE) {
-        setSoftInputMode(mode and adjust.inv() or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-    }
 }
 
 /** Backs up the own key: encrypted with a password by default, as a plain nsec for the Buzz app after an extra tap. */
