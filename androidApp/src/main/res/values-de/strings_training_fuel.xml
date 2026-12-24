@@ -116,6 +116,7 @@
     <string name="trf_scan">Barcode scannen</string>
     <string name="trf_scan_hint">Halte den Barcode in den Rahmen. Der Code wird nur auf diesem Gerät nachgeschlagen.</string>
     <string name="trf_scan_permission">Zum Scannen braucht CruxCoach die Kamera. Es wird nichts aufgezeichnet oder gesendet.</string>
+    <string name="trf_scan_no_picture">Kein Bild. Ist die Kamera ausgeschaltet, verdeckt oder von einer anderen App belegt?</string>
     <string name="trf_scan_not_found_title">Produkt nicht gefunden</string>
     <string name="trf_scan_not_found">%1$s ist nicht in der Produktdatenbank auf diesem Gerät. Du kannst es als eigenes Lebensmittel anlegen.</string>
     <string name="trf_scan_create">Selbst anlegen</string>
