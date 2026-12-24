@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
+import com.cruxcoach.android.R
 import com.cruxcoach.android.ui.theme.GradeHard
 import com.cruxcoach.domain.board.IntensityZoneEngine
 import com.cruxcoach.domain.spraywall.SprayHoldEditorState
@@ -27,6 +28,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -57,7 +59,7 @@ class SprayScreenLooksTest {
         assertTrue("the photo is $photo high", photo >= 400.dp)
         compose.onNodeWithTag("spray_suggestions_accept").assertIsDisplayed()
         compose.onNodeWithTag("spray_model_download").assertIsDisplayed()
-        compose.onNodeWithText("Vorschläge: 123").assertIsDisplayed()
+        compose.onNodeWithText(RuntimeEnvironment.getApplication().getString(R.string.spray_detect_suggestions, 123)).assertIsDisplayed()
         compose.onNodeWithText("Griffe").assertIsDisplayed()
     }
 
