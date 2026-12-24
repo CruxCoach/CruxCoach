@@ -809,6 +809,26 @@ object CruxCoachBackup {
             return cats
         }
 
+        /** How many entries the backup holds in [categories], counted like the lines of the import preview. */
+        fun entries(categories: Set<Category>): Int = categories.sumOf { category ->
+            when (category) {
+                Category.PROFILE -> if (hasProfile) 1 else 0
+                Category.ASSESSMENTS -> assessments
+                Category.BODY_STATS -> bodyStats + athleteBodyRows
+                Category.WORKOUT_LOGS -> workoutLogs
+                Category.CLIMB_LOGS -> climbLogs
+                Category.TRAINING_PLANS -> trainingPlans
+                Category.BOARD_LOGBOOK -> boardAscents + boardBids
+                Category.BOARD_SESSIONS -> boardSessions
+                Category.CLIMB_LISTS -> climbLists
+                Category.OWN_CLIMBS -> ownClimbs
+                Category.CLIMB_NOTES -> climbNotes
+                Category.TRAINING -> trainingRows
+                Category.FUEL -> fuelRows
+                Category.HEALTH -> healthRows
+            }
+        }
+
         fun summaryLine(category: Category): String = when (category) {
             Category.PROFILE -> "Profil"
             Category.ASSESSMENTS -> "$assessments Assessments"
