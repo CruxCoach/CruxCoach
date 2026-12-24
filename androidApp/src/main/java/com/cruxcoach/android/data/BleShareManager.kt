@@ -228,12 +228,7 @@ class BleShareManager @Inject constructor(
                     Log.d(TAG, "Disconnect response: accepted")
                 } else {
                     Log.d(TAG, "Disconnect response: rejected")
-                    _uiState.update { it.copy(
-                        isRequestingDisconnect = false,
-                        disconnectRequestNoResponse = false
-                    ) }
-                    disconnectTimeoutJob?.cancel()
-                    disconnectTimeoutJob = null
+                    cancelDisconnectRequest()
                 }
             }
         }
@@ -674,6 +669,8 @@ class BleShareManager @Inject constructor(
     private fun cancelDisconnectRequest() {
         disconnectTimeoutJob?.cancel()
         disconnectTimeoutJob = null
+        // Answered: the other phone need not hear it any longer.
+        climbAdvertiser.endDisconnectRequest()
         _uiState.update { it.copy(isRequestingDisconnect = false, disconnectRequestNoResponse = false) }
     }
 

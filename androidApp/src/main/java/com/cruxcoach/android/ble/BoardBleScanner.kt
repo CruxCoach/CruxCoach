@@ -3,6 +3,7 @@ package com.cruxcoach.android.ble
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
+import android.bluetooth.le.BluetoothLeScanner
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
@@ -19,11 +20,13 @@ import com.cruxcoach.domain.relay.RelayBoardName
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -61,7 +64,11 @@ data class DiscoveredBoard(
  * for Kilter-built boxes, a bare "Kilter Board" (see [parseAuroraName]);
  * MoonBoard as a bare "MoonBoard…" name (FEAT-027).
  */
-class BoardBleScanner(private val context: Context) {
+class BoardBleScanner(
+    private val context: Context,
+    private val budget: BleScanBudget = BleScanBudget(),
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob()),
+) {
 
     companion object {
         private const val TAG = "BoardBleScanner"
@@ -91,10 +98,16 @@ class BoardBleScanner(private val context: Context) {
     val bluetoothEnabled: StateFlow<Boolean> = _bluetoothEnabled.asStateFlow()
 
     private val boardMap = ConcurrentHashMap<String, DiscoveredBoard>()
-    private val scope = CoroutineScope(SupervisorJob())
 
     /** Tracks the number of consecutive errorCode=2 failures for retry logic. */
     private var registrationRetryCount = 0
+
+    /** Guards the two below. */
+    private val scanLock = Any()
+    /** When the running scan began, for [budget]; null while none runs. */
+    private var beganAt: Long? = null
+    /** A search that waits until Android takes another scan of this app; [isScanning] is on meanwhile. */
+    private var laterStart: Job? = null
 
     /** A board scan was running when Bluetooth went off and resumes when it is back. */
     @Volatile private var resumeScanWhenBluetoothOn = false
@@ -124,7 +137,7 @@ class BoardBleScanner(private val context: Context) {
                 if (_isScanning.value) {
                     Log.d(TAG, "Bluetooth turning off — board scan stopped, resumes when it is back")
                     resumeScanWhenBluetoothOn = true
-                    _isScanning.value = false
+                    scanEnded()
                 }
                 boardMap.clear()
                 _discoveredBoards.value = emptyList()
@@ -218,7 +231,12 @@ class BoardBleScanner(private val context: Context) {
                 else -> "UNKNOWN"
             }
             Log.e(TAG, "BLE scan failed: $reason (code=$errorCode)")
-            _isScanning.value = false
+            scanEnded()
+
+            if (errorCode == BleScanBudget.SCANNING_TOO_FREQUENTLY) {
+                synchronized(scanLock) { startLater(BleScanBudget.WINDOW_MS) }
+                return
+            }
 
             // ErrorCode 2 = APPLICATION_REGISTRATION_FAILED: BLE scan client slots are
             // exhausted. Common on Android 9 after app reinstall or crash. Retry after
@@ -274,16 +292,47 @@ class BoardBleScanner(private val context: Context) {
         return name.substringAfterLast('_').takeIf { it.matches(Regex("[0-9A-Fa-f]{12}")) }
     }
 
-    @SuppressLint("MissingPermission")
-    fun startScan() {
+    fun startScan() = synchronized(scanLock) {
         val s = scanner ?: run {
             Log.w(TAG, "BLE scanner is null (Bluetooth off?)")
-            return
+            return@synchronized
         }
-        if (_isScanning.value) return
+        if (_isScanning.value) return@synchronized
         boardMap.clear()
         _discoveredBoards.value = emptyList()
+        val wait = budget.waitMs()
+        if (wait > 0L) startLater(wait) else beginScan(s)
+    }
 
+    /** The search goes on, but Android would leave its scan out now: it begins in [ms]. Under [scanLock]. */
+    private fun startLater(ms: Long) {
+        Log.d(TAG, "Android takes no more scans for now — board scan starts in $ms ms")
+        _isScanning.value = true
+        laterStart?.cancel()
+        laterStart = scope.launch {
+            delay(ms)
+            synchronized(scanLock) { if (isActive) startNow() }
+        }
+    }
+
+    private fun startNow() {
+        laterStart = null
+        val s = scanner
+        if (s != null) beginScan(s) else _isScanning.value = false
+    }
+
+    /** The scan is over, whoever ended it. */
+    private fun scanEnded() = synchronized(scanLock) {
+        laterStart?.cancel()
+        laterStart = null
+        beganAt?.let(budget::end)
+        beganAt = null
+        _isScanning.value = false
+    }
+
+    /** Under [scanLock]. */
+    @SuppressLint("MissingPermission")
+    private fun beginScan(s: BluetoothLeScanner) {
         // Scan without UUID filter — rely on name parsing for board identification.
         // Some BLE peripherals (e.g. BlueZ bless) don't always include the service
         // UUID in ad data in a way Android's ScanFilter recognizes.
@@ -294,12 +343,15 @@ class BoardBleScanner(private val context: Context) {
         Log.d(TAG, "Starting BLE scan (no UUID filter, name-based detection)")
         try {
             s.startScan(null, settings, scanCallback)
+            beganAt = budget.begin()
             _isScanning.value = true
             registrationRetryCount = 0
         } catch (e: SecurityException) {
             Log.e(TAG, "BLE scan SecurityException (missing permission?)", e)
+            _isScanning.value = false
         } catch (e: Exception) {
             Log.e(TAG, "BLE scan failed to start", e)
+            _isScanning.value = false
         }
     }
 
@@ -307,17 +359,17 @@ class BoardBleScanner(private val context: Context) {
     fun stopScan() {
         // An explicit stop also cancels a resume pending from a Bluetooth toggle.
         resumeScanWhenBluetoothOn = false
-        if (!_isScanning.value) return
-        val s = scanner ?: run {
-            _isScanning.value = false
-            return
+        synchronized(scanLock) {
+            if (!_isScanning.value) return
+            if (beganAt != null) {
+                try {
+                    scanner?.stopScan(scanCallback)
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error stopping scan", e)
+                }
+            }
+            scanEnded()
         }
-        try {
-            s.stopScan(scanCallback)
-        } catch (e: Exception) {
-            Log.e(TAG, "Error stopping scan", e)
-        }
-        _isScanning.value = false
     }
 
     /**
@@ -343,7 +395,11 @@ class BoardBleScanner(private val context: Context) {
      *    discovery, when the stack is still busy, and BlueZ takes a moment to
      *    put advertising back up after a connection completes.
      *
-     * A scan that could not complete stays inconclusive and changes nothing.
+     * A window that saw any device keeps its scan for the next one: Android takes only a few scans
+     * in half a minute ([BleScanBudget]), and the climber's next search needs one of them.
+     *
+     * A scan that could not complete stays inconclusive and changes nothing, and so does one that
+     * Android would leave out: it would see nothing, whatever the controller does.
      * A scan that ran to the end and saw no advertisement is evidence in its
      * own right, and the caller does downgrade on it — that is the only way a
      * controller swapped for an exclusive one gets corrected.
@@ -368,65 +424,93 @@ class BoardBleScanner(private val context: Context) {
         // the same Android BLE scan client.
         stopScan()
 
-        var lastFailure: Int? = null
-        repeat(windows) { attempt ->
-            val result = CompletableDeferred<ConnectedAdvertisingProbeResult>()
-            val seen = ConcurrentHashMap.newKeySet<String>()
-            val callback = object : ScanCallback() {
-                override fun onScanResult(callbackType: Int, scanResult: ScanResult) {
-                    seen.add(scanResult.device.address)
-                    if (scanResult.device.address.equals(address, ignoreCase = true) &&
-                        scanResult.isConnectable
-                    ) {
-                        result.complete(
-                            ConnectedAdvertisingProbeResult.CONNECTABLE_ADVERTISEMENT_OBSERVED
-                        )
+        var failed = false
+        var probe: ProbeScan? = null
+        try {
+            repeat(windows) { attempt ->
+                val scan = probe ?: run {
+                    if (budget.waitMs() > 0L) {
+                        Log.d(TAG, "Android takes no more scans for now — capacity stays unknown")
+                        return ConnectedAdvertisingProbeResult.INCONCLUSIVE
+                    }
+                    ProbeScan(s, address).also {
+                        probe = it
+                        try {
+                            it.start()
+                        } catch (e: SecurityException) {
+                            Log.w(TAG, "Connected-advertising probe lacks permission", e)
+                            return ConnectedAdvertisingProbeResult.INCONCLUSIVE
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Connected-advertising probe could not start", e)
+                            return ConnectedAdvertisingProbeResult.INCONCLUSIVE
+                        }
                     }
                 }
-
-                override fun onScanFailed(errorCode: Int) {
-                    Log.w(TAG, "Connected-advertising probe failed: code=$errorCode")
-                    lastFailure = errorCode
-                    result.complete(ConnectedAdvertisingProbeResult.INCONCLUSIVE)
+                val outcome = withTimeoutOrNull(windowMs) { scan.result.await() }
+                // Which devices the window DID see separates "the board is silent"
+                // from "this phone reports nothing while connected" — the two
+                // failure modes look identical from the result alone.
+                Log.d(
+                    TAG,
+                    "capacity probe window ${attempt + 1}/$windows for $address: " +
+                        "${outcome ?: "no advertisement"} — saw ${scan.seen.size} device(s) ${scan.seen}"
+                )
+                if (outcome == ConnectedAdvertisingProbeResult.CONNECTABLE_ADVERTISEMENT_OBSERVED) {
+                    return outcome
                 }
+                if (outcome != null) failed = true
+                if (outcome != null || scan.seen.isEmpty()) {
+                    scan.stop()
+                    probe = null
+                }
+                if (attempt < windows - 1) delay(CONNECTED_ADVERTISING_PROBE_GAP_MS)
             }
+        } finally {
+            probe?.stop()
+        }
+        return if (failed) {
+            ConnectedAdvertisingProbeResult.INCONCLUSIVE
+        } else {
+            ConnectedAdvertisingProbeResult.NOT_OBSERVED
+        }
+    }
+
+    /** One scan of [probeAdvertisingWhileConnected]. */
+    private inner class ProbeScan(private val scanner: BluetoothLeScanner, private val address: String) : ScanCallback() {
+        val result = CompletableDeferred<ConnectedAdvertisingProbeResult>()
+        val seen: MutableSet<String> = ConcurrentHashMap.newKeySet()
+        private var beganAt: Long? = null
+
+        @SuppressLint("MissingPermission")
+        fun start() {
             val settings = ScanSettings.Builder()
                 .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
                 .setMatchMode(ScanSettings.MATCH_MODE_AGGRESSIVE)
                 .setNumOfMatches(ScanSettings.MATCH_NUM_MAX_ADVERTISEMENT)
                 .apply { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) setLegacy(false) }
                 .build()
-
-            val outcome = try {
-                s.startScan(null, settings, callback)
-                withTimeoutOrNull(windowMs) { result.await() }
-            } catch (e: SecurityException) {
-                Log.w(TAG, "Connected-advertising probe lacks permission", e)
-                return ConnectedAdvertisingProbeResult.INCONCLUSIVE
-            } catch (e: Exception) {
-                Log.w(TAG, "Connected-advertising probe could not start", e)
-                return ConnectedAdvertisingProbeResult.INCONCLUSIVE
-            } finally {
-                runCatching { s.stopScan(callback) }
-                    .onFailure { Log.w(TAG, "Could not stop connected-advertising probe", it) }
-            }
-            // Which devices the window DID see separates "the board is silent"
-            // from "this phone reports nothing while connected" — the two
-            // failure modes look identical from the result alone.
-            Log.d(
-                TAG,
-                "capacity probe window ${attempt + 1}/$windows for $address: " +
-                    "${outcome ?: "no advertisement"} — saw ${seen.size} device(s) $seen"
-            )
-            if (outcome == ConnectedAdvertisingProbeResult.CONNECTABLE_ADVERTISEMENT_OBSERVED) {
-                return outcome
-            }
-            if (attempt < windows - 1) delay(CONNECTED_ADVERTISING_PROBE_GAP_MS)
+            scanner.startScan(null, settings, this)
+            beganAt = budget.begin()
         }
-        return if (lastFailure != null) {
-            ConnectedAdvertisingProbeResult.INCONCLUSIVE
-        } else {
-            ConnectedAdvertisingProbeResult.NOT_OBSERVED
+
+        @SuppressLint("MissingPermission")
+        fun stop() {
+            runCatching { scanner.stopScan(this) }
+                .onFailure { Log.w(TAG, "Could not stop connected-advertising probe", it) }
+            beganAt?.let(budget::end)
+            beganAt = null
+        }
+
+        override fun onScanResult(callbackType: Int, scanResult: ScanResult) {
+            seen.add(scanResult.device.address)
+            if (scanResult.device.address.equals(address, ignoreCase = true) && scanResult.isConnectable) {
+                result.complete(ConnectedAdvertisingProbeResult.CONNECTABLE_ADVERTISEMENT_OBSERVED)
+            }
+        }
+
+        override fun onScanFailed(errorCode: Int) {
+            Log.w(TAG, "Connected-advertising probe failed: code=$errorCode")
+            result.complete(ConnectedAdvertisingProbeResult.INCONCLUSIVE)
         }
     }
 

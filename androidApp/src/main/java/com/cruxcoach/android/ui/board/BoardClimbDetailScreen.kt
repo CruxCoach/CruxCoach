@@ -13,7 +13,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -2965,8 +2964,9 @@ internal fun BoardDetailActionDock(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CompactClimbOverview(
+internal fun CompactClimbOverview(
     state: ClimbDetailState,
     onShowDetails: () -> Unit,
     onShowBetaVideos: () -> Unit,
@@ -3025,10 +3025,10 @@ private fun CompactClimbOverview(
                         }
                     }
                 }
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    verticalAlignment = Alignment.CenterVertically,
+                // Wraps when it does not fit: at a large font the ascent count sat beyond the edge, with no hint to scroll.
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
                     shownGrade(climb, state.angle, state.availableAngles)?.let { (difficulty, gradeAngle) ->
                         val french = GradeDisplayHelper.formatDifficulty(difficulty, GradeScale.FRENCH)
@@ -3105,7 +3105,7 @@ private fun CompactClimbOverview(
                             modifier = Modifier.size(15.dp),
                         )
                         Text(
-                            // With a large font the row runs out of the card at the count: thousands are enough then.
+                            // With a large font thousands are enough, so the row wraps less often.
                             text = (climb.ascensionistCount ?: 0).let { count ->
                                 if (count >= 10_000 && androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.3f) {
                                     stringResource(R.string.board_detail_count_thousands, count / 1000)

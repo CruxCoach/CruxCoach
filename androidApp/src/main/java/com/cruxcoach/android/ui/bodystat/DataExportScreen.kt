@@ -33,6 +33,7 @@ import com.cruxcoach.android.ui.common.ErrorCard
 import com.cruxcoach.android.ui.common.RestTimerBannerSlot
 import com.cruxcoach.android.ui.common.SyncStatusBannerSlot
 import com.cruxcoach.android.ui.theme.*
+import com.cruxcoach.android.ui.training.LabelBesideOrAbove
 import com.cruxcoach.data.CruxCoachBackup.Category
 import kotlinx.coroutines.delay
 
@@ -330,17 +331,18 @@ internal fun CategoryCheckboxRow(
             onCheckedChange = onCheckedChange,
             colors = CheckboxDefaults.colors(checkedColor = OrangeAccent)
         )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.weight(1f)
-        )
-        if (count != null) {
-            Text(
-                text = count,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+        // The count below the label when both do not fit: beside "3550 / 1651" a word of the label broke.
+        LabelBesideOrAbove(
+            modifier = Modifier.weight(1f),
+            label = { Text(text = label, style = MaterialTheme.typography.bodyMedium) },
+        ) {
+            if (count != null) {
+                Text(
+                    text = count,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }

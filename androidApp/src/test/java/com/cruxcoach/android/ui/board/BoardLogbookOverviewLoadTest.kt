@@ -61,6 +61,9 @@ class BoardLogbookOverviewLoadTest {
         entry("b1", "c3", today.minusDays(3), isSend = false, tries = 2),
     )
 
+    /** Ended before Main goes away ([endViewModels]). */
+    private val built = mutableListOf<androidx.lifecycle.ViewModel>()
+
     @Before
     fun setUp() {
         Dispatchers.setMain(dispatcher)
@@ -78,9 +81,7 @@ class BoardLogbookOverviewLoadTest {
 
     @After
     fun tearDown() {
-        // Let IO-tail resumptions land while Main is still installed (see
-        // BoardClimbDetailOwnPublishTest.tearDown for the rationale).
-        Thread.sleep(200)
+        endViewModels(built)
         Dispatchers.resetMain()
     }
 
@@ -100,7 +101,7 @@ class BoardLogbookOverviewLoadTest {
         ownClimbPublisher = ownClimbPublisher,
         context = context,
         holdTypeAssets = mockk(relaxed = true),
-    )
+    ).also { built += it }
 
     @Test
     fun overviewAndStatisticsArrive() = runTest {

@@ -75,6 +75,7 @@ data class RoutineEditorState(
     val incrementKg: Double = 1.0,
     /** This week's volume per area, for the hint what this workout adds (comparison review #13). */
     val weekly: List<com.cruxcoach.athlete.logic.AreaProgress> = emptyList(),
+    val injuries: List<com.cruxcoach.athlete.model.Injury> = emptyList(),
 )
 
 @HiltViewModel
@@ -122,6 +123,7 @@ class RoutineEditorViewModel @Inject constructor(private val service: AthleteSer
                 units = repo.profile().units,
                 incrementKg = repo.profile().smallestIncrementKg,
                 weekly = runCatching { service.weeklyProgress() }.getOrDefault(emptyList()),
+                injuries = repo.activeInjuries(),
             )
             repo.observeFavorites().collect { fav -> _state.update { it.copy(favorites = fav) } }
         }
@@ -368,6 +370,7 @@ fun RoutineEditorScreen(
         WorkoutTextSheet(
             catalog = state.catalog,
             units = state.units,
+            injuries = state.injuries,
             onDismiss = { typing = false },
             onApply = { result ->
                 typing = false

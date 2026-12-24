@@ -41,4 +41,5 @@
     <string name="trsg_reason_favorites">Deine Favoriten werden bevorzugt.</string>
     <string name="trsg_reason_shortened">Gekürzt, damit es zu deiner bevorzugten Trainingsdauer passt.</string>
     <string name="trsg_reason_no_finger_equipment">Kein Hangboard oder Block dabei – heute Zug und Druck statt Finger.</string>
+    <string name="trsg_reason_no_fingers_injury">Mit deiner Verletzung geht heute kein Fingertraining – dafür Zug und Druck.</string>
 </resources>

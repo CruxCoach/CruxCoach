@@ -569,19 +569,31 @@ private fun BrandChip(state: MapState, onSelectAll: () -> Unit, onToggle: (Board
                 },
             )
             HorizontalDivider()
+            // At a large font the number goes below the name: beside it "Grasshopper" and "MoonBoard" broke.
+            val numberBelow = LocalDensity.current.fontScale >= 1.3f
             counts.forEach { (brand, count) ->
+                val gyms: @Composable () -> Unit = {
+                    Text(
+                        number.format(count),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 DropdownMenuItem(
-                    text = { Text(brand.displayName) },
+                    text = {
+                        Column {
+                            Text(brand.displayName)
+                            if (numberBelow) gyms()
+                        }
+                    },
                     leadingIcon = { VenueMarkerDot(listOf(brand), size = 24.dp) },
                     // The menu stays open, so several families can be ticked in one go.
                     trailingIcon = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                number.format(count),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Spacer(Modifier.width(12.dp))
+                            if (!numberBelow) {
+                                gyms()
+                                Spacer(Modifier.width(12.dp))
+                            }
                             Checkbox(checked = brand in selected, onCheckedChange = null)
                         }
                     },

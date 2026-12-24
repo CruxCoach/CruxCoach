@@ -1,6 +1,7 @@
 package com.cruxcoach.android.ui.settings
 
 import android.app.Application
+import com.cruxcoach.android.ui.board.endViewModels
 import com.cruxcoach.android.R
 import com.cruxcoach.android.data.BoardSyncManager
 import com.cruxcoach.android.data.shinywall.InMemoryShinyWallTokenStorage
@@ -39,16 +40,22 @@ class ShinyWallAccountCatalogueTest {
 
     private val app: Application get() = RuntimeEnvironment.getApplication()
 
+    /** Ended before Main goes away ([endViewModels]). */
+    private val built = mutableListOf<androidx.lifecycle.ViewModel>()
+
     @Before fun setUp() = Dispatchers.setMain(UnconfinedTestDispatcher())
 
-    @After fun tearDown() = Dispatchers.resetMain()
+    @After fun tearDown() {
+        endViewModels(built)
+        Dispatchers.resetMain()
+    }
 
     @Test fun `an import before the catalogue offers to load it`() {
         val engine = mockk<ShinyWallSyncEngine>()
         coEvery { engine.previewImport() } returns Result.failure(ShinyWallCatalogueMissingException())
         val sync = mockk<BoardSyncManager>(relaxed = true)
         val store = InMemoryShinyWallTokenStorage(ShinyWallSession("uid1", "id", "refresh", Long.MAX_VALUE, "a@b.c"))
-        val viewModel = ShinyWallAccountViewModel(app, store, mockk(relaxed = true), engine, sync)
+        val viewModel = ShinyWallAccountViewModel(app, store, mockk(relaxed = true), engine, sync).also { built += it }
 
         viewModel.loadPreview()
 

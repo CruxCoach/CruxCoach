@@ -23,9 +23,15 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class AddToListInlineCreateTest {
 
+    /** Ended before Main goes away ([endViewModels]). */
+    private val built = mutableListOf<androidx.lifecycle.ViewModel>()
+
     @Before fun setUp() = Dispatchers.setMain(UnconfinedTestDispatcher())
 
-    @After fun tearDown() = Dispatchers.resetMain()
+    @After fun tearDown() {
+        endViewModels(built)
+        Dispatchers.resetMain()
+    }
 
     /** The IO hops inside the model are real threads; poll briefly for their result. */
     private fun awaitUntil(check: () -> Boolean) {
@@ -41,7 +47,7 @@ class AddToListInlineCreateTest {
         every { board.equivalentClimbUuids("u1") } returns setOf("u1")
         val playback = mockk<PlaylistPlaybackCoordinator>(relaxed = true)
         every { playback.state } returns MutableStateFlow(PlaylistPlaybackState())
-        val vm = AddToListViewModel(repo, board, mockk(relaxed = true), playback)
+        val vm = AddToListViewModel(repo, board, mockk(relaxed = true), playback).also { built += it }
 
         vm.open("u1", 40)
         awaitUntil { vm.state.value.climbInListIds == setOf(5L) }
