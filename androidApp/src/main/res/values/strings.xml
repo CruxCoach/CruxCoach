@@ -566,6 +566,7 @@
     <string name="settings_share_error">Error: %s</string>
     <string name="settings_share_server_error">Server error: %s</string>
     <string name="settings_share_active_title">Offline share ready</string>
+    <string name="settings_share_missing_space">Not enough free storage: %d MB more are needed to share the climbs. The app itself can still be shared.</string>
     <string name="settings_share_install_step1">1. Connect to the share Wi-Fi</string>
     <string name="settings_share_install_step2">2. Open the local page</string>
     <string name="settings_share_install_step3">Scan the QR code. Install CruxCoach there or, if it is already installed, open it directly.</string>

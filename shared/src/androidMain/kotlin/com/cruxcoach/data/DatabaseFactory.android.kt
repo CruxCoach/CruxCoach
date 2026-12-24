@@ -90,6 +90,10 @@ actual class BoardDriverFactory(private val context: Context) {
     }
 
     companion object {
+        /** 8 MB, about half a second on an old phone. */
+        private const val PAGES_FREED_PER_OPEN = 2_000
+        private const val MAX_VACUUM_BYTES = 128L * 1024 * 1024
+
         /**
          * Hot-path index DDLs — must stay byte-identical to the index list
          * rebuilt in [com.cruxcoach.android.data.BoardDatabaseImporter]'s
@@ -125,7 +129,7 @@ actual class BoardDriverFactory(private val context: Context) {
         )
     }
 
-    private fun vacuumIfNeeded(db: SupportSQLiteDatabase) {
+    internal fun vacuumIfNeeded(db: SupportSQLiteDatabase) {
         try {
             // Skip VACUUM when a post-migration forced full board re-sync
             // is pending. The schema migration leaves a *_force_resync
@@ -164,9 +168,20 @@ actual class BoardDriverFactory(private val context: Context) {
             cursor.close()
             if (freePages < 1000) return
 
+            // Shrinks the file in place, a little at each start and without a copy.
+            val incremental = db.query("PRAGMA auto_vacuum").use { it.moveToFirst() && it.getInt(0) == 2 }
+            if (incremental) {
+                db.query("PRAGMA incremental_vacuum($PAGES_FREED_PER_OPEN)").use { while (it.moveToNext()) Unit }
+                return
+            }
+
             val dbFile = context.getDatabasePath("cruxcoach.db")
             val freeSpace = dbFile.parentFile?.usableSpace ?: 0L
             val dbSize = dbFile.length()
+            // Android's SQLite builds the new file of a VACUUM in memory. With several catalogues that is
+            // more than a phone gives one app, and it would end the app at every start. The next import
+            // uses the free pages again.
+            if (dbSize > MAX_VACUUM_BYTES) return
             if (freeSpace > dbSize * 2) {
                 db.query("PRAGMA auto_vacuum = INCREMENTAL").close()
                 db.query("VACUUM").close()

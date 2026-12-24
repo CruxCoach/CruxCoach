@@ -40,6 +40,8 @@ class LocalShareService : Service() {
             val ssid: String,
             val password: String,
             val baseUrl: String,
+            /** Megabytes missing on this phone to share the catalogues; the app itself is shared anyway. */
+            val missingSpaceMb: Long? = null,
         ) : State
         data class Failed(val message: String) : State
     }
@@ -108,6 +110,9 @@ class LocalShareService : Service() {
                             )
                         }
                     }
+                    localServer.onMissingSpace = { missingBytes ->
+                        mainHandler.post { showMissingSpace(missingBytes) }
+                    }
                     val port = localServer.start(hostIp = info.ip)
                     server = localServer
                     check(port == LocalApkServer.LOCAL_SHARE_PORT) {
@@ -128,6 +133,16 @@ class LocalShareService : Service() {
             onError = { message ->
                 fail(message)
             },
+        )
+    }
+
+    private fun showMissingSpace(missingBytes: Long?) {
+        val active = _state.value as? State.Active ?: return
+        val megabytes = missingBytes?.let { (it + BYTES_PER_MB - 1) / BYTES_PER_MB }
+        _state.value = active.copy(missingSpaceMb = megabytes)
+        updateNotification(
+            if (megabytes == null) getString(R.string.local_share_notification_active)
+            else getString(R.string.settings_share_missing_space, megabytes.toInt()),
         )
     }
 
@@ -227,6 +242,7 @@ class LocalShareService : Service() {
         private const val TAG = "LocalShareService"
         private const val CHANNEL_ID = "offline_share"
         private const val NOTIFICATION_ID = 4949
+        private const val BYTES_PER_MB = 1024L * 1024
         private const val ACTION_START = "com.cruxcoach.android.share.ACTION_START"
         private const val ACTION_STOP = "com.cruxcoach.android.share.ACTION_STOP"
 
