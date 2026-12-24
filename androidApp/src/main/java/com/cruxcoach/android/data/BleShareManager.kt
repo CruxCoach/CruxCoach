@@ -565,12 +565,13 @@ class BleShareManager @Inject constructor(
         if (otherAppLit && queueState.role == SessionRole.HOST) {
             val external = queueState.externalBoardClimb ?: return null
             val info = infoOf(external.climbUuid, external.angle)
+            // Lit right now, through this phone: not a "last climb".
             return OnBoardClimbEntry(
                 climbUuid = external.climbUuid,
                 angle = external.angle,
                 name = info?.name,
                 grade = info.grade(),
-                source = OnBoardSource.LOCAL_MANAGER,
+                source = OnBoardSource.LOCAL_ACTIVE,
             )
         }
         if (queueState.role == SessionRole.PARTICIPANT || queueState.role == SessionRole.HOST) {
