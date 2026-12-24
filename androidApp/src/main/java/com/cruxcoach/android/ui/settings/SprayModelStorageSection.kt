@@ -1,6 +1,5 @@
 package com.cruxcoach.android.ui.settings
 
-import android.text.format.Formatter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.MaterialTheme
@@ -44,7 +43,7 @@ internal fun SprayModelStorageSection(onRemove: () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.testTag("settings_spray_storage")) {
         Text(stringResource(R.string.spray_settings_title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         StorageRow(
-            label = stringResource(R.string.spray_settings_model, Formatter.formatShortFileSize(context, HoldModel.BYTES)),
+            label = stringResource(R.string.spray_settings_model, storageSize(context, HoldModel.BYTES)),
             hint = stringResource(R.string.spray_settings_model_hint),
             enabled = true,
             tag = "settings_spray_model_remove",
