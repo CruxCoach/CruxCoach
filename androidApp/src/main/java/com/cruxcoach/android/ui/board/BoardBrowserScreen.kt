@@ -406,7 +406,8 @@ fun BoardBrowserScreen(
         else -> R.string.tour_spotlight_catalogue
     }
     TourHost(tourTargets, tourTarget, tourMessage, { tour.move(TourStep.DONE) },
-        visible = browserFilled && !isMenuOpen && !showBleSheet && !showAngleSheet && !showBoardPicker && !showGymSearch) {
+        visible = browserFilled && !isMenuOpen && !showBleSheet && !showAngleSheet && !showBoardPicker && !showGymSearch,
+        onNext = tour.stepAfterHint(tourStep)?.let { next -> { tour.move(next) } }) {
     Box(modifier = Modifier.fillMaxSize()) {
     Column(modifier = Modifier.fillMaxSize()) {
         BoardBrowserHeader(
