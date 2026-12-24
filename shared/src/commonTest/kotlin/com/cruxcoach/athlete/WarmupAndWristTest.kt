@@ -93,10 +93,16 @@ class WarmupAndWristTest {
     @Test
     fun theWayBackFromABreakTakesTheRampOutWithTheMaxHangs() {
         val back = ReturnState(daysOff = 30, week = 1, setsFactor = 0.5, noMaxFinger = true, fingerOnly = false, reason = ReturnReason.BREAK_LONG)
-        val s = SessionSuggester.suggest(input(wish = SuggestionFocus.FINGER_STRENGTH).copy(returnState = back))
+        // With the ramp as the only warm-up at hand, a day like this without the break starts with it.
+        val day = input(wish = SuggestionFocus.FINGER_STRENGTH).copy(excluded = setOf("warmup.arm_circles"))
+        val usual = SessionSuggester.suggest(day)
+        assertTrue(slugs(usual).containsAll(listOf(ramp.slug, maxHang.slug)), "${usual.routine.items}")
+        val s = SessionSuggester.suggest(day.copy(returnState = back))
         assertFalse(maxHang.slug in slugs(s), "${s.routine.items}")
         assertFalse(ramp.slug in slugs(s), "${s.routine.items}")
-        assertTrue(s.routine.items.first().warmup, "still a warm-up: ${s.routine.items}")
+        // A general warm-up takes its place when there is one.
+        val general = SessionSuggester.suggest(input(wish = SuggestionFocus.FINGER_STRENGTH).copy(returnState = back))
+        assertTrue(general.routine.items.first().warmup, "still a warm-up: ${general.routine.items}")
     }
 
     // ── Two-hand hangs with a sore wrist ─────────────────────────────
