@@ -371,6 +371,7 @@ fun WorkoutsScreen(
             onLogClimbing = { dayCell = null; logClimbing = true },
             onOpenHistory = { dayCell = null; onOpenHistory() },
             onPlanDays = { dayCell = null; planDays = true },
+            catalog = state.catalog,
         )
     }
     // Plan single days: rest, a climbing day, a training, or swap two days (owner 2026-10-19).

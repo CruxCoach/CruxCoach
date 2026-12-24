@@ -245,6 +245,14 @@ fun regionLabel(r: InjuryRegion): String = stringResource(when (r) {
 @Composable
 fun sideLabel(s: Side): String = stringResource(if (s == Side.LEFT) R.string.tr_side_left else R.string.tr_side_right)
 
+/** "Wrist, left · A2": region and side belong together; as a list ("Wrist · Left · A2") they read as three things (#153). */
+@Composable
+fun injuryLabel(region: InjuryRegion, side: InjurySide?, detail: String? = null): String =
+    listOfNotNull(
+        regionLabel(region) + side?.let { ", " + injurySideLabel(it).replaceFirstChar { c -> c.lowercase() } }.orEmpty(),
+        detail?.takeIf { it.isNotBlank() },
+    ).joinToString(" · ")
+
 @Composable
 fun injurySideLabel(s: InjurySide): String = stringResource(when (s) {
     InjurySide.LEFT -> R.string.tr_side_left

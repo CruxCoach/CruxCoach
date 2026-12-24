@@ -34,7 +34,7 @@ class SuccessorJoinDialogTest {
         compose.onNodeWithText("Continue with nearby group?").assertExists()
         compose.onNodeWithText(
             "“Gym crew” appeared nearby. Session names are not verified. " +
-                "Join only if you recognize this group.",
+                "Join only if you recognise this group.",
         ).assertExists()
 
         compose.onNodeWithTag("successor_join_confirm").performClick()

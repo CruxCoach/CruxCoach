@@ -216,7 +216,7 @@ fun WorkoutPlayerScreen(
         )
     }
 
-    val title = state.workout?.let { workoutTitle(it) } ?: stringResource(R.string.trp_title)
+    val title = state.workout?.let { workoutTitle(it, viewModel.catalog()) } ?: stringResource(R.string.trp_title)
     TrainingScaffold(
         title = title,
         onBack = onBack,

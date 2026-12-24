@@ -579,7 +579,7 @@ fun WorkoutSummaryScreen(
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text(stringResource(R.string.trw_delete_training_title)) },
-            text = { if (w != null) Text(stringResource(R.string.trw_delete_training_text, workoutTitle(w), formatDay(w.day))) },
+            text = { if (w != null) Text(stringResource(R.string.trw_delete_training_text, workoutTitle(w, state.catalog), formatDay(w.day))) },
             confirmButton = {
                 TextButton(onClick = { confirmDelete = false; viewModel.delete() }, modifier = Modifier.testTag("summary_delete_confirm")) {
                     Text(stringResource(R.string.tr_action_delete), color = MaterialTheme.colorScheme.error)
@@ -607,7 +607,7 @@ fun WorkoutSummaryScreen(
     }
 
     if (askName) {
-        val default = state.workout?.let { workoutTitle(it) }.orEmpty()
+        val default = state.workout?.let { workoutTitle(it, state.catalog) }.orEmpty()
         var name by rememberSaveable { mutableStateOf(default) }
         AlertDialog(
             onDismissRequest = { askName = false },
@@ -904,7 +904,7 @@ private fun RewardHeader(workout: Workout, summary: WorkoutSummary, state: Summa
         )
         Text(stringResource(R.string.trp2_reward_title), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(top = 8.dp))
-        Text(workoutTitle(workout) + " · " + formatDay(workout.day), style = MaterialTheme.typography.bodyMedium,
+        Text(workoutTitle(workout, state.catalog) + " · " + formatDay(workout.day), style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(16.dp))
         // One under the other at a large font: a third of the row broke "Übunge/n" (#153).

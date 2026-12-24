@@ -215,7 +215,7 @@ fun InjuriesScreen(
                 items(state.past.take(20), key = { "past-" + it.id }) { i ->
                     // Own health data: a past injury can come back or go, with Undo (device test 2026-10-25).
                     ListItem(
-                        headlineContent = { Text(listOfNotNull(regionLabel(i.region), i.side?.let { injurySideLabel(it) }, i.detail).joinToString(" · ")) },
+                        headlineContent = { Text(injuryLabel(i.region, i.side, i.detail)) },
                         supportingContent = {
                             Column {
                                 Text("${com.cruxcoach.android.ui.training.coach.formatIsoDay(i.startedOn)} – ${i.resolvedOn?.let { com.cruxcoach.android.ui.training.coach.formatIsoDay(it) }.orEmpty()}")
@@ -280,7 +280,7 @@ private fun InjuryCard(injury: Injury, onUpdate: (Injury) -> Unit, onResolve: ()
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.Healing, null)
                 Spacer(Modifier.width(8.dp))
-                Text(listOfNotNull(regionLabel(injury.region), injury.side?.let { injurySideLabel(it) }).joinToString(" · "),
+                Text(injuryLabel(injury.region, injury.side),
                     style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
             }
             injury.detail?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }

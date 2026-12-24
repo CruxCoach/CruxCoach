@@ -81,7 +81,7 @@
     <string name="climb_creator_draft_waiting_for_sync">Board sync is running. Your draft will be saved as soon as it finishes.</string>
     <string name="climb_creator_auto_note_text_label">Note text</string>
     <string name="climb_creator_auto_note_placeholders_hint">Placeholders kept literal: {name}, {naddr}, {npub_cruxcoach}, {cruxcoach_url}</string>
-    <string name="climb_creator_auto_note_zero_relays">Climb published, but the Auto-Note didn\'t reach any relay.</string>
+    <string name="climb_creator_auto_note_zero_relays">Climb published, but the auto-note didn\'t reach any relay.</string>
     <string name="climb_creator_publish_both_ok">Climb published on Nostr and Kilter.</string>
     <string name="climb_creator_publish_kilter_pending">Climb published on Nostr — Kilter sync running in the background.</string>
     <string name="climb_creator_drafts_load_failed">Couldn\'t load your drafts. Please try again.</string>
@@ -118,7 +118,7 @@
     <string name="my_climbs_empty_title">No own climbs yet</string>
     <string name="my_climbs_empty_message">Climbs you draft or publish on CruxCoach, plus climbs you authored on your connected Kilter account, appear here.</string>
     <string name="my_climbs_no_kilter_title">Nothing here yet</string>
-    <string name="my_climbs_no_kilter_message">Set up your CruxCoach key to create climbs, or connect your Kilter account so CruxCoach can recognize the climbs you authored.</string>
+    <string name="my_climbs_no_kilter_message">Set up your CruxCoach key to create climbs, or connect your Kilter account so CruxCoach can recognise the climbs you authored.</string>
     <string name="my_climbs_published_badge">Published</string>
     <string name="my_climbs_publish_retrying">Publish pending — retrying in the background</string>
     <string name="my_climbs_unnamed">(unnamed)</string>
@@ -405,13 +405,13 @@
     <string name="settings_assessment_start">Start strength test</string>
     <string name="settings_assessment_redo">Run new assessment</string>
     <string name="settings_assessment_save">Save assessment</string>
-    <string name="settings_assessment_max_hang">Max Hang 20mm (kg)</string>
+    <string name="settings_assessment_max_hang">Max hang 20\u00A0mm (kg)</string>
     <string name="settings_assessment_max_hang_hint">7s hang, both hands, added weight</string>
     <string name="settings_assessment_pullup_max">Pull-ups max</string>
     <string name="settings_assessment_pushup_max">Push-ups max</string>
     <string name="settings_assessment_weighted_pullup">Weighted pull-up (kg)</string>
     <string name="settings_assessment_weighted_pullup_hint">1RM added weight</string>
-    <string name="settings_assessment_core_hold">L-Sit / Front Lever Hold (sec)</string>
+    <string name="settings_assessment_core_hold">L-sit / front lever hold (sec)</string>
     <string name="settings_assessment_tip">Tip: Test regularly (every 4–6 weeks) to track your progress.</string>
 
     <!-- Settings: Board Data -->
@@ -445,8 +445,8 @@
     <string name="settings_led_role_top">Finish holds</string>
     <string name="settings_led_selected">Selected</string>
     <string name="settings_led_pick_color">Choose colour for %s</string>
-    <string name="settings_led_reset_cruxcoach">CruxCoach Standard</string>
-    <string name="settings_led_reset_kilter">Kilter Standard</string>
+    <string name="settings_led_reset_cruxcoach">CruxCoach standard</string>
+    <string name="settings_led_reset_kilter">Kilter standard</string>
 
     <!-- Settings: LED effects (FEAT-074) -->
     <string name="settings_led_anim_title">LED effects</string>
@@ -725,7 +725,7 @@
     <string name="climb_log_holds">Hold types (optional)</string>
     <string name="climb_log_board">Board (optional)</string>
     <string name="climb_log_notes">Notes (optional)</string>
-    <string name="climb_log_save_next">Save + Next</string>
+    <string name="climb_log_save_next">Save + next</string>
     <string name="climb_notes_placeholder">Beta, conditions…</string>
 
     <!-- Climb Styles -->
@@ -779,7 +779,7 @@
     <string name="stats_error">Error</string>
 
     <!-- Board Browser -->
-    <string name="board_browser_title">Board Browser</string>
+    <string name="board_browser_title">Board browser</string>
     <string name="board_search_placeholder">Search climbs…</string>
     <string name="board_climbs_found">%d climbs found</string>
     <string name="board_no_data_title">No board data</string>
@@ -895,7 +895,7 @@
 
     <!-- Crash Reporting -->
     <string name="crash_dialog_title">CruxCoach has stopped unexpectedly</string>
-    <string name="crash_dialog_message">Would you like to send an encrypted crash report to the developer? It is sent with your CruxCoach Nostr identity, so the developer can recognize its public key. You can review the report first.</string>
+    <string name="crash_dialog_message">Would you like to send an encrypted crash report to the developer? It is sent with your CruxCoach Nostr identity, so the developer can recognise its public key. You can review the report first.</string>
     <string name="crash_dialog_send">Send</string>
     <string name="crash_dialog_view">View report</string>
     <string name="crash_dialog_dismiss">No, thanks</string>
@@ -934,9 +934,9 @@
     <string name="payment_amount_title">Choose amount:</string>
     <string name="payment_custom_amount">Custom amount (sats)</string>
     <string name="payment_message_hint">Message (optional)</string>
-    <string name="payment_send">Send Gift</string>
+    <string name="payment_send">Send gift</string>
     <string name="payment_sending">Sending gift\u2026</string>
-    <string name="payment_success">Gift sent — Thank you!</string>
+    <string name="payment_success">Gift sent — thank you!</string>
     <string name="payment_error">Error sending gift</string>
     <string name="payment_gift_disclaimer">CruxCoach is and remains completely free — regardless of whether you send a gift or not. Gifts are purely voluntary and do not create any entitlement to services or features.</string>
     <string name="payment_lightning_private_title">Lightning (private)</string>
@@ -979,7 +979,7 @@
     <string name="bottom_nav_stats">Stats</string>
 
     <!-- Board: Hold Search -->
-    <string name="board_holdsearch_title">Hold Search</string>
+    <string name="board_holdsearch_title">Hold search</string>
     <string name="board_holdsearch_heatmap">Heatmap</string>
     <string name="board_holdsearch_hint">Tap holds in the board image. The app finds climbs that use those holds.</string>
     <string name="board_holdsearch_zone_mode">Select area</string>
@@ -1034,7 +1034,7 @@
     <string name="board_lists_delete_title">Delete list?</string>
     <string name="board_lists_delete_message">“%1$s” and all its entries will be deleted. The problems themselves and your logbook stay.</string>
     <string name="board_lists_empty_title">No lists yet</string>
-    <string name="board_lists_empty_message">Create a list to organize climbs.</string>
+    <string name="board_lists_empty_message">Create a list to organise climbs.</string>
     <string name="board_lists_new_list">New list</string>
     <string name="board_lists_list_name">List name</string>
     <string name="board_lists_name_taken">A list with this name already exists.</string>
@@ -1306,7 +1306,7 @@
     <string name="bodystat_tap_to_record">Tap to record</string>
     <string name="bodystat_import">Import</string>
     <string name="bodystat_select_file">Select file</string>
-    <string name="bodystat_analyzing_file">Analyzing file…</string>
+    <string name="bodystat_analyzing_file">Analysing file…</string>
     <string name="bodystat_choose_file">Choose file</string>
     <string name="bodystat_export">Export</string>
     <string name="bodystat_all">All</string>
@@ -1339,12 +1339,12 @@
     <string name="common_request_disconnect">Request disconnect</string>
 
     <!-- Exercises -->
-    <string name="exercises_library_title">Exercise Library</string>
+    <string name="exercises_library_title">Exercise library</string>
     <string name="exercises_search_placeholder">Search exercises…</string>
     <string name="exercises_all">All</string>
 
     <!-- Onboarding: Additional -->
-    <string name="onboarding_ape_index">Ape Index</string>
+    <string name="onboarding_ape_index">Ape index</string>
 
     <!-- Identity Reset Dialog -->
     <string name="keys_identity_reset_title">Account reset</string>
@@ -1483,11 +1483,11 @@
     <string name="ble_session_visibility_status_joinable">Joinable · visible to nearby users</string>
     <string name="ble_session_visibility_status_local">Local only · queue is not published</string>
     <string name="ble_successor_join_title">Continue with nearby group?</string>
-    <string name="ble_successor_join_message">“%1$s” appeared nearby. Session names are not verified. Join only if you recognize this group.</string>
+    <string name="ble_successor_join_message">“%1$s” appeared nearby. Session names are not verified. Join only if you recognise this group.</string>
     <string name="ble_successor_join_unknown_name">Unnamed session</string>
     <string name="ble_successor_join_confirm">Join session</string>
     <string name="ble_successor_join_keep_queue">Keep my queue</string>
-    <string name="ble_sharing_title">BLE Sharing</string>
+    <string name="ble_sharing_title">BLE sharing</string>
     <!-- Shown under the queue line only while the wall disagrees with it. -->
     <!-- Session errors: shown only when sharing cannot start. -->
     <string name="ble_error_gatt_server">Could not start the sharing server</string>
@@ -1652,7 +1652,7 @@
     <string name="board_rest_timer_rest">Rest</string>
     <string name="board_session_flashes">Flashes</string>
     <string name="board_session_label">Session</string>
-    <string name="board_sort_quality_sends">Sends × Quality</string>
+    <string name="board_sort_quality_sends">Sends × quality</string>
     <string name="board_sort_random">Random</string>
     <!-- A new random order: the button above the list while it is sorted at random, and in the filter -->
     <string name="board_reshuffle">Shuffle again</string>
@@ -1761,17 +1761,17 @@
     <string name="board_zone_limit">Limit</string>
     <string name="board_zone_optimal">Optimal</string>
     <string name="board_zone_warmup">Warm-up</string>
-    <string name="cd_adapt_plan">Adapt Plan</string>
+    <string name="cd_adapt_plan">Adapt plan</string>
     <string name="cd_add">Add</string>
     <string name="cd_add_favorite">Add to favourites</string>
     <string name="cd_add_to_list">Add to list</string>
-    <string name="cd_app_share">Share App</string>
+    <string name="cd_app_share">Share app</string>
     <string name="cd_bluetooth">Bluetooth</string>
     <string name="cd_board_connect">Connect board</string>
     <string name="cd_board_connected">Board connected</string>
     <string name="cd_board_image">Board</string>
     <string name="cd_moonboard_image">MoonBoard</string>
-    <string name="cd_body_stats">Body Stats</string>
+    <string name="cd_body_stats">Body stats</string>
     <string name="cd_cancel_timer">Cancel timer</string>
     <string name="cd_change_angle">Change angle</string>
     <string name="cd_clear_search">Clear search</string>
@@ -1781,7 +1781,7 @@
     <string name="cd_delete_selected">Delete selected</string>
     <string name="cd_deselect_all">Deselect all</string>
     <string name="cd_dismiss">Dismiss</string>
-    <string name="cd_download_qr_code">Download URL QR Code</string>
+    <string name="cd_download_qr_code">QR code of the download link</string>
     <string name="cd_release_download_qr">Release APK download QR code</string>
     <string name="cd_edit">Edit</string>
     <string name="cd_expand">Expand</string>
@@ -1812,7 +1812,7 @@
     <string name="cd_preview_on">Preview on</string>
     <string name="cd_previous">Previous</string>
     <string name="cd_previous_frame">Previous frame</string>
-    <string name="cd_profile_assessment">Profile &amp; Assessment</string>
+    <string name="cd_profile_assessment">Profile &amp; assessment</string>
     <string name="cd_project">Project</string>
     <string name="cd_random_add">Add random</string>
     <string name="cd_refresh">Refresh</string>
@@ -1866,7 +1866,7 @@
     <string name="devcontact_status_not_delivered">✗ Not delivered</string>
     <string name="devcontact_status_queued">⏳ In queue</string>
     <string name="devcontact_support_developer">Send a gift</string>
-    <string name="devcontact_title">Developer Contact</string>
+    <string name="devcontact_title">Developer contact</string>
     <string name="devcontact_unknown">unknown</string>
     <string name="devcontact_wishes_empty">No feature requests sent</string>
     <string name="exercises_contraindications_label">Contraindications: </string>
@@ -1987,9 +1987,9 @@
         <item quantity="other">(%1$d duplicates skipped)</item>
     </plurals>
     <string name="import_select_categories">Select categories to import:</string>
-    <string name="import_pubkey_mismatch_title">Different CruxCoach Account</string>
+    <string name="import_pubkey_mismatch_title">Different CruxCoach account</string>
     <string name="import_pubkey_mismatch_body">This backup was created with a different CruxCoach account (%1$s). The data will be merged into your current account. This is the right path if you lost your previous nsec key or are deliberately migrating accounts. Note: any climbs you import and later republish to Kilter will appear under your current Kilter account.</string>
-    <string name="import_pubkey_mismatch_confirm">Import Anyway</string>
+    <string name="import_pubkey_mismatch_confirm">Import anyway</string>
     <string name="import_pubkey_override_banner_title">Import from a different key</string>
     <string name="import_pubkey_override_banner_body">You are importing data from %1$s into your current account. Climbs you republish later will be attributed to your current Kilter account.</string>
     <string name="month_apr">Apr</string>
@@ -2007,7 +2007,7 @@
     <string name="plan_error">Error</string>
     <string name="plan_rest_min">%1$d min</string>
     <string name="plan_rest_sec">%1$d s</string>
-    <string name="plan_session_details">Session Details</string>
+    <string name="plan_session_details">Session details</string>
     <string name="plan_session_summary">%1$d exercises · %2$d min · RPE %3$.1f</string>
     <string name="plan_sets_count">%1$d Sets</string>
     <string name="post_workout_rpe_display">RPE: %1$s – %2$s</string>
@@ -2015,9 +2015,9 @@
     <string name="rest_timer_label">Rest</string>
     <string name="rest_timer_set_title">Rest length</string>
     <string name="rest_timer_start">Start</string>
-    <string name="settings_app_share_title">Share App</string>
-    <string name="settings_profile_assessment_title">Profile &amp; Assessment</string>
-    <string name="settings_section_board">Board Settings</string>
+    <string name="settings_app_share_title">Share app</string>
+    <string name="settings_profile_assessment_title">Profile &amp; assessment</string>
+    <string name="settings_section_board">Board settings</string>
     <string name="settings_section_general">General</string>
     <string name="settings_section_current_board">Current board · %1$s</string>
     <string name="settings_section_accounts_data">Accounts &amp; data</string>
@@ -2077,8 +2077,8 @@
     <string name="feat007_gym_recommended">most common</string>
     <string name="feat007_gym_categories">This gym has several board types — pick yours:</string>
     <string name="feat007_gym_variant">Which one is yours? Tap the matching board:</string>
-    <string name="settings_section_data">Data Management</string>
-    <string name="settings_section_dev_contact">Developer Contact</string>
+    <string name="settings_section_data">Data management</string>
+    <string name="settings_section_dev_contact">Developer contact</string>
     <string name="settings_section_display">Display</string>
     <string name="stats_body_range">Min %1$s · Max %2$s · %3$d measurements</string>
     <string name="style_unknown">Unknown</string>
@@ -2153,7 +2153,7 @@
     <string name="color_raspberry">Raspberry</string>
     <string name="color_orchid">Orchid</string>
     <string name="color_white">White</string>
-    <string name="color_light_gray">Light gray</string>
+    <string name="color_light_gray">Light grey</string>
     <string name="color_custom">Custom</string>
 
     <!-- Color family names -->
@@ -2170,12 +2170,12 @@
     <!-- Key Management -->
     <string name="key_public_key_copied">Public key copied</string>
     <string name="key_secret_copied_clipboard_clear">Key copied. Clipboard will be cleared in %1$ds.</string>
-    <string name="key_import_format_unknown">Format not recognized. Supported: nsec, ncryptsec, hex, 12/24 words.</string>
+    <string name="key_import_format_unknown">Format not recognised. Supported: nsec, ncryptsec, hex, 12/24 words.</string>
     <string name="key_import_failed">Import failed: %1$s</string>
     <string name="key_import_invalid_nsec">Invalid nsec key</string>
 
     <!-- Key Management: Screen -->
-    <string name="key_section_account_keys">CruxCoach Account</string>
+    <string name="key_section_account_keys">CruxCoach account</string>
     <string name="key_section_nostr_intro">Account key\nCruxCoach uses Nostr: your public key identifies you; your private key grants access. Keep it secret and backed up; there is no reset.\n\nVisibility\nPublished profiles and community climbs are public. Developer messages are end-to-end encrypted; backups are encrypted before upload. Anyone with your private key can act as you and read protected data.</string>
     <string name="key_section_description">Profile and access\nEdit your public profile. In key management, back up your key, use an existing account or connect the Amber key app.</string>
     <string name="key_button_manage">Back up &amp; restore your key</string>
@@ -2183,7 +2183,7 @@
     <string name="key_label_not_backed_up_desc">Keep a safe copy so you can recover your account and backup after losing your phone.</string>
     <string name="key_label_login_method">Login method:</string>
     <string name="key_label_login_local">Local key</string>
-    <string name="key_label_login_amber">Amber Signer</string>
+    <string name="key_label_login_amber">Amber signer</string>
     <string name="key_section_npub">Public key (npub)</string>
     <string name="key_button_copy_npub">Copy npub</string>
     <string name="key_toast_npub_copied">npub copied</string>
@@ -2195,8 +2195,8 @@
     <string name="key_label_nsec_save_reminder">Save this key somewhere safe — your account AND cloud backup can only be restored on another device with it. Without it, both are gone if you lose this phone.</string>
     <string name="key_label_nsec_warning">Never share your private key. Anyone who has it can control your account.</string>
     <string name="key_section_recommended">Recommended</string>
-    <string name="key_label_use_amber">Use Amber Signer</string>
-    <string name="key_label_amber_active">Active — Your key is managed by Amber.</string>
+    <string name="key_label_use_amber">Use Amber signer</string>
+    <string name="key_label_amber_active">Active — your key is managed by Amber.</string>
     <string name="key_label_amber_inactive">Your key stays in Amber. CruxCoach never sees it.</string>
     <string name="key_button_setup">Set up</string>
     <string name="key_button_disconnect_amber">Use this device’s key</string>
@@ -2226,17 +2226,17 @@
     <string name="key_biometric_subtitle">Authenticate yourself</string>
 
     <!-- Key Management Screen (keys_* prefix, used in KeyManagementScreen) -->
-    <string name="keys_title">CruxCoach Account</string>
+    <string name="keys_title">CruxCoach account</string>
     <string name="keys_login_method">Login method</string>
     <string name="keys_login_local">Local key</string>
-    <string name="keys_login_amber">Amber Signer</string>
+    <string name="keys_login_amber">Amber signer</string>
     <string name="keys_npub_title">Public key (npub)</string>
     <string name="keys_nsec_title">Private key</string>
     <string name="keys_nsec_hidden">Hidden for security.</string>
     <string name="keys_copy_nsec">Copy nsec</string>
     <string name="keys_export_backup">Create backup</string>
     <string name="keys_warning">Never share your private key. Whoever has it permanently controls your account.</string>
-    <string name="keys_amber_title">Use Amber Signer</string>
+    <string name="keys_amber_title">Use Amber signer</string>
     <string name="keys_amber_description">Your key stays in Amber. CruxCoach never sees it.</string>
     <string name="keys_amber_setup">Set up</string>
     <string name="keys_import_title">Import key</string>
@@ -2339,7 +2339,7 @@
     <string name="backup_key_warning_ack_dialog_body">By tapping Confirm you state that you have stored your key somewhere outside this device — a password manager, Amber\'s backup, paper, etc. We have no way to recover it if you lose this device without saving it. Local data on this phone is not affected.</string>
     <string name="backup_key_warning_ack_confirm">Confirm</string>
     <string name="backup_key_warning_ack_cancel">Not yet</string>
-    <string name="backup_key_warning_post_onboarding_hint">After onboarding finishes, you\'ll find your key under Settings → CruxCoach Account.</string>
+    <string name="backup_key_warning_post_onboarding_hint">After onboarding finishes, you\'ll find your key under Settings → CruxCoach account.</string>
 
     <!-- Onboarding-only frequency picker (in addition to the toggle). Lets the
          user pick a cadence right away instead of having to dig into Settings
@@ -2396,7 +2396,7 @@
 
     <!-- FEAT-002: onboarding backup choice (3-step onboarding) -->
     <string name="onboarding_backup_choice_fresh_title">Start fresh</string>
-    <string name="onboarding_backup_choice_fresh_desc">A new CruxCoach Account key is generated on this device. Your current local data becomes the first backup.</string>
+    <string name="onboarding_backup_choice_fresh_desc">A new CruxCoach account key is generated on this device. Your current local data becomes the first backup.</string>
     <string name="onboarding_backup_choice_restore_title">Restore a backup</string>
     <string name="onboarding_backup_choice_restore_desc">I have a backup from another device. Import the Nostr key I used there.</string>
     <string name="onboarding_backup_import_key_button">Import Nostr key →</string>
@@ -2504,7 +2504,7 @@
     <string name="whatsnew_nostr_backup_title">New: Encrypted cloud backup</string>
     <string name="whatsnew_nostr_backup_body">Your climbs and notes can now be encrypted on this device and stored online across several public servers — restore them on any device. Off by default; enable here, or anytime in Settings → Encrypted cloud backup.</string>
     <string name="whatsnew_nostr_backup_toggle">Enable backup</string>
-    <string name="whatsnew_nostr_backup_consent">A CruxCoach Account key is created on this device if you don\'t already have one. Backups don\'t run automatically — you start them yourself in Settings.</string>
+    <string name="whatsnew_nostr_backup_consent">A CruxCoach account key is created on this device if you don\'t already have one. Backups don\'t run automatically — you start them yourself in Settings.</string>
 
     <!-- FEAT-005 Aurora-JSON migration -->
     <string name="onboarding_aurora_card_title">Aurora / old Kilter app</string>
@@ -2548,7 +2548,7 @@
     <string name="whatsnew_gym_picker_title">New: pick your board by gym</string>
     <string name="whatsnew_gym_picker_body">In Settings → Board size, \"Change\" now offers a \"Find gym\" path. Search your gym, pick the wall, done — no more guessing the product-size code from the dropdown.</string>
     <string name="whatsnew_gym_picker_hint">The manual list is still there as a fallback for setters and home-wall owners who know their hardware off the top of their head.</string>
-    <string name="whatsnew_gym_picker_action_now">Open Settings</string>
+    <string name="whatsnew_gym_picker_action_now">Open settings</string>
     <string name="whatsnew_gym_picker_action_later">Later</string>
 
     <string name="settings_aurora_migration_title">Migrate from Aurora / old Kilter app</string>
