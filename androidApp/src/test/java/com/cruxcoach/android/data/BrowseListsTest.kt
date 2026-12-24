@@ -254,6 +254,18 @@ class BrowseListsTest {
         }
     }
 
+    /** Android runs a query again from its start for every 2 MB of its result, so a large one is read in parts. */
+    @Test
+    fun `no query gives the frames of more climbs than fit into one piece`() {
+        driver.asked.clear()
+        var found = 0
+        repo.forEachFramesForHeatmap(WIDE, 1, "kilter", 0.0, 100.0, 0, ClimbTypeFilter.ALL) { _, _ -> found++ }
+        assertEquals(matches(Filter()).size, found)
+        val parts = driver.asked.filter { "c.frames" in it.sql }
+        assertTrue(parts.size > 4 && parts.all { it.rows <= 8_000 }, parts.joinToString { "${it.rows}" })
+        for (part in parts) assertTrue(driver.plan(part).none { "TEMP B-TREE" in it }, driver.plan(part).joinToString("\n"))
+    }
+
     /**
      * Two random reads per climb of an angle are what made these lists slow. So a wide filter may look climbs up by
      * uuid only behind an order that stops at a full page, or else read the board's climbs in the order of the file.
@@ -300,7 +312,9 @@ class BrowseListsTest {
 
     /** Passes every query on and keeps what was asked, to ask SQLite afterwards how it runs it. */
     private class Recording(private val real: SqlDriver) : SqlDriver by real {
-        class Asked(val sql: String, val parameters: Int, val binders: (SqlPreparedStatement.() -> Unit)?)
+        class Asked(val sql: String, val parameters: Int, val binders: (SqlPreparedStatement.() -> Unit)?) {
+            var rows = 0
+        }
 
         val asked = ArrayList<Asked>()
 
@@ -317,9 +331,13 @@ class BrowseListsTest {
             parameters: Int,
             binders: (SqlPreparedStatement.() -> Unit)?,
         ): QueryResult<R> {
-            asked += Asked(sql, parameters, binders)
-            return real.executeQuery(identifier, sql, mapper, parameters, binders)
+            val query = Asked(sql, parameters, binders).also { asked += it }
+            return real.executeQuery(identifier, sql, { cursor -> mapper(Counting(cursor, query)) }, parameters, binders)
         }
+    }
+
+    private class Counting(private val real: SqlCursor, private val query: Recording.Asked) : SqlCursor by real {
+        override fun next(): QueryResult<Boolean> = real.next().also { if (it.value) query.rows++ }
     }
 
     private companion object {

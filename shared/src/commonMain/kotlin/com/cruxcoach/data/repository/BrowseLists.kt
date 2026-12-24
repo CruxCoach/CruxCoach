@@ -81,27 +81,48 @@ internal class BrowseLists(private val driver: SqlDriver) {
 
     fun count(scope: BrowseScope): Long = Sql(scope).let { sql -> number(sql, "SELECT COUNT(*) FROM ${matches(sql)}") }
 
-    fun uuids(scope: BrowseScope): List<String> = Sql(scope).let { sql ->
-        query(sql, "SELECT c.uuid FROM ${matches(sql)}") { it.getString(0)!! }
-    }
+    fun uuids(scope: BrowseScope): List<String> = buildList { forEachMatch(scope, "") { add(it.getString(1)!!) } }
 
-    fun forEachFrames(scope: BrowseScope, onClimb: (uuid: String, frames: String) -> Unit) {
+    fun forEachFrames(scope: BrowseScope, onClimb: (uuid: String, frames: String) -> Unit) =
+        forEachMatch(scope, ", c.frames") { onClimb(it.getString(1)!!, FramesBinaryCodec.decode(it.getBytes(2)!!)) }
+
+    /**
+     * Every climb of the scope once, in parts. Android hands a result over in pieces of 2 MB and runs the query from its
+     * start again for each of them: one query for the frames of a whole board ran a dozen times, 25 s in all.
+     */
+    private fun forEachMatch(scope: BrowseScope, columns: String, onClimb: (SqlCursor) -> Unit) {
         val sql = Sql(scope)
-        query(sql, "SELECT c.uuid, c.frames FROM ${matches(sql)}") { row ->
-            onClimb(row.getString(0)!!, FramesBinaryCodec.decode(row.getBytes(1)!!))
+        if (!isWide(sql)) {
+            query(sql, "SELECT c.rowid, c.uuid$columns FROM ${sql.climbsOfStats}", onClimb)
+            return
         }
+        // Checked here and not in SQL, which would put the set together again for every part.
+        val withStats = if (!hasManyClimbs(sql)) null else {
+            query(sql, "SELECT cs.climb_uuid FROM climb_stats cs WHERE ${sql.stats}") { it.getString(0)!! }.toHashSet()
+        }
+        val climbs = if (withStats != null) sql.climbsInFileOrder else sql.climbsWithStatsLookedUp
+        var last = 0L
+        do {
+            var read = 0
+            query(sql, "SELECT c.rowid, c.uuid$columns FROM $climbs AND c.rowid > $last ORDER BY c.rowid LIMIT $PART") { row ->
+                read++
+                last = row.getLong(0)!!
+                if (withStats == null || row.getString(1)!! in withStats) onClimb(row)
+            }
+        } while (read == PART)
     }
 
     /** Whether so many stats are in the wanted range that reading the board's climbs in one go is cheaper. */
     private fun isWide(sql: Sql): Boolean = atLeast(sql, WIDE, "climb_stats cs WHERE ${sql.stats}")
 
+    private fun hasManyClimbs(sql: Sql): Boolean = atLeast(sql, WIDE, sql.climbsInFileOrder)
+
     /** Every climb of the scope once, in no order. */
     private fun matches(sql: Sql): String = when {
         !isWide(sql) -> sql.climbsOfStats
-        atLeast(sql, WIDE, sql.climbsInFileOrder) ->
+        hasManyClimbs(sql) ->
             "${sql.climbsInFileOrder} AND +c.uuid IN (SELECT cs.climb_uuid FROM climb_stats cs WHERE ${sql.stats})"
-        // The few climbs with a rare word: their stats are looked up, not those of the whole angle.
-        else -> "${sql.climbsInFileOrder} AND EXISTS (SELECT 1 FROM climb_stats cs WHERE cs.climb_uuid = c.uuid AND ${sql.stats})"
+        else -> sql.climbsWithStatsLookedUp
     }
 
     private fun atLeast(sql: Sql, count: Int, from: String): Boolean =
@@ -174,6 +195,10 @@ internal class BrowseLists(private val driver: SqlDriver) {
         /** The index lists a board's climbs in the order of the file: one pass, no jumping. */
         val climbsInFileOrder = "climbs c INDEXED BY idx_climbs_board_brand WHERE $climbs"
 
+        /** For few climbs, those with a rare word: their stats are looked up, not those of the whole angle. */
+        val climbsWithStatsLookedUp =
+            "$climbsInFileOrder AND EXISTS (SELECT 1 FROM climb_stats cs WHERE cs.climb_uuid = c.uuid AND $stats)"
+
         val climbsOfStats = "climb_stats cs CROSS JOIN climbs c ON c.uuid = cs.climb_uuid WHERE $stats AND $climbs"
 
         /** Unknown values trail in both directions. Equal ones of a `climbs` column keep their order from page to page. */
@@ -201,6 +226,9 @@ internal class BrowseLists(private val driver: SqlDriver) {
 
         /** How many climbs an order by date or moves keeps for the first page: sorting all of a brand takes twice as long. */
         private const val SORTED_CLIMBS = 20_000
+
+        /** So many climbs with their frames take about 1 MB. */
+        private const val PART = 8_000
 
         /** The LIKE pattern for climbs that have [text] somewhere; `\` escapes what LIKE would read as a wildcard. */
         fun likePattern(text: String): String =
