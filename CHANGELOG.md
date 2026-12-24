@@ -95,6 +95,9 @@ Built, but switched off since 0.2.5: spray walls and the wall games (Knot among 
 - Spray walls: if the photo server of a public wall no longer exists, "Withdraw anyway" and "Delete
   anyway" go on without it. Holds corrected while the wall is being published reach the others, and what
   did not get out offline is sent when the connection is back.
+- Spray walls: the wall details ask before unsaved changes are dropped, the photo keeps more room while
+  you mark holds, grades have the same colour as in the board browser, and a deleted wall leaves the list
+  on the map.
 
 ## [0.2.6] - TBD
 
@@ -149,6 +152,10 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
 - The page with setters under "Lists" is called "Discover setters", so "Community" means one place.
 - One spelling and one style for titles in the English app. The German app uses one word each: "Top" for a
   climb you log, "Begehungen" for how many, "Geschafft" for the badge.
+- Beta videos are a list of links with name, provider and angle, without preview pictures; most of those
+  pictures no longer loaded. The app no longer asks picture servers for them and deletes the ones it had
+  kept (up to 64 MB). About 4,000 new links for Kilter climbs come with the catalogue, also in older
+  versions.
 
 ### Added
 - Several climbs lit at once on Kilter, Tension, Grasshopper, Decoy, So iLL, Touchstone, MoonBoard and
@@ -460,6 +467,19 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
 - At a large font words no longer break in the middle without a hyphen, and labels, numbers and buttons
   are no longer cut off on many pages: settings, climb page, history, logbook overview, map, PaintBox,
   training and more. How long the history is kept follows the app's language; it was always German.
+- The guided tour no longer swallows a tap that was on its way when it appeared. A tap on its hint goes to
+  the next step where nothing has to be done first.
+- Board browser: search, sorting, the number of climbs on the filter page and the hold search are much
+  faster on large catalogues, above all on older phones, where they took 3 to 27 seconds. Sorting by name
+  no longer puts capital letters first, "%" and "_" are searched as typed, and the random order shows
+  every climb of a narrow filter once, also on Android 13 and older.
+- Nutrition: when the app was ended while it unpacked the product database, the unfinished file (up to 64
+  MB) counts under "Delete local data" and can be removed.
+- Map and exercise page: at a large font the number of places and long exercise names can be read in full.
+- Every grade has one colour, in the list, on the climb page, in the logbook, the statistics and the
+  session recap. Two climbs of 6a could be green and orange, and one log could turn a grade red. The
+  colours still follow what you climb, now up to the day before.
+- A draft deleted on its page leaves "My climbs" at once.
 
 ## [0.2.5] - 2026-11-27
 

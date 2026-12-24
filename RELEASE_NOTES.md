@@ -68,6 +68,9 @@ makers' apps count them.
   data from Power Company Climbing and Lattice Training, for men and women separately. Instead of one
   "typical" grade the app shows the range of grades where a value is common, and how much strength
   explains: finger strength about half of the differences in grade, pull-up strength about a third.
+- **Beta videos as links.** The list under a climb shows name, provider and angle without preview
+  pictures, most of which no longer loaded. The app no longer asks picture servers for them. About 4,000
+  new links for Kilter climbs come with the catalogue.
 
 ## Fixes
 - **Shiny Wall routes light in the right colours.** 0.2.5 sent the wrong role codes, so a real
@@ -126,6 +129,10 @@ makers' apps count them.
 - Shared images of the year in review name no day when "Show exact dates" is off.
 - The hold check of the board size lights your climb again afterwards. The editor uses the colours of your
   board.
+- Search, sorting, filter counts and hold search in the board browser are much faster on large catalogues,
+  above all on older phones.
+- Every grade has one colour in the list, on the climb page and in the logbook. A deleted draft leaves "My
+  climbs" at once.
 
 ## Compatibility
 CruxCoach 0.2.6 requires Android 9 or newer, like 0.2.5, and works without Google services. It
