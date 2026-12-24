@@ -161,7 +161,10 @@ class LargeFontLayoutTest {
         assertEquals(1, text("Blau").lines().size)
     }
 
-    @Test fun `a long setter keeps its distance from the ascents`() {
+    /** Beside each other only from 360 dp on; below that the ascents have their own line. */
+    @Test
+    @Config(qualifiers = "de-w411dp-h891dp")
+    fun `a long setter keeps its distance from the ascents`() {
         val climb = ClimbWithStats(
             uuid = "c", layoutId = 1, setterUsername = "a setter with a name far longer than the line has room for it", name = "BITTER",
             frames = "", framesCount = 1, difficultyAverage = 15.0, qualityAverage = 3.0, ascensionistCount = 60532, storedMoveCount = 6,
