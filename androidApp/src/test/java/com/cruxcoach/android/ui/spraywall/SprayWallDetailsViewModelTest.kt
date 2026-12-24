@@ -379,6 +379,48 @@ class SprayWallDetailsViewModelTest {
         assertEquals(1, wall.publishedVersion)
     }
 
+    /** The next try, with [SprayWallPublisher.withdrawWall]'s `leavePhotos`, finishes. */
+    private fun anywayFinishes(id: String) {
+        coEvery { publisher.withdrawWall(id, any(), any(), leavePhotos = true) } coAnswers {
+            if (thirdArg<Boolean>()) repository.deleteWall(id) else repository.updateWallDetails(id, "Wall", 40, SprayWallVisibility.PRIVATE, null)
+            SprayWithdrawal.DONE
+        }
+    }
+
+    @Test
+    fun `deleting goes ahead when the climber accepts that a photo stays`() = runTest {
+        val id = publishedWall()
+        withdrawalEnds(id, SprayWithdrawal.PHOTOS_LEFT) { repository.markWithdrawStarted(id) }
+        anywayFinishes(id)
+        val vm = detailsOf(id)
+        vm.events.test {
+            vm.delete()
+            vm.state.first { it.withdrawFailed != null }
+            expectNoEvents()
+            vm.withdrawAnyway()
+            assertEquals(SprayWallDetailsEvent.Deleted, awaitItem())
+        }
+        assertNull(repository.wall(id))
+    }
+
+    @Test
+    fun `making a wall private goes ahead when the climber accepts that a photo stays`() = runTest {
+        val id = publishedWall()
+        withdrawalEnds(id, SprayWithdrawal.PHOTOS_LEFT) { repository.markWithdrawStarted(id) }
+        anywayFinishes(id)
+        val vm = detailsOf(id)
+        vm.chooseVisibility(SprayWallVisibility.PRIVATE)
+        vm.confirmDialog()
+        vm.save()
+        vm.state.first { it.withdrawFailed != null }
+
+        vm.withdrawAnyway()
+        val state = vm.state.first { !it.saving && it.withdrawFailed == null && it.visibility == SprayWallVisibility.PRIVATE }
+        assertFalse(state.published)
+        assertFalse(state.withdrawStarted)
+        assertEquals(SprayWallVisibility.PRIVATE, repository.wall(id)!!.visibility)
+    }
+
     @Test
     fun `making a public wall private does not ask to delete it`() = runTest {
         val id = publishedWall()
