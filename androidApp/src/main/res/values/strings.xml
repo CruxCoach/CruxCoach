@@ -194,7 +194,10 @@
 
     <!-- Setter detail / list (community) -->
     <string name="setter_detail_title_fallback">Setter</string>
-    <string name="setter_detail_climb_count">%1$d climbs</string>
+    <plurals name="setter_detail_climb_count">
+        <item quantity="one">%1$d climb</item>
+        <item quantity="other">%1$d climbs</item>
+    </plurals>
     <string name="setter_detail_no_climbs">No climbs from this setter in your local catalogue.</string>
     <string name="setter_detail_load_failed">Could not load this setter\'s climbs.</string>
     <string name="setters_list_load_failed">Could not load the setters list.</string>
@@ -202,7 +205,10 @@
     <string name="setters_list_title">CruxCoach setters</string>
     <string name="setters_list_empty">No CruxCoach community climbs yet. Check back later or create your own.</string>
     <string name="setters_list_empty_board">No CruxCoach community climbs for %1$s yet. Check back later or create your own.</string>
-    <string name="setters_list_count">%1$d climbs</string>
+    <plurals name="setters_list_count">
+        <item quantity="one">%1$d climb</item>
+        <item quantity="other">%1$d climbs</item>
+    </plurals>
     <string name="setters_list_browse_button">Browse setters</string>
     <string name="board_lists_community_banner_title">CruxCoach community</string>
     <string name="board_lists_community_banner_subtitle">Browse setters and their climbs</string>
@@ -210,7 +216,7 @@
 
     <!-- First-publish profile hint -->
     <string name="profile_hint_dialog_title">Set up your profile?</string>
-    <string name="profile_hint_dialog_body">Your climb will be visible to everyone. Without a profile, others only see a short identifier (npub:abc…). Setting a display name takes one minute.</string>
+    <string name="profile_hint_dialog_body">Your climb will be visible to everyone. Without a profile, others only see a short identifier (npub1abc…). Setting a display name takes one minute.</string>
     <string name="profile_hint_dialog_setup">Set up profile</string>
     <string name="profile_hint_dialog_later">Skip for now</string>
 
@@ -801,7 +807,6 @@
     <string name="board_log_send">Log send</string>
     <string name="board_log_attempt">Log attempt</string>
     <string name="board_browser_search_hint">Search name or setter…</string>
-    <string name="board_browser_climbs_count">%d Climbs</string>
     <string name="board_browser_climbs_loaded">%1$d Climbs (%2$d loaded)</string>
     <string name="board_browser_preparing_db">Preparing the climb database…</string>
     <string name="board_browser_preparing_db_hint">On first launch and after an update this can take a minute or two on slower devices. Please keep the app open — closing it restarts the preparation later.</string>

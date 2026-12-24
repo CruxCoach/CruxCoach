@@ -194,7 +194,10 @@
 
     <!-- Setter-Detail / Liste (Community) -->
     <string name="setter_detail_title_fallback">Setter</string>
-    <string name="setter_detail_climb_count">%1$d Climbs</string>
+    <plurals name="setter_detail_climb_count">
+        <item quantity="one">%1$d Climb</item>
+        <item quantity="other">%1$d Climbs</item>
+    </plurals>
     <string name="setter_detail_no_climbs">Keine Climbs dieses Setters in deinem lokalen Katalog.</string>
     <string name="setter_detail_load_failed">Climbs konnten nicht geladen werden.</string>
     <string name="setters_list_load_failed">Setter-Liste konnte nicht geladen werden.</string>
@@ -202,7 +205,10 @@
     <string name="setters_list_title">CruxCoach-Setter</string>
     <string name="setters_list_empty">Noch keine CruxCoach-Community-Climbs. Schau später wieder rein oder leg selbst los.</string>
     <string name="setters_list_empty_board">Noch keine CruxCoach-Community-Climbs für %1$s. Schau später wieder rein oder leg selbst los.</string>
-    <string name="setters_list_count">%1$d Climbs</string>
+    <plurals name="setters_list_count">
+        <item quantity="one">%1$d Climb</item>
+        <item quantity="other">%1$d Climbs</item>
+    </plurals>
     <string name="setters_list_browse_button">Setter durchstöbern</string>
     <string name="board_lists_community_banner_title">CruxCoach-Community</string>
     <string name="board_lists_community_banner_subtitle">Setter und ihre Climbs entdecken</string>
@@ -210,7 +216,7 @@
 
     <!-- Profil-Hinweis vor erstem Publish -->
     <string name="profile_hint_dialog_title">Profil einrichten?</string>
-    <string name="profile_hint_dialog_body">Dein Climb wird für alle sichtbar. Ohne Profil sehen andere nur eine kurze Kennung (npub:abc…). Ein Anzeigename ist in einer Minute eingerichtet.</string>
+    <string name="profile_hint_dialog_body">Dein Climb wird für alle sichtbar. Ohne Profil sehen andere nur eine kurze Kennung (npub1abc…). Ein Anzeigename ist in einer Minute eingerichtet.</string>
     <string name="profile_hint_dialog_setup">Profil einrichten</string>
     <string name="profile_hint_dialog_later">Jetzt nicht</string>
 
@@ -800,7 +806,6 @@
     <string name="board_log_send">Send loggen</string>
     <string name="board_log_attempt">Attempt loggen</string>
     <string name="board_browser_search_hint">Name oder Schrauber suchen…</string>
-    <string name="board_browser_climbs_count">%d Climbs</string>
     <string name="board_browser_climbs_loaded">%1$d Climbs (%2$d geladen)</string>
     <string name="board_browser_preparing_db">Climb-Datenbank wird vorbereitet…</string>
     <string name="board_browser_preparing_db_hint">Beim ersten Start und nach einem Update kann das auf langsameren Geräten ein, zwei Minuten dauern. Bitte die App offen lassen — beim Schließen beginnt die Vorbereitung später von vorn.</string>

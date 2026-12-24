@@ -2973,7 +2973,8 @@ internal fun CompactClimbOverview(
     isSharingEnabled: Boolean,
 ) {
     val climb = state.climb ?: return
-    val setter = state.setterProfile?.displayName ?: climb.setterUsername
+    val setter = state.setterProfile?.displayName
+        ?: com.cruxcoach.android.community.setterName(climb.setterUsername, climb.createdByPubkey)
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -3243,7 +3244,8 @@ private fun ClimbDetailInfoSheet(
             Text(
                 stringResource(
                     R.string.board_detail_by_setter,
-                    state.setterProfile?.displayName ?: climb.setterUsername.orEmpty(),
+                    state.setterProfile?.displayName
+                        ?: com.cruxcoach.android.community.setterName(climb.setterUsername, climb.createdByPubkey).orEmpty(),
                 ),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
