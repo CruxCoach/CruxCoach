@@ -1052,10 +1052,7 @@ private fun NotificationSettingsButton() {
 
 @Composable
 private fun SwitchRow(label: String, checked: Boolean, tag: String, onChange: (Boolean) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-        Text(label, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onChange, modifier = Modifier.testTag("switch_$tag"))
-    }
+    com.cruxcoach.android.ui.training.ToggleRow(checked, onChange, Modifier.testTag("switch_$tag")) { Text(label) }
 }
 
 

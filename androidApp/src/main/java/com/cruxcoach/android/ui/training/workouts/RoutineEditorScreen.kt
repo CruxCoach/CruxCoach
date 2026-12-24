@@ -528,10 +528,8 @@ private fun ItemCard(
                         }
                     }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                    Text(stringResource(R.string.trwo_field_warmup), modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                    Switch(checked = item.warmup, onCheckedChange = { w -> onChange { it.copy(warmup = w) } },
-                        modifier = Modifier.testTag("warmup_${row.key}"))
+                com.cruxcoach.android.ui.training.ToggleRow(item.warmup, { w -> onChange { it.copy(warmup = w) } }, Modifier.testTag("warmup_${row.key}")) {
+                    Text(stringResource(R.string.trwo_field_warmup), style = MaterialTheme.typography.bodyMedium)
                 }
                 // Join with the next exercise into a circuit – or split it here (two taps make A–B–C a circuit).
                 when {
@@ -619,13 +617,16 @@ private fun LoadField(
     }
     if (editing) {
         var text by remember { mutableStateOf(loadKg?.let { formatNumber(com.cruxcoach.athlete.logic.Units.massToDisplay(it, units), 2) } ?: "") }
-        val parsed = parseDecimal(text)?.takeIf { mode == LoadMode.BODYWEIGHT_PLUS || it >= 0 }
+        val range = if (mode == LoadMode.BODYWEIGHT_PLUS) com.cruxcoach.android.ui.training.ADDED_LOAD_RANGE_KG else com.cruxcoach.android.ui.training.LOAD_RANGE_KG
+        val invalid = com.cruxcoach.android.ui.training.massInvalid(text, units, range)
+        val parsed = parseDecimal(text)?.takeIf { !invalid }
         AlertDialog(
             onDismissRequest = { editing = false },
             title = { Text(weightInputTitle(def, units)) },
             text = {
                 Column {
                     OutlinedTextField(value = text, onValueChange = { text = it.take(8) }, singleLine = true,
+                        isError = invalid, supportingText = com.cruxcoach.android.ui.training.massHint(text, units, range),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.testTag("${tag}_input"))
                     Text(stringResource(if (mode == LoadMode.BODYWEIGHT_PLUS) R.string.trwo_load_hint_added else R.string.trwo_load_hint),

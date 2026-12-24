@@ -747,24 +747,26 @@ private fun CheckinSheet(
     }
 }
 
+/** The check-in's answers in a few characters ("Schlaf 4 · Haut 2"); an injury has its own banner. */
+@Composable
+private fun checkinAnswers(c: com.cruxcoach.athlete.model.Checkin?): List<String> = listOfNotNull(
+    c?.sleep?.let { stringResource(R.string.trt_q_sleep) + " " + it },
+    c?.energy?.let { stringResource(R.string.trt_q_energy) + " " + it },
+    c?.skin?.let { stringResource(R.string.trt_q_skin) + " " + it },
+    c?.fingers?.let { stringResource(R.string.trt_q_fingers) + " " + it },
+    if (c?.sick == true) stringResource(R.string.trt_short_sick) else null,
+    c?.sore?.takeIf { it.isNotEmpty() }?.let { set -> stringResource(R.string.trt_short_sore, set.map { regionLabel(it) }.joinToString(", ")) },
+)
+
 @Composable
 private fun ReadinessResult(state: TodayState, onEdit: (() -> Unit)?) {
     val r = state.readiness
-    val c = state.checkin
     val (icon, title) = when (r.level) {
         ReadinessLevel.GO -> Icons.Default.CheckCircle to stringResource(R.string.trt_ready_go)
         ReadinessLevel.ADAPT -> Icons.Default.Tune to stringResource(R.string.trt_ready_adapt)
         ReadinessLevel.REST -> Icons.Default.Bedtime to stringResource(R.string.trt_ready_rest)
     }
-    // Answers in a few characters ("Schlaf 4 · Haut 2"); the injury has its own banner above.
-    val answers = listOfNotNull(
-        c?.sleep?.let { stringResource(R.string.trt_q_sleep) + " " + it },
-        c?.energy?.let { stringResource(R.string.trt_q_energy) + " " + it },
-        c?.skin?.let { stringResource(R.string.trt_q_skin) + " " + it },
-        c?.fingers?.let { stringResource(R.string.trt_q_fingers) + " " + it },
-        if (c?.sick == true) stringResource(R.string.trt_short_sick) else null,
-        c?.sore?.takeIf { it.isNotEmpty() }?.let { set -> stringResource(R.string.trt_short_sore, set.map { regionLabel(it) }.joinToString(", ")) },
-    )
+    val answers = checkinAnswers(state.checkin)
     val factor = r.reasons.firstOrNull { it != ReadinessReason.INJURY_CLIMBING_PAUSED && it != ReadinessReason.INJURY_ACTIVE && it != ReadinessReason.ALL_GOOD }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, tint = when (r.level) {
@@ -1486,8 +1488,10 @@ private fun DailySuggestionCard(
                             val planned = state.dayForm?.let { com.cruxcoach.athlete.logic.ReadinessModifiers.applyToItem(item, def, it) } ?: item
                             val row = state.rows[item.slug]
                             // The numbers the training will plan; the item's range while there is nothing to go by yet.
-                            val target = row?.let { com.cruxcoach.android.ui.training.common.planText(planned.sets, it.next.reps, it.next.durationS, it.next.loadKg, def, state.profile.units) }
-                                ?: com.cruxcoach.android.ui.training.workouts.routineItemSummary(planned, def, state.profile.units, short = true)
+                            // In a circuit the header above says the rounds: the row says what one round is.
+                            val sets = planned.sets.takeIf { item.circuit == null }
+                            val target = row?.let { com.cruxcoach.android.ui.training.common.planText(sets, it.next.reps, it.next.durationS, it.next.loadKg, def, state.profile.units) }
+                                ?: com.cruxcoach.android.ui.training.workouts.routineItemSummary(planned, def, state.profile.units, short = true, perRound = item.circuit != null)
                             val step = row?.let { com.cruxcoach.android.ui.training.common.stepText(it.last, it.next.reps, it.next.durationS, it.next.loadKg, def, state.profile.units) }
                             Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(start = 8.dp)) {
                                 Text(target, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1,
@@ -1620,6 +1624,12 @@ private fun DayFormRow(state: TodayState, onForm: (Int) -> Unit, onMore: () -> U
             leadingIcon = com.cruxcoach.android.ui.training.common.chipCheck(tired), modifier = Modifier.testTag("today_form_tired"))
         TextButton(onClick = onMore, colors = ButtonDefaults.textButtonColors(contentColor = AccentOnCard),
             modifier = Modifier.testTag("today_checkin_open")) { Text(stringResource(R.string.trt_form_more)) }
+    }
+    // More than the chips above say was answered: the answers stay in sight. On a day they change, the verdict names them.
+    val c = state.checkin
+    if (state.readiness.level == ReadinessLevel.GO && c != null && (c.sleep != null || c.skin != null || c.fingers != null || c.sore.isNotEmpty())) {
+        Text(checkinAnswers(c).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("today_checkin_answers"))
     }
 }
 
@@ -2038,9 +2048,8 @@ private fun NextSuggestionSheet(
             }
             // One set of each in turn instead of all sets of one exercise first, today only.
             if (state.circuitPossible) {
-                Row(Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.trcirc_today_chip), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                    Switch(checked = state.circuitToday, onCheckedChange = onCircuit, modifier = Modifier.testTag("today_circuit"))
+                com.cruxcoach.android.ui.training.ToggleRow(state.circuitToday, onCircuit, Modifier.padding(top = 12.dp).testTag("today_circuit")) {
+                    Text(stringResource(R.string.trcirc_today_chip), style = MaterialTheme.typography.titleMedium)
                 }
             }
             Button(onClick = onShuffle, modifier = Modifier.fillMaxWidth().padding(top = 20.dp).heightIn(min = 52.dp).testTag("today_next_shuffle")) {

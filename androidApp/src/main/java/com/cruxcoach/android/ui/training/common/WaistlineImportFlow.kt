@@ -259,19 +259,15 @@ private fun ImportPreviewDialog(
                 if (preview.bodyConflicts > 0) {
                     Text(pluralStringResource(R.plurals.trb_import_conflicts, preview.bodyConflicts, preview.bodyConflicts),
                         style = MaterialTheme.typography.bodySmall)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.trb_import_overwrite), modifier = Modifier.weight(1f))
-                        Switch(checked = overwrite, onCheckedChange = { overwrite = it }, enabled = !busy,
-                            modifier = Modifier.testTag("body_import_overwrite"))
+                    com.cruxcoach.android.ui.training.ToggleRow(overwrite, { overwrite = it }, Modifier.testTag("body_import_overwrite"), enabled = !busy) {
+                        Text(stringResource(R.string.trb_import_overwrite))
                     }
                 }
                 if (preview.foodConflictDays > 0) {
                     Text(pluralStringResource(R.plurals.trb_import_food_conflicts, preview.foodConflictDays, preview.foodConflictDays),
                         style = MaterialTheme.typography.bodySmall)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.trb_import_food_replace), modifier = Modifier.weight(1f))
-                        Switch(checked = replaceDays, onCheckedChange = { replaceDays = it }, enabled = !busy,
-                            modifier = Modifier.testTag("body_import_food_replace"))
+                    com.cruxcoach.android.ui.training.ToggleRow(replaceDays, { replaceDays = it }, Modifier.testTag("body_import_food_replace"), enabled = !busy) {
+                        Text(stringResource(R.string.trb_import_food_replace))
                     }
                     if (replaceDays) {
                         Text(stringResource(R.string.trb_import_food_replace_hint), style = MaterialTheme.typography.bodySmall,

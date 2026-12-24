@@ -75,6 +75,8 @@ data class ClimberProfileData(
     val finger: List<StrengthPoint> = emptyList(),
     /** Weighted pull-up 1RM, total load in % BW (estimated from body-weight reps when no loaded data). */
     val pull: List<StrengthPoint> = emptyList(),
+    /** [pull] comes from body-weight repetitions, there is no loaded data. */
+    val pullFromReps: Boolean = false,
     /** One-arm pick-up per hand, % BW lifted for ~10 s; own timeline only. */
     val pickupLeft: List<StrengthPoint> = emptyList(),
     val pickupRight: List<StrengthPoint> = emptyList(),
@@ -180,6 +182,7 @@ object PerformanceProfiles {
             angleDistribution = angles,
             finger = finger,
             pull = pull,
+            pullFromReps = weighted.isEmpty(),
             pickupLeft = pickupLeft,
             pickupRight = pickupRight,
             fingerPosition = fingerPosition,
@@ -231,6 +234,16 @@ object PerformanceProfiles {
             GradePoint(start, best.sortedDescending().take(k).average())
         }
     }
+
+    /**
+     * Strength against body weight per day for the progress page: the same values as the climbing profile (logged sets
+     * and entered values, finger strength on a 20 mm edge), so both name one number (#153).
+     */
+    fun strengthToWeight(data: ClimberProfileData): Map<String, List<StrengthPoint>> = buildMap {
+        put(MAX_HANG, data.finger)
+        put(ONE_ARM_PICKUP, (data.pickupLeft + data.pickupRight).groupBy { it.day }.map { (_, p) -> p.maxBy { it.pctBw } }.sortedBy { it.day })
+        if (!data.pullFromReps) put(WEIGHTED_PULL, data.pull)
+    }.filterValues { it.isNotEmpty() }
 
     private fun strengthSeries(
         slugs: List<String>,

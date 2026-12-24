@@ -387,7 +387,8 @@ private fun ExerciseStrip(state: PlayerState, language: String, onShow: (Int) ->
                 contentAlignment = Alignment.Center,
             ) {
                 Box(Modifier.fillMaxWidth().height(if (shown) 8.dp else 5.dp).clip(MaterialTheme.shapes.extraSmall)
-                    .background(MaterialTheme.colorScheme.surfaceVariant)) {
+                    // The empty part too: surfaceVariant was next to invisible on the dark background (1.15:1, #153).
+                    .background(MaterialTheme.colorScheme.outline)) {
                     Box(Modifier.fillMaxWidth(if (page.open) fraction else 1f).fillMaxHeight().background(fill))
                 }
             }
@@ -706,6 +707,8 @@ internal fun SetSteppers(
                     title = weightInputTitle(def, units),
                     initial = formatNumber(com.cruxcoach.athlete.logic.Units.massToDisplay(load, units), 2),
                     decimal = true, allowNegative = def.load == LoadMode.BODYWEIGHT_PLUS,
+                    range = com.cruxcoach.athlete.logic.Units.massToDisplay(minLoad, units)..com.cruxcoach.athlete.logic.Units.massToDisplay(500.0, units),
+                    rangeText = com.cruxcoach.android.ui.training.massRangeText(units, minLoad..500.0),
                 ) { v -> onUpdate(set.copy(loadKg = com.cruxcoach.athlete.logic.Units.massFromDisplay(v, units).coerceIn(minLoad, 500.0))) },
             )
             // Body weight alone or assisted, in words under the number.
@@ -721,7 +724,8 @@ internal fun SetSteppers(
                 PlayerStepper(stringResource(R.string.trw_reps_label), reps.toString(), "player_reps",
                     onMinus = { onUpdate(set.copy(reps = (reps - 1).coerceAtLeast(0))) },
                     onPlus = { onUpdate(set.copy(reps = (reps + 1).coerceAtMost(999))) },
-                    edit = StepperEdit(stringResource(R.string.trw_reps_label), reps.toString()) { v ->
+                    edit = StepperEdit(stringResource(R.string.trw_reps_label), reps.toString(), range = 0.0..999.0,
+                        rangeText = stringResource(R.string.tr_value_range, "0", "999")) { v ->
                         onUpdate(set.copy(reps = v.roundToInt().coerceIn(0, 999)))
                     })
             }
@@ -731,7 +735,8 @@ internal fun SetSteppers(
                 PlayerStepper(stringResource(R.string.trw_seconds_label), stringResource(R.string.tr_format_seconds, seconds), "player_seconds",
                     onMinus = { onUpdate(set.copy(durationS = (seconds - step).coerceAtLeast(1).toDouble())) },
                     onPlus = { onUpdate(set.copy(durationS = (seconds + step).coerceAtMost(3600).toDouble())) },
-                    edit = StepperEdit(stringResource(R.string.trw_seconds_label), seconds.toString()) { v ->
+                    edit = StepperEdit(stringResource(R.string.trw_seconds_label), seconds.toString(), range = 1.0..3600.0,
+                        rangeText = stringResource(R.string.tr_value_range, "1", "3600")) { v ->
                         onUpdate(set.copy(durationS = v.roundToInt().coerceIn(1, 3600).toDouble()))
                     })
             }
@@ -760,6 +765,9 @@ internal class StepperEdit(
     val initial: String,
     val decimal: Boolean = false,
     val allowNegative: Boolean = false,
+    /** What the field takes, in the unit shown, and the sentence that says so; without it any number from 0 on. */
+    val range: ClosedFloatingPointRange<Double>? = null,
+    val rangeText: String? = null,
     val onValue: (Double) -> Unit,
 )
 
@@ -767,7 +775,8 @@ internal class StepperEdit(
 internal fun PlayerStepper(label: String, value: String, tag: String, onMinus: () -> Unit, onPlus: () -> Unit, edit: StepperEdit? = null) {
     var editing by remember { mutableStateOf(false) }
     // At a large font one line beside the buttons or above them, the same for every stepper of the page.
-    LabelBesideOrAbove(growth = 1f, label = { Text(label, style = MaterialTheme.typography.titleSmall) }) {
+    // The gap keeps "Gewicht der Hantel" off the − button (#153).
+    LabelBesideOrAbove(growth = 1f, label = { Text(label, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(end = 8.dp)) }) {
         FilledTonalIconButton(onClick = onMinus, modifier = Modifier.size(56.dp).testTag("${tag}_minus")) {
             Icon(Icons.Default.Remove, contentDescription = stringResource(R.string.trw_minus, label))
         }
@@ -781,12 +790,14 @@ internal fun PlayerStepper(label: String, value: String, tag: String, onMinus: (
     }
     if (editing && edit != null) {
         var text by remember { mutableStateOf(edit.initial) }
-        val parsed = parseDecimal(text)?.takeIf { edit.allowNegative || it >= 0 }
+        val parsed = parseDecimal(text)?.takeIf { v -> edit.range?.let { v in it } ?: (edit.allowNegative || v >= 0) }
+        val invalid = text.isNotBlank() && parsed == null
         AlertDialog(
             onDismissRequest = { editing = false },
             title = { Text(edit.title) },
             text = {
-                OutlinedTextField(value = text, onValueChange = { text = it.take(8) }, singleLine = true,
+                OutlinedTextField(value = text, onValueChange = { text = it.take(8) }, singleLine = true, isError = invalid,
+                    supportingText = edit.rangeText?.takeIf { invalid }?.let { hint -> { Text(hint) } },
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                         keyboardType = if (edit.decimal) androidx.compose.ui.text.input.KeyboardType.Decimal
                             else androidx.compose.ui.text.input.KeyboardType.Number),
@@ -896,12 +907,11 @@ private fun PlayerFinishDialog(
             }
         },
         dismissButton = {
-            Row {
-                TextButton(onClick = { confirmDiscard = true }, modifier = Modifier.testTag("player_finish_discard")) {
-                    Text(stringResource(R.string.trw_discard), color = MaterialTheme.colorScheme.error)
-                }
-                TextButton(onClick = onDismiss) { Text(stringResource(R.string.tr_action_cancel)) }
+            // Not in a row of their own: the dialog wraps each button, at the largest font "Abbrech/en" broke (#153).
+            TextButton(onClick = { confirmDiscard = true }, modifier = Modifier.testTag("player_finish_discard")) {
+                Text(stringResource(R.string.trw_discard), color = MaterialTheme.colorScheme.error)
             }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.tr_action_cancel)) }
         },
     )
     if (confirmDiscard) {

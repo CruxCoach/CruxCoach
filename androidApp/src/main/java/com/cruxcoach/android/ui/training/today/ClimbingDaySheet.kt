@@ -1,7 +1,5 @@
 package com.cruxcoach.android.ui.training.today
 
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -403,16 +401,7 @@ fun ClimbingDaysScreen(onBack: () -> Unit, viewModel: ClimbingDaysViewModel = hi
         onBack = onBack,
         snackbarHost = { com.cruxcoach.android.ui.training.TrainingSnackbarHost(snackbar) },
         floatingActionButton = {
-            // The FAB's merged node carries no text of its own (device dump 2026-10-19): TalkBack needs the label.
-            val fabLabel = stringResource(R.string.trl_action_log_climbing)
-            ExtendedFloatingActionButton(
-                onClick = { adding = true },
-                icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                text = { Text(stringResource(R.string.trl_action_log_climbing)) },
-                containerColor = com.cruxcoach.android.ui.theme.CruxCoachDesign.colors.brandAccent,
-                contentColor = com.cruxcoach.android.ui.theme.CruxCoachDesign.colors.onBrandAccent,
-                modifier = Modifier.testTag("climbing_days_add").semantics { contentDescription = fabLabel },
-            )
+            com.cruxcoach.android.ui.training.TrainingFab(stringResource(R.string.trl_action_log_climbing), "climbing_days_add", onClick = { adding = true })
         },
     ) { padding ->
         val list = days
