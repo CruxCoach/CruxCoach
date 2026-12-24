@@ -191,6 +191,8 @@ class UpdaterRepositoryFallbackTest {
 
         every { downloader.start(any(), any(), sourceIndex = 0) } returns
             ApkDownloader.StartResult.Enqueued(id = 78L, target = apk)
+        // Ends the poll loop, see the next test.
+        every { downloader.query(78L) } returns null
         repository.startDownload(info, allowMobile = false)
 
         assertNull(state.value.lastDownloadError)
