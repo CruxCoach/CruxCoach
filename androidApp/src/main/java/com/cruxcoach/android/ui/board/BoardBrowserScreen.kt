@@ -606,6 +606,17 @@ fun BoardBrowserScreen(
             }
 
 
+            // The plus of the climb page is on: only climbs that fit beside the lit ones.
+            state.wallFit?.let { fit ->
+                androidx.compose.material3.FilterChip(
+                    selected = fit.on,
+                    onClick = viewModel::toggleWallFit,
+                    label = { Text(stringResource(R.string.wall_fits_filter)) },
+                    leadingIcon = fit.color?.let { color -> { QuantumColourPip(color, 14.dp) } },
+                    modifier = Modifier.padding(horizontal = 16.dp).testTag("board_wall_fit_chip"),
+                )
+            }
+
             // Search bar + Holds button — hidden until user taps the FAB overlay
             if (searchVisible) {
                 Row(
@@ -714,6 +725,19 @@ fun BoardBrowserScreen(
                             modifier = Modifier.testTag("board_empty_change_board"),
                         ) {
                             Text(stringResource(R.string.board_browser_empty_change_board))
+                        }
+                    } else if (state.wallFit?.on == true) {
+                        Text(
+                            text = stringResource(R.string.wall_fits_none),
+                            style = MaterialTheme.typography.titleMedium,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        OutlinedButton(
+                            onClick = viewModel::toggleWallFit,
+                            modifier = Modifier.testTag("board_empty_wall_fit_off")
+                        ) {
+                            Text(stringResource(R.string.wall_fits_show_all))
                         }
                     } else {
                         Text(

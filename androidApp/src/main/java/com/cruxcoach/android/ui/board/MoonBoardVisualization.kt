@@ -92,7 +92,12 @@ internal fun MoonBoardVisualization(
     onPaintEnd: () -> Unit = {},
     paintableHolds: Set<Int>? = null,
     paintColors: Map<Int, Int>? = null,
+    /** Several climbs are lit, or the plus is on: this climb in one colour, the others in theirs. */
+    wall: WallPicture? = null,
 ) {
+    val wallLabels = rememberMeasuredHoldLabels(
+        if (wall == null) emptyMap() else startFinishHoldLabels(remember(frames) { moonBoardHolds(frames) }),
+    )
     var paintZoom by remember { mutableStateOf(1f) }
     var paintPan by remember { mutableStateOf(Offset.Zero) }
     val currentPaint by androidx.compose.runtime.rememberUpdatedState(onPaint)
@@ -171,7 +176,11 @@ internal fun MoonBoardVisualization(
                     }
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         if (showLattice) drawTappableLatticeMapped(asset)
-                        if (paintColors == null) drawClimbHoldsMapped(asset, climbHolds)
+                        if (wall != null) {
+                            drawWallPicture(climbHolds, wall, wallLabels, size.width * IMAGE_HOLD_RADIUS_FRACTION) { id ->
+                                asset.holdXy[id]?.let { Offset(it.x * size.width, it.y * size.height) }
+                            }
+                        } else if (paintColors == null) drawClimbHoldsMapped(asset, climbHolds)
                         else paintColors.forEach { (id, color) ->
                             asset.holdXy[id]?.let { point ->
                                 drawBoardColorOverlay(Offset(point.x * size.width, point.y * size.height),
@@ -185,7 +194,13 @@ internal fun MoonBoardVisualization(
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val grid = gridRect(size)
                         drawGenericRaster(grid, gridRows)
-                        if (paintColors == null) drawClimbHolds(grid, climbHolds, gridRows)
+                        if (wall != null) {
+                            drawWallPicture(climbHolds, wall, wallLabels, cellSpacing(grid, gridRows) * 0.34f) { id ->
+                                val row = (id - 1) / MoonBoardVariant.GRID_COLUMNS
+                                if (row !in 0 until gridRows) null
+                                else holdCentre(grid, (id - 1) % MoonBoardVariant.GRID_COLUMNS, row, gridRows)
+                            }
+                        } else if (paintColors == null) drawClimbHolds(grid, climbHolds, gridRows)
                         else paintColors.forEach { (id, color) ->
                             val column = (id - 1) % MoonBoardVariant.GRID_COLUMNS
                             val row = (id - 1) / MoonBoardVariant.GRID_COLUMNS
@@ -319,15 +334,40 @@ private fun roleColor(roleCode: Int): Color? = when (roleCode) {
  * Both edges remain visible on blue holds, dark holds and the light panel.
  * Only display strokes change; frames and the controller's role tokens do not. */
 internal fun DrawScope.drawMoonBoardHoldMarker(centre: Offset, color: Color, radius: Float) {
-    drawCircle(color = color.copy(alpha = 0.22f), radius = radius, center = centre, style = Fill)
-    drawCircle(color = Color.Black, radius = radius, center = centre, style = Stroke(radius * 0.72f))
-    drawCircle(color = Color.White, radius = radius, center = centre, style = Stroke(radius * 0.52f))
+    drawCircle(color = color.copy(alpha = 0.22f * color.alpha), radius = radius, center = centre, style = Fill)
+    drawCircle(color = Color.Black.copy(alpha = color.alpha), radius = radius, center = centre, style = Stroke(radius * 0.72f))
+    drawCircle(color = Color.White.copy(alpha = color.alpha), radius = radius, center = centre, style = Stroke(radius * 0.52f))
     drawCircle(
         color = color,
         radius = radius,
         center = centre,
         style = Stroke(width = radius * 0.32f),
     )
+}
+
+/** The holds of a MoonBoard climb with their roles, for the words START and TOP. */
+private fun moonBoardHolds(frames: String): List<com.cruxcoach.domain.board.BoardHold> =
+    MoonBoardFrameEncoder.parseHolds(frames).map { (id, role) -> com.cruxcoach.domain.board.BoardHold(id, role) }
+
+/** This climb and the ones lit beside it, each in one colour, with START and TOP at this one's holds. */
+private fun DrawScope.drawWallPicture(
+    holds: List<Pair<Int, Int>>,
+    wall: WallPicture,
+    labels: Map<Int, Pair<BoardHoldLabel, androidx.compose.ui.text.TextLayoutResult>>,
+    radius: Float,
+    centre: (Int) -> Offset?,
+) {
+    val own = holds.map { it.first }.toSet()
+    wall.otherHolds.forEach { (id, color) ->
+        if (id !in own) centre(id)?.let { drawMoonBoardHoldMarker(it, color, radius) }
+    }
+    own.forEach { id ->
+        val at = centre(id) ?: return@forEach
+        wall.blocked[id]?.let { drawMoonBoardHoldMarker(at, Color(it), radius * 1.55f) }
+        drawMoonBoardHoldMarker(at, wall.ownColor, radius)
+    }
+    val rings = (own + wall.otherHolds.keys).mapNotNull { id -> centre(id)?.let { id to it } }.toMap()
+    drawHoldLabels(labels, rings, radius * 1.36f)
 }
 
 /** Role-coloured ring at each climb hold — generic raster (linear grid). */

@@ -1054,6 +1054,60 @@ class BoardBleConnection(
      */
     val litFrame: StateFlow<LitFrame?> = _litFrame.asStateFlow()
 
+    private val _wallClimbs = MutableStateFlow<List<WallClimb>>(emptyList())
+
+    /**
+     * The climbs this phone lit and that nothing has replaced since, on boards that
+     * show one picture (Quantum keeps its own layers in [BoardLayerManager]).
+     *
+     * [writeChunks] is the only place that sets it, under [writeMutex]: a send that
+     * names its climbs sets them once every byte is out, and every other write
+     * (a relay guest, a playlist, the editor, a game, a clear) empties it, as do a
+     * failed write and the end of the connection. So a climb in here is one the
+     * wall shows as far as this phone can know.
+     */
+    val wallClimbs: StateFlow<List<WallClimb>> = _wallClimbs.asStateFlow()
+
+    private val _wallChoice = MutableStateFlow(WallChoice())
+
+    /** The plus and the climb the lamp replaces next. Kept here and not on a page: the
+     *  climber goes to the list and to another climb with the plus on. */
+    val wallChoice: StateFlow<WallChoice> = _wallChoice.asStateFlow()
+
+    fun chooseOnWall(choice: WallChoice) {
+        _wallChoice.value = if (_wallClimbs.value.isEmpty()) WallChoice() else choice
+    }
+
+    /** The wall was tilted: the lit climbs are the same holds at another angle, each with
+     *  its grade there. Nothing is written. Dropped when another climb is lit by now. */
+    suspend fun relabelWallClimbs(angle: Int, difficulty: Map<String, Double?>) = writeMutex.withLock {
+        fun List<WallClimb>.at() = map { it.copy(angle = angle, difficultyAverage = difficulty[it.uuid]) }
+        if (_wallClimbs.value.all { it.uuid in difficulty }) _wallClimbs.value = _wallClimbs.value.at()
+        if (lastWallClimbs.all { it.uuid in difficulty }) lastWallClimbs = lastWallClimbs.at()
+    }
+
+    private fun wallShows(climbs: List<WallClimb>) {
+        val before = _wallClimbs.value
+        _wallClimbs.value = climbs
+        when {
+            climbs.isEmpty() -> _wallChoice.value = WallChoice()
+            // One of several went off: its place is free for the next one. Without the plus
+            // the next climb would take the place of somebody else's, by itself even.
+            climbs.size < before.size && before.containsAll(climbs) -> _wallChoice.value = WallChoice(plus = true)
+        }
+    }
+
+    /** The climbs [lastHolds] belong to, for [resendWithColors]. */
+    private var lastWallClimbs: List<WallClimb> = emptyList()
+
+    /** Nothing sent before may come back by itself: another writer has the wall. */
+    private fun forgetLastSend() {
+        lastHolds = null
+        lastPlacementToLed = null
+        lastClimbUuid = null
+        lastWallClimbs = emptyList()
+    }
+
     private fun resetIdleTimer() {
         disconnectJob?.cancel()
         val seconds = autoDisconnectSeconds
@@ -1106,7 +1160,7 @@ class BoardBleConnection(
                     cleaningState.value.active
                 ) return@withLock
                 withContext(NonCancellable) {
-                    writeChunks(encoder.encodeClimb(frame.staticFrame()))
+                    writeChunks(encoder.encodeClimb(frame.staticFrame()), keepsWallClimbs = true)
                 }
             }
         }
@@ -1738,6 +1792,7 @@ class BoardBleConnection(
         // Nothing is lit any more, whatever kind of disconnect this was: an
         // animation still holding the old frame would keep pushing colours at a
         // board that is gone (and, on reconnect, at the wrong board).
+        wallShows(emptyList())
         _litFrame.value = null
         val wasQuantum = _connectedBoardBrand.value == BoardBrand.QUANTUM
         cancelQuantumGattOperations()
@@ -2065,10 +2120,29 @@ class BoardBleConnection(
      * paces its writes like the controller's own app ([shinyWallGapBeforeMs])
      * instead of [interChunkDelayMs].
      */
-    @SuppressLint("MissingPermission")
     private suspend fun writeChunks(
         chunks: List<ByteArray>,
         interChunkDelayMs: Long = writePacingMs,
+        /** The climbs the wall shows once this is written; none for a picture that is no climb of this phone. */
+        shows: List<WallClimb> = emptyList(),
+        /** The write only changes how the lit climbs look (an LED effect). */
+        keepsWallClimbs: Boolean = false,
+    ): Boolean {
+        var written = false
+        try {
+            written = writeChunksToLink(chunks, interChunkDelayMs)
+            return written
+        } finally {
+            // Cancelled or failed half way, the wall shows nobody knows what.
+            if (!written) wallShows(emptyList())
+            else if (!keepsWallClimbs) wallShows(shows)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun writeChunksToLink(
+        chunks: List<ByteArray>,
+        interChunkDelayMs: Long,
     ): Boolean {
         val characteristic = writeCharacteristic ?: return false
         val currentGatt = gatt ?: return false
@@ -2109,6 +2183,10 @@ class BoardBleConnection(
      * board (see [quantumHoldTypesAllowed]). The climb's start and finish
      * holds then light white and red when the route list after the play also
      * names this route alone, as in eWalls 2.6.5's single mode.
+     *
+     * [shows]: the climbs of this picture, for [wallClimbs]. [onWall]: what the
+     * caller built it on; when another writer was faster, nothing is sent.
+     * [holdColors]: the colour byte per placement, for a picture of several climbs.
      */
     suspend fun sendClimb(
         holds: List<BoardHold>,
@@ -2122,8 +2200,34 @@ class BoardBleConnection(
         expectedBrand: BoardBrand? = null,
         climbUuid: String? = null,
         quantumHoldTypes: Boolean = false,
+        shows: List<WallClimb> = emptyList(),
+        onWall: List<WallClimb>? = null,
+        holdColors: Map<Int, Int>? = null,
     ): Boolean = writeMutex.withLock {
+        sendClimbLocked(
+            holds, placementToLed, roleColors, routeId, quantumUserId, quantumColor, expectedQuantumPlayers,
+            expectedQuantumBoard, expectedBrand, climbUuid, quantumHoldTypes, shows, onWall, holdColors,
+        )
+    }
+
+    private suspend fun sendClimbLocked(
+        holds: List<BoardHold>,
+        placementToLed: Map<Int, Int>,
+        roleColors: Map<Int, Int>?,
+        routeId: String? = null,
+        quantumUserId: String = QuantumBoardPacketEncoder.ZERO_UUID,
+        quantumColor: Int = 0x00ffff,
+        expectedQuantumPlayers: List<QuantumActivePlayer>? = null,
+        expectedQuantumBoard: BoardLayerBoardIdentity? = null,
+        expectedBrand: BoardBrand? = null,
+        climbUuid: String? = null,
+        quantumHoldTypes: Boolean = false,
+        shows: List<WallClimb> = emptyList(),
+        onWall: List<WallClimb>? = null,
+        holdColors: Map<Int, Int>? = null,
+    ): Boolean {
         if (cleaningState.value.active) return false
+        if (!wallStillShows(onWall)) return false
         val cleaningTicket = cleaning.ticket()
         if (_connectionState.value != ConnectionState.CONNECTED) return false
         if (!boardScopedCommandAllowed(_connectedBoardBrand.value, expectedBrand)) {
@@ -2191,6 +2295,7 @@ class BoardBleConnection(
         lastHolds = holds
         lastPlacementToLed = placementToLed
         lastClimbUuid = climbUuid
+        lastWallClimbs = shows
         lastSendBoardAddress = currentBoard?.address
         lastSendBoardBrand = _connectedBoardBrand.value
 
@@ -2305,7 +2410,8 @@ class BoardBleConnection(
                 LitLed(
                     position = led,
                     roleClass = roleClass,
-                    baseColor = byClass?.get(roleClass)
+                    baseColor = holdColors?.get(hold.placementId)
+                        ?: byClass?.get(roleClass)
                         ?: BoardPacketEncoder.roleToColor(hold.roleId),
                 )
             }
@@ -2316,7 +2422,7 @@ class BoardBleConnection(
             }
             val chunks = encoder.encodeClimb(holdPairs)
 
-            val success = writeChunks(chunks)
+            val success = writeChunks(chunks, shows = shows)
             // After a failed write the wall's state is unknown; animating the
             // previous climb on top of it would only add to the confusion.
             _litFrame.value = if (success) litLeds.ifEmpty { null }?.let { LitFrame(it, ++litFrameSends, climbUuid) } else null
@@ -2856,13 +2962,25 @@ class BoardBleConnection(
         return true
     }
 
-    suspend fun resendWithColors(roleColors: Map<Int, Int>): Boolean {
+    /** Whether the wall still shows the climbs a send was built on; called under [writeMutex]. */
+    private fun wallStillShows(onWall: List<WallClimb>?): Boolean {
+        if (onWall == null || onWall == _wallClimbs.value) return true
+        Log.i(TAG, "Not sent: the wall changed since the climbs were combined")
+        return false
+    }
+
+    /**
+     * The last climb again in new role colours. Under the lock: a guest who wrote
+     * meanwhile has made this phone forget it. Several climbs have colours of
+     * their own, so nothing changes for them.
+     */
+    suspend fun resendWithColors(roleColors: Map<Int, Int>): Boolean = writeMutex.withLock {
         val holds = lastHolds ?: return false
         val ledMap = lastPlacementToLed ?: return false
-        if (lastSendBoardBrand != _connectedBoardBrand.value ||
+        if (lastWallClimbs.size > 1 || lastSendBoardBrand != _connectedBoardBrand.value ||
             lastSendBoardAddress?.equals(currentBoard?.address, ignoreCase = true) != true
         ) return false
-        return sendClimb(holds, ledMap, roleColors, climbUuid = lastClimbUuid)
+        return sendClimbLocked(holds, ledMap, roleColors, climbUuid = lastClimbUuid, shows = lastWallClimbs)
     }
 
     suspend fun sendRawChunks(
@@ -2876,8 +2994,10 @@ class BoardBleConnection(
             !boardScopedCommandAllowed(_connectedBoardBrand.value, expectedBrand)
         ) return false
         val success = writeChunks(chunks)
-        // Relayed bytes are not a climb the LED animation knows.
+        // Relayed bytes are not a climb the LED animation knows, and a colour change
+        // in the settings must not put this phone's last climb over the guest's.
         _litFrame.value = null
+        forgetLastSend()
         if (success) cleaning.forgetProjection(ticket)
         return success
     }
@@ -2975,7 +3095,9 @@ class BoardBleConnection(
         return writeMutex.withLock {
             if (!animationFrameAllowed(basedOn, expectedBrand)) return@withLock FrameSendResult.DEFERRED
             if (encoder.litNothing(leds)) return@withLock FrameSendResult.DEFERRED
-            val written = withContext(NonCancellable) { writeChunks(encoder.encodeClimb(leds)) }
+            val written = withContext(NonCancellable) {
+                writeChunks(encoder.encodeClimb(leds), keepsWallClimbs = true)
+            }
             if (written) {
                 animationFrameWrite = writeCount
                 FrameSendResult.SENT
@@ -3014,13 +3136,19 @@ class BoardBleConnection(
         frames: String,
         variant: com.cruxcoach.domain.board.MoonBoardVariant,
         ledMode: MoonBoardLedMode = MoonBoardLedMode.BELOW,
+        shows: List<WallClimb> = emptyList(),
+        onWall: List<WallClimb>? = null,
     ): Boolean = writeMutex.withLock {
         if (cleaningState.value.active) return false
+        if (!wallStillShows(onWall)) return false
         val cleaningTicket = cleaning.ticket()
         if (_connectionState.value != ConnectionState.CONNECTED ||
             !moonBoardCommandAllowed(_connectedBoardBrand.value)
         ) return false
-        val payload = MoonBoardFrameEncoder.encode(frames, variant, ledMode)
+        // Alone a climb has its role colours, from two on each has one colour.
+        val payload = if (shows.size > 1) {
+            MoonBoardFrameEncoder.encodeClimbs(shows.map { it.frames to it.color }, variant, ledMode) ?: return false
+        } else MoonBoardFrameEncoder.encode(frames, variant, ledMode)
         if (moonBoardFrameRefused(payload)) return false
 
         _connectionState.value = ConnectionState.SENDING
@@ -3037,6 +3165,7 @@ class BoardBleConnection(
                 writeChunks(
                     chunks,
                     interChunkDelayMs = MOONBOARD_UART_INTER_CHUNK_DELAY_MS,
+                    shows = shows,
                 )
             }
             _litFrame.value = null
@@ -3065,7 +3194,12 @@ class BoardBleConnection(
     suspend fun sendShinyWallClimb(
         holds: List<BoardHold>,
         variant: ShinyWallVariant,
-    ): Boolean = writeMutex.withLock { writeShinyWallLocked(holds, variant, incremental = false) }
+        shows: List<WallClimb> = emptyList(),
+        onWall: List<WallClimb>? = null,
+    ): Boolean = writeMutex.withLock {
+        if (!wallStillShows(onWall)) return false
+        writeShinyWallLocked(holds, variant, incremental = false, shows = shows)
+    }
 
     /**
      * Updates the connected Shiny Wall to show [holds], sending only the holds
@@ -3083,6 +3217,7 @@ class BoardBleConnection(
         holds: List<BoardHold>,
         variant: ShinyWallVariant,
         incremental: Boolean,
+        shows: List<WallClimb> = emptyList(),
     ): Boolean {
         if (cleaningState.value.active) return false
         val cleaningTicket = cleaning.ticket()
@@ -3109,7 +3244,7 @@ class BoardBleConnection(
         // Re-armed from the finally below once we flip back to CONNECTED.
         disconnectJob?.cancel()
         try {
-            val success = writeChunks(writes)
+            val success = writeChunks(writes, shows = shows)
             Log.i(TAG, "Shiny Wall ${if (writes === fullWrites) "route" else "changes"} ${variant.code}: ${holds.size} holds, ${writes.size} writes, mtu=$negotiatedMtu ok=$success")
             shinyWallShown = if (success) variant to target else null
             _litFrame.value = null
@@ -3138,8 +3273,10 @@ class BoardBleConnection(
     suspend fun clearBoardWrite(
         expectedBrand: BoardBrand? = null,
         ifLastWrite: Long? = null,
+        onWall: List<WallClimb>? = null,
     ): BoardWrite = writeMutex.withLock {
         if (ifLastWrite != null && _boardWrites.value != ifLastWrite) return BoardWrite.NONE
+        if (!wallStillShows(onWall)) return BoardWrite.NONE
         if (cleaningState.value.active) return BoardWrite.NONE
         val connectedBrand = _connectedBoardBrand.value
         if (_connectionState.value != ConnectionState.CONNECTED ||
@@ -3217,8 +3354,9 @@ class BoardBleConnection(
             if (success) {
                 cleaning.projected(ticket, chunks)
                 // Nothing is lit any more — an LED animation watching this must
-                // stop rather than re-light the last climb.
+                // stop rather than re-light the last climb, and so must a colour change.
                 _litFrame.value = null
+                forgetLastSend()
             }
             return success
         } finally {
@@ -3286,6 +3424,7 @@ class BoardBleConnection(
         // Cleared here rather than only in the disconnect callback: with no GATT
         // object left there is no callback to wait for, and an animation loop must
         // stop seeing a lit board the moment the user pulls the plug.
+        wallShows(emptyList())
         _litFrame.value = null
         _connectedQuantumModel.value = null
         serviceDiscoveryGatt = null

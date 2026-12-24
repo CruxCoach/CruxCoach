@@ -238,6 +238,7 @@ With a simulated board first. A real wall is the only proof for the colours and 
 | W6 | A playlist at the wall, with rests | Every climb lights, logs land on the right one | |
 | W7 | Two walls of one brand in range | Each can be told apart, the app connects to the chosen one | |
 | W8 | What this release changes for boards, step by step from the changelog | As described there | |
+| W9 **S** | Not on Quantum: light a climb, press the plus, light a second one from the list, then turn each off by its own lamp | From two on each climb has one colour, easy to tell apart from two metres, foot holds still visible. The rest stays lit when one goes off, the last one leaves the wall dark | New in 0.2.6, so far only on a simulated board |
 
 ### N. Names and remembered boards (10 minutes, 10 more with two boards)
 

@@ -32,12 +32,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -380,6 +382,8 @@ internal data class QuantumDockLamp(
     val onStopWaiting: () -> Unit,
     /** When the plan's times were true, see [rememberQuantumCountdown]. */
     val asOfElapsedMs: Long? = null,
+    /** The lit climb that goes off when this one lights, on boards whose lamp names that. */
+    val swapsFor: String? = null,
 )
 
 /**
@@ -472,12 +476,35 @@ internal fun RowScope.QuantumDockLampSeat(
                 shadowElevation = 4.dp,
             ) {
                 if (inProgress) LampSpinner(CruxCoachDesign.colors.onBrandAccent) else LampContent(
-                    icon = if (plan.later) Icons.Default.Schedule else Icons.Default.Lightbulb,
-                    label = stringResource(R.string.board_dock_light),
-                    description = stringResource(
-                        if (plan.later) R.string.cd_quantum_wall_light_later else R.string.cd_light_climb_on_board,
-                    ),
+                    icon = when {
+                        plan.later -> Icons.Default.Schedule
+                        lamp.swapsFor != null -> Icons.Default.SwapHoriz
+                        else -> Icons.Default.Lightbulb
+                    },
+                    label = stringResource(if (lamp.swapsFor != null) R.string.wall_climb_swap else R.string.board_dock_light),
+                    description = when {
+                        plan.later -> stringResource(R.string.cd_quantum_wall_light_later)
+                        lamp.swapsFor != null -> stringResource(R.string.cd_wall_climb_swap, lamp.swapsFor)
+                        else -> stringResource(R.string.cd_light_climb_on_board)
+                    },
                     pip = plan.color,
+                )
+            }
+            // Nothing to wait for: only another climb or turning one off helps.
+            is QuantumLampPlan.NoFit -> Surface(
+                onClick = onLight,
+                enabled = enabled && !inProgress,
+                modifier = seat.testTag("boarddetail_no_fit_button"),
+                shape = shape,
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            ) {
+                LampContent(
+                    icon = Icons.Default.Block,
+                    label = stringResource(R.string.wall_climb_no_fit),
+                    description = stringResource(R.string.cd_wall_climb_no_fit),
+                    pip = null,
                 )
             }
         }
@@ -599,7 +626,8 @@ internal fun QuantumWallOverview(
     onOpenClimb: (String) -> Unit,
     onFocus: (Int) -> Unit,
     onColor: (slot: Int, color: Int) -> Unit,
-    onExtend: (Int) -> Unit,
+    /** Null on boards that count no play time. */
+    onExtend: ((Int) -> Unit)?,
     onOff: (Int) -> Unit,
     onOpenWaiting: () -> Unit,
     onStopWaiting: () -> Unit,
@@ -607,6 +635,8 @@ internal fun QuantumWallOverview(
     modifier: Modifier = Modifier,
     /** When the rows' times were true, see [rememberQuantumCountdown]. */
     asOfElapsedMs: Long? = null,
+    /** Every climb off at once, where all of them are this phone's. */
+    onAllOff: (() -> Unit)? = null,
 ) {
     val unknown = stringResource(R.string.quantum_wall_unknown_route)
     var sure by remember { mutableStateOf(false) }
@@ -672,6 +702,14 @@ internal fun QuantumWallOverview(
                                 modifier = Modifier.padding(horizontal = 8.dp),
                             )
                         }
+                        dot.detail?.let {
+                            Text(
+                                it,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 8.dp),
+                            )
+                        }
                         if (away) {
                             IconButton(
                                 onClick = { onOpenClimb(requireNotNull(climb)) },
@@ -731,7 +769,7 @@ internal fun QuantumWallOverview(
                                     }
                                 }
                             }
-                            if (dot.resendable) {
+                            if (dot.resendable && onExtend != null) {
                                 IconButton(
                                     onClick = { onExtend(slot) },
                                     enabled = enabled,
@@ -785,6 +823,15 @@ internal fun QuantumWallOverview(
                 IconButton(onClick = onStopWaiting, modifier = Modifier.testTag("quantum_wall_stop_waiting")) {
                     Icon(Icons.Default.Close, stringResource(R.string.cd_quantum_wall_stop_waiting))
                 }
+            }
+        }
+        if (onAllOff != null && dots.size > 1) {
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
+                OutlinedButton(
+                    onClick = onAllOff,
+                    enabled = enabled,
+                    modifier = Modifier.testTag("wall_climbs_all_off"),
+                ) { Text(stringResource(R.string.wall_climbs_all_off)) }
             }
         }
         if (dots.any { !it.own }) {

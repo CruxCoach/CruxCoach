@@ -16,6 +16,8 @@ import com.cruxcoach.android.ble.reservedLayerColors
 import com.cruxcoach.android.ble.ClimbBleAdvertiser
 import com.cruxcoach.android.ble.PhysicalBoardIdentity
 import com.cruxcoach.android.ble.QuantumMarkedRouteRef
+import com.cruxcoach.android.ble.WallChoice
+import com.cruxcoach.android.ble.WallClimb
 import com.cruxcoach.android.ble.ConnectionState
 import com.cruxcoach.android.led.AnimationPauseOwner
 import com.cruxcoach.android.data.BleShareManager
@@ -35,6 +37,7 @@ import com.cruxcoach.data.repository.ClimbBetaLink
 import com.cruxcoach.domain.board.BoardBrand
 import com.cruxcoach.domain.board.MoonBoardVariant
 import com.cruxcoach.domain.board.QuantumBoardModel
+import com.cruxcoach.domain.board.WallClimbPolicy
 import com.cruxcoach.data.repository.brand
 import com.cruxcoach.data.repository.BoardPlacement
 import com.cruxcoach.data.repository.BoardImage
@@ -53,6 +56,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -113,6 +117,8 @@ data class PlaybackState(
      * Playback would still animate on screen and reach nothing.
      */
     val canReachBoard: Boolean = true,
+    /** Several climbs are lit, or the plus is on: a frame would replace them all. */
+    val climbsLit: Boolean = false,
 )
 
 /** BLE send-to-board state. */
@@ -208,6 +214,7 @@ internal fun ClimbDetailState.withLiveDeviceState(live: ClimbDetailState): Climb
         quantumLampSlot = live.quantumLampSlot,
         quantumWaiting = live.quantumWaiting,
         quantumPlaySeconds = live.quantumPlaySeconds,
+        playback = playback.copy(canReachBoard = live.playback.canReachBoard, climbsLit = live.playback.climbsLit),
         // A slot choice belongs to the climb variant on which it was made.
         // Cached neighbours must never inherit it and become a replacement.
         selectedBoardLayerSlot = null,
@@ -425,10 +432,12 @@ class BoardClimbDetailViewModel @Inject constructor(
         viewModelScope.launch {
             when (ledEffectRestartFor(ledEffectsController.state.first())) {
                 // The lamp's direct send, never its shared-queue branch.
-                LedEffectRestart.LIGHT -> sendController.sendToBoard(
-                    automaticLayer = true,
-                    userInitiated = true,
-                )
+                LedEffectRestart.LIGHT -> {
+                    val lit = bleConnection.wallClimbs.value
+                    // The effect ran on every lit climb: all of them go out again.
+                    if (lit.size > 1) sendController.showOnWall(lit, onWall = lit)
+                    else sendController.sendToBoard(automaticLayer = true, userInitiated = true)
+                }
                 LedEffectRestart.SESSION_RESEND -> playbackCoordinator.resendCurrentClimb()
                 LedEffectRestart.NONE -> Unit
             }
@@ -539,7 +548,7 @@ class BoardClimbDetailViewModel @Inject constructor(
             // saved climb-selection send mode — but only when a send can get
             // there at all. Asking isConnected() alone let the animation run
             // through while a session queue swallowed every single frame.
-            if (sendController.canSendToBoard()) sendController.sendToBoard(automaticLayer = true)
+            if (!severalOnWall() && sendController.canSendToBoard()) sendController.sendToBoard(automaticLayer = true)
         },
         onBoardOwnershipChanged = { owned ->
             if (owned) ledAnimationEngine.pause(AnimationPauseOwner.ROUTE_PLAYBACK)
@@ -560,6 +569,7 @@ class BoardClimbDetailViewModel @Inject constructor(
         boardLayerManager = boardLayerManager,
         onClimberCommand = quantumWaitingClimbs::yieldToCommand,
         otherSendInFlight = { quantumWaitingClimbs.sending },
+        onWallDark = bleShareManager::forgetLastClimb,
     )
 
     /** Whether a send of this page is on its way: a climb that waits holds back for it. */
@@ -567,8 +577,78 @@ class BoardClimbDetailViewModel @Inject constructor(
         _state.value.ble.isSending || sendController.sendInFlight
     }
 
+    private val wallBoards = WallClimbBoards(boardRepository, userPreferences, bleConnection, Dispatchers.IO)
+
+    private val _wall = MutableStateFlow<WallClimbPage?>(null)
+
+    /** Boards that show one picture: the climbs of this phone that are lit, and what the lamp
+     *  does with this page's climb. Null while none is; the page is then the ordinary one. */
+    internal val wall: StateFlow<WallClimbPage?> = _wall.asStateFlow()
+
+    private val _wallMisfit = MutableStateFlow<WallMisfit?>(null)
+
+    /** The lamp was pressed on a climb that does not fit beside the lit ones: said once. */
+    internal val wallMisfit: StateFlow<WallMisfit?> = _wallMisfit.asStateFlow()
+
+    /** What of the page decides about the lamp while climbs are lit. */
+    private data class WallPageKey(
+        val climb: ClimbWithStats,
+        val holds: List<BoardHold>,
+        val angle: Int,
+        val isRoute: Boolean,
+    )
+
+    /** The page of the climb on screen for the climbs that are lit; null when none is or this phone does not
+     *  command the wall alone. */
+    private suspend fun wallPage(key: WallPageKey, lit: List<WallClimb>, choice: WallChoice): WallClimbPage? {
+        if (lit.isEmpty() || key.climb.brand == BoardBrand.QUANTUM) return null
+        val board = wallBoards.board(key.climb.brand)
+        val leds = board.ledsByHold(key.holds, key.climb.frames, key.climb.layoutId)
+        val climb = ClimbDetailState(climb = key.climb, holds = key.holds, angle = key.angle)
+            .toWallClimb(board.productSizeId, leds.values.flatten().toSet()) ?: return null
+        return WallClimbPages.page(
+            lit = lit,
+            choice = choice,
+            candidate = WallCandidate(climb, leds, onePicture = !key.isRoute),
+            limits = board.limits(key.climb.layoutId),
+        )
+    }
+
+    private fun observeWallClimbs() {
+        viewModelScope.launch {
+            _state.map { it.climb?.brand }.distinctUntilChanged().collect { brand -> brand?.let { wallBoards.prepare(it) } }
+        }
+        viewModelScope.launch {
+            combine(
+                _state.map { s ->
+                    s.climb?.takeIf { !s.isLoading }?.let { WallPageKey(it, s.holds, s.angle, s.playback.isRoute) }
+                }.distinctUntilChanged(),
+                bleConnection.wallClimbs,
+                bleConnection.wallChoice,
+                sessionQueueManager.state.map { it.isActive || it.isConnecting }.distinctUntilChanged(),
+                userPreferences.moonBoardLedMode,
+            ) { key, lit, choice, session, _ -> WallInput(key, lit.takeUnless { session }.orEmpty(), choice) }
+                .collectLatest { (key, lit, choice) ->
+                    // A page that is still loading keeps what it shows; the lamp waits for it anyway.
+                    if (key == null && lit.isNotEmpty()) return@collectLatest
+                    _wall.value = try {
+                        key?.let { wallPage(it, lit, choice) }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        // The catalogue can be replaced under an open page. The lamp then changes nothing.
+                        Log.w(TAG, "the lit climbs of this page could not be read", e)
+                        null
+                    }
+                }
+        }
+    }
+
+    private data class WallInput(val key: WallPageKey?, val lit: List<WallClimb>, val choice: WallChoice)
+
     init {
         PerfLogger.navMilestone("BoardClimbDetailVM.init start")
+        observeWallClimbs()
         quantumWaitingClimbs.attachPage(quantumPageBusy)
         viewModelScope.launch {
             quantumWaitingClimbs.waiting.collect { waiting ->
@@ -766,11 +846,14 @@ class BoardClimbDetailViewModel @Inject constructor(
                 kotlinx.coroutines.flow.combine(
                     bleConnection.connectionState,
                     sessionQueueManager.state,
-                ) { _, _ -> sendController.canSendToBoard() }
+                    bleConnection.wallClimbs,
+                    bleConnection.wallChoice,
+                ) { _, _, _, _ -> sendController.canSendToBoard() to severalOnWall() }
                     .distinctUntilChanged()
-                    .collect { canReach ->
+                    .collect { (canReach, climbsLit) ->
+                        if (climbsLit && _state.value.playback.isPlaying) stopPlayback()
                         _state.update {
-                            it.copy(playback = it.playback.copy(canReachBoard = canReach))
+                            it.copy(playback = it.playback.copy(canReachBoard = canReach && !climbsLit, climbsLit = climbsLit))
                         }
                     }
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -1141,6 +1224,7 @@ class BoardClimbDetailViewModel @Inject constructor(
         stopWorkForPreviousVariant()
         currentAngle = angle
         currentAngleFittedFrom = null
+        relabelLitClimbs(currentClimbUuid, angle)
         _state.update { current ->
             current.copy(
                 isLoading = true,
@@ -1337,7 +1421,8 @@ class BoardClimbDetailViewModel @Inject constructor(
                         _state.update { s ->
                             // A mirrored climb stays mirrored when it is read again (another angle,
                             // an edit): the button, the picture and what the lamp sends are one side.
-                            val mirrored = s.isMirrored && isMirrorable
+                            val mirrored = isMirrorable &&
+                                (s.isMirrored || fitAngle && isLitMirrored(uuid, allFrames.firstOrNull().orEmpty()))
                             val shownFrames = if (mirrored) allFrames.map(::mirrorHolds) else allFrames
                             s.copy(
                                 isLoading = false,
@@ -1644,8 +1729,95 @@ class BoardClimbDetailViewModel @Inject constructor(
     fun cancelBoardLayerReplacement(slot: Int) = sendController.cancelBoardLayerReplacement(slot)
     fun removeBoardLayer(slot: Int) = sendController.removeBoardLayer(slot)
 
+    // --- Several climbs on boards that show one picture (WallClimbPages) ---
+
+    /** Only the lamp changes the wall now: the plus is on, or several climbs are lit. */
+    private fun severalOnWall(): Boolean =
+        bleConnection.wallChoice.value.plus || bleConnection.wallClimbs.value.size > 1
+
+    /**
+     * The lamp while climbs of this phone are lit: it does what it showed. False when it
+     * is the ordinary send. When the page has not caught up with the wall yet, a press
+     * does nothing rather than replace several climbs unasked.
+     */
+    private fun pressWallLamp(lightOnly: Boolean = false): Boolean {
+        val s = _state.value
+        val lit = bleConnection.wallClimbs.value
+        if (lit.isEmpty() || s.climb?.brand == BoardBrand.QUANTUM) return false
+        // A playlist has the wall: the ordinary lamp is on the page, and it says so.
+        if (sessionQueueManager.state.value.let { it.isActive || it.isConnecting }) return false
+        val page = _wall.value?.takeIf {
+            it.lit == lit && it.candidate.uuid == s.climb?.uuid && it.candidate.angle == s.angle &&
+                (s.climb?.brand == BoardBrand.MOONBOARD || it.candidate.holds == s.holds)
+        } ?: return severalOnWall()
+        when (val action = page.action) {
+            WallLampAction.Alone -> return false
+            is WallLampAction.Off -> if (!lightOnly) sendController.showOnWall(action.rest, onWall = lit)
+            is WallLampAction.Light -> sendController.showOnWall(action.target, onWall = lit, added = action.added)
+            is WallLampAction.No -> _wallMisfit.value = action.why
+        }
+        return true
+    }
+
+    fun consumeWallMisfit() {
+        _wallMisfit.value = null
+    }
+
+    /** The plus: the next climb the lamp lights joins the lit ones. */
+    fun toggleWallPlus() = bleConnection.chooseOnWall(
+        bleConnection.wallChoice.value.let { it.copy(plus = !it.plus) },
+    )
+
+    /** Overview: the lit climb the lamp replaces next. With one lit there is nothing to choose, the plus stays. */
+    fun chooseWallClimb(uuid: String) {
+        if (bleConnection.wallClimbs.value.size > 1) bleConnection.chooseOnWall(WallChoice(replaces = uuid))
+    }
+
+    fun turnOffWallClimb(uuid: String) {
+        val lit = bleConnection.wallClimbs.value
+        if (lit.any { it.uuid == uuid }) sendController.showOnWall(lit.filterNot { it.uuid == uuid }, onWall = lit)
+    }
+
+    fun turnOffWall() = sendController.showOnWall(emptyList(), onWall = bleConnection.wallClimbs.value)
+
+    fun recolourWallClimb(uuid: String, color: Int) {
+        val lit = bleConnection.wallClimbs.value
+        val changed = lit.map { climb ->
+            if (climb.uuid != uuid) climb
+            else climb.copy(color = WallClimbPolicy.palette(climb.brand).firstOrNull { it.argb == color } ?: return)
+        }
+        if (changed != lit) sendController.showOnWall(changed, onWall = lit)
+    }
+
+    private var relabelJob: Job? = null
+
+    /** The lit climb on this page was given another angle: the wall has one angle, so it holds for all. */
+    private fun relabelLitClimbs(uuid: String, angle: Int) {
+        val lit = bleConnection.wallClimbs.value
+        if (lit.none { it.uuid == uuid }) return
+        relabelJob?.cancel()
+        relabelJob = viewModelScope.launch {
+            val difficulty = withContext(Dispatchers.IO) {
+                lit.associate { climb ->
+                    // Without a grade there the angle still holds.
+                    climb.uuid to runCatching { boardRepository.getClimbByUuid(climb.uuid, angle)?.difficultyAverage }.getOrNull()
+                }
+            }
+            bleConnection.relabelWallClimbs(angle, difficulty)
+        }
+    }
+
+    /** Several climbs are lit, this one mirrored: its page opens as the wall shows it. */
+    private fun isLitMirrored(uuid: String, holds: List<BoardHold>): Boolean {
+        val lit = bleConnection.wallClimbs.value
+        if (!severalOnWall()) return false
+        val shown = lit.firstOrNull { it.uuid == uuid }?.holds?.toSet() ?: return false
+        return shown != holds.toSet() && shown == mirrorHolds(holds).toSet()
+    }
+
     /** The lamp of a climb that this phone has lit on the wall turns it off. */
     fun turnOffLitClimb() {
+        if (pressWallLamp()) return
         val slot = (quantumLampPlan() as? QuantumLampPlan.Off)?.slot
             ?: QuantumLayerUiPolicy.litLayerFor(boardLayerManager.state.value, _state.value.climb?.uuid)?.slot
             ?: return
@@ -1749,7 +1921,7 @@ class BoardClimbDetailViewModel @Inject constructor(
         cancelQuantumFollow()
         when (plan) {
             is QuantumLampPlan.Off -> turnOffQuantumRoute(plan.slot)
-            is QuantumLampPlan.Theirs -> Unit
+            is QuantumLampPlan.Theirs, is QuantumLampPlan.NoFit -> Unit
             is QuantumLampPlan.Waiting -> stopQuantumWaiting()
             is QuantumLampPlan.Light -> {
                 val request = QuantumWaitingClimb(
@@ -1982,7 +2154,7 @@ class BoardClimbDetailViewModel @Inject constructor(
             // A tap on the lamp is an explicit projection request. Quantum may
             // therefore claim the first genuinely free, conflict-free layer
             // without making the user open the layer rack first.
-            BoardDeliveryTarget.DIRECT_BOARD -> if (!pressQuantumLamp(lightOnly)) sendController.sendToBoard(
+            BoardDeliveryTarget.DIRECT_BOARD -> if (!pressQuantumLamp(lightOnly) && !pressWallLamp(lightOnly)) sendController.sendToBoard(
                 automaticLayer = true,
                 userInitiated = true,
             )
@@ -2233,6 +2405,9 @@ class BoardClimbDetailViewModel @Inject constructor(
             if (climbState.climb?.brand == BoardBrand.QUANTUM &&
                 (climbState.quantumNewColour || QuantumWallColourPolicy.ownLit(boardLayerManager.state.value).isNotEmpty())
             ) return
+            // The plus is on: the climber is on the way to a climb to add. Several lit: a swipe
+            // does not decide which one goes. Only the lamp changes the wall then.
+            if (severalOnWall()) return
             sendController.sendToBoard(automaticLayer = true)
         }
     }

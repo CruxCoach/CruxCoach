@@ -84,6 +84,8 @@ class BoardClimbDetailLogbookFallbackTest {
         // Flow surfaces read during VM init (collect blocks + .value reads).
         every { bleConnection.connectionState } returns
             MutableStateFlow(ConnectionState.DISCONNECTED)
+        every { bleConnection.wallClimbs } returns MutableStateFlow(emptyList())
+        every { bleConnection.wallChoice } returns MutableStateFlow(com.cruxcoach.android.ble.WallChoice())
         every { bleConnection.connectedBoardDescriptor } returns MutableStateFlow(null)
         every { bleConnection.quantumControllerState } returns MutableStateFlow(QuantumControllerState())
         every { boardLayerManager.state } returns MutableStateFlow(BoardLayerState())

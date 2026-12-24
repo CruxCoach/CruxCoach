@@ -102,6 +102,8 @@ class BoardClimbDetailLedRestartTest {
         Dispatchers.setMain(dispatcher)
 
         every { bleConnection.connectionState } returns connection
+        every { bleConnection.wallClimbs } returns MutableStateFlow(emptyList())
+        every { bleConnection.wallChoice } returns MutableStateFlow(com.cruxcoach.android.ble.WallChoice())
         every { bleConnection.connectedBoardDescriptor } returns MutableStateFlow(null)
         every { bleConnection.quantumControllerState } returns MutableStateFlow(QuantumControllerState())
         every { boardLayerManager.state } returns MutableStateFlow(BoardLayerState())
@@ -240,7 +242,7 @@ class BoardClimbDetailLedRestartTest {
     fun onTheClimbItEndedOnADirectBoardLightsItAgain() = runTest {
         connection.value = ConnectionState.CONNECTED
         coEvery {
-            bleConnection.sendClimb(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            bleConnection.sendClimb(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), shows = any())
         } returns true
         effectEndedOn(climbUuid)
         val vm = loadedViewModel()
@@ -250,7 +252,7 @@ class BoardClimbDetailLedRestartTest {
 
         coVerify(exactly = 1, timeout = 5_000) {
             bleConnection.sendClimb(
-                any(), any(), any(), any(), any(), any(), any(), any(), BoardBrand.KILTER, climbUuid,
+                any(), any(), any(), any(), any(), any(), any(), any(), BoardBrand.KILTER, climbUuid, shows = any(),
             )
         }
         verify(exactly = 0) { sessionQueueManager.addClimb(any(), any()) }

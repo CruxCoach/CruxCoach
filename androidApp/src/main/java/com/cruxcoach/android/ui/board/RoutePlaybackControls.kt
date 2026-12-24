@@ -98,7 +98,9 @@ internal fun RoutePlaybackControls(
 
             if (!pb.canReachBoard) {
                 Text(
-                    stringResource(R.string.route_playback_board_busy),
+                    stringResource(
+                        if (pb.climbsLit) R.string.route_playback_climbs_lit else R.string.route_playback_board_busy,
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

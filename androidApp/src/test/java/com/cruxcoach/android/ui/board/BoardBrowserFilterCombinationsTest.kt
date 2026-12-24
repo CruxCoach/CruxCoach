@@ -4,6 +4,8 @@ import com.cruxcoach.android.ble.BoardBleConnection
 import com.cruxcoach.android.ble.BoardLayerManager
 import com.cruxcoach.android.ble.BoardLayerState
 import com.cruxcoach.android.ble.ConnectionState
+import com.cruxcoach.android.ble.WallChoice
+import com.cruxcoach.android.ble.WallClimb
 import com.cruxcoach.android.data.BoardFilterSnapshot
 import com.cruxcoach.android.data.BoardSessionManager
 import com.cruxcoach.android.data.BoardSessionState
@@ -25,6 +27,10 @@ import com.cruxcoach.data.repository.ClimbSortField
 import com.cruxcoach.data.repository.ClimbTypeFilter
 import com.cruxcoach.data.repository.ClimbWithStats
 import com.cruxcoach.data.repository.SortDirection
+import com.cruxcoach.domain.board.BoardBrand
+import com.cruxcoach.domain.board.BoardHold
+import com.cruxcoach.domain.board.MoonBoardLedMode
+import com.cruxcoach.domain.board.WallClimbColor
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -38,6 +44,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -63,6 +70,7 @@ class BoardBrowserFilterCombinationsTest {
         /** Without a size every return to the list counts as a board switch and reads it again. */
         override fun getProductSize(id: Int, boardBrand: String) =
             BoardSize(id.toLong(), 1L, "Size", -1000L, 1000L, -1000L, 1000L, null)
+        override fun getPlacementLedMap(productSizeId: Int, boardBrand: String) = (1000..1300).associateWith { it }
         override fun canonicalizeClimbUuids(uuids: Collection<String>) =
             uuids.mapTo(linkedSetOf()) { aliases[it] ?: it }
         override fun searchClimbsSorted(
@@ -236,6 +244,115 @@ class BoardBrowserFilterCombinationsTest {
         }
     }
 
+    @Test
+    fun `with the plus on the list and random show only climbs that fit beside the lit one`() {
+        fake.addClimbs(
+            climb("lit", "A", "p1010r12p1011r14"),
+            climb("fits", "B", "p1020r12p1021r14"),
+            climb("shares a hold", "C", "p1030r12p1011r14"),
+        )
+        val viewModel = viewModel()
+        viewModel.awaitClimbs("lit", "fits", "shares a hold")
+        lit.value = listOf(litClimb("lit", 1010, 1011))
+        settle()
+        assertEquals("one lit climb changes nothing", null, viewModel.state.value.wallFit)
+        assertEquals(3, viewModel.state.value.climbs.size)
+
+        wallChoice.value = WallChoice(plus = true)
+        viewModel.awaitClimbs("fits")
+        assertEquals(BrowserWallFit(on = true, color = WallClimbColor.MAGENTA.argb), viewModel.state.value.wallFit)
+        repeat(5) {
+            viewModel.clearRandomClimb()
+            viewModel.pickRandomClimb()
+            await("a random climb") { viewModel.randomClimbEvent.value != null }
+            assertEquals("fits", viewModel.randomClimbEvent.value?.uuid)
+        }
+
+        viewModel.toggleWallFit()
+        viewModel.awaitClimbs("lit", "fits", "shares a hold")
+        viewModel.toggleWallFit()
+        viewModel.awaitClimbs("fits")
+
+        wallChoice.value = WallChoice()
+        viewModel.awaitClimbs("lit", "fits", "shares a hold")
+        assertEquals("the chip goes with the plus", null, viewModel.state.value.wallFit)
+    }
+
+    @Test
+    fun `with the plus on the list reads past pages without a climb that fits`() {
+        // Sorted by name, the first 120 share a hold with the lit climb: two pages and more.
+        val shares = (100 until 220).map { climb("shares $it", "A $it", "p${1100 + it}r12p1011r14") }
+        fake.addClimbs(*(shares + climb("fits", "Z", "p1020r12p1021r14")).toTypedArray())
+        val viewModel = viewModel()
+        await("the first page") { viewModel.state.value.climbs.size == 50 }
+        lit.value = listOf(litClimb("lit", 1010, 1011))
+        wallChoice.value = WallChoice(plus = true)
+        viewModel.awaitClimbs("fits")
+        assertFalse("nothing is left to load", viewModel.state.value.canLoadMore)
+    }
+
+    @Test
+    fun `the plus ends the search that found the lit climb, no other`() {
+        fake.addClimbs(climb("lit", "Alpha", "p1010r12p1011r14"), climb("fits", "Beta", "p1020r12p1021r14"))
+        val viewModel = viewModel()
+        viewModel.type("alph")
+        viewModel.awaitClimbs("lit")
+        lit.value = listOf(litClimb("lit", 1010, 1011).copy(name = "Alpha"))
+        wallChoice.value = WallChoice(plus = true)
+        viewModel.awaitClimbs("fits")
+        assertEquals("", viewModel.state.value.filter.searchQuery)
+
+        wallChoice.value = WallChoice()
+        viewModel.type("beta")
+        viewModel.awaitClimbs("fits")
+        wallChoice.value = WallChoice(plus = true)
+        settle()
+        assertEquals("beta", viewModel.state.value.filter.searchQuery)
+    }
+
+    @Test
+    fun `the plus sets the list to the angle of the wall`() {
+        fake.addClimbs(climb("fits", "B", "p1020r12p1021r14"))
+        val viewModel = viewModel()
+        viewModel.awaitClimbs("fits")
+        lit.value = listOf(litClimb("lit", 1010, 1011).copy(angle = 45))
+        settle()
+        assertEquals("one lit climb changes nothing", 40, viewModel.state.value.filter.angle)
+        wallChoice.value = WallChoice(plus = true)
+        await("the wall's angle") { viewModel.state.value.filter.angle == 45 }
+        viewModel.setAngleExact(40)
+        lit.value = lit.value + litClimb("second", 1050, 1051).copy(angle = 45)
+        settle()
+        assertEquals("a pick of the climber stays", 40, viewModel.state.value.filter.angle)
+        lit.value = lit.value.map { it.copy(angle = 50) }
+        await("the tilted wall's angle") { viewModel.state.value.filter.angle == 50 }
+    }
+
+    @Test
+    fun `another board size ends the list beside the lit climbs, back it is there again`() {
+        fake.addClimbs(climb("lit", "A", "p1010r12p1011r14"), climb("fits", "B", "p1020r12p1021r14"))
+        val viewModel = viewModel()
+        viewModel.awaitClimbs("lit", "fits")
+        lit.value = listOf(litClimb("lit", 1010, 1011))
+        wallChoice.value = WallChoice(plus = true)
+        viewModel.awaitClimbs("fits")
+        productSize.value = 1
+        await("no list beside climbs of another size") { viewModel.state.value.wallFit == null }
+        viewModel.awaitClimbs("lit", "fits")
+        productSize.value = 0
+        viewModel.awaitClimbs("fits")
+    }
+
+    private val productSize = MutableStateFlow(0)
+    private val lit = MutableStateFlow<List<WallClimb>>(emptyList())
+    private val wallChoice = MutableStateFlow(WallChoice())
+
+    private fun litClimb(uuid: String, vararg holds: Int) = WallClimb(
+        uuid = uuid, name = uuid, angle = 40, difficultyAverage = 18.0, brand = BoardBrand.KILTER, layoutId = 1,
+        productSizeId = 0, holds = holds.map { BoardHold(it, 13) }, frames = "", color = WallClimbColor.CYAN,
+        leds = holds.toSet(),
+    )
+
     private fun assertSearchesApply(filter: BoardBrowserViewModel.() -> Unit) {
         val viewModel = viewModel()
         viewModel.filter()
@@ -311,7 +428,8 @@ class BoardBrowserFilterCombinationsTest {
             )
             every { boardBrand } returns flowOf("kilter")
             every { boardLayoutId } returns flowOf(1)
-            every { boardProductSizeId } returns flowOf(0)
+            every { boardProductSizeId } returns productSize
+            every { moonBoardLedMode } returns flowOf(MoonBoardLedMode.BELOW)
             every { boardAngle } returns flowOf(40)
             every { gradeScale } returns flowOf(GradeScale.V_SCALE)
             every { easterAnimationsUnlocked } returns flowOf(false)
@@ -323,6 +441,8 @@ class BoardBrowserFilterCombinationsTest {
             bleConnection = mockk<BoardBleConnection>(relaxed = true) {
                 every { connectionState } returns MutableStateFlow(ConnectionState.DISCONNECTED)
                 every { connectedBoardName } returns MutableStateFlow(null)
+                every { wallClimbs } returns lit
+                every { wallChoice } returns this@BoardBrowserFilterCombinationsTest.wallChoice
             },
             boardLayerManager = mockk<BoardLayerManager>(relaxed = true) {
                 every { state } returns MutableStateFlow(BoardLayerState())
