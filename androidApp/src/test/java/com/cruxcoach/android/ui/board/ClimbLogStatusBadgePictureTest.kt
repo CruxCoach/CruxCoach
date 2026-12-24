@@ -16,8 +16,8 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.cruxcoach.android.data.DarkModeSetting
 import com.cruxcoach.android.ui.theme.CruxCoachTheme
-import com.cruxcoach.android.ui.theme.DarkModeSetting
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
