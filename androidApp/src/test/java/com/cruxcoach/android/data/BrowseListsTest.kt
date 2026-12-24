@@ -260,7 +260,7 @@ class BrowseListsTest {
     fun `no query gives the frames of more climbs than fit into one piece`() {
         driver.asked.clear()
         var found = 0
-        repo.forEachFramesForHeatmap(WIDE, 1, "kilter", 0.0, 100.0, 0, ClimbTypeFilter.ALL) { _, _ -> found++ }
+        repo.forEachFramesForHeatmap(WIDE, 1, "kilter", 0.0, 100.0, 0, ClimbTypeFilter.ALL, 0, 0L) { _, _ -> found++ }
         assertEquals(matches(Filter()).size, found)
         val parts = driver.asked.filter { "c.frames" in it.sql }
         assertTrue(parts.size > 4 && parts.all { it.rows <= 8_000 }, parts.joinToString { "${it.rows}" })
