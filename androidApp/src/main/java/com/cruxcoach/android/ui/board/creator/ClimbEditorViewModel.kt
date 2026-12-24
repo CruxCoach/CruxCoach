@@ -184,6 +184,7 @@ class ClimbEditorViewModel @Inject constructor(
     private val userPreferences: UserPreferences,
     private val bleConnection: BoardBleConnection,
     private val autosave: EditorAutosave,
+    private val saves: com.cruxcoach.android.community.EditorSaves,
     private val savedStateHandle: androidx.lifecycle.SavedStateHandle,
     private val nostrSigner: com.cruxcoach.android.nostr.NostrSigner,
     private val nostrProfileManager: com.cruxcoach.android.payment.NostrProfileManager,
@@ -204,6 +205,11 @@ class ClimbEditorViewModel @Inject constructor(
 
     /** Debounced autosave job — restarted on every editor mutation. */
     private var autosaveJob: kotlinx.coroutines.Job? = null
+    /** The editor's state is newer than the autosave; written in [onCleared] if the debounce did not get to it. */
+    private var autosavePending = false
+    /** Counts the climbs this editor held: a save that ends after "Clear" or after another draft was loaded
+     *  must not attach its draft to the new one, or the next save would replace the first climb. */
+    private var climbSession = 0
     /** Exact-board key (brand_layout_size) the autosave reads/writes/clears
      *  under, so each board keeps its own in-flight draft. Set in loadBoardData. */
     private var autosaveBoardKey: String = ""
@@ -374,6 +380,10 @@ class ClimbEditorViewModel @Inject constructor(
                         angle = snapshot.state.angle ?: _state.value.editor.angle,
                     )
                 )
+                // Saved, then closed while the save still waits for a catalogue: go on with that same climb.
+                saves.uuidOfWaiting(snapshot.state, autosaveBoardKey)?.let { uuid ->
+                    _state.update { it.copy(loadedDraftUuid = uuid) }
+                }
             }
         }
         // Seed validationIssues against whatever final state we landed
@@ -673,21 +683,16 @@ class ClimbEditorViewModel @Inject constructor(
                 ))
             }
         }
+        val session = climbSession
+        val existing = _state.value.loadedDraftUuid
         viewModelScope.launch {
             try {
-                val uuid = withContext(Dispatchers.IO) {
-                    val existing = _state.value.loadedDraftUuid
-                    if (existing != null) {
-                        repository.updateDraft(existing, current)
-                        existing
-                    } else {
-                        repository.saveDraft(current)
-                    }
-                }
+                val uuid = saves.saveDraft(current, existing, autosaveBoardKey)
                 // Edits made while the save was waiting are not in the draft; their autosave stays.
                 if (_state.value.editor == current) {
                     // Cancel pending debounce before clearing — see [clearEditor].
                     autosaveJob?.cancel()
+                    autosavePending = false
                     autosave.clear(autosaveBoardKey)
                 }
                 // Refresh the drafts list so the drawer shows the new
@@ -701,14 +706,11 @@ class ClimbEditorViewModel @Inject constructor(
                     boardRepository.getDraftClimbs(pubkey, brand)
                 }
                 _state.update { s ->
-                    s.copy(drafts = drafts, loadedDraftUuid = uuid)
+                    s.copy(drafts = drafts, loadedDraftUuid = if (session == climbSession) uuid else s.loadedDraftUuid)
                 }
-                // Tell the browser its cached page is stale. Without this,
-                // an in-place edit (e.g. rename) wouldn't show up on
-                // back-nav because refreshBoardData only re-runs the
-                // search on count changes. See ClimbNavigationState.
-                climbNavState.creatorDataChanged = true
                 onSaved(uuid)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e // The editor was closed; the save goes on without it.
             } catch (e: Exception) {
                 Log.w(TAG, "saveDraft failed", e)
                 _state.update {
@@ -927,21 +929,11 @@ class ClimbEditorViewModel @Inject constructor(
         } else null
         viewModelScope.launch {
             val outcome = try {
-                withContext(Dispatchers.IO) {
-                    repository.saveAndPublish(current, sizeLabel, existingUuid = existingUuid, autoNote = noteSpec)
-                }
+                saves.publish(current, sizeLabel, existingUuid, noteSpec, autosaveBoardKey)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e // The editor was closed; the publish goes on without it.
             } catch (e: Exception) {
                 Log.w(TAG, "publish failed", e)
-                // The publisher's `accepted == 0` path persisted the
-                // climb as `sync_status='failed'` AND threw — so the
-                // climb's bytes are durable in the DB. Schedule a
-                // retry-now so the user's "I just tapped publish"
-                // intent gets the next attempt before the periodic
-                // 6h tick. Periodic schedule is wired in CruxCoachApp;
-                // this is the immediate-retry nudge.
-                runCatching {
-                    com.cruxcoach.android.community.CommunityPublishRetryWorker.runOnce(appContext)
-                }
                 _state.update {
                     it.copy(
                         isPublishing = false,
@@ -952,7 +944,9 @@ class ClimbEditorViewModel @Inject constructor(
             }
             // Cancel pending debounce before clearing — see [clearEditor].
             autosaveJob?.cancel()
-            autosave.clear(autosaveBoardKey)
+            autosavePending = false
+            // An edit of a published climb never wrote the slot; what is in there is another, unfinished climb.
+            if (!_state.value.isEditingExisting) autosave.clear(autosaveBoardKey)
             _state.update {
                 it.copy(
                     isPublishing = false,
@@ -962,11 +956,6 @@ class ClimbEditorViewModel @Inject constructor(
                     autoNotePublished = outcome.autoNotePublished,
                 )
             }
-            // Browser cache is stale: a publish may have transitioned
-            // the row from source='local' to source='nostr', dropped
-            // the draft badge, or changed the name/description. See
-            // ClimbNavigationState.creatorDataChanged.
-            climbNavState.creatorDataChanged = true
         }
     }
 
@@ -1012,6 +1001,7 @@ class ClimbEditorViewModel @Inject constructor(
         // doesn't write the still-current state back to DataStore
         // right after we clear it.
         autosaveJob?.cancel()
+        climbSession++
         viewModelScope.launch { autosave.clear(autosaveBoardKey) }
         // Clear the climb, not the board it is set on. A bare ClimbEditorState()
         // is a Kilter one: on a MoonBoard the editor turned into a Kilter wall
@@ -1090,6 +1080,7 @@ class ClimbEditorViewModel @Inject constructor(
                 )
                 // Reset undo stacks — we're starting from a fresh draft snapshot.
                 undoStack.clear(); redoStack.clear()
+                climbSession++
                 // Recompute validation against the loaded snapshot. Without
                 // this, the publish-ready banner (and Save / Publish enable
                 // gates) keep whatever issues the editor had BEFORE the
@@ -1216,6 +1207,10 @@ class ClimbEditorViewModel @Inject constructor(
 
     fun dismissError() = _state.update { it.copy(errorMessage = null) }
 
+    override fun onCleared() {
+        if (autosavePending) saves.autosaveOnClose(_state.value.editor, autosaveBoardKey)
+    }
+
     /** Mutate the editor state via a copy lambda + push to undo stack. */
     private fun mutate(transform: ClimbEditorState.() -> ClimbEditorState) {
         val cur = _state.value.editor
@@ -1273,10 +1268,12 @@ class ClimbEditorViewModel @Inject constructor(
         // next "Neuer Climb" via autosave-restore.
         if (_state.value.isEditingExisting) return
         autosaveJob?.cancel()
+        autosavePending = true
         autosaveJob = viewModelScope.launch {
             kotlinx.coroutines.delay(AUTOSAVE_DEBOUNCE_MS)
             try {
                 withContext(Dispatchers.IO) { autosave.save(autosaveBoardKey, next) }
+                autosavePending = false
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
