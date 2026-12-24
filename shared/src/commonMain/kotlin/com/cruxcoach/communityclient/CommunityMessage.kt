@@ -199,6 +199,9 @@ data class WindowBounds(val channelId: String, val requestCursor: WindowCursor?,
 private fun parseObject(content: String): JsonObject? =
     runCatching { CommunityJson.parseToJsonElement(content).jsonObject }.getOrNull()
 
+/** The longest reaction shown: far above any emoji or `:short_code:`; a longer one is a text, not a reaction. */
+internal const val MAX_REACTION_CHARS = 100
+
 /**
  * Applies edits, deletions and reactions to message rows.
  *
@@ -206,7 +209,8 @@ private fun parseObject(content: String): JsonObject? =
  * - A deletion (kind:5 or kind:9005) marks its target deleted, a message or a reaction.
  *   The relay decides who may delete (kind:5: the author or an agent's owner; kind:9005:
  *   a room admin), and the Buzz apps trust it, so this does too.
- * - A reaction (kind:7) targets the last `e` tag; a deleted reaction is dropped.
+ * - A reaction (kind:7) targets the last `e` tag; a deleted reaction is dropped, and so is one
+ *   longer than [MAX_REACTION_CHARS].
  */
 fun applyAux(rows: Collection<CommunityMessage>, aux: Collection<CommunityEvent>): List<CommunityMessage> {
     val byId = rows.associateBy { it.id }
@@ -231,6 +235,7 @@ fun applyAux(rows: Collection<CommunityMessage>, aux: Collection<CommunityEvent>
                 val target = event.tagValues("e").lastOrNull() ?: continue
                 if (target !in byId) continue
                 val emoji = event.content.trim().ifEmpty { "+" }
+                if (emoji.length > MAX_REACTION_CHARS) continue
                 val byAuthor = reactions.getOrPut(target) { HashMap() }.getOrPut(emoji) { HashMap() }
                 val previous = byAuthor[event.pubkey]
                 if (previous == null || event.createdAt >= previous.createdAt) byAuthor[event.pubkey] = event

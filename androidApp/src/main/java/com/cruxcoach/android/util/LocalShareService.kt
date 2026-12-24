@@ -49,6 +49,9 @@ class LocalShareService : Service() {
     private var server: LocalApkServer? = null
     private var stopping = false
 
+    /** The app's language, also before Android 13 ([com.cruxcoach.android.CruxCoachApp.getResources]). */
+    override fun getResources(): android.content.res.Resources = application?.resources ?: super.getResources()
+
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()

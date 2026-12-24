@@ -3,8 +3,10 @@ package com.cruxcoach.android.communityclient
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -24,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -44,9 +47,23 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 
+/** The kinds of reaction drawn under a message at most; the others are behind one "+n". */
+internal const val MAX_REACTION_CHIPS = 12
+
+/** The kinds of reaction the who-reacted sheet offers at most. */
+internal const val MAX_REACTION_TABS = 60
+
+/** At most [max] of the kinds of reaction [all], most used first; the user's own ([me]) go before others. */
+internal fun shownReactions(all: Map<String, Set<String>>, me: String, max: Int): List<Map.Entry<String, Set<String>>> {
+    val byUse = all.entries.sortedByDescending { it.value.size }
+    if (byUse.size <= max) return byUse
+    return byUse.sortedByDescending { me in it.value }.take(max).sortedByDescending { it.value.size }
+}
+
 /**
  * The reactions under a message: a tap adds or takes back the user's own ([onToggle], null where
- * the user may not write), a long press shows who reacted ([onShowReactors]).
+ * the user may not write), a long press shows who reacted ([onShowReactors]). Kinds beyond
+ * [MAX_REACTION_CHIPS] are one "+n", which opens that list too.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -57,13 +74,38 @@ internal fun ReactionChips(message: CommunityMessage, me: String, onToggle: ((St
         verticalArrangement = Arrangement.spacedBy(4.dp),
         modifier = Modifier.padding(top = 2.dp),
     ) {
-        message.reactions.entries.sortedByDescending { it.value.size }.forEach { (emoji, authors) ->
+        val shown = remember(message.reactions, me) { shownReactions(message.reactions, me, MAX_REACTION_CHIPS) }
+        shown.forEach { (emoji, authors) ->
             ReactionChip(
                 emoji, authors.size, selected = me in authors,
                 onClick = onToggle?.let { { it(emoji) } },
                 onLongClick = onShowReactors?.let { { it(emoji) } },
             )
         }
+        val more = message.reactions.size - shown.size
+        if (more > 0) MoreReactions(more, onShowReactors?.let { { it(shown.first().key) } })
+    }
+}
+
+/** "+[count]" for the kinds of reaction not drawn; a tap opens the list of who reacted. */
+@Composable
+private fun MoreReactions(count: Int, onClick: (() -> Unit)?) {
+    val label = stringResource(R.string.community_reactors_title)
+    Box(
+        Modifier.heightIn(min = 32.dp)
+            .clip(RoundedCornerShape(50))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .clickable(enabled = onClick != null, onClickLabel = label, role = Role.Button) { onClick?.invoke() }
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .testTag("community_reaction_more"),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            "+$count",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
     }
 }
 
@@ -110,7 +152,10 @@ private fun ReactionChip(emoji: String, count: Int, selected: Boolean, onClick: 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun WhoReactedSheet(message: CommunityMessage, start: String, people: RoomPeople, me: String, onDismiss: () -> Unit) {
-    val emojis = message.reactions.entries.sortedByDescending { it.value.size }.map { it.key }
+    val emojis = remember(message.reactions, me, start) {
+        val shown = shownReactions(message.reactions, me, MAX_REACTION_TABS).map { it.key }
+        if (start in shown || start !in message.reactions) shown else shown + start
+    }
     var chosen by rememberSaveable(message.id) { mutableStateOf(start) }
     if (emojis.isEmpty()) {
         LaunchedEffect(Unit) { onDismiss() }
