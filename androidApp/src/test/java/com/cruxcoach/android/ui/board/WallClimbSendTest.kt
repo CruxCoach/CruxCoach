@@ -9,6 +9,7 @@ import com.cruxcoach.android.ble.ConnectionState
 import com.cruxcoach.android.ble.DiscoveredBoard
 import com.cruxcoach.android.ble.WallChoice
 import com.cruxcoach.android.ble.WallClimb
+import com.cruxcoach.android.data.LedHoldColors
 import com.cruxcoach.android.data.SessionQueueManager
 import com.cruxcoach.android.data.SessionQueueState
 import com.cruxcoach.android.data.UserPreferences
@@ -100,6 +101,7 @@ class WallClimbSendTest {
                 every { boardBrand } returns flowOf(brand.wireValue)
                 every { boardLayoutId } returns flowOf(layoutId.toInt())
                 every { moonBoardLedMode } returns flowOf(MoonBoardLedMode.BELOW)
+                every { ledHoldColors } returns flowOf(LedHoldColors())
             },
             climbAdvertiser = advertiser,
             sessionQueueManager = queue,
