@@ -206,7 +206,8 @@ fun BoardLogbookScreen(
 
     TourHost(tourTargets, if (tourStep == TourStep.ENTRY) TourTarget.EDIT else null,
         R.string.tour_spotlight_entry, { tour.move(TourStep.DONE) },
-        visible = !state.showEditDialog && state.showDeleteConfirm == null) {
+        visible = !state.showEditDialog && state.showDeleteConfirm == null,
+        onNext = tour.stepAfterHint(tourStep)?.let { next -> { tour.move(next) } }) {
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {

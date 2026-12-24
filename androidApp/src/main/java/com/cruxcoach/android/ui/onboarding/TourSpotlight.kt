@@ -1,14 +1,18 @@
 package com.cruxcoach.android.ui.onboarding
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -16,6 +20,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.composed
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -66,6 +71,8 @@ internal fun TourHost(
     onEnd: () -> Unit,
     visible: Boolean = true,
     secondaryTarget: TourTarget? = null,
+    /** Goes to the next step without using the control, or null where only the real tap can: tapping the hint does it. */
+    onNext: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     SideEffect { targets.active = target; targets.onEnd = onEnd }
@@ -75,22 +82,31 @@ internal fun TourHost(
             if (visible && !targets.menuOpen && target != null) {
                 val bounds = targets.bounds[target]
                 if (bounds != null) TourSpotlight(
-                    listOfNotNull(bounds, secondaryTarget?.let { targets.bounds[it] }), message, onEnd)
+                    listOfNotNull(bounds, secondaryTarget?.let { targets.bounds[it] }), message, onEnd, onNext)
 
             }
         }
     }
 }
 
+/** How long the spotlight takes to come up: a tap already on its way still reaches what it was meant for. */
+internal const val TOUR_FADE_MS = 500
+
 /** Four input shields leave only the real highlighted control and skip action touchable. */
 @Composable
-private fun TourSpotlight(targetsInRoot: List<Rect>, message: Int, onEnd: () -> Unit) {
+private fun TourSpotlight(targetsInRoot: List<Rect>, message: Int, onEnd: () -> Unit, onNext: (() -> Unit)?) {
     BackHandler(onBack = onEnd)
+    // The tour starts the moment the catalogue is listed, when the climber may be about to tap a climb. Until the
+    // scrim is up nothing of it takes a touch.
+    val fade = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { fade.animateTo(1f, tween(TOUR_FADE_MS)) }
+    val shielded by remember { derivedStateOf { fade.value >= 1f } }
     val density = LocalDensity.current
     var origin by remember { mutableStateOf(Offset.Zero) }
     var hintHeight by remember(message) { mutableIntStateOf(0) }
     var skipHeight by remember { mutableIntStateOf(0) }
     BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { origin = it.boundsInRoot().topLeft }
+        .graphicsLayer { alpha = fade.value }
         .testTag("tour_spotlight")) {
         val width = with(density) { maxWidth.toPx() }
         val height = with(density) { maxHeight.toPx() }
@@ -125,7 +141,7 @@ private fun TourSpotlight(targetsInRoot: List<Rect>, message: Int, onEnd: () -> 
         }
         // Separate rectangles are intentional: a full-screen pointer handler would
         // win hit testing inside the hole, preventing the real control from firing.
-        spotlightShields(width, height, holes).forEach { shield ->
+        if (shielded) spotlightShields(width, height, holes).forEach { shield ->
             Box(Modifier.offset { IntOffset(shield.left.roundToInt(), shield.top.roundToInt()) }
                 .size(with(density) { shield.width.toDp() }, with(density) { shield.height.toDp() })
                 .pointerInput(Unit) {
@@ -134,17 +150,29 @@ private fun TourSpotlight(targetsInRoot: List<Rect>, message: Int, onEnd: () -> 
                     }
                 })
         }
-        Text(stringResource(message), color = Color.White, style = MaterialTheme.typography.bodyLarge,
+        Row(verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.offset { IntOffset(margin.roundToInt(), hintY.roundToInt()) }
                 .width(maxWidth - 32.dp).heightIn(max = with(density) { available.toDp() })
                 .onSizeChanged { hintHeight = it.height }
                 // The scrim is translucent: banners, tiles and headings underneath otherwise
                 // show through the hint and make it hard to read.
                 .background(Color(0xFF0B0B0F), RoundedCornerShape(12.dp))
-                .padding(horizontal = 12.dp, vertical = 8.dp)
-                .verticalScroll(rememberScrollState())
-                .pointerInput(Unit) { detectTapGestures { } })
-        Button(onClick = onEnd,
+                .clip(RoundedCornerShape(12.dp))
+                .then(
+                    if (!shielded) Modifier
+                    else if (onNext != null) Modifier.clickable(onClickLabel = stringResource(R.string.action_next), onClick = onNext)
+                    else Modifier.pointerInput(Unit) { detectTapGestures { } },
+                )
+                .testTag("tour_hint")
+                .padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Text(stringResource(message), color = Color.White, style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.weight(1f).then(if (shielded) Modifier.verticalScroll(rememberScrollState()) else Modifier))
+            if (onNext != null) {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = BrandOrange,
+                    modifier = Modifier.padding(start = 8.dp).size(24.dp))
+            }
+        }
+        if (shielded) Button(onClick = onEnd,
             colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
             elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp),
             modifier = Modifier.align(if (below) Alignment.BottomCenter else Alignment.TopCenter)
