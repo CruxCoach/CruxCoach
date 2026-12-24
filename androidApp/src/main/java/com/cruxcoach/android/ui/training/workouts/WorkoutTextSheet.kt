@@ -17,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -43,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import com.cruxcoach.android.R
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
 import com.cruxcoach.android.ui.training.catalogLanguage
+import com.cruxcoach.android.ui.training.exercises.InjuryBadge
 import com.cruxcoach.android.ui.training.exercises.kindLabel
 import com.cruxcoach.android.ui.training.formatMass
 import com.cruxcoach.android.ui.training.sideLabel
@@ -52,11 +54,14 @@ import com.cruxcoach.athlete.catalog.ExerciseDefinition
 import com.cruxcoach.athlete.catalog.ExerciseKind
 import com.cruxcoach.athlete.catalog.LoadMode
 import com.cruxcoach.athlete.logic.Circuits
+import com.cruxcoach.athlete.logic.InjuryAdvisor
+import com.cruxcoach.athlete.logic.InjuryVerdict
 import com.cruxcoach.athlete.logic.WorkoutTextParser
 import com.cruxcoach.android.ui.training.formatClock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import com.cruxcoach.athlete.model.Injury
 import com.cruxcoach.athlete.model.RoutineItem
 import com.cruxcoach.athlete.model.Side
 import com.cruxcoach.athlete.model.SideMode
@@ -77,6 +82,8 @@ fun WorkoutTextSheet(
     onApply: (WorkoutTextParser.Result) -> Unit,
     /** "Workout per Text" in the editor, "Übungen per Text" in an open training. */
     title: String = stringResource(R.string.trwo_text_title),
+    /** Open injuries: a line they rule out or ask to be careful with says so here, not only after "Add" (#153). */
+    injuries: List<Injury> = emptyList(),
 ) {
     var text by rememberSaveable { mutableStateOf("") }
     var result by remember { mutableStateOf(WorkoutTextParser.Result(null, emptyList())) }
@@ -124,6 +131,8 @@ fun WorkoutTextSheet(
                     ExerciseDefinition("", g.category, g.kind, g.load, g.unilateral, g.equipment, g.domains, implements = g.implements)
                 }
                 val circuit = line.circuit
+                val advice = InjuryAdvisor.assess(def, injuries)
+                val ruledOut = advice.verdict == InjuryVerdict.AVOID
                 // A circuit's members under one line: rounds, the rest between the exercises, the rest after a round.
                 if (circuit != null && result.lines.getOrNull(i - 1)?.circuit != circuit) {
                     val members = items.filter { it.circuit == circuit }
@@ -140,8 +149,16 @@ fun WorkoutTextSheet(
                 Row(verticalAlignment = Alignment.Top,
                     modifier = Modifier.fillMaxWidth().padding(start = if (circuit != null) 12.dp else 0.dp).testTag("workout_text_line_$i")) {
                     Icon(
-                        if (line.isNew) Icons.Default.AddCircle else Icons.Default.CheckCircle, null,
-                        tint = if (line.isNew) CruxCoachDesign.colors.brandAccent else CruxCoachDesign.colors.positive,
+                        when {
+                            ruledOut -> Icons.Default.Warning
+                            line.isNew -> Icons.Default.AddCircle
+                            else -> Icons.Default.CheckCircle
+                        }, null,
+                        tint = when {
+                            ruledOut -> MaterialTheme.colorScheme.error
+                            line.isNew -> CruxCoachDesign.colors.brandAccent
+                            else -> CruxCoachDesign.colors.positive
+                        },
                         modifier = Modifier.padding(top = 2.dp).size(20.dp),
                     )
                     Spacer(Modifier.width(10.dp))
@@ -152,6 +169,7 @@ fun WorkoutTextSheet(
                             Text(stringResource(R.string.trwo_text_new, kindLabel(kind)), style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
+                        InjuryBadge(advice, Modifier.testTag("workout_text_injury_$i"))
                     }
                 }
             }

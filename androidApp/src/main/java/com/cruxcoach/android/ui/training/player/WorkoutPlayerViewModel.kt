@@ -252,6 +252,9 @@ class WorkoutPlayerViewModel @Inject constructor(private val service: AthleteSer
     /** The catalogue with the athlete's own exercises, for typed lines. */
     fun catalog(): ExerciseCatalog = service.catalog
 
+    /** Open injuries, as adding an exercise to the training checks them. */
+    suspend fun injuries(): List<com.cruxcoach.athlete.model.Injury> = withContext(Dispatchers.IO) { service.repo.activeInjuries() }
+
     private fun def(slug: String): ExerciseDefinition = service.catalog.fallbackFor(slug)
 
     private fun item(sets: List<ExerciseSet>, set: ExerciseSet): PlayerItem =
