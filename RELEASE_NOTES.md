@@ -31,6 +31,9 @@ makers' apps count them.
   holds a hold your climb needs, or the wall is full, the climb waits and lights by itself once the
   holds are free, also after you left the page, for up to 30 minutes. Experimental, not yet tried on
   a real board.
+- **Several climbs at once on the other boards.** The plus next to the lamp lights the next climb beside
+  the one on the wall if they share no hold, each in one colour. Tried with a simulated board, not yet
+  on a real wall.
 
 ## Changes
 - **Per angle.** Tried and sent now count per climb and angle. A climb you sent at 40° is no longer

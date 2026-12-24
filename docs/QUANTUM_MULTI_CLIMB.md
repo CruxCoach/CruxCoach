@@ -10,7 +10,9 @@ CruxCoach models simultaneous board projections as **board layers**, not as a
 Quantum-only UI trick. `BoardBrand.maxSimultaneousClimbs` and
 `supportsIndependentClimbLayers` are the capability boundary. Quantum is the
 first adapter with four independent layers; every existing board remains at
-one layer and keeps its existing wire format and send semantics.
+one layer and keeps its existing wire format and send semantics. Several climbs
+on those boards are one picture sent by this phone, not layers of the
+controller: see [CLIMBS_SIDE_BY_SIDE.md](CLIMBS_SIDE_BY_SIDE.md).
 
 The rack has four local staging slots. Assigning the current climb only changes
 the preview; it performs no BLE write. Each slot has its own lamp button and a
