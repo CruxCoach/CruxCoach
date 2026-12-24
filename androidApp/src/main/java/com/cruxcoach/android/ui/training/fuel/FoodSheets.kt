@@ -44,6 +44,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.coroutineScope
 import com.cruxcoach.android.R
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
 import com.cruxcoach.android.ui.training.EmptyHint
 import com.cruxcoach.android.ui.training.LabelBesideOrAbove

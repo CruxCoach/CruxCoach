@@ -117,6 +117,7 @@ import androidx.compose.ui.res.stringResource
 import com.cruxcoach.android.ui.onboarding.*
 import androidx.compose.runtime.DisposableEffect
 import com.cruxcoach.android.R
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.util.ClimbShareLink
 import com.cruxcoach.android.util.PerfLogger
 import kotlinx.coroutines.delay

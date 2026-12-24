@@ -1,7 +1,6 @@
 package com.cruxcoach.android.ui.training.workout
 
 import android.content.res.Resources
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -10,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import com.cruxcoach.android.R
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.training.formatNumber
 import com.cruxcoach.android.ui.training.routineName
 import com.cruxcoach.android.ui.training.weightTextOfTotal
