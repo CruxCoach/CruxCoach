@@ -62,7 +62,7 @@ class MatchesAmongUuidsTest {
         driver = JdbcSqliteDriver("jdbc:sqlite:${dbFile.absolutePath}")
         BoardDatabase.Schema.create(driver)
         db = BoardDatabase(driver, climbsAdapter = Climbs.Adapter(framesAdapter = framesAdapter))
-        repo = BoardRepositoryImpl(db)
+        repo = BoardRepositoryImpl(db, driver)
 
         climb("popular", ascents = 500L)
         climb("rare", ascents = 2L)
