@@ -14,6 +14,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import com.cruxcoach.android.data.BoardSyncManager
 import com.cruxcoach.android.data.UserPreferences
+import com.cruxcoach.android.data.deleteOldBetaPreviews
 import com.cruxcoach.android.ble.BoardBleConnection
 import com.cruxcoach.android.ble.releaseLinkOnBoardSwitch
 import com.cruxcoach.android.led.LedAnimationService
@@ -29,10 +30,13 @@ import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
+
+private const val OLD_BETA_PREVIEWS_DELAY_MS = 15_000L
 
 @HiltAndroidApp
 class CruxCoachApp : Application(), Configuration.Provider {
@@ -451,6 +455,13 @@ class CruxCoachApp : Application(), Configuration.Provider {
                 )
             }.onFailure { PerfLogger.warn("[appScope] BackupSyncWorker.schedule failed", it) }
             PerfLogger.logCoroutine("appScope", "singleton-init + sync DONE")
+        }
+
+        // Well after the start, so that it does not compete for the disk with it.
+        appScope.launch {
+            delay(OLD_BETA_PREVIEWS_DELAY_MS)
+            runCatching { deleteOldBetaPreviews(cacheDir) }
+                .onFailure { PerfLogger.warn("[appScope] deleteOldBetaPreviews failed", it) }
         }
 
         PerfLogger.logMemory("app-create-end")

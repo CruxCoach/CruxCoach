@@ -1431,8 +1431,9 @@ class LocalApkServer(
         /** Session-only compressed Shiny Wall family artifact (and its source copy). */
         const val SHINYWALL_SHARE_NAME = "board_share_shinywall.sqlite3.gz"
         internal const val SNAPSHOT_METADATA_NAME = "board_share_snapshot.meta.json"
-        /** Exact generation of the privacy + compatibility scrub contract. */
-        internal const val SNAPSHOT_SCRUB_CONTRACT_VERSION = 1
+        /** Exact generation of the privacy + compatibility scrub contract.
+         *  2: beta links leave without picture addresses. */
+        internal const val SNAPSHOT_SCRUB_CONTRACT_VERSION = 2
 
         private val LANDING_HTML = """
 <!doctype html>

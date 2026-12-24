@@ -164,7 +164,6 @@ class BoardRepositoryImpl(
                 videoId = it.media_id,
                 foreignUsername = it.foreign_username,
                 angle = it.angle?.toInt(),
-                thumbnail = it.thumbnail,
                 createdAt = it.created_at,
             )
         }
