@@ -182,6 +182,8 @@ data class BoardLogbookState(
     // the badges, over all boards and the whole logbook.
     val atAGlance: AtAGlance = AtAGlance(),
     val milestones: List<Milestone> = emptyList(),
+    /** The place to keep for the overview while it is computed the first time; null once it is there. */
+    val overviewOutline: AtAGlance? = null,
     // The rolling level per board, for the progress chart when the statistics
     // show all of several boards; empty otherwise.
     val progressionByBoard: Map<String, List<GradeProgressionPoint>> = emptyMap(),
@@ -434,6 +436,8 @@ class BoardLogbookViewModel @Inject constructor(
                     isLoading = false,
                     ascents = ascents,
                     flashUuids = it.flashUuids - ascents.map { row -> row.uuid }.toSet() + flashes,
+                    overviewOutline = if (logbookLoaded) it.overviewOutline
+                        else StatsHighlightsComputer.outline(ascents, it.gradeScale, more = ascents.size >= limit),
                     totalCount = count,
                     canLoadMore = ascents.size >= limit,
                     hasData = ascents.isNotEmpty()
@@ -570,7 +574,7 @@ class BoardLogbookViewModel @Inject constructor(
                 Log.w(TAG, "preloadStats failed; stats sheet may show stale", e)
                 logbookLoadFailed = true
                 // The statistics wait for this load: end their loading sign.
-                _state.update { it.copy(statsReady = true) }
+                _state.update { it.copy(statsReady = true, overviewOutline = null) }
             }
         }
     }
@@ -796,12 +800,14 @@ class BoardLogbookViewModel @Inject constructor(
                         flashUuids = result.flashUuids,
                         atAGlance = result.atAGlance,
                         milestones = result.milestones,
+                        overviewOutline = null,
                     )
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.w(TAG, "recomputeOverview failed", e)
+                _state.update { it.copy(overviewOutline = null) }
             }
         }
     }

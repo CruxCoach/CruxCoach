@@ -338,16 +338,18 @@ fun BoardLogbookScreen(
                     // Records, the last 30 days and the milestones; tapping
                     // it opens the statistics. Not tied to the list filters.
                     item(key = "overview") {
-                        // The overview is computed after the list loads; let it grow in
-                        // instead of pushing the entries down in one jump.
+                        // The overview is computed after the list loads. Until then its outline holds its
+                        // place, so that the entries do not move under a finger; a small rest grows in.
                         Column(Modifier.fillMaxWidth().animateContentSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             // The year in review's invitation in December and January (#64).
                             com.cruxcoach.android.ui.yearreview.YearReviewEntryCard(onOpen = onOpenYearReview)
+                            val outline = state.overviewOutline
                             LogbookOverviewCard(
-                                glance = state.atAGlance,
+                                glance = outline ?: state.atAGlance,
                                 milestones = state.milestones,
-                                boards = state.availableBoardBrands,
+                                boards = if (outline == null) state.availableBoardBrands else state.ascents.map { it.boardBrand }.distinct(),
                                 onOpenStats = { viewModel.toggleStatsSheet() },
+                                outline = outline != null,
                             )
                         }
                     }

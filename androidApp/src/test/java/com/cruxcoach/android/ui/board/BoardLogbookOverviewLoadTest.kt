@@ -27,6 +27,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -125,10 +126,13 @@ class BoardLogbookOverviewLoadTest {
         try {
             val s = vm.state.first { it.ascents.isNotEmpty() }
             assertEquals(setOf("s1"), s.flashUuids)
+            // The place of the overview, until it is there.
+            assertNotNull(s.overviewOutline?.hardestSend)
+            assertNull(s.atAGlance.hardestSend)
         } finally {
             release.countDown()
         }
-        vm.state.first { it.statsReady }
+        assertNotNull(vm.state.first { it.statsReady && it.overviewOutline == null }.atAGlance.hardestSend)
     }
 
     @Test

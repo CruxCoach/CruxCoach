@@ -47,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -76,6 +77,8 @@ import java.time.format.DateTimeFormatter
  * board and the whole logbook. Green means better, so fewer tries per send is
  * green as well. [boards] are all boards the user has logged on; with more
  * than one, each record names its board. Tapping it opens the statistics.
+ * With [outline] the card is drawn empty, as large as [glance] makes it: see
+ * [StatsHighlightsComputer.outline].
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -84,6 +87,7 @@ internal fun LogbookOverviewCard(
     milestones: List<Milestone>,
     boards: List<String>,
     onOpenStats: () -> Unit,
+    outline: Boolean = false,
 ) {
     if (glance.hardestSend == null && glance.recent == null) return
     val colors = boardSeriesColors(boards)
@@ -98,7 +102,8 @@ internal fun LogbookOverviewCard(
         ),
         shape = RoundedCornerShape(16.dp),
     ) {
-        Column(Modifier.fillMaxWidth().padding(start = CARD_PADDING, end = CARD_PADDING, top = 4.dp, bottom = 14.dp)) {
+        val content = if (outline) Modifier.alpha(0f).clearAndSetSemantics {} else Modifier
+        Column(content.fillMaxWidth().padding(start = CARD_PADDING, end = CARD_PADDING, top = 4.dp, bottom = 14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val title = stringResource(R.string.board_stats_glance_title)
                 // The title may wrap; the link to the statistics keeps its line.
