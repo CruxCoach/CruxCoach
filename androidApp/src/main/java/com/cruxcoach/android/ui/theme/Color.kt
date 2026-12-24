@@ -7,7 +7,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import com.cruxcoach.domain.board.IntensityZone
 import com.cruxcoach.domain.board.IntensityZones
-import com.cruxcoach.domain.board.KilterGradeMapper
 
 // Primary: Orange accent for climbing energy
 val Orange80 = Color(0xFFFFB74D)
@@ -86,22 +85,7 @@ val GradeHard = Color(0xFFEF5350)
 val GradeElite = Color(0xFFAB47BC)
 
 /**
- * The grade colour of a spray wall climb: a band of V grades, the same for everyone. Board climbs have
- * [zoneColorForDifficulty] instead.
- *   V0-V2  (4a - 5c)   → green
- *   V3-V5  (6a - 6c+)  → orange
- *   V6-V8  (7a - 7b+)  → red
- *   V9+    (7c and up) → purple
- */
-fun gradeColorForDifficulty(difficulty: Int): Color = when (KilterGradeMapper.difficultyToVScale(difficulty).removePrefix("V").toInt()) {
-    in 0..2 -> GradeEasy
-    in 3..5 -> GradeMedium
-    in 6..8 -> GradeHard
-    else -> GradeElite
-}
-
-/**
- * The colour of a board climb's grade, wherever it is shown: green, orange or red by the climber's own
+ * The colour of a climb's grade, wherever it is shown: green, orange or red by the climber's own
  * intensity zones. One grade has one colour ([IntensityZones.classify]). Green without zones.
  */
 fun zoneColorForDifficulty(difficultyAverage: Double, zones: IntensityZones?): Color {

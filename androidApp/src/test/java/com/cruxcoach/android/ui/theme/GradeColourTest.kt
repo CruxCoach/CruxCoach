@@ -19,10 +19,4 @@ class GradeColourTest {
             assertEquals(emptyMap<String, Int>(), colours.filterValues { it != 1 })
         }
     }
-
-    @Test
-    fun `a spray wall grade keeps its band`() {
-        val bands = listOf(10..15 to GradeEasy, 16..21 to GradeMedium, 22..25 to GradeHard, 26..34 to GradeElite)
-        for ((difficulties, colour) in bands) for (d in difficulties) assertEquals("$d", colour, gradeColorForDifficulty(d))
-    }
 }
