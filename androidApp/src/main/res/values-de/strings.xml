@@ -204,8 +204,8 @@
     <string name="setters_list_empty_board">Noch keine CruxCoach-Community-Climbs für %1$s. Schau später wieder rein oder leg selbst los.</string>
     <string name="setters_list_count">%1$d Climbs</string>
     <string name="setters_list_browse_button">Setter durchstöbern</string>
-    <string name="board_lists_community_banner_title">CruxCoach-Community</string>
-    <string name="board_lists_community_banner_subtitle">Setter und ihre Climbs entdecken</string>
+    <string name="board_lists_community_banner_title">Setter entdecken</string>
+    <string name="board_lists_community_banner_subtitle">Setter und ihre Climbs aus der CruxCoach-Community</string>
     <string name="board_lists_section_title">Deine Listen</string>
 
     <!-- Profil-Hinweis vor erstem Publish -->

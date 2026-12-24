@@ -105,7 +105,7 @@ internal fun PeoplePickerSheet(picker: PeoplePicker, actions: PickerActions) {
             if (picker.picked.isNotEmpty()) PickedChips(picker.picked, actions.onToggle)
             // The field keeps what is typed itself: the list comes back from the background a
             // moment later, and a field fed from it would lose letters typed in between.
-            var query by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(picker.query, TextRange(picker.query.length))) }
+            var query by rememberSaveable(stateSaver = LongTexts.FieldSaver) { mutableStateOf(TextFieldValue(picker.query, TextRange(picker.query.length))) }
             OutlinedTextField(
                 value = query,
                 onValueChange = { value ->

@@ -52,6 +52,9 @@ class LedAnimationService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var watchJob: Job? = null
 
+    /** The app's language, also before Android 13 ([com.cruxcoach.android.CruxCoachApp.getResources]). */
+    override fun getResources(): android.content.res.Resources = application?.resources ?: super.getResources()
+
     override fun onCreate() {
         super.onCreate()
         createChannel(this)

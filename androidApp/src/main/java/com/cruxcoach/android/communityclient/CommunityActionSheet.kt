@@ -361,7 +361,7 @@ internal fun DeleteDialog(remove: Boolean, onConfirm: () -> Unit, onDismiss: () 
 private fun ReportDialog(onSend: (person: Boolean, ReportType, String) -> Unit, onDismiss: () -> Unit) {
     var person by rememberSaveable { mutableStateOf(false) }
     var type by rememberSaveable { mutableStateOf<ReportType?>(null) }
-    var reason by rememberSaveable { mutableStateOf("") }
+    var reason by rememberSaveable(stateSaver = LongTexts.StringSaver) { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(if (person) R.string.community_client_report_person_title else R.string.community_client_report_message_title)) },

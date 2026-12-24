@@ -35,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -85,15 +86,16 @@ internal fun Composer(
 ) {
     // A draft known as the composer first shows is its start: no frame with an empty field.
     val start = remember { draft?.takeIf { it.ready }?.current() }
-    var value by rememberSaveable(stateSaver = TextFieldValue.Saver) {
+    var value by rememberSaveable(stateSaver = LongTexts.FieldSaver) {
         mutableStateOf(start?.let { TextFieldValue(it.text, selection = TextRange(it.text.length)) } ?: TextFieldValue(""))
     }
     // People picked from the suggestions; only those still named in the text are tagged.
     // Saved like the text, so a rotation does not send "@Name" without its tag.
     var chosen by rememberSaveable(stateSaver = mentionsSaver) { mutableStateOf(start?.mentions.orEmpty()) }
     var restoredId by rememberSaveable { mutableStateOf<String?>(null) }
-    // The draft went in, or the user changed the field: no draft goes in after that.
-    var draftTaken by rememberSaveable { mutableStateOf(start != null) }
+    // The draft went in, or the user changed the field: no draft goes in after that. Not so for a text
+    // too long to be saved ([LongTexts]): where it is gone, the draft kept of it comes back.
+    var draftTaken by rememberSaveable(stateSaver = Saver<Boolean, Boolean>({ it && LongTexts.fits(value.text) }, { it })) { mutableStateOf(start != null) }
     // The drafts were read (warm: at once): the field takes input.
     var settled by remember { mutableStateOf(draft?.ready != false) }
     val shownAt = remember { SystemClock.elapsedRealtime() }
