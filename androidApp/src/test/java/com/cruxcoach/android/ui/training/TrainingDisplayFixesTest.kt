@@ -74,7 +74,7 @@ class TrainingDisplayFixesTest : AthleteScreenTest() {
         repo.setsFor(id).take(2).forEach { service.completeSet(it, startRest = false) }
         service.finishWorkout(id, 6, "Left hip felt tight")
         repo.saveWorkout(repo.workout(id)!!.copy(routineId = Comeback.routineId("i", 2, 1)))
-        repo.saveInjury(Injury("i", InjuryRegion.FINGER, InjurySide.LEFT, startedOn = day, updatedAt = 1))
+        repo.saveInjury(Injury("i", InjuryRegion.FINGER, InjurySide.LEFT, severity = 4, startedOn = day, updatedAt = 1))
         repo.saveComebackEntry(ComebackEntry("i", day, sessions = listOf(
             ComebackSessionLog(ComebackSessionKind.entries.first(), painMax = 3, workoutId = id)), updatedAt = 1))
 
@@ -141,7 +141,7 @@ class TrainingDisplayFixesTest : AthleteScreenTest() {
 
     @Test
     fun `a switch toggles from its label`() {
-        repo.saveInjury(Injury("i", InjuryRegion.FINGER, InjurySide.LEFT, startedOn = day, updatedAt = 1))
+        repo.saveInjury(Injury("i", InjuryRegion.FINGER, InjurySide.LEFT, severity = 4, startedOn = day, updatedAt = 1))
         val vm = loaded(InjuriesViewModel(service))
         render { InjuriesScreen(onBack = {}, onOpenRoutines = {}, viewModel = vm) }
         waitForTag("injury_i")
