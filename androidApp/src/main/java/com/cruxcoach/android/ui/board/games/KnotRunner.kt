@@ -48,6 +48,8 @@ data class KnotRun(
     val winner: Int? = null,
     /** Ended with Stop before anyone won. */
     val stopped: Boolean = false,
+    /** Ended by an Out, which [KnotRunner.undoEnd] takes back. */
+    val endUndoable: Boolean = false,
 ) {
     val active: Boolean get() = phase == KnotPhase.POSITIONS || phase == KnotPhase.COUNTDOWN || phase == KnotPhase.RUNNING
     val stillIn: Set<Int> get() = climbers.indices.filterTo(mutableSetOf()) { !climbers[it].out }
@@ -76,7 +78,8 @@ data class KnotRun(
  * blink on the wall ([BLINKS] times), and a climber who comes off is marked
  * [out]. With more than one climber the round ends when
  * one is left (the winner); solo, when the climber is out. The field blinks
- * as a whole at the end, then the wall clears.
+ * as a whole at the end, then the wall clears. An Out that ended the round by
+ * mistake is taken back with [undoEnd]: the round goes on where it was.
  *
  * More players than the field has parts wait in line: whoever comes off
  * makes room for the next, who is called to that part ([onStepIn]) and gets
@@ -88,7 +91,8 @@ data class KnotRun(
  * to [onCall], and beeps to [onBeep]. [AGAIN_MS] after each blink the wall's
  * state goes to [onWallAgain] once more, to be sent even if the wall took it:
  * a board that missed the last frame of a blink would keep the called holds
- * dark. Time comes from coroutine delays, so tests run it on virtual time.
+ * dark. A call waits while [speaking], so each one is said to its end.
+ * Time comes from coroutine delays, so tests run it on virtual time.
  */
 internal class KnotRunner(
     private val scope: CoroutineScope,
@@ -99,6 +103,8 @@ internal class KnotRunner(
     private val onCall: (KnotCall) -> Unit = {},
     private val onBeep: (GameBeep) -> Unit = {},
     private val onStepIn: (Int) -> Unit = {},
+    /** Whether something is still being said that the next call would cut off: a call to the wall, or with `calls` any call. */
+    private val speaking: (calls: Boolean) -> Boolean = { false },
 ) {
     private val mutableRun = MutableStateFlow(KnotRun())
     val run: StateFlow<KnotRun> = mutableRun.asStateFlow()
@@ -110,6 +116,10 @@ internal class KnotRunner(
     private var clockMs = 0L
     /** When a climber called from the line gets calls: by the round's clock. */
     private val readyAt = mutableMapOf<Int, Long>()
+    /** Draws the calls of this round. */
+    private var caller: KnotCaller? = null
+    /** The round as it was before the Out that ended it, and who that was. */
+    private var beforeEnd: Pair<KnotRun, Int>? = null
 
     /**
      * Lights [field] for [players] to take their start positions; those beyond its parts wait in line. [singleFoot]:
@@ -120,6 +130,7 @@ internal class KnotRunner(
         outAt.clear()
         readyAt.clear()
         clockMs = 0
+        beforeEnd = null
         this.singleFoot = singleFoot
         val climbers = List(players) { KnotClimber(part = it.takeIf { it < field.climbers }) }
         mutableRun.value = KnotRun(phase = KnotPhase.POSITIONS, field = field, climbers = climbers)
@@ -127,7 +138,7 @@ internal class KnotRunner(
     }
 
     /** The wall once more [AGAIN_MS] after a blink, unless the next blink starts first. */
-    private var again: Job? = null
+    private var secondSend: Job? = null
 
     /** Per part, the colours with only one foot spot within reach (see [KnotCaller]). */
     private var singleFoot: List<Set<KnotColour>> = emptyList()
@@ -137,26 +148,47 @@ internal class KnotRunner(
         val run = mutableRun.value
         val field = run.field ?: return
         if (run.phase != KnotPhase.POSITIONS) return
-        val caller = KnotCaller(seed, field.climbers, field.colours, singleFoot)
+        caller = KnotCaller(seed, field.climbers, field.colours, singleFoot)
         mutableRun.update { it.copy(phase = KnotPhase.COUNTDOWN, countdown = GAME_COUNTDOWN_SECONDS, callMs = callMs) }
-        suspend fun wait(ms: Long) {
-            delay(ms)
-            clockMs += ms
-        }
+        play(field, callMs)
+    }
+
+    private suspend fun wait(ms: Long) {
+        delay(ms)
+        clockMs += ms
+    }
+
+    /** The countdown, if the round is there, then the calls. [startOver] is called once more before any new one. */
+    private fun play(field: KnotField, callMs: Long, startOver: KnotCall? = null) {
+        val caller = caller ?: return
         job = scope.launch {
-            for (left in GAME_COUNTDOWN_SECONDS downTo 1) {
-                mutableRun.update { it.copy(countdown = left) }
-                onBeep(GameBeep.COUNTDOWN)
-                wait(SECOND_MS)
+            if (mutableRun.value.phase == KnotPhase.COUNTDOWN) {
+                for (left in GAME_COUNTDOWN_SECONDS downTo 1) {
+                    mutableRun.update { it.copy(countdown = left) }
+                    onBeep(GameBeep.COUNTDOWN)
+                    wait(SECOND_MS)
+                }
+                onBeep(GameBeep.GO)
+                mutableRun.update { it.copy(phase = KnotPhase.RUNNING, countdown = 0) }
             }
-            onBeep(GameBeep.GO)
-            mutableRun.update { it.copy(phase = KnotPhase.RUNNING, countdown = 0) }
+            var again = startOver
+            // The first call follows the switch from the countdown, or from the result, to the call screen.
+            var first = true
             while (true) {
+                // At the shortest time per call, a call after "to the wall" would be cut off by the next one before its
+                // colour. By tap, whoever taps has heard enough of the last call. Not forever: a voice that hangs
+                // must not stop the round.
+                var waited = 0L
+                while (waited < SPEECH_MAX_MS && speaking(callMs > 0)) {
+                    wait(TICK_MS)
+                    waited += TICK_MS
+                }
                 val climbers = mutableRun.value.climbers
                 val ready = climbers.indices
                     .filter { climbers[it].atWall && (readyAt[it] ?: 0L) <= clockMs }
                     .associateBy { climbers[it].part!! }
-                val call = caller.next(ready)
+                val call = again ?: caller.next(ready)
+                again = null
                 if (call == null) {
                     // Nobody ready yet: the next in line is still on the way to the wall.
                     if (climbers.none { it.atWall }) break
@@ -166,14 +198,14 @@ internal class KnotRunner(
                 mutableRun.update { r -> r.copy(call = call, callLeftMs = callMs, tapReady = false, stepIn = r.stepIn.takeUnless { it == call.climber }) }
                 onCall(call)
                 // The call's own work on the phone (screen, beep, voice) comes first: a blink that started with it lost
-                // its first dark phase on a slow phone (30 ms instead of 250). The first call also follows the switch
-                // from the countdown to the call screen, which takes longer.
-                val lead = if (call.number == 1) 2 * BLINK_LEAD_MS else BLINK_LEAD_MS
+                // its first dark phase on a slow phone (30 ms instead of 250). Switching the screen takes longer.
+                val lead = if (first) 2 * BLINK_LEAD_MS else BLINK_LEAD_MS
+                first = false
                 wait(lead)
                 var spent = lead
                 // The called spots blink: dark, lit, dark, lit … then stay lit.
                 val dark = field.without(call.colour, hands = call.limb.isHand)
-                again?.cancel()
+                secondSend?.cancel()
                 repeat(BLINKS) {
                     onWall(dark)
                     wait(BLINK_MS)
@@ -183,7 +215,7 @@ internal class KnotRunner(
                     mutableRun.update { it.copy(callLeftMs = (callMs - spent).coerceAtLeast(0)) }
                 }
                 // A child of the round: it ends with it.
-                again = launch {
+                secondSend = launch {
                     delay(AGAIN_MS)
                     onWallAgain(field.spots)
                 }
@@ -192,6 +224,7 @@ internal class KnotRunner(
                     while (taps.tryReceive().isSuccess) Unit
                     mutableRun.update { it.copy(tapReady = true) }
                     taps.receive()
+                    mutableRun.update { it.copy(tapReady = false) }
                 }
                 while (spent < callMs) {
                     val step = minOf(TICK_MS, callMs - spent)
@@ -262,11 +295,27 @@ internal class KnotRunner(
         mutableRun.update { it.copy(climbers = climbers, stepIn = next ?: it.stepIn.takeUnless { s -> s == climber }) }
         if (next != null) onStepIn(next)
         val left = climbers.indices.filter { !climbers[it].out }
-        when {
-            run.withLine -> if (left.isEmpty()) finish(winner = mostHeld(climbers))
-            climbers.size > 1 -> if (left.size <= 1) finish(winner = left.singleOrNull())
-            else -> if (left.isEmpty()) finish(winner = null)
-        }
+        val over = if (run.withLine || climbers.size == 1) left.isEmpty() else left.size <= 1
+        if (!over) return
+        beforeEnd = run to climber
+        finish(winner = if (run.withLine) mostHeld(climbers) else left.singleOrNull())
+    }
+
+    /**
+     * Takes back the Out that ended the round: whoever was put out by mistake is back in, the field lights again, and
+     * the call it cut off starts over (in the countdown, the countdown). Not as part of a double tap on the name.
+     */
+    fun undoEnd() {
+        val (before, climber) = beforeEnd ?: return
+        val field = before.field ?: return
+        if (mutableRun.value.phase != KnotPhase.FINISHED || now() - (outAt[climber] ?: 0L) < UNDO_AFTER_MS) return
+        job?.cancel()
+        beforeEnd = null
+        outAt.remove(climber)
+        mutableRun.value = before.copy(callLeftMs = before.callMs, tapReady = false)
+        onWall(field.spots)
+        // The one called may have come off before: then the next call is due.
+        play(field, before.callMs, startOver = before.call?.takeIf { before.climbers[it.climber].atWall })
     }
 
     /** The one who held the most calls; null on a tie. */
@@ -288,6 +337,7 @@ internal class KnotRunner(
     fun reset() {
         job?.cancel()
         job = null
+        beforeEnd = null
         val wasLit = mutableRun.value.phase != KnotPhase.IDLE
         mutableRun.value = KnotRun()
         if (wasLit) onWall(emptyMap())
@@ -295,8 +345,13 @@ internal class KnotRunner(
 
     private fun finish(winner: Int?, stopped: Boolean = false) {
         job?.cancel()
+        if (stopped) beforeEnd = null
         val field = mutableRun.value.field
-        mutableRun.update { it.copy(phase = KnotPhase.FINISHED, winner = winner, stopped = stopped, stepIn = null, callLeftMs = 0) }
+        mutableRun.update {
+            it.copy(
+                phase = KnotPhase.FINISHED, winner = winner, stopped = stopped, endUndoable = !stopped, stepIn = null, callLeftMs = 0,
+            )
+        }
         onBeep(GameBeep.GO)
         job = scope.launch {
             // The whole field blinks, then the wall goes dark.
@@ -325,6 +380,10 @@ internal class KnotRunner(
         const val AGAIN_MS = 500L
         /** A second tap on a name within this time is the same tap. */
         const val DOUBLE_TAP_MS = 1_000L
+        /** A tap on Undo this soon after the Out is the second one of a double tap. */
+        const val UNDO_AFTER_MS = 400L
+        /** A call waits at most this long for the voice: the rest of a call and two "to the wall". */
+        const val SPEECH_MAX_MS = 7_000L
         /** Time for the next in line to get to the wall and into position before their first call. */
         const val STEP_IN_MS = 8_000L
     }

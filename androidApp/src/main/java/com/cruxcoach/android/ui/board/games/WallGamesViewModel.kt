@@ -212,6 +212,7 @@ class WallGamesViewModel @Inject constructor(
         onCall = ::announce,
         onBeep = { if (mutableState.value.soundOn) sounds.play(it) },
         onStepIn = ::announceStepIn,
+        speaking = { calls -> voice.speaking(calls) },
     )
     /** What Knot last put on the wall, to put back after a reconnect. */
     private var knotWall: Map<Int, KnotColour> = emptyMap()
@@ -620,8 +621,10 @@ class WallGamesViewModel @Inject constructor(
     override fun knotOut(climber: Int) {
         knotRunner.out(climber)
         // The call of a climber who is out is no longer worth hearing.
-        if (mutableState.value.knot.run.phase == KnotPhase.FINISHED) voice.stop()
+        if (knotRunner.run.value.phase == KnotPhase.FINISHED) voice.stop()
     }
+
+    override fun knotUndoEnd() = knotRunner.undoEnd()
 
     private fun lightKnot(s: WallGamesState) {
         val layout = s.knot.layout ?: return

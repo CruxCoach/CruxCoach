@@ -229,6 +229,12 @@ class PaintBoxUiTest {
         compose.onNodeWithTag("paintbox_connect").assertIsDisplayed().assertTextContains("Connect board")
         compose.onNodeWithTag("paintbox_live").assertDoesNotExist()
         compose.onNodeWithTag("paintbox_send").assertDoesNotExist()
+        compose.onNodeWithTag("paintbox_bluetooth").assertContentDescriptionEquals("Connect board")
+    }
+
+    @Test fun `with a connection the Bluetooth button says so`() {
+        editor(ConnectionState.CONNECTED)
+        compose.onNodeWithTag("paintbox_bluetooth").assertContentDescriptionEquals("Board connected")
     }
 
     @Test fun `back with unsaved changes asks and Cancel keeps live on`() {
