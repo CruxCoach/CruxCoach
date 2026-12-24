@@ -1,6 +1,9 @@
 package com.cruxcoach.android.ui.common
 
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.util.Log
 import com.cruxcoach.android.data.BleShareManager
