@@ -1104,7 +1104,7 @@ class SessionQueueManagerTest {
         every { bleConnection.connectedBoardBrand } returns MutableStateFlow(BoardBrand.MOONBOARD)
         every { bleConnection.connectedBoard } returns null
         every { boardRepository.getClimbByUuid(any(), any()) } answers { moonBoardClimb(firstArg()) }
-        coEvery { bleConnection.sendMoonBoardClimb(any(), any(), any()) } returns true
+        coEvery { bleConnection.sendMoonBoardClimb(any(), any(), any(), shows = any()) } returns true
         var guests = 0
         val manager = SessionQueueManager(
             bleConnection, boardRepository, climbNameResolver, userPreferences, managerScope,
@@ -1114,15 +1114,15 @@ class SessionQueueManagerTest {
         val second = "305ecf35-4ab5-4c9c-afd5-91af0848004c"
         manager.loadPlaylist("Playlist", listOf(QueueItem(first, 40), QueueItem(second, 40), QueueItem(first, 40)))
         manager.nextClimb()
-        coVerify(exactly = 2) { bleConnection.sendMoonBoardClimb(any(), any(), any()) }
+        coVerify(exactly = 2) { bleConnection.sendMoonBoardClimb(any(), any(), any(), shows = any()) }
 
         guests = 1
         manager.nextClimb()
 
-        coVerify(exactly = 2) { bleConnection.sendMoonBoardClimb(any(), any(), any()) }
+        coVerify(exactly = 2) { bleConnection.sendMoonBoardClimb(any(), any(), any(), shows = any()) }
         assertTrue(manager.state.value.awaitingExplicitSend)
         manager.resendCurrentClimb()
-        coVerify(exactly = 3) { bleConnection.sendMoonBoardClimb(any(), any(), any()) }
+        coVerify(exactly = 3) { bleConnection.sendMoonBoardClimb(any(), any(), any(), shows = any()) }
     }
 
     @Test
