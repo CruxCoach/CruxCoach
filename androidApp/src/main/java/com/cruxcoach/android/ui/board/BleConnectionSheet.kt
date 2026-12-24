@@ -560,7 +560,7 @@ fun BleConnectionSheet(
                 else -> {
                     val bleShareState by LocalBleShareManager.current.uiState.collectAsStateWithLifecycle()
                     ScanContent(
-                        isScanning = state.isScanning,
+                        isScanning = state.isScanning || pendingScanStart != null,
                         boards = state.discoveredBoards,
                         rememberedBoards = rememberedBoards,
                         allRememberedBoards = state.rememberedBoards,

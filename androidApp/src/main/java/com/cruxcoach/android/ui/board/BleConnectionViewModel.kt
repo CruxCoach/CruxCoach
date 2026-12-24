@@ -64,6 +64,7 @@ data class BleConnectionState(
      * to true so no location prompt flashes before the first [checkState].
      */
     val isLocationEnabled: Boolean = true,
+    /** Searching, or about to: the search waits for the last connection to close. */
     val isScanning: Boolean = false,
     val discoveredBoards: List<DiscoveredBoard> = emptyList(),
     val nearbySessions: List<NearbySession> = emptyList(),
@@ -200,6 +201,9 @@ class BleConnectionViewModel @Inject constructor(
     val state: StateFlow<BleConnectionState> = _state.asStateFlow()
     private var pendingBoard: DiscoveredBoard? = null
 
+    /** Searches that wait for the last connection to close; a second one may start as the first is called off. */
+    private val scansStarting = MutableStateFlow(0)
+
     init {
         viewModelScope.safeLaunch(TAG) {
             combine(boardLayerManager.state, bleConnection.connectedBoardBrand) { layers, brand ->
@@ -213,9 +217,8 @@ class BleConnectionViewModel @Inject constructor(
             }
         }
         viewModelScope.safeLaunch(TAG) {
-            bleScanner.isScanning.collect { scanning ->
-                _state.update { it.copy(isScanning = scanning) }
-            }
+            combine(bleScanner.isScanning, scansStarting) { scanning, starting -> scanning || starting > 0 }
+                .collect { searching -> _state.update { it.copy(isScanning = searching) } }
         }
         viewModelScope.safeLaunch(TAG) {
             bleConnection.connectionState.collect { connState ->
@@ -485,7 +488,14 @@ class BleConnectionViewModel @Inject constructor(
     }
 
     fun startScan() {
-        viewModelScope.safeLaunch(TAG) {
+        scanStartJob?.cancel()
+        scanStartJob = viewModelScope.safeLaunch(TAG) { startScanNow() }
+    }
+
+    private suspend fun startScanNow() {
+        // "No boards found" would be wrong here: nothing has been searched yet.
+        scansStarting.update { it + 1 }
+        try {
             // Wait for any pending GATT close to finish before scanning.
             // Android suppresses connectable scan results for a device whose GATT
             // handle is still open — the board won't appear until close() completes.
@@ -499,6 +509,8 @@ class BleConnectionViewModel @Inject constructor(
             }
 
             bleScanner.startScan()
+        } finally {
+            scansStarting.update { it - 1 }
         }
     }
 
@@ -580,8 +592,10 @@ class BleConnectionViewModel @Inject constructor(
     fun startScanWithAutoConnect(preferSelectedBrand: Boolean = true) {
         autoConnectScanJob?.cancel()
         _state.update { it.copy(isAutoConnectScan = true) }
+        scanStartJob?.cancel()
         autoConnectScanJob = viewModelScope.safeLaunch(TAG) {
-            startScan()
+            // The wait for a board counts from the search, not from the tap.
+            startScanNow()
             val boards = awaitBoardsForAutoConnect()
             val s = _state.value
             // Bail out if state changed during the wait: user disconnected the
@@ -607,6 +621,7 @@ class BleConnectionViewModel @Inject constructor(
     }
 
     fun stopScan() {
+        scanStartJob?.cancel()
         autoConnectScanJob?.cancel()
         _state.update { it.copy(isAutoConnectScan = false) }
         bleScanner.stopScan()
@@ -619,9 +634,7 @@ class BleConnectionViewModel @Inject constructor(
     /** Stop discovery owned by a dismissed picker, without interrupting a
      * connect or the post-connect controller-capacity probe. */
     fun onConnectionSheetDismissed() {
-        if (_state.value.connectionState == ConnectionState.DISCONNECTED &&
-            bleScanner.isScanning.value
-        ) {
+        if (_state.value.connectionState == ConnectionState.DISCONNECTED && _state.value.isScanning) {
             stopScan()
         }
         // A failed direct attempt is about this moment, not about the board:
@@ -647,6 +660,7 @@ class BleConnectionViewModel @Inject constructor(
     fun connectToBoard(board: DiscoveredBoard, maxAttempts: Int = DEFAULT_CONNECT_ATTEMPTS) {
         if (bleConnection.connectionState.value != ConnectionState.DISCONNECTED) return
         pendingBoard = board
+        scanStartJob?.cancel()
         bleScanner.stopScan()
         bleConnection.connect(board.withKnownCapacity(), maxAttempts)
     }
@@ -788,6 +802,7 @@ class BleConnectionViewModel @Inject constructor(
     private var disconnectTimeoutJob: Job? = null
     private var autoConnectJob: Job? = null
     private var autoConnectScanJob: Job? = null
+    private var scanStartJob: Job? = null
     private var directReconnectJob: Job? = null
     private var disconnectCooldownUntil = 0L
     /** Set after accepting a remote disconnect — suppresses the dialog until next connect. */

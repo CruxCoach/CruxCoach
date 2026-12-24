@@ -453,6 +453,21 @@ internal fun quantumRefreshFailureRequiresDisconnect(
     connectedBrand: BoardBrand?,
 ): Boolean = currentGattMatches && connectedBrand == BoardBrand.QUANTUM
 
+/**
+ * Whether the last chunk of a frame asks for an answer although the link writes without one.
+ *
+ * Without an answer Android only knows that it handed the bytes over, so a board whose service
+ * is gone from a live link (a relay phone that stopped sharing, a closed simulator) took every
+ * climb as "sent". A characteristic that offers both kinds of write has to answer, and one
+ * answer per frame is enough: the chunks before it travel in order.
+ */
+internal fun lastChunkAsksForAnswer(writeType: Int, characteristicProperties: Int): Boolean =
+    writeType == BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE &&
+        (characteristicProperties and BluetoothGattCharacteristic.PROPERTY_WRITE) != 0
+
+/** ATT "Invalid Handle" and "Attribute Not Found": what was written to does not exist any more. */
+internal fun meansServiceIsGone(status: Int): Boolean = status == 0x01 || status == 0x0A
+
 /** Gap the Kilter app leaves between chunks to a write-only LED box. */
 internal const val AURORA_WRITE_ONLY_CHUNK_DELAY_MS = 100L
 
@@ -654,6 +669,8 @@ class BoardBleConnection(
     private var serviceDiscoveryGatt: BluetoothGatt? = null
     private var serviceDiscoveryHandledGatt: BluetoothGatt? = null
     private var mtuRequestGatt: BluetoothGatt? = null
+    /** The GATT object whose radio link came up; an attempt called off before that has no end to wait for. */
+    private var linkUpGatt: BluetoothGatt? = null
     private var negotiatedMtu: Int = DEFAULT_ATT_MTU
     /** What this link last put on a Shiny Wall (variant + state vector), so
      *  editor and game updates can send only the holds that change. Null
@@ -663,6 +680,8 @@ class BoardBleConnection(
     private var writeCharacteristic: BluetoothGattCharacteristic? = null
     /** Default gap between chunks for this link; see [auroraWritePacingMs]. */
     private var writePacingMs = 0L
+    /** The board offers writes with an answer but refuses them; see [writeLastChunk]. */
+    private var refusesAnswers = false
     /** Completed [writeChunks] calls; with [animationFrameWrite] it tells whether
      *  the wall shows an LED-animation frame. Written under [writeMutex]. */
     private var writeCount = 0L
@@ -689,6 +708,9 @@ class BoardBleConnection(
 
     /** The GATT whose services are being re-read after onServiceChanged, if any. */
     @Volatile private var serviceRecheckGatt: BluetoothGatt? = null
+
+    /** Completed with the status of that re-read. */
+    private var serviceRecheckResult: CompletableDeferred<Int>? = null
 
     private fun dropAfterServiceLoss(detail: String) {
         Log.w(TAG, "Board service gone from a live link ($detail) — disconnecting")
@@ -1189,21 +1211,52 @@ class BoardBleConnection(
                     alreadyHandled = serviceDiscoveryHandledGatt === currentGatt,
                 )
             ) return@postDelayed
-            val expectedWrite = if (_connectedBoardBrand.value == BoardBrand.QUANTUM) {
-                (currentGatt.getService(BoardBleUuids.QUANTUM_SERVICE)
-                    ?: currentGatt.getService(BoardBleUuids.QUANTUM_SERVICE_OLD))
-                    ?.getCharacteristic(BoardBleUuids.QUANTUM_WRITE_CHAR)
-            } else if (_connectedBoardBrand.value == BoardBrand.SHINYWALL) {
-                findCharacteristicInServices(currentGatt.services, BoardBleUuids.SHINY_WALL_WRITE_CHAR)
-            } else {
-                currentGatt.getService(BoardBleUuids.DATA_TRANSFER_SERVICE)
-                    ?.getCharacteristic(BoardBleUuids.DATA_TRANSFER_CHAR)
-            }
-            if (expectedWrite != null) {
+            if (boardWriteCharacteristic(currentGatt) != null) {
                 Log.w(TAG, "service discovery callback missing; completing from populated GATT services")
                 gattCallback.onServicesDiscovered(currentGatt, BluetoothGatt.GATT_SUCCESS)
             }
         }, SERVICE_DISCOVERY_CALLBACK_FALLBACK_MS)
+    }
+
+    /** The characteristic climbs are written to on the connected kind of board; null without its service. */
+    private fun boardWriteCharacteristic(gatt: BluetoothGatt): BluetoothGattCharacteristic? =
+        when (_connectedBoardBrand.value) {
+            BoardBrand.QUANTUM ->
+                (gatt.getService(BoardBleUuids.QUANTUM_SERVICE) ?: gatt.getService(BoardBleUuids.QUANTUM_SERVICE_OLD))
+                    ?.getCharacteristic(BoardBleUuids.QUANTUM_WRITE_CHAR)
+            BoardBrand.SHINYWALL -> findCharacteristicInServices(gatt.services, BoardBleUuids.SHINY_WALL_WRITE_CHAR)
+            else -> gatt.getService(BoardBleUuids.DATA_TRANSFER_SERVICE)?.getCharacteristic(BoardBleUuids.DATA_TRANSFER_CHAR)
+        }
+
+    /**
+     * Reads the services of a live link again after the peer announced a change, and leaves the
+     * link when the board's own is gone. Under [writeMutex]: while the services are read Android
+     * has none, and the answer to a write under way would get lost.
+     */
+    @SuppressLint("MissingPermission")
+    private suspend fun recheckBoardServiceLocked(changed: BluetoothGatt) {
+        if (gatt !== changed || isGattClosed(changed) || _connectionState.value != ConnectionState.CONNECTED) return
+        val result = CompletableDeferred<Int>()
+        serviceRecheckResult = result
+        serviceRecheckGatt = changed
+        val queued = try {
+            changed.discoverServices()
+        } catch (e: SecurityException) {
+            false
+        }
+        val status = if (queued) withTimeoutOrNull(WRITE_TIMEOUT_MS) { result.await() } else null
+        if (serviceRecheckGatt === changed) serviceRecheckGatt = null
+        if (serviceRecheckResult === result) serviceRecheckResult = null
+        if (gatt !== changed || isGattClosed(changed)) return
+        val found = if (status == BluetoothGatt.GATT_SUCCESS) boardWriteCharacteristic(changed) else null
+        if (found == null) {
+            dropAfterServiceLoss(if (queued) "status=$status" else "rediscovery could not be queued")
+            return
+        }
+        Log.i(TAG, "Service change re-check: board service still present")
+        // Rediscovery made new characteristic objects; answers to writes come for those.
+        writeCharacteristic?.let { found.writeType = it.writeType }
+        writeCharacteristic = found
     }
 
     @SuppressLint("MissingPermission")
@@ -1393,6 +1446,7 @@ class BoardBleConnection(
                         Log.w(TAG, "Ignoring STATE_CONNECTED during user disconnect")
                         return
                     }
+                    linkUpGatt = gatt
                     // Don't set CONNECTED yet — wait for onServicesDiscovered to find
                     // the write characteristic. Otherwise auto-send races with service
                     // discovery and fails because writeCharacteristic is still null.
@@ -1440,7 +1494,6 @@ class BoardBleConnection(
             }
         }
 
-        @SuppressLint("MissingPermission")
         /**
          * The remote GATT table changed under a live link.
          *
@@ -1449,51 +1502,19 @@ class BoardBleConnection(
          * phones survives — cancelConnection() from the server side does not drop a link the
          * other phone opened — so no disconnect ever arrives and the link watchdog, which
          * looks at the link, sees nothing wrong. The guest stayed "connected" to a service
-         * that no longer existed. Look again, and leave if the board service is gone.
+         * that no longer existed. Look again, and leave if the board service is gone. A send
+         * that is under way finishes first.
          */
         override fun onServiceChanged(gatt: BluetoothGatt) {
-            if (this@BoardBleConnection.gatt !== gatt || isGattClosed(gatt)) return
-            if (_connectionState.value != ConnectionState.CONNECTED) return
+            if (this@BoardBleConnection.gatt !== gatt || isGattClosed(gatt) || !isLinkUp()) return
             Log.i(TAG, "onServiceChanged — re-checking the board service")
-            serviceRecheckGatt = gatt
-            val queued = try {
-                gatt.discoverServices()
-            } catch (e: SecurityException) {
-                false
-            }
-            if (!queued) {
-                serviceRecheckGatt = null
-                dropAfterServiceLoss("rediscovery could not be queued")
-            }
+            scope.launch { writeMutex.withLock { recheckBoardServiceLocked(gatt) } }
         }
 
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
             if (serviceRecheckGatt === gatt) {
                 serviceRecheckGatt = null
-                if (this@BoardBleConnection.gatt !== gatt || isGattClosed(gatt)) return
-                val shinyWrite = if (_connectedBoardBrand.value == BoardBrand.SHINYWALL) {
-                    findCharacteristicInServices(gatt.services, BoardBleUuids.SHINY_WALL_WRITE_CHAR)
-                } else null
-                val stillThere = status == BluetoothGatt.GATT_SUCCESS && (
-                    gatt.getService(BoardBleUuids.DATA_TRANSFER_SERVICE)
-                        ?.getCharacteristic(BoardBleUuids.DATA_TRANSFER_CHAR) != null ||
-                        gatt.getService(BoardBleUuids.QUANTUM_SERVICE) != null ||
-                        gatt.getService(BoardBleUuids.QUANTUM_SERVICE_OLD) != null ||
-                        shinyWrite != null
-                    )
-                if (stillThere) {
-                    Log.i(TAG, "Service change re-check: board service still present")
-                    // Rediscovery invalidates the old characteristic objects.
-                    gatt.getService(BoardBleUuids.DATA_TRANSFER_SERVICE)
-                        ?.getCharacteristic(BoardBleUuids.DATA_TRANSFER_CHAR)
-                        ?.let { writeCharacteristic = it }
-                    shinyWrite?.let {
-                        it.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
-                        writeCharacteristic = it
-                    }
-                } else {
-                    dropAfterServiceLoss("status=$status")
-                }
+                serviceRecheckResult?.complete(status)
                 return
             }
             if (!serviceDiscoveryCompletionAllowed(
@@ -1509,25 +1530,20 @@ class BoardBleConnection(
             // Log.i so the R8 Log.d/v stripping rule doesn't erase the diagnostic marker.
             Log.i(TAG, "onServicesDiscovered status=$status services=${gatt.services.size}")
             if (status == BluetoothGatt.GATT_SUCCESS) {
-                val service = gatt.getService(BoardBleUuids.DATA_TRANSFER_SERVICE)
-                writeCharacteristic = if (_connectedBoardBrand.value == BoardBrand.QUANTUM) {
-                    val quantumService = gatt.getService(BoardBleUuids.QUANTUM_SERVICE)
-                        ?: gatt.getService(BoardBleUuids.QUANTUM_SERVICE_OLD)
-                    quantumService?.getCharacteristic(BoardBleUuids.QUANTUM_WRITE_CHAR)?.also {
+                writeCharacteristic = boardWriteCharacteristic(gatt)?.also {
+                    if (_connectedBoardBrand.value == BoardBrand.QUANTUM) {
                         // eWalls 2.0.14 treats Quantum as a framed binary
                         // protocol: every complete command is a single GATT
                         // write-with-response. WRITE_NO_RESPONSE plus 15-byte
                         // fragments is transport-successful but the controller
                         // discards those partial protocol frames.
                         it.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
-                    }
-                } else if (_connectedBoardBrand.value == BoardBrand.SHINYWALL) {
-                    findCharacteristicInServices(gatt.services, BoardBleUuids.SHINY_WALL_WRITE_CHAR)?.also {
+                    } else if (_connectedBoardBrand.value == BoardBrand.SHINYWALL) {
                         // Always with response, like the controller's own app.
                         it.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
                         Log.i(TAG, "Shiny Wall write characteristic in ${it.service?.uuid} properties=${it.properties}")
                     }
-                } else service?.getCharacteristic(BoardBleUuids.DATA_TRANSFER_CHAR)
+                }
                 writePacingMs = writeCharacteristic?.let {
                     auroraWritePacingMs(
                         _connectedBoardBrand.value,
@@ -2052,6 +2068,8 @@ class BoardBleConnection(
         }
 
         gatt = newGatt
+        linkUpGatt = null
+        refusesAnswers = false
         serviceDiscoveryGatt = null
         serviceDiscoveryHandledGatt = null
         mtuRequestGatt = null
@@ -2074,19 +2092,26 @@ class BoardBleConnection(
         }
     }
 
-    /**
-     * Write a single BLE chunk with flow control.
-     * Waits for onCharacteristicWrite callback before returning.
-     */
-    @SuppressLint("MissingPermission")
     private suspend fun writeChunk(
         currentGatt: BluetoothGatt,
         characteristic: BluetoothGattCharacteristic,
         chunk: ByteArray
-    ): Boolean {
+    ): Boolean = writeChunkForStatus(currentGatt, characteristic, chunk) == BluetoothGatt.GATT_SUCCESS
+
+    /**
+     * Write a single BLE chunk with flow control.
+     * Waits for onCharacteristicWrite callback before returning its status;
+     * null when the chunk never went out or its link is gone.
+     */
+    @SuppressLint("MissingPermission")
+    private suspend fun writeChunkForStatus(
+        currentGatt: BluetoothGatt,
+        characteristic: BluetoothGattCharacteristic,
+        chunk: ByteArray
+    ): Int? {
         // A long cleaning frame may span a disconnect/reconnect. Never write
         // remaining chunks to a retired link or let its timeout retire a new one.
-        if (gatt !== currentGatt || writeCharacteristic !== characteristic) return false
+        if (gatt !== currentGatt || writeCharacteristic !== characteristic) return null
         val deferred = CompletableDeferred<Int>()
         val pending = PendingGattWrite(currentGatt, characteristic, deferred)
         pendingWrite = pending
@@ -2097,7 +2122,7 @@ class BoardBleConnection(
             Log.w(TAG, "writeCharacteristic returned false (not queued)")
             if (pendingWrite === pending) pendingWrite = null
             delay(100)
-            return false
+            return null
         }
 
         val status = withTimeoutOrNull(WRITE_TIMEOUT_MS) { deferred.await() }
@@ -2109,9 +2134,38 @@ class BoardBleConnection(
             // this GATT so a late callback cannot acknowledge a later write on
             // the same characteristic.
             if (gatt === currentGatt) disconnect()
-            return false
+            return null
         }
-        return status == BluetoothGatt.GATT_SUCCESS && gatt === currentGatt
+        if (gatt !== currentGatt) return null
+        // Nothing sent over this link can reach a board any more. Staying "connected" would let
+        // the next climb count as sent.
+        if (meansServiceIsGone(status)) dropAfterServiceLoss("write status=$status")
+        return status
+    }
+
+    /**
+     * The last chunk of a frame, with an answer where the board offers one ([lastChunkAsksForAnswer]).
+     * A board that offers it and then refuses gets the chunk the way it takes the others.
+     */
+    private suspend fun writeLastChunk(
+        currentGatt: BluetoothGatt,
+        characteristic: BluetoothGattCharacteristic,
+        chunk: ByteArray,
+    ): Boolean {
+        if (refusesAnswers || !lastChunkAsksForAnswer(characteristic.writeType, characteristic.properties)) {
+            return writeChunk(currentGatt, characteristic, chunk)
+        }
+        val status = try {
+            characteristic.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+            writeChunkForStatus(currentGatt, characteristic, chunk)
+        } finally {
+            characteristic.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+        } ?: return false
+        if (status == BluetoothGatt.GATT_SUCCESS) return true
+        if (gatt !== currentGatt) return false
+        Log.w(TAG, "The board refuses writes with an answer (status=$status); going on without")
+        refusesAnswers = true
+        return writeChunk(currentGatt, characteristic, chunk)
     }
 
     /**
@@ -2130,7 +2184,8 @@ class BoardBleConnection(
     ): Boolean {
         var written = false
         try {
-            written = writeChunksToLink(chunks, interChunkDelayMs)
+            // An animation frame claims nothing and comes many times a second.
+            written = writeChunksToLink(chunks, interChunkDelayMs, askForAnswer = !keepsWallClimbs)
             return written
         } finally {
             // Cancelled or failed half way, the wall shows nobody knows what.
@@ -2143,6 +2198,7 @@ class BoardBleConnection(
     private suspend fun writeChunksToLink(
         chunks: List<ByteArray>,
         interChunkDelayMs: Long,
+        askForAnswer: Boolean,
     ): Boolean {
         val characteristic = writeCharacteristic ?: return false
         val currentGatt = gatt ?: return false
@@ -2160,7 +2216,11 @@ class BoardBleConnection(
         }
 
         for ((i, chunk) in chunks.withIndex()) {
-            val success = writeChunk(currentGatt, characteristic, chunk)
+            val success = if (askForAnswer && i == chunks.lastIndex) {
+                writeLastChunk(currentGatt, characteristic, chunk)
+            } else {
+                writeChunk(currentGatt, characteristic, chunk)
+            }
             if (!success) {
                 Log.w(TAG, "Write failed at chunk $i/${chunks.size}")
                 return false
@@ -3435,14 +3495,16 @@ class BoardBleConnection(
         if (activeGatt != null) {
             userDisconnecting = true
             pendingClose = CompletableDeferred()
-            val disconnectQueued = runCatching {
+            // An attempt whose link never came up ends without a callback. Waiting for one held
+            // up the next search by the whole safety timeout; a retry closes it at once too.
+            val endWillBeReported = runCatching {
                 activeGatt.disconnect()
-                true
+                linkUpGatt === activeGatt
             }.getOrElse { error ->
                 Log.w(TAG, "GATT disconnect() threw; force-closing", error)
                 false
             }
-            if (!disconnectQueued) {
+            if (!endWillBeReported) {
                 if (userDisconnectGatt === activeGatt) userDisconnectGatt = null
                 closeGatt(activeGatt)
                 userDisconnecting = false
