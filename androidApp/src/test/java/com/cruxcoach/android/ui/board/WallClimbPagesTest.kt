@@ -1,7 +1,9 @@
 package com.cruxcoach.android.ui.board
 
+import androidx.compose.ui.graphics.Color
 import com.cruxcoach.android.ble.WallChoice
 import com.cruxcoach.android.ble.WallClimb
+import com.cruxcoach.data.repository.ClimbWithStats
 import com.cruxcoach.domain.board.BoardBrand
 import com.cruxcoach.domain.board.BoardHold
 import com.cruxcoach.domain.board.HoldRole
@@ -62,6 +64,23 @@ class WallClimbPagesTest {
         assertEquals(WallClimbColor.MAGENTA.argb, (page.lamp as QuantumLampPlan.Light).color)
         assertEquals(WallClimbColor.MAGENTA.argb, page.ghostColor)
         assertTrue(page.oneColour)
+    }
+
+    @Test fun `the picture shows what the wall shows`() {
+        fun stats(climb: WallClimb) = ClimbWithStats(
+            uuid = climb.uuid, layoutId = climb.layoutId, setterUsername = null, name = climb.name, frames = climb.frames,
+            framesCount = 1, difficultyAverage = null, qualityAverage = null, ascensionistCount = null,
+        )
+        val unlit = Color.White
+        assertNull("role colours while it is alone", page(listOf(a), a)?.picture(stats(a), unlit))
+        assertNull("also with the plus on", page(listOf(a), a, plus = true)?.picture(stats(a), unlit))
+        val next = requireNotNull(page(listOf(a), c, plus = true)?.picture(stats(c), unlit))
+        assertEquals("not lit yet", unlit, next.ownColor)
+        assertEquals(setOf(1, 2), next.otherHolds.keys)
+        val both = requireNotNull(page(listOf(a, b), a)?.picture(stats(a), unlit))
+        assertEquals(Color(WallClimbColor.CYAN.argb), both.ownColor)
+        assertEquals(mapOf(3 to Color(WallClimbColor.MAGENTA.argb), 4 to Color(WallClimbColor.MAGENTA.argb)), both.otherHolds)
+        assertNull("another board's climb", page(listOf(a, b), a)?.picture(stats(a).copy(layoutId = 8), unlit))
     }
 
     @Test fun `the lamp of a lit climb turns only that one off`() {

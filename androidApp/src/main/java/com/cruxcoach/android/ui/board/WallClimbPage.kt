@@ -80,7 +80,7 @@ internal data class WallClimbPage(
     val plusOffered: Boolean,
     val plusArmed: Boolean,
     val plusColor: Int?,
-    /** Each climb has one colour in the picture: several are lit, or the plus is on. */
+    /** Each climb has one colour: several are lit, or the plus is on and the next one makes it so. */
     val oneColour: Boolean,
     /** The page's climb in the picture when [oneColour]; null while it is not lit. */
     val ownColor: Int?,
@@ -96,6 +96,8 @@ internal data class WallClimbPage(
     fun picture(climb: ClimbWithStats?, unlit: Color): WallPicture? {
         val uuid = climb?.uuid
         if (!oneColour || uuid == null || climb.brand != lit.first().brand || climb.layoutId != lit.first().layoutId) return null
+        // Still alone on the wall it has its role colours there, with the plus on or off.
+        if (lit.singleOrNull()?.uuid == uuid) return null
         val onPage = uuid == candidate.uuid
         val own = if (onPage) ownColor else lit.firstOrNull { it.uuid == uuid }?.color?.argb
         return WallPicture(
@@ -172,7 +174,7 @@ internal object WallClimbPages {
             lamp = when (action) {
                 is WallLampAction.Off -> QuantumLampPlan.Off(
                     slot = lit.indexOf(here),
-                    color = if (oneColour) requireNotNull(here).color.argb else ALONE,
+                    color = if (lit.size > 1) requireNotNull(here).color.argb else ALONE,
                 )
                 is WallLampAction.No -> QuantumLampPlan.NoFit(color?.argb)
                 WallLampAction.Alone, is WallLampAction.Light -> QuantumLampPlan.Light(
