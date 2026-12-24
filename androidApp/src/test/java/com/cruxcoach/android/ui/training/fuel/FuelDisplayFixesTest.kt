@@ -23,6 +23,9 @@ import com.cruxcoach.athlete.model.FoodItem
 import com.cruxcoach.athlete.model.FoodLogEntry
 import com.cruxcoach.athlete.model.Meal
 import com.cruxcoach.athlete.model.UnitSystem
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.spyk
 import kotlinx.coroutines.runBlocking
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -30,6 +33,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** Nutrition lines that named another number, unit or language than the rest of the page (#153, "Nutrition"). */
@@ -60,6 +64,34 @@ class FuelDisplayFixesTest : AthleteScreenTest() {
         runBlocking { FoodNames.follow(repo, BlsRepository(context), german = true) }
         assertEquals("Banane roh", repo.foodItem("bls:F503100")!!.name)
         assertEquals("My banana", repo.foodLog(day).first { it.id == "e2" }.name)
+    }
+
+    @Test
+    fun `the table is asked once per food and what the athlete does meanwhile stays`() {
+        val day = service.today().toString()
+        fun entry(id: String) = FoodLogEntry(id, day, 1, Meal.LUNCH, foodItemId = "bls:F503100", name = "Banane roh", amountG = 120.0)
+        val recipe = Recipe("Brei", 1, listOf(Recipe.Ingredient("bls:F503100", "Banane roh", 100.0, kcalPer100 = 79.0)))
+        repo.saveFoodItem(FoodItem("bls:F503100", "Banane roh", kcalPer100 = 79.0, source = BlsRepository.SOURCE))
+        for (n in 1..5) repo.saveFoodLog(entry("e$n"))
+        repo.saveRecipe("dish", recipe)
+        repo.saveRecipe("gone", recipe.copy(name = "Kuchen"))
+        // While the names are looked up, the athlete deletes an entry and a recipe and changes an amount.
+        val table = spyk(BlsRepository(context))
+        coEvery { table.food("F503100") } coAnswers {
+            repo.deleteFoodLog("e2")
+            repo.saveFoodLog(entry("e3").copy(amountG = 200.0))
+            repo.deleteFoodItem("gone")
+            callOriginal()
+        }
+
+        runBlocking { FoodNames.follow(repo, table, german = false) }
+
+        coVerify(exactly = 1) { table.food(any()) }
+        assertEquals(mapOf("e1" to 120.0, "e3" to 200.0, "e4" to 120.0, "e5" to 120.0), repo.foodLog(day).associate { it.id to it.amountG })
+        assertEquals(setOf("Banana raw"), repo.foodLog(day).map { it.name }.toSet())
+        assertEquals("Banana raw", repo.recipe("dish")!!.ingredients.single().name)
+        assertNull(repo.recipe("gone"))
+        assertNull(repo.foodItem("gone"))
     }
 
     @Test
