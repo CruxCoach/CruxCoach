@@ -78,7 +78,12 @@ class TourSpotlightTapTest {
         show(onNext = {})
         compose.mainClock.autoAdvance = false
         running = true
-        compose.mainClock.advanceTimeBy(100)
+        // With the clock held, the change composes only frame by frame; a tap before that would meet no tour at all.
+        repeat(5) {
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeByFrame()
+        }
+        compose.onNodeWithTag("tour_hint").assertExists()
         compose.onNodeWithTag("climb").performTouchInput { click() }
         compose.mainClock.advanceTimeBy(100)
         assertEquals(1, taps)
