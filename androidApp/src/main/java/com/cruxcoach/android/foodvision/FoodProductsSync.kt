@@ -47,7 +47,7 @@ class FoodProductsSync @Inject constructor(
 
     suspend fun sync(): Result = lock.withLock {
         withContext(Dispatchers.IO) {
-            if (products.bytesOnDisk() == 0L) return@withContext Result.Skipped
+            if (!products.isUnpacked()) return@withContext Result.Skipped
             val now = System.currentTimeMillis()
             if (!shouldCheck(now, prefs.getLong(KEY_LAST_CHECK, 0L), isMetered())) return@withContext Result.Skipped
             prefs.edit { putLong(KEY_LAST_CHECK, now) }

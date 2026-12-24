@@ -84,6 +84,7 @@ class OffRepository @Inject constructor(@ApplicationContext private val context:
             if (have != null && (bundled.isEmpty() || !isOlder(have, bundled))) {
                 fts = meta(existing, KEY_FTS) == "1"
                 db = existing
+                dropLeftovers()
                 _state.value = State.Ready(have)
                 return true
             }
@@ -141,8 +142,19 @@ class OffRepository @Inject constructor(@ApplicationContext private val context:
         scope.launch { ensureReady() }
     }
 
-    /** Size of the unpacked database on disk. */
-    fun bytesOnDisk(): Long = context.getDatabasePath(DB_NAME).takeIf { it.exists() }?.length() ?: 0L
+    /** True once the database is in place; what a running or interrupted build has written does not count. */
+    fun isUnpacked(): Boolean = context.getDatabasePath(DB_NAME).length() > 0L
+
+    /** Space the product data takes: the database, and what a build left behind when the app was ended in the middle. */
+    fun bytesOnDisk(): Long = context.getDatabasePath(DB_NAME).length() + leftovers().sumOf { it.length() }
+
+    private fun leftovers(): List<File> {
+        val tmp = context.getDatabasePath("$DB_NAME.tmp")
+        return listOf(tmp, File(tmp.path + "-journal"), File(context.cacheDir, PACKED_NAME))
+    }
+
+    /** Only under [mutex]: a running build writes these files. */
+    private fun dropLeftovers() = leftovers().forEach { it.delete() }
 
     /** Deletes the unpacked database; the next search builds it again from the APK. */
     suspend fun remove() = mutex.withLock {
@@ -150,6 +162,7 @@ class OffRepository @Inject constructor(@ApplicationContext private val context:
             db?.close()
             db = null
             context.deleteDatabase(DB_NAME)
+            dropLeftovers()
             _state.value = State.Missing
         }
     }
@@ -260,7 +273,7 @@ class OffRepository @Inject constructor(@ApplicationContext private val context:
         ZstdNative.hashCode()
         val target = context.getDatabasePath(DB_NAME)
         target.parentFile?.mkdirs()
-        val packed = File(context.cacheDir, "off_products.db.zst")
+        val packed = File(context.cacheDir, PACKED_NAME)
         val tmp = File(target.parentFile, "$DB_NAME.tmp")
         try {
             context.assets.open(ASSET).use { input -> packed.outputStream().use { input.copyTo(it) } }
@@ -341,6 +354,8 @@ class OffRepository @Inject constructor(@ApplicationContext private val context:
         const val ASSET = "fuel/off_products.db.zst"
         const val VERSION_ASSET = "fuel/off_products.version"
         const val DB_NAME = "off_products.db"
+        /** The asset's copy in the cache while it is unpacked. */
+        private const val PACKED_NAME = "off_products.db.zst"
         /** food_item.source for Open Food Facts products; their id is "off:" + barcode. */
         const val SOURCE = "off"
         private const val KEY_VERSION = "version"
