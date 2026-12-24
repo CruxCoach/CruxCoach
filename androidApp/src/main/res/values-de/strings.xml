@@ -946,8 +946,9 @@
     <string name="payment_zap_title_private">Lightning-Geschenk</string>
     <string name="payment_zap_title_public">Lightning Zap</string>
     <string name="payment_zap_amount">Betrag in Sats:</string>
-    <string name="payment_zap_message_private">Nachricht (optional, verschlüsselt)</string>
-    <string name="payment_zap_message_public">Nachricht (optional, öffentlich)</string>
+    <string name="payment_zap_message">Nachricht</string>
+    <string name="payment_zap_message_private">Optional, verschlüsselt</string>
+    <string name="payment_zap_message_public">Optional, öffentlich</string>
     <string name="payment_open">Öffnen</string>
     <string name="payment_invoice_title">Lightning-Rechnung</string>
     <string name="payment_invoice_qr">QR-Code der Lightning-Rechnung</string>
@@ -2598,6 +2599,8 @@
     <string name="history_empty_body">Geschickte Boulder erscheinen hier, sobald du sie kletterst.</string>
     <string name="history_backup_local_only">Nur auf diesem Gerät gespeichert — nicht im Backup enthalten.</string>
     <string name="history_subtitle">Zuletzt ans Board gesendet</string>
+    <string name="history_retention_off">Aus</string>
+    <string name="history_retention_days">%1$d Tage</string>
     <string name="history_delete_title">Einträge löschen</string>
     <string name="cd_navigate_back">Zurück</string>
     <string name="cd_clear_selection">Auswahl löschen</string>
@@ -3792,6 +3795,7 @@
     <string name="cd_climb_log_status_sent">Bei diesem Winkel geschafft</string>
     <string name="cd_climb_log_status_tried">Bei diesem Winkel versucht, noch nicht geschafft</string>
     <string name="cd_climb_log_status_sent_elsewhere">Geschafft bei %1$s, bei diesem Winkel noch nicht</string>
+    <string name="cd_climb_log_status_tried_elsewhere">Versucht bei %1$s, bei diesem Winkel noch nichts geloggt</string>
     <string name="board_detail_other_angles_sent">Geschafft bei %1$s</string>
     <string name="board_detail_other_angles_tried">Versucht bei %1$s</string>
     <string name="board_detail_other_angles_both">Geschafft bei %1$s · versucht bei %2$s</string>

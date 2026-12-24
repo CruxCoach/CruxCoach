@@ -308,10 +308,12 @@ fun WorkoutPlayerScreen(
 
     if (typing) {
         val catalog by produceState(com.cruxcoach.athlete.catalog.ExerciseCatalog.EMPTY) { value = viewModel.catalog() }
+        val injuries by produceState(emptyList<com.cruxcoach.athlete.model.Injury>()) { value = viewModel.injuries() }
         com.cruxcoach.android.ui.training.workouts.WorkoutTextSheet(
             catalog = catalog,
             units = state.profile.units,
             title = stringResource(R.string.trw_typed_title),
+            injuries = injuries,
             onDismiss = { typing = false },
             onApply = { result -> typing = false; viewModel.addTyped(result) },
         )

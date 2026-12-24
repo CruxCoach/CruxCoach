@@ -71,4 +71,14 @@ class ClimbStatusAtAngleQueryTest {
 
         assertEquals(mapOf("two-angles" to setOf(25, 40)), repo.getUserSentClimbAngles())
     }
+
+    @Test fun `the tried angles list every angle a climb was tried at, and no sends`() {
+        attempt("b1", "two-angles", 40)
+        attempt("b2", "two-angles", 25)
+        attempt("b3", "two-angles", 40)
+        send("s1", "two-angles", 50)
+        send("s2", "only-sent", 40)
+
+        assertEquals(mapOf("two-angles" to setOf(25, 40)), repo.getUserTriedClimbAngles())
+    }
 }

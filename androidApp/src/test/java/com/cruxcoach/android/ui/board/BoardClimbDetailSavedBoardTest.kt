@@ -67,6 +67,9 @@ class BoardClimbDetailSavedBoardTest {
     private val image10 = BoardImage(1, 10, 1, 1, "10.png")
     private val image8 = BoardImage(2, 8, 1, 1, "8.png")
 
+    /** Ended before Main goes away ([endViewModels]). */
+    private val built = mutableListOf<androidx.lifecycle.ViewModel>()
+
     @Before
     fun setUp() {
         Dispatchers.setMain(dispatcher)
@@ -116,8 +119,7 @@ class BoardClimbDetailSavedBoardTest {
 
     @After
     fun tearDown() {
-        // Let the IO tail of the load resume while Main is still installed.
-        Thread.sleep(200)
+        endViewModels(built)
         Dispatchers.resetMain()
     }
 
@@ -145,7 +147,7 @@ class BoardClimbDetailSavedBoardTest {
         ledEffectsController = mockk(relaxed = true),
         playbackCoordinator = mockk(relaxed = true),
         context = mockk<Context>(relaxed = true),
-    )
+    ).also { built += it }
 
     @Test
     fun savedSizeChange_redrawsTheWallWithoutReloadingTheClimb() = runTest {

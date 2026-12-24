@@ -1,5 +1,6 @@
 package com.cruxcoach.android.data
 
+import com.cruxcoach.android.ui.board.endScope
 import com.cruxcoach.android.ble.BoardBleConnection
 import com.cruxcoach.android.ble.ConnectionState
 import com.cruxcoach.android.ble.ClimbBleAdvertiser
@@ -19,7 +20,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -75,11 +75,11 @@ class SessionQueueManagerTest {
 
     @After
     fun tearDown() {
-        // Cancel the manager's scope BEFORE resetMain so any in-flight `withContext`
+        // End the manager's scope BEFORE resetMain so any in-flight `withContext`
         // hops (notably state.collect → withContext(Dispatchers.IO) at line 106)
         // don't resume onto a torn-down Main and leak as UncaughtExceptionsBeforeTest
         // into the next test in the same JVM.
-        managerScope.cancel()
+        endScope(managerScope)
         Dispatchers.resetMain()
     }
 

@@ -58,6 +58,9 @@ class BoardLogbookHeatmapReadTest {
     private val mostAtOnce = AtomicInteger()
     private val rowsRead = AtomicInteger()
 
+    /** Ended before Main goes away ([endViewModels]). */
+    private val built = mutableListOf<androidx.lifecycle.ViewModel>()
+
     @Before
     fun setUp() {
         Dispatchers.setMain(dispatcher)
@@ -93,7 +96,7 @@ class BoardLogbookHeatmapReadTest {
 
     @After
     fun tearDown() {
-        Thread.sleep(400)
+        endViewModels(built)
         Dispatchers.resetMain()
     }
 
@@ -113,7 +116,7 @@ class BoardLogbookHeatmapReadTest {
         ownClimbPublisher = ownClimbPublisher,
         context = context,
         holdTypeAssets = mockk(relaxed = true),
-    )
+    ).also { built += it }
 
     /**
      * The statistics and the first heat ("My sends") are computed when the model starts. With the test's

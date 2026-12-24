@@ -947,8 +947,9 @@
     <string name="payment_zap_title_private">Lightning gift</string>
     <string name="payment_zap_title_public">Lightning zap</string>
     <string name="payment_zap_amount">Amount in sats:</string>
-    <string name="payment_zap_message_private">Message (optional, encrypted)</string>
-    <string name="payment_zap_message_public">Message (optional, public)</string>
+    <string name="payment_zap_message">Message</string>
+    <string name="payment_zap_message_private">Optional, encrypted</string>
+    <string name="payment_zap_message_public">Optional, public</string>
     <string name="payment_open">Open</string>
     <string name="payment_invoice_title">Lightning invoice</string>
     <string name="payment_invoice_qr">Lightning invoice QR code</string>
@@ -2601,6 +2602,8 @@
     <string name="history_empty_body">Sent boulders appear here once you climb them.</string>
     <string name="history_backup_local_only">Saved only on this device — not included in the backup.</string>
     <string name="history_subtitle">Recently sent to the board</string>
+    <string name="history_retention_off">Off</string>
+    <string name="history_retention_days">%1$d days</string>
     <string name="history_delete_title">Delete entries</string>
     <string name="cd_navigate_back">Back</string>
     <string name="cd_clear_selection">Clear selection</string>
@@ -3797,6 +3800,7 @@
     <string name="cd_climb_log_status_sent">Sent at this angle</string>
     <string name="cd_climb_log_status_tried">Tried at this angle, not sent yet</string>
     <string name="cd_climb_log_status_sent_elsewhere">Sent at %1$s, not yet at this angle</string>
+    <string name="cd_climb_log_status_tried_elsewhere">Tried at %1$s, nothing logged at this angle yet</string>
     <string name="board_detail_other_angles_sent">Sent at %1$s</string>
     <string name="board_detail_other_angles_tried">Tried at %1$s</string>
     <string name="board_detail_other_angles_both">Sent at %1$s · tried at %2$s</string>

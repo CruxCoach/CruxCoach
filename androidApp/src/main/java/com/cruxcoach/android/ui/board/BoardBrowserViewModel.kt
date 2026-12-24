@@ -678,6 +678,9 @@ class BoardBrowserViewModel @Inject constructor(
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.Eagerly, sessionManager.state.value.isActive)
 
+    /** Every angle each climb was sent at, and every angle it was tried at. */
+    private class LogAngles(val sent: Map<String, Set<Int>>, val tried: Map<String, Set<Int>>)
+
     /** The browser's status buckets at one wall [angle]. [attempted] excludes
      *  [sent] (the query's `EXCEPT`), so the buckets stay disjoint. */
     private class StatusSets(val angle: Int, val sent: Set<String>, val attempted: Set<String>) {
@@ -706,10 +709,10 @@ class BoardBrowserViewModel @Inject constructor(
     // drops them after a new log.
     @Volatile
     private var statusSets: StatusSets? = null
-    // Angles each climb was sent at, canonicalised (aliases merged), for the rows' "sent at another angle" badge
-    // (#120). Angle-independent; dropped together with statusSets after a new log.
+    // Angles each climb was sent and tried at, canonicalised (aliases merged), for the rows' badge of another
+    // angle (#120). Angle-independent; dropped together with statusSets after a new log.
     @Volatile
-    private var sentAnglesByClimb: Map<String, Set<Int>>? = null
+    private var logAnglesByClimb: LogAngles? = null
     // The rows' own-log lookup built from the two caches above; reused while its angle is browsed.
     @Volatile
     private var logLookup: ClimbLogLookup? = null
@@ -1119,7 +1122,7 @@ class BoardBrowserViewModel @Inject constructor(
         // Invalidate caches so new ascents/bids + ignore-toggles are picked up
         // (the rows' own-log badges read the same logs: #120)
         statusSets = null
-        sentAnglesByClimb = null
+        logAnglesByClimb = null
         logLookup = null
         lastClimbedStale = true
         hiddenLoaded = false
@@ -1560,17 +1563,21 @@ class BoardBrowserViewModel @Inject constructor(
     }
 
     /** The rows' own-log lookup at [angle] (#120): the status sets of that angle, shared with the status filter,
-     *  plus the angles each climb was sent at. Cached like the sets and dropped with them after a log. */
+     *  plus the angles each climb was sent and tried at. Cached like the sets and dropped with them after a log. */
     private suspend fun ensureLogLookup(angle: Int): ClimbLogLookup {
         logLookup?.takeIf { it.angle == angle }?.let { return it }
         val status = ensureStatusLoaded(angle)
-        val sentAngles = sentAnglesByClimb ?: PerfLogger.traceQuery("getUserSentClimbAngles") {
-            sentAnglesByCanonicalClimb(
-                personalBoardRepo.getUserSentClimbAngles(),
-                boardRepository::canonicalizeClimbUuids,
+        val angles = logAnglesByClimb ?: PerfLogger.traceQuery("getUserSentAndTriedClimbAngles") {
+            LogAngles(
+                sent = logAnglesByCanonicalClimb(
+                    personalBoardRepo.getUserSentClimbAngles(), boardRepository::canonicalizeClimbUuids,
+                ),
+                tried = logAnglesByCanonicalClimb(
+                    personalBoardRepo.getUserTriedClimbAngles(), boardRepository::canonicalizeClimbUuids,
+                ),
             )
-        }.also { sentAnglesByClimb = it }
-        return ClimbLogLookup(angle, status.sent, status.attempted, sentAngles).also { logLookup = it }
+        }.also { logAnglesByClimb = it }
+        return ClimbLogLookup(angle, status.sent, status.attempted, angles.sent, angles.tried).also { logLookup = it }
     }
 
     /** [ensureLogLookup], or null when the logbook cannot be read: a row badge must never cost the list. */

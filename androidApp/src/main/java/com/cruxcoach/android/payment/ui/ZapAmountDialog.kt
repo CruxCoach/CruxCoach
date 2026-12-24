@@ -26,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.cruxcoach.android.R
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
@@ -98,7 +99,7 @@ internal fun ZapAmountDialog(
                             isCustom = true
                         }
                     },
-                    label = { Text(stringResource(R.string.payment_custom_amount)) },
+                    label = { Text(stringResource(R.string.payment_custom_amount), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     enabled = !isSending,
@@ -109,7 +110,9 @@ internal fun ZapAmountDialog(
                 OutlinedTextField(
                     value = message,
                     onValueChange = { message = it },
-                    label = {
+                    label = { Text(stringResource(R.string.payment_zap_message)) },
+                    // Below the field, where it wraps: in the label a large font cut off who can read the message.
+                    supportingText = {
                         Text(
                             stringResource(
                                 if (`private`) R.string.payment_zap_message_private

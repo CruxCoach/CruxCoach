@@ -3,6 +3,7 @@ package com.cruxcoach.android.di
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.lifecycle.ProcessLifecycleOwner
 import com.cruxcoach.android.data.UserPreferences
 import com.cruxcoach.android.data.dataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
@@ -65,6 +66,7 @@ import com.cruxcoach.android.data.SessionQueueManager
 import com.cruxcoach.android.data.SharingConfig
 import com.cruxcoach.android.notification.AppNotificationService
 import com.cruxcoach.android.data.IntensityZoneManager
+import com.cruxcoach.android.ble.BleScanBudget
 import com.cruxcoach.android.ble.BoardBleConnection
 import com.cruxcoach.android.ble.BoardBleScanner
 import com.cruxcoach.android.ble.ClimbBleAdvertiser
@@ -410,8 +412,12 @@ object AppModule {
 
     @Provides
     @Singleton
-    fun provideBoardBleScanner(@ApplicationContext context: Context): BoardBleScanner {
-        return PerfLogger.trace("DI: BoardBleScanner") { BoardBleScanner(context) }
+    fun provideBleScanBudget(): BleScanBudget = BleScanBudget()
+
+    @Provides
+    @Singleton
+    fun provideBoardBleScanner(@ApplicationContext context: Context, budget: BleScanBudget): BoardBleScanner {
+        return PerfLogger.trace("DI: BoardBleScanner") { BoardBleScanner(context, budget) }
     }
 
     @Provides
@@ -465,6 +471,7 @@ object AppModule {
         boardRepository: BoardRepository,
         // Lazy: the sync manager is not needed for the first frame.
         catalogueRevisionSource: dagger.Lazy<CatalogueRevisionSource>,
+        bleConnection: BoardBleConnection,
     ): NearbyPresenceManager {
         return NearbyPresenceManager(
             nearbyClimbScanner,
@@ -474,6 +481,8 @@ object AppModule {
             catalogueRevision = flow { emitAll(catalogueRevisionSource.get().catalogueRevision) }
                 .flowOn(Dispatchers.IO),
             climbChanges = boardRepository.climbChanges(),
+            appState = ProcessLifecycleOwner.get().lifecycle.currentStateFlow,
+            boardLink = bleConnection.connectionState,
         )
     }
 
@@ -533,8 +542,8 @@ object AppModule {
 
     @Provides
     @Singleton
-    fun provideNearbyClimbScanner(@ApplicationContext context: Context): NearbyClimbScanner {
-        return NearbyClimbScanner(context)
+    fun provideNearbyClimbScanner(@ApplicationContext context: Context, budget: BleScanBudget): NearbyClimbScanner {
+        return NearbyClimbScanner(context, budget)
     }
 
     @Provides

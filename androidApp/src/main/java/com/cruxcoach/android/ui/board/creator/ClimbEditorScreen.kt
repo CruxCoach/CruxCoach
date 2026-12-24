@@ -572,14 +572,13 @@ fun ClimbEditorScreen(
                             Text(stringResource(R.string.climb_creator_dup_update_existing))
                         }
                     },
+                    // No row of their own: the dialog wraps the buttons one by one, so none breaks at a large font.
                     dismissButton = {
-                        Row {
-                            TextButton(onClick = viewModel::cancelPublishOnDuplicate) {
-                                Text(stringResource(R.string.climb_creator_dup_continue))
-                            }
-                            TextButton(onClick = { viewModel.confirmPublishWithDuplicate("12x12", autoNoteTemplate) }) {
-                                Text(stringResource(R.string.climb_creator_dup_publish_new))
-                            }
+                        TextButton(onClick = viewModel::cancelPublishOnDuplicate) {
+                            Text(stringResource(R.string.climb_creator_dup_continue))
+                        }
+                        TextButton(onClick = { viewModel.confirmPublishWithDuplicate("12x12", autoNoteTemplate) }) {
+                            Text(stringResource(R.string.climb_creator_dup_publish_new))
                         }
                     },
                 )
