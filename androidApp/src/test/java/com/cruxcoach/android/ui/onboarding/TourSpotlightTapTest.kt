@@ -11,7 +11,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -30,10 +32,16 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /** What a tap reaches while the tour points at a control. */
+@OptIn(ExperimentalTestApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, qualifiers = "de-w411dp-h891dp")
 class TourSpotlightTapTest {
-    @get:Rule val compose = createComposeRule()
+    /** What "remove animations" in the phone's settings sets to 0. */
+    private var durationScale = 1f
+
+    @get:Rule val compose = createComposeRule(object : MotionDurationScale {
+        override val scaleFactor get() = durationScale
+    })
 
     private var taps = 0
     private var next = 0
@@ -59,7 +67,14 @@ class TourSpotlightTapTest {
         compose.waitForIdle()
     }
 
-    @Test fun `a tap on its way as the tour comes up opens the climb, later the tour holds it back`() {
+    @Test fun `a tap on its way as the tour comes up opens the climb, later the tour holds it back`() = tapsAsItComesUp()
+
+    @Test fun `it does so with animations switched off too`() {
+        durationScale = 0f
+        tapsAsItComesUp()
+    }
+
+    private fun tapsAsItComesUp() {
         show(onNext = {})
         compose.mainClock.autoAdvance = false
         running = true

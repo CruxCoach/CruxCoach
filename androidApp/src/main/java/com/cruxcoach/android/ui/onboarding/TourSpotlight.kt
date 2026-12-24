@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.*
@@ -36,6 +37,7 @@ import com.cruxcoach.android.R
 import com.cruxcoach.android.ui.theme.BrandOrange
 import com.cruxcoach.android.ui.theme.OrangeAccent
 import kotlin.math.roundToInt
+import kotlinx.coroutines.withContext
 
 internal enum class TourTarget { BOARD, BLUETOOTH, ANGLE, FILTER, OVERFLOW, CLIMB, PROJECT, LOG, QUICK_ATTEMPT, QUICK_SEND, MENU, BACK, LOGBOOK, EDIT, DELETE }
 
@@ -92,6 +94,11 @@ internal fun TourHost(
 /** How long the spotlight takes to come up: a tap already on its way still reaches what it was meant for. */
 internal const val TOUR_FADE_MS = 500
 
+/** The fade guards a tap, so it also takes its time where the phone has animations switched off. */
+private object FullDuration : MotionDurationScale {
+    override val scaleFactor = 1f
+}
+
 /** Four input shields leave only the real highlighted control and skip action touchable. */
 @Composable
 private fun TourSpotlight(targetsInRoot: List<Rect>, message: Int, onEnd: () -> Unit, onNext: (() -> Unit)?) {
@@ -99,7 +106,7 @@ private fun TourSpotlight(targetsInRoot: List<Rect>, message: Int, onEnd: () -> 
     // The tour starts the moment the catalogue is listed, when the climber may be about to tap a climb. Until the
     // scrim is up nothing of it takes a touch.
     val fade = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { fade.animateTo(1f, tween(TOUR_FADE_MS)) }
+    LaunchedEffect(Unit) { withContext(FullDuration) { fade.animateTo(1f, tween(TOUR_FADE_MS)) } }
     val shielded by remember { derivedStateOf { fade.value >= 1f } }
     val density = LocalDensity.current
     var origin by remember { mutableStateOf(Offset.Zero) }
