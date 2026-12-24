@@ -202,6 +202,8 @@ class MessageTextTest {
         }
         compose.onNodeWithText("The selected message").performTouchInput { longClick(center) }
         compose.waitUntil(5_000) { menu.isShown }
+        // The menu can be there before the frame that lets Back end the selection.
+        compose.waitForIdle()
 
         compose.runOnUiThread { back.onBackPressed() }
         compose.waitUntil(5_000) { !menu.isShown }
@@ -225,6 +227,7 @@ class MessageTextTest {
         }
         compose.onNodeWithText("The selected message").performTouchInput { longClick(center) }
         compose.waitUntil(5_000) { menu.isShown && TextContextMenuKeys.CopyKey in menu.keys() }
+        compose.waitForIdle()
         menu.tap(TextContextMenuKeys.CopyKey)
         compose.waitForIdle()
 
