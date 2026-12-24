@@ -7,10 +7,7 @@ import app.cash.sqldelight.db.SqlDriver
 import app.cash.sqldelight.db.SqlPreparedStatement
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import com.cruxcoach.data.repository.BoardRepositoryImpl
-import com.cruxcoach.data.repository.ClimbSortField
-import com.cruxcoach.data.repository.ClimbTypeFilter
 import com.cruxcoach.data.repository.RelayLookupIndex
-import com.cruxcoach.data.repository.SortDirection
 import com.cruxcoach.db.board.BoardDatabase
 import com.cruxcoach.db.board.Climbs
 import com.cruxcoach.domain.board.FramesBinaryCodec
@@ -118,13 +115,13 @@ class BrandQueryPlanTest {
     }
 
     @Test
-    fun `sharing a board leaves the lists on their own index`() {
+    fun `sharing a board leaves the other queries on their own index`() {
         run("ANALYZE")
-        val before = listPlan()
+        val before = gradedPlan()
         val byBrand = Regex("^SEARCH (climbs|c)\\b.*\\(board_brand=\\?")
         assertFalse(before.any { byBrand.containsMatchIn(it) }, "starts at the brand: $before")
         assertTrue(repo.ensureRelayLookupIndex())
-        assertEquals(before, listPlan())
+        assertEquals(before, gradedPlan())
         assertTrue(hasStatistics("idx_climbs_relay_lookup"))
         assertTrue(hasStatistics("idx_climb_stats_browse"), "the other statistics stay")
     }
@@ -132,23 +129,23 @@ class BrandQueryPlanTest {
     @Test
     fun `an index that was left without statistics gets them once`() {
         run("ANALYZE")
-        val before = listPlan()
+        val before = gradedPlan()
         run(RelayLookupIndex.CREATE_SQL)
-        assertTrue(listPlan().any { "idx_climbs_relay_lookup (board_brand=?" in it }, "the fault this is about")
+        assertTrue(gradedPlan().any { "idx_climbs_relay_lookup (board_brand=?" in it }, "the fault this is about")
 
         val ran = ArrayList<String>()
         val heal = { RelayLookupIndex.addMissingStatistics(::isTrue) { ran += it; run(it) } }
         heal()
-        assertEquals(before, listPlan())
+        assertEquals(before, gradedPlan())
         heal()
         assertEquals(1, ran.size)
     }
 
     @Test
     fun `without any statistics the relay index gets none either`() {
-        val before = listPlan()
+        val before = gradedPlan()
         assertTrue(repo.ensureRelayLookupIndex())
-        assertEquals(before, listPlan())
+        assertEquals(before, gradedPlan())
 
         // Statistics of other tables only: still nothing to go by for the brands.
         run("ANALYZE placements")
@@ -156,14 +153,9 @@ class BrandQueryPlanTest {
         assertFalse(hasStatistics("idx_climbs_relay_lookup"))
     }
 
-    /** A list sorted by grade, which has no index of its own to hold on to. */
-    private fun listPlan(): List<String> = planOf {
-        repo.searchClimbsSorted(
-            angle = 40, layoutId = 10, boardBrand = "tension", minDifficulty = 0.0, maxDifficulty = 100.0,
-            minAscensionists = 0, sortField = ClimbSortField.DIFFICULTY, sortDirection = SortDirection.DESC,
-            limit = 50, offset = 0, climbType = ClimbTypeFilter.ALL, selProductSizeId = 0, hsmExcludedMask = 0L,
-            showUngraded = true,
-        )
+    /** The graded climbs of an angle, a query that leaves the way to SQLite. The lists name their index. */
+    private fun gradedPlan(): List<String> = planOf {
+        repo.forEachGradedFrames(layoutId = 10, boardBrand = "tension", angle = 40, minAscensionists = 0) { _, _ -> }
     }
 
     /** [count] climbs of [brand], each with stats at one of [angles] in turn. */

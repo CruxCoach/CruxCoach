@@ -8,6 +8,9 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.rememberBottomSheetScaffoldState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertIsDisplayed
@@ -22,11 +25,13 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.text.TextLayoutResult
 import com.cruxcoach.android.ui.theme.CruxCoachTheme
 import com.cruxcoach.data.repository.AccessType
 import com.cruxcoach.data.repository.Adjustability
 import com.cruxcoach.domain.board.BoardBrand
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -95,10 +100,12 @@ class MapScreenLayoutTest {
         user: UserPosition?,
         onLocate: () -> Unit,
         onChoose: (MapVenue) -> Unit,
+        inView: VenuesInView = VenuesInView(mapState.filteredVenues.size, mapState.filteredVenues),
+        onPeek: (Int) -> Unit = {},
     ) {
         MapScreenLayout(
             state = mapState,
-            inView = VenuesInView(mapState.filteredVenues.size, mapState.filteredVenues),
+            inView = inView,
             selectedVenue = selected,
             search = MapSearchUi(),
             scaffoldState = rememberBottomSheetScaffoldState(),
@@ -116,7 +123,7 @@ class MapScreenLayoutTest {
             onResetFilters = {},
             onShowNearest = {},
             onOverlayHeight = {},
-            onPeekHeight = { _, _ -> },
+            onPeekHeight = { px, _ -> onPeek(px) },
             userPosition = user,
             onLocateMe = onLocate,
             onChooseBoardAt = onChoose,
@@ -156,6 +163,42 @@ class MapScreenLayoutTest {
         val count = compose.onNode(hasText("1") and hasAnyAncestor(hasTestTag("map_brand_tension")), useUnmergedTree = true)
             .fetchSemanticsNode().boundsInRoot
         assertTrue("$row $name $count", count.top >= name.bottom)
+    }
+
+    @Test
+    @Config(qualifiers = "de-w360dp-h640dp")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `at the largest font the header is whole and as high for every number of places`() {
+        RuntimeEnvironment.setFontScale(2f)
+        var inView by mutableStateOf(VenuesInView(286, venues))
+        var loading by mutableStateOf(false)
+        var peek = 0
+        compose.setContent {
+            CruxCoachTheme {
+                Layout(null, state.copy(locationsLoading = loading), {}, {}, { _, _, _ -> }, null, {}, {}, inView, onPeek = { peek = it })
+            }
+        }
+        fun assertWhole(tag: String) {
+            compose.waitForIdle()
+            val node = compose.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode()
+            val layout = mutableListOf<TextLayoutResult>()
+                .also { node.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(it) }.single()
+            val text = layout.layoutInput.text.text
+            assertFalse("cut off: $text", layout.isLineEllipsized(layout.lineCount - 1))
+        }
+        assertWhole("map_in_view_title")
+        assertWhole("map_in_view_subtitle")
+        val height = peek
+        assertTrue("$height", height > 0)
+        inView = VenuesInView(1, venues.take(1))
+        assertWhole("map_in_view_title")
+        assertWhole("map_in_view_subtitle")
+        assertEquals(height, peek)
+        inView = VenuesInView(0, emptyList())
+        assertWhole("map_in_view_title")
+        assertWhole("map_in_view_subtitle")
+        loading = true
+        assertWhole("map_in_view_title")
     }
 
     @Test

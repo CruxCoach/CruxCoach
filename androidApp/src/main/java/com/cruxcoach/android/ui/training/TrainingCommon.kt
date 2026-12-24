@@ -453,6 +453,8 @@ fun TrainingScaffold(
     bottomBar: @Composable () -> Unit = {},
     /** Fixed under the app bar, e.g. the Workouts | Exercises switch. */
     subHeader: @Composable () -> Unit = {},
+    /** Whether the bar has to cut [title] off, for a page that can show it whole elsewhere. */
+    onTitleCut: (Boolean) -> Unit = {},
     content: @Composable (PaddingValues) -> Unit,
 ) {
     Scaffold(
@@ -465,6 +467,7 @@ fun TrainingScaffold(
                     title = {
                         val style = LocalTextStyle.current
                         androidx.compose.foundation.text.BasicText(title, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            onTextLayout = { onTitleCut(it.isLineEllipsized(0)) },
                             style = style.copy(color = LocalContentColor.current),
                             autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(
                                 minFontSize = style.fontSize * 0.6f, maxFontSize = style.fontSize))

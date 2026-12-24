@@ -44,7 +44,7 @@ class HeatmapBrandScopeTest {
         driver = JdbcSqliteDriver("jdbc:sqlite:${dbFile.absolutePath}")
         BoardDatabase.Schema.create(driver)
         db = BoardDatabase(driver, climbsAdapter = Climbs.Adapter(framesAdapter = framesAdapter))
-        repo = BoardRepositoryImpl(db)
+        repo = BoardRepositoryImpl(db, driver)
     }
 
     @AfterTest

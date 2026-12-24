@@ -216,8 +216,8 @@ class PersonalBoardRepositoryImpl(
         return out
     }
 
-    override fun getUserSendDifficulties(since: String): List<Double> {
-        return database.ascentsQueries.getUserSendDifficulties(since).executeAsList()
+    override fun getUserSendDifficulties(since: String, before: String): List<Double> {
+        return database.ascentsQueries.getUserSendDifficulties(since, before).executeAsList()
             .mapNotNull { it.difficulty_average }
     }
 
@@ -514,8 +514,8 @@ class PersonalBoardRepositoryImpl(
         }
     }
 
-    override fun getUserBidDifficulties(since: String): List<Double> {
-        return database.bidsQueries.getUserBidDifficulties(since).executeAsList()
+    override fun getUserBidDifficulties(since: String, before: String): List<Double> {
+        return database.bidsQueries.getUserBidDifficulties(since, before).executeAsList()
             .mapNotNull { it.difficulty_average }
     }
 

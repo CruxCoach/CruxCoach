@@ -937,7 +937,7 @@
     <string name="payment_kofi_title">Ko-fi</string>
     <string name="payment_kofi_desc">Classic with card/PayPal</string>
     <string name="payment_amount_title">Choose amount:</string>
-    <string name="payment_custom_amount">Custom amount (sats)</string>
+    <string name="payment_custom_amount">Custom amount</string>
     <string name="payment_message_hint">Message (optional)</string>
     <string name="payment_send">Send gift</string>
     <string name="payment_sending">Sending gift\u2026</string>
@@ -1736,7 +1736,7 @@
     <string name="board_logbook_filter_period">Period</string>
     <string name="board_stats_period_versus">Changes against the period of the same length before</string>
     <string name="board_stats_grade_sends_title">Sends per grade</string>
-    <string name="board_stats_grade_sends_help">Every send in the chosen period counts, repeats included.\n\nThe colours are your intensity zones: warm-up, optimal and limit, worked out from the grades you log.\n\nTap a grade to see its sends and the problems behind them: the difference are your repeats.</string>
+    <string name="board_stats_grade_sends_help">Every send in the chosen period counts, repeats included.\n\nThe colours are your intensity zones: warm-up, optimal and limit, worked out from the grades you logged up to yesterday.\n\nTap a grade to see its sends and the problems behind them: the difference are your repeats.</string>
     <string name="board_stats_days_per_week">Climbing days per week</string>
     <string name="board_stats_days_per_week_average">Ø %1$.1f a week</string>
     <string name="board_stats_bests">Bests in this period</string>

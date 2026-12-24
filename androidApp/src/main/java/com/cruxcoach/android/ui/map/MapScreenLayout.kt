@@ -19,14 +19,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -68,6 +71,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -79,6 +83,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -311,6 +317,26 @@ private fun SheetHandle() {
     }
 }
 
+/**
+ * A text of the list's header. With [counts] it stands on one line, smaller where it does not fit, and is as high for
+ * every number of places: that number depends on the map left visible, and the map on this height. Otherwise it wraps.
+ */
+@Composable
+private fun HeaderText(text: String, style: TextStyle, color: Color, counts: Boolean, tag: String) {
+    val measurer = rememberTextMeasurer()
+    val line = with(LocalDensity.current) { remember(measurer, style) { measurer.measure("0", style).size.height }.toDp() }
+    Box(if (counts) Modifier.height(line) else Modifier.heightIn(min = line)) {
+        BasicText(
+            text,
+            style = style.copy(color = color),
+            maxLines = if (counts) 1 else 2,
+            overflow = TextOverflow.Ellipsis,
+            autoSize = TextAutoSize.StepBased(minFontSize = style.fontSize * 0.6f, maxFontSize = style.fontSize),
+            modifier = Modifier.wrapContentHeight(unbounded = true).testTag(tag),
+        )
+    }
+}
+
 @Composable
 private fun VenueListSheet(
     modifier: Modifier,
@@ -333,19 +359,14 @@ private fun VenueListSheet(
         Column(Modifier.onSizeChanged { onPeekContent(it.height + belowHeader) }) {
             SheetHandle()
             Column(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp)) {
+                val counts = !state.isLoading && !state.locationsLoading && !filteredEmpty && inView.total > 0
                 val title = when {
                     state.isLoading || state.locationsLoading -> stringResource(R.string.map_loading_locations)
                     filteredEmpty -> stringResource(R.string.map_in_view_filtered_title)
                     inView.total == 0 -> stringResource(R.string.map_in_view_empty_title)
                     else -> pluralStringResource(R.plurals.map_in_view_title, inView.total, inView.total)
                 }
-                Text(
-                    title,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.testTag("map_in_view_title"),
-                )
+                HeaderText(title, MaterialTheme.typography.titleMedium, MaterialTheme.colorScheme.onSurface, counts, "map_in_view_title")
                 val subtitle = when {
                     state.isLoading || state.locationsLoading || filteredEmpty -> ""
                     inView.total == 0 -> stringResource(R.string.map_in_view_empty_hint)
@@ -353,14 +374,8 @@ private fun VenueListSheet(
                     userPosition != null -> stringResource(R.string.map_in_view_nearest_you)
                     else -> stringResource(R.string.map_in_view_nearest)
                 }
-                // Always one line, empty or not, so the header keeps its height.
-                Text(
-                    subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                // Always there, empty or not, so the header keeps its height.
+                HeaderText(subtitle, MaterialTheme.typography.bodySmall, MaterialTheme.colorScheme.onSurfaceVariant, counts, "map_in_view_subtitle")
             }
         }
         when {

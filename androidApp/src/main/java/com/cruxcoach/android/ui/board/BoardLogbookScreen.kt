@@ -191,7 +191,7 @@ fun BoardLogbookScreen(
     }
 
     state.sessionRecap?.let { recap ->
-        SessionRecapSheet(recap = recap, onDismiss = { viewModel.closeSessionRecap() })
+        SessionRecapSheet(recap = recap, zones = state.zones, onDismiss = { viewModel.closeSessionRecap() })
     }
 
     if (showFilters) {
@@ -207,7 +207,8 @@ fun BoardLogbookScreen(
 
     TourHost(tourTargets, if (tourStep == TourStep.ENTRY) TourTarget.EDIT else null,
         R.string.tour_spotlight_entry, { tour.move(TourStep.DONE) },
-        visible = !state.showEditDialog && state.showDeleteConfirm == null) {
+        visible = !state.showEditDialog && state.showDeleteConfirm == null,
+        onNext = tour.stepAfterHint(tourStep)?.let { next -> { tour.move(next) } }) {
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
@@ -349,6 +350,7 @@ fun BoardLogbookScreen(
                                 glance = outline ?: state.atAGlance,
                                 milestones = state.milestones,
                                 boards = if (outline == null) state.availableBoardBrands else state.ascents.map { it.boardBrand }.distinct(),
+                                zones = state.zones,
                                 onOpenStats = { viewModel.toggleStatsSheet() },
                                 outline = outline != null,
                             )

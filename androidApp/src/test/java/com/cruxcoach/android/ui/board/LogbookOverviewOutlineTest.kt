@@ -60,14 +60,14 @@ class LogbookOverviewOutlineTest {
                         Box(Modifier.testTag("outline$i")) {
                             LogbookOverviewCard(
                                 StatsHighlightsComputer.outline(page, scale, more = page.size < all.size), emptyList(),
-                                page.map { it.boardBrand }.distinct(), onOpenStats = {}, outline = true,
+                                page.map { it.boardBrand }.distinct(), zones = null, onOpenStats = {}, outline = true,
                             )
                         }
                         Box(Modifier.testTag("overview$i")) {
                             LogbookOverviewCard(
                                 StatsHighlightsComputer.atAGlance(all, scale),
                                 StatsHighlightsComputer.milestones(all, scale, BoardStatsComputer.weekStreakOf(all)),
-                                all.map { it.boardBrand }.distinct(), onOpenStats = {},
+                                all.map { it.boardBrand }.distinct(), zones = null, onOpenStats = {},
                             )
                         }
                     }

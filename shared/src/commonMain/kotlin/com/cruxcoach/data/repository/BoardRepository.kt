@@ -168,7 +168,6 @@ data class ClimbBetaLink(
     val videoId: String? = null,
     val foreignUsername: String? = null,
     val angle: Int? = null,
-    val thumbnail: String? = null,
     val createdAt: String? = null,
 )
 
@@ -637,6 +636,13 @@ interface BoardClimbQueries {
     fun searchClimbUuidsByAllHolds(holdPatterns: List<String>, angle: Int, layoutId: Int, boardBrand: String, minDifficulty: Double, maxDifficulty: Double, minAscensionists: Int, climbType: ClimbTypeFilter): Set<String>
     /** Get all frames for heatmap computation within current browse filters (brand-scoped). */
     fun getAllFramesForHeatmap(angle: Int, layoutId: Int, boardBrand: String, minDifficulty: Double, maxDifficulty: Double, minAscensionists: Int, climbType: ClimbTypeFilter, hsmExcludedMask: Long = 0): List<ClimbFrameRow>
+    /** [getAllFramesForHeatmap] climb by climb, for a caller that keeps less than the frames, and only what fits the size. */
+    fun forEachFramesForHeatmap(
+        angle: Int, layoutId: Int, boardBrand: String, minDifficulty: Double, maxDifficulty: Double, minAscensionists: Int,
+        climbType: ClimbTypeFilter, selProductSizeId: Int, hsmExcludedMask: Long, onClimb: (uuid: String, frames: String) -> Unit,
+    ) = getAllFramesForHeatmap(
+        angle, layoutId, boardBrand, minDifficulty, maxDifficulty, minAscensionists, climbType, hsmExcludedMask,
+    ).forEach { onClimb(it.uuid, it.frames) }
     /** Geometry hydration for lightweight browse rows, which omit frames. */
     fun getClimbFramesByUuids(uuids: Collection<String>): Map<String, String>
     /** Angle-agnostic frames for the logbook stats heatmap: one row per climb
