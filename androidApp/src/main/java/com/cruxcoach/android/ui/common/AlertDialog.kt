@@ -36,8 +36,9 @@ import androidx.compose.material3.AlertDialog as MaterialAlertDialog
  * - **Little height** (a large font, the keyboard, a long text). Title and text scroll together, a line marks the edge
  *   where more follows, and the buttons keep their place. Material cuts the text off instead.
  *
- * @param textScrolls false for a [text] with its own list and something pinned beside it (a search field, say). The
- *   title then stays in place and [text] has to fit itself into the height it is given.
+ * @param textScrolls false for a [text] that scrolls by itself: one that keeps its scroll state, or has its own list
+ *   with something pinned beside it (a search field, say). The title then stays in place and [text] has to fit itself
+ *   into the height it is given.
  */
 @Composable
 fun AlertDialog(

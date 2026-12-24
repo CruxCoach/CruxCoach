@@ -88,8 +88,7 @@ class AlertDialogTest {
                 text = {
                     Column {
                         Text("Sets that are not ticked off are not saved.")
-                        OutlinedTextField("", {}, Modifier.testTag("first"))
-                        OutlinedTextField("", {}, Modifier.testTag("second"))
+                        listOf("first", "second", "third", "last").forEach { OutlinedTextField("", {}, Modifier.testTag(it)) }
                     }
                 },
                 confirmButton = { Buttons("save") },
@@ -97,8 +96,8 @@ class AlertDialogTest {
             )
         }
         compose.onNodeWithTag("title").assertIsDisplayed()
-        compose.onNodeWithTag("second").assertIsNotDisplayed()
-        for (field in listOf("first", "second")) {
+        compose.onNodeWithTag("last").assertIsNotDisplayed()
+        for (field in listOf("first", "last")) {
             val shown = compose.onNodeWithTag(field).performScrollTo().assertIsDisplayed().getBoundsInRoot()
             val whole = compose.onNodeWithTag(field).fetchSemanticsNode().size.height
             assertEquals("$field is shown whole", whole.toFloat(), with(compose.density) { (shown.bottom - shown.top).toPx() }, 1f)

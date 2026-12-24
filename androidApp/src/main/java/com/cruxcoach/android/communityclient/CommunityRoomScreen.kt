@@ -402,6 +402,7 @@ private fun RoomInfoCard(header: RoomHeader, onClose: () -> Unit) {
         modifier = Modifier.testTag("community_room_info"),
         onDismissRequest = onClose,
         title = { Text("#" + header.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        textScrolls = false,
         text = {
             Column(Modifier.fillMaxWidth().verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 header.timer?.let { timer ->

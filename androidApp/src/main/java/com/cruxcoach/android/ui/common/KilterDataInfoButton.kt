@@ -43,6 +43,7 @@ fun KilterDataInfoButton(modifier: Modifier = Modifier) {
         AlertDialog(
             onDismissRequest = { show = false },
             title = { Text(stringResource(R.string.kilter_data_info_title)) },
+            textScrolls = false,
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(scrollState),

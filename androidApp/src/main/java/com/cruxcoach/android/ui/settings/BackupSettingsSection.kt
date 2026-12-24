@@ -234,6 +234,7 @@ internal fun DeleteRemoteBackupsDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.settings_backup_delete_remote_dialog_title)) },
+        textScrolls = false,
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(stringResource(R.string.settings_backup_delete_remote_dialog_body))
@@ -267,6 +268,7 @@ internal fun BackupRestoreDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.settings_backup_restore_dialog_title)) },
+        textScrolls = false,
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(

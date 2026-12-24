@@ -128,6 +128,7 @@ fun SprayConfirmDialog(
         // At the largest font the dialog fills the screen: the text scrolls, so its last sentence (on the publish
         // dialog: no people in the photos) stays readable before the button.
         text = { Text(text, Modifier.verticalScroll(rememberScrollState())) },
+        textScrolls = false,
         confirmButton = {
             TextButton(onClick = onConfirm, modifier = Modifier.testTag("spray_confirm")) { Text(confirmLabel) }
         },
