@@ -89,6 +89,7 @@ import com.cruxcoach.android.ui.board.MoonBoardVisualization
 import com.cruxcoach.android.ui.board.rememberMoonBoardAsset
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
 import com.cruxcoach.android.ui.theme.OrangeAccent
+import com.cruxcoach.android.ui.theme.SuccessGreen
 import com.cruxcoach.domain.board.BoardBrand
 import com.cruxcoach.domain.board.games.EnduranceChallenge
 import com.cruxcoach.domain.board.games.FloorIsLava
@@ -125,6 +126,7 @@ interface WallGamesActions {
     fun knotSafetySeen() {}
     fun startKnotCalls() {}
     fun knotOut(climber: Int) {}
+    fun knotUndoEnd() {}
 }
 
 /** Wall games on the active board. */
@@ -206,8 +208,8 @@ internal fun WallGamesContent(
                     IconButton(onClick = onConnect, modifier = Modifier.testTag("wall_games_connect")) {
                         Icon(
                             if (connected) Icons.Default.BluetoothConnected else Icons.Default.Bluetooth,
-                            contentDescription = stringResource(R.string.board_browser_connect),
-                            tint = if (connected) OrangeAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                            contentDescription = stringResource(if (connected) R.string.cd_board_connected else R.string.cd_board_connect),
+                            tint = if (connected) SuccessGreen else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 },

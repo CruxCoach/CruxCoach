@@ -637,6 +637,11 @@ class WallGamesViewModelTest {
         val over = awaitState(vm) { it.knot.run.phase == KnotPhase.FINISHED }.knot.run
         assertNull(over.winner)
         assertTrue(!over.stopped)
+        // That last tap was a mistake: the round goes on with the same climber on the wall.
+        SystemClock.sleep(500)
+        vm.knotUndoEnd()
+        val back = awaitState(vm) { it.knot.run.active }.knot.run
+        assertEquals(setOf(4), back.stillIn)
     }
 
     @Test

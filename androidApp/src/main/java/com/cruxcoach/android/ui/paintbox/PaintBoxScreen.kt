@@ -59,6 +59,7 @@ import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.common.InfoButton
 import com.cruxcoach.android.ui.settings.BoardPickerDialog
 import com.cruxcoach.android.ui.settings.ColorPickerBottomSheet
+import com.cruxcoach.android.ui.theme.SuccessGreen
 import com.cruxcoach.android.ui.theme.rgb332ToComposeColor
 import com.cruxcoach.android.util.PerfLogger
 import com.cruxcoach.domain.board.BoardBrand
@@ -170,7 +171,8 @@ fun PaintBoxScreen(onBack: () -> Unit, onDownloadBoards: () -> Unit, viewModel: 
                         InfoButton(stringResource(R.string.paintbox_title), info)
                         IconButton(onClick = { bluetooth = true }, modifier = Modifier.testTag("paintbox_bluetooth")) {
                             Icon(if (connected) Icons.Outlined.BluetoothConnected else Icons.Outlined.Bluetooth,
-                                stringResource(R.string.paintbox_bluetooth))
+                                stringResource(if (connected) R.string.cd_board_connected else R.string.cd_board_connect),
+                                tint = if (connected) SuccessGreen else LocalContentColor.current)
                         }
                         IconButton(onClick = { menu = true }, modifier = Modifier.testTag("paintbox_menu")) {
                             Icon(Icons.Default.MoreVert, stringResource(R.string.action_more_options))
