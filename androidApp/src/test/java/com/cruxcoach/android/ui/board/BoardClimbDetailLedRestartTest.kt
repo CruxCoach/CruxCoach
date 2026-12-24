@@ -242,7 +242,7 @@ class BoardClimbDetailLedRestartTest {
     fun onTheClimbItEndedOnADirectBoardLightsItAgain() = runTest {
         connection.value = ConnectionState.CONNECTED
         coEvery {
-            bleConnection.sendClimb(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            bleConnection.sendClimb(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), shows = any())
         } returns true
         effectEndedOn(climbUuid)
         val vm = loadedViewModel()
@@ -252,7 +252,7 @@ class BoardClimbDetailLedRestartTest {
 
         coVerify(exactly = 1, timeout = 5_000) {
             bleConnection.sendClimb(
-                any(), any(), any(), any(), any(), any(), any(), any(), BoardBrand.KILTER, climbUuid,
+                any(), any(), any(), any(), any(), any(), any(), any(), BoardBrand.KILTER, climbUuid, shows = any(),
             )
         }
         verify(exactly = 0) { sessionQueueManager.addClimb(any(), any()) }
