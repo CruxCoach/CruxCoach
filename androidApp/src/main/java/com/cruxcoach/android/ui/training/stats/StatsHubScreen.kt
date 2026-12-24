@@ -37,6 +37,7 @@ import com.cruxcoach.android.ui.training.*
 import com.cruxcoach.android.ui.training.body.TrendChart
 import com.cruxcoach.athlete.catalog.ExerciseDefinition
 import com.cruxcoach.athlete.catalog.LoadDomain
+import com.cruxcoach.athlete.catalog.LoadMode
 import com.cruxcoach.athlete.logic.*
 import com.cruxcoach.athlete.model.AthleteProfile
 import com.cruxcoach.athlete.model.SetType
