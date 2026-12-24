@@ -441,11 +441,14 @@ fun FoodsSheet(
                 placeholder = { Text(stringResource(R.string.trf_find_food)) }, singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag("fuel_foods_search"),
             )
-            // The other ways in, while nothing is typed: the list below belongs to the search.
-            if (q.isEmpty()) addActions?.invoke()
+            // The other ways in, while nothing is typed: the list below belongs to the search. At a large font they
+            // scroll with the list, where they left it one or two rows (#153).
+            val actionsScroll = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.3f
+            if (q.isEmpty() && !actionsScroll) addActions?.invoke()
             // What this meal usually holds, the own foods and the databases scroll together: on a small phone
             // the "log again" rows above a fixed list squeezed "my foods" away (render review 2026-10-16).
             LazyColumn(Modifier.heightIn(max = 460.dp).testTag("fuel_foods_list")) {
+                    if (q.isEmpty() && actionsScroll && addActions != null) item(key = "add_actions") { Column { addActions() } }
                     if (onLogDish != null && shownDishes.isNotEmpty()) {
                         item(key = "dishes_title") {
                             Text(stringResource(R.string.trf_dishes_title), style = MaterialTheme.typography.titleSmall, maxLines = 1,
@@ -548,7 +551,7 @@ fun FoodsSheet(
                                 val f = if (portion != null) portion / 100.0 else 1.0
                                 val n = Nutrients(item.kcalPer100?.let { it * f }, item.proteinPer100?.let { it * f },
                                     item.carbsPer100?.let { it * f }, item.fatPer100?.let { it * f })
-                                val basis = stringResource(if (perPortion) R.string.trf_food_per_portion else R.string.trf_food_per_100)
+                                val basis = if (perPortion) stringResource(R.string.trf_food_per_portion) else per100Label(units)
                                 // Energy with the three macros, as everywhere (owner 2026-11-22: always all of them).
                                 val values = macrosText(n.protein, n.carbs, n.fat, energyOf(n), showCalories)
                                 Text(listOfNotNull(item.brand, "$values ($basis)").joinToString(" · "))
@@ -584,8 +587,7 @@ fun FoodsSheet(
                         ListItem(
                             headlineContent = { Text(FoodPhotoViewModel.blsName(food)) },
                             supportingContent = {
-                                Text(stringResource(R.string.fvp_per_100, formatNumber(food.kcal), formatNumber(food.protein),
-                                    formatNumber(food.carbs), formatNumber(food.fat)))
+                                Text(per100Text(food.kcal, food.protein, food.carbs, food.fat, units, showCalories))
                             },
                             modifier = Modifier.clickable { picked { onPickBls(food) } }.testTag("fuel_bls_${food.code}"),
                         )
@@ -603,8 +605,7 @@ fun FoodsSheet(
                             ListItem(
                                 headlineContent = { Text(food.nameEn) },
                                 supportingContent = {
-                                    Text(stringResource(R.string.fvp_per_100, formatNumber(food.kcal), formatNumber(food.protein),
-                                        formatNumber(food.carbs), formatNumber(food.fat)))
+                                    Text(per100Text(food.kcal, food.protein, food.carbs, food.fat, units, showCalories))
                                 },
                                 modifier = Modifier.clickable { picked { onPickUsda(food) } }.testTag("fuel_usda_${food.code}"),
                             )
@@ -631,8 +632,7 @@ fun FoodsSheet(
                                 headlineContent = { Text(product.displayName(FoodPhotoViewModel.isGerman())) },
                                 supportingContent = {
                                     Text(listOfNotNull(product.brand.ifEmpty { null },
-                                        stringResource(R.string.fvp_per_100, formatNumber(product.kcal), formatNumber(product.protein),
-                                            formatNumber(product.carbs), formatNumber(product.fat))).joinToString(" · "))
+                                        per100Text(product.kcal, product.protein, product.carbs, product.fat, units, showCalories)).joinToString(" · "))
                                 },
                                 modifier = Modifier.clickable { picked { onPickProduct(product) } }.testTag("fuel_off_${product.code}"),
                             )
