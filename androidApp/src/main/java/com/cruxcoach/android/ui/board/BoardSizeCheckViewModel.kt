@@ -192,7 +192,7 @@ class BoardSizeCheckViewModel internal constructor(
         session.confirm(applyChange = apply)?.let(onConfirmed)
     }
 
-    /** Clears what the check lit and lets the link go. Runs to the end even when the screen goes away. */
+    /** Puts the board back as it was before the check and lets the link go. Runs to the end even when the screen goes away. */
     fun close() {
         viewModelScope.launch {
             withContext(NonCancellable) {
@@ -281,7 +281,10 @@ class BoardSizeCheckViewModel internal constructor(
 
         // The selection saving this size writes, here ([apply]) or in the board picker.
         override suspend fun confirmed(brand: BoardBrand, layoutId: Int?, sizeId: Int) =
-            link.confirmed(ActiveBoardSelection(brand, layoutId ?: userPreferences.boardLayoutId.first(), sizeId))
+            link.confirmed(
+                ActiveBoardSelection(brand, layoutId ?: userPreferences.boardLayoutId.first(), sizeId),
+                withContext(io) { boardRepository.getPlacementLedMap(sizeId, brand.wireValue) },
+            )
 
         override suspend fun apply(brand: BoardBrand, layoutId: Int?, sizeId: Int) {
             val layout = layoutId ?: userPreferences.boardLayoutId.first()

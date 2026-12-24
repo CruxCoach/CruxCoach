@@ -955,6 +955,25 @@ WHERE c.board_brand = :boardBrand
 ORDER BY c.is_listed DESC, popularity DESC
 LIMIT 500;
 
+-- The same for climbs the app wrote itself (own drafts, community climbs): their
+-- frames are in the compact form of FramesBinaryCodec, three bytes per hold, so
+-- neither the text length nor a text anchor can find them.
+selectCompactClimbCandidates:
+SELECT c.uuid, c.frames,
+       COALESCE((SELECT MAX(cs.ascensionist_count) FROM climb_stats cs
+                 WHERE cs.climb_uuid = c.uuid), 0) AS popularity
+FROM climbs c
+WHERE c.board_brand = :boardBrand
+  AND c.layout_id = :layoutId
+  AND length(c.frames) = :length
+  AND typeof(c.frames) = 'blob'
+  AND c.frames_count = 1
+  AND c.is_deleted = 0
+  AND hex(c.frames) LIKE :anchor1
+  AND hex(c.frames) LIKE :anchor2
+ORDER BY c.is_listed DESC, popularity DESC
+LIMIT 500;
+
 -- Defensive fallback for getClimbByUuid: the board DB mixes uuid formats
 -- (legacy rows are nodash-UPPERCASE, ~640 new-world rows are dashed-lowercase).
 -- A Kilter logbook-imported uuid may not match any stored row by exact case/

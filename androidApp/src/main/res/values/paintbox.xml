@@ -4,7 +4,6 @@
     <string name="paintbox_extras">Extras</string>
     <string name="paintbox_description">Paint holds, save pictures and light up your board.</string>
     <string name="paintbox_board">Choose board</string>
-    <string name="paintbox_bluetooth">Connect to board</string>
     <string name="paintbox_brush">Brush</string>
     <string name="paintbox_eraser">Eraser</string>
     <string name="paintbox_color">Colour</string>

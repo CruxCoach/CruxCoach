@@ -165,7 +165,14 @@ class YearReviewEntryViewModel @Inject constructor(
                         _state.update { it.copy(cardYear = null) }
                         if (statsStarted && newDay) load()
                     }
-                    newDay || changed() -> load()
+                    newDay || changed() -> {
+                        // The last answer at once. The new one takes seconds, and a card that comes then pushes
+                        // what is below it down, under a finger.
+                        if (_state.value.today == null && userPreferences.yearReviewCardYear.first() == year) {
+                            _state.update { it.copy(cardYear = year) }
+                        }
+                        load()
+                    }
                 }
             }
         }
@@ -262,7 +269,9 @@ class YearReviewEntryViewModel @Inject constructor(
         val show = year != null && withContext(Dispatchers.Default) {
             YearReviewComputer.compute(loaded, year, today, source.zone).hasEnoughData
         }
-        _state.update { it.copy(cardYear = if (show) year else null) }
+        val shown = if (show) year else null
+        _state.update { it.copy(cardYear = shown) }
+        if (userPreferences.yearReviewCardYear.first() != shown) userPreferences.setYearReviewCardYear(shown)
     }
 
     private companion object {

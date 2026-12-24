@@ -150,7 +150,7 @@ internal class CommunityNotifications(
             MediaKind.VOICE -> context.getString(R.string.community_notify_voice)
             else -> context.getString(R.string.community_notify_file)
         }
-        return listOfNotNull(word, excerpt.text.ifEmpty { null }).joinToString(" · ")
+        return listOfNotNull(word, excerpt.text.filterNot { isDirectionMark(it) }.trim().ifEmpty { null }).joinToString(" · ")
     }
 
     /** An explicit intent to the app's own activity, with a route MainActivity lets through ([communityNotificationRoute]). */
@@ -179,9 +179,13 @@ internal class CommunityNotifications(
             ?.let { Routes.communityThread(notice.room.id, notice.room.type, it) }
             ?: Routes.communityRoom(notice.room.id, notice.room.type)
 
+        /** Marks that turn the reading direction: a name or a message could mix up the line with them. */
+        private fun isDirectionMark(it: Char): Boolean =
+            it in '\u202A'..'\u202E' || it in '\u2066'..'\u2069' || it == '\u200E' || it == '\u200F'
+
         /** A name or room name as one short line, without control and direction characters. */
         internal fun cleanLabel(raw: String): String =
-            raw.filterNot { it.isISOControl() || it in '‪'..'‮' || it in '⁦'..'⁩' || it == '‎' || it == '‏' }
+            raw.filterNot { it.isISOControl() || isDirectionMark(it) }
                 .trim().take(MAX_LABEL)
     }
 }

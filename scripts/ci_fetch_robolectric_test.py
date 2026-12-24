@@ -6,6 +6,7 @@ import re
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -16,11 +17,14 @@ SDK_OF_ANDROID = {"9": 28, "10": 29, "11": 30, "12": 31, "12.1": 32, "13": 33, "
 
 
 class Repository(http.server.BaseHTTPRequestHandler):
-    """A Maven repository that answers a path with 429 as often as `busy` says, then with its file."""
+    """A Maven repository that answers a path with 429 as often as `busy` says, or falls silent in the middle
+    of the file as often as `silent` says, then with its file."""
 
     files: dict = {}
     busy: collections.Counter = collections.Counter()
+    silent: collections.Counter = collections.Counter()
     asked: collections.Counter = collections.Counter()
+    over = threading.Event()
 
     def do_GET(self):
         name = self.path.rsplit("/", 1)[-1]
@@ -34,6 +38,11 @@ class Repository(http.server.BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
+        if self.asked[name] <= self.silent[name]:
+            self.wfile.write(body[:1])
+            self.wfile.flush()
+            self.over.wait(50)
+            return
         self.wfile.write(body)
 
     def log_message(self, *_):
@@ -43,6 +52,7 @@ class Repository(http.server.BaseHTTPRequestHandler):
 class FetchRobolectricTest(unittest.TestCase):
     def setUp(self):
         Repository.files, Repository.busy, Repository.asked = {}, collections.Counter(), collections.Counter()
+        Repository.silent, Repository.over = collections.Counter(), threading.Event()
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Repository)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.temp = tempfile.TemporaryDirectory()
@@ -50,6 +60,7 @@ class FetchRobolectricTest(unittest.TestCase):
         self.list = Path(self.temp.name) / "jars.txt"
 
     def tearDown(self):
+        Repository.over.set()
         self.server.shutdown()
         self.server.server_close()
         self.temp.cleanup()
@@ -70,6 +81,7 @@ class FetchRobolectricTest(unittest.TestCase):
                 "ROBOLECTRIC_BASE_URL": f"http://127.0.0.1:{self.server.server_address[1]}",
                 "ROBOLECTRIC_LOCAL_REPO": str(self.local),
                 "ROBOLECTRIC_RETRIES": str(retries),
+                "ROBOLECTRIC_STALL_SECONDS": "2",
             },
             capture_output=True, text=True, timeout=60,
         )
@@ -83,6 +95,15 @@ class FetchRobolectricTest(unittest.TestCase):
         result = self.fetch()
         self.assertEqual(0, result.returncode)
         self.assertIn("present  1-x", result.stdout)
+        self.assertEqual(2, Repository.asked[jar.name])
+
+    def test_a_connection_that_falls_silent_is_given_up_and_the_file_asked_for_again(self):
+        jar = self.serve("1-x", b"one")
+        Repository.silent[jar.name] = 1
+        started = time.monotonic()
+        self.assertEqual(0, self.fetch().returncode)
+        self.assertLess(time.monotonic() - started, 30)
+        self.assertEqual(b"one", jar.read_bytes())
         self.assertEqual(2, Repository.asked[jar.name])
 
     def test_a_runtime_that_stays_out_of_reach_is_a_warning_and_the_next_one_still_comes(self):

@@ -23,6 +23,7 @@ import com.cruxcoach.android.athlete.AthleteService
 import com.cruxcoach.android.ui.training.EmptyHint
 import com.cruxcoach.android.ui.training.SectionTitle
 import com.cruxcoach.android.ui.training.TrainingScaffold
+import com.cruxcoach.athlete.catalog.ExerciseCatalog
 import com.cruxcoach.athlete.model.Workout
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
@@ -42,6 +43,8 @@ data class HistoryState(
     val loading: Boolean = true,
     /** "yyyy-MM" → workouts of that month, newest first. */
     val months: List<Pair<String, List<HistoryRow>>> = emptyList(),
+    /** For the titles that are an exercise's name. */
+    val catalog: ExerciseCatalog = ExerciseCatalog.EMPTY,
 )
 
 @HiltViewModel
@@ -57,7 +60,7 @@ class TrainingHistoryViewModel @Inject constructor(private val service: AthleteS
             repo.observeRecentWorkouts(100).collect { workouts ->
                 val rows = workouts.map { w -> HistoryRow(w, repo.setsFor(w.id).count { it.isCompleted }) }
                 val months = rows.groupBy { it.workout.day.take(7) }.toSortedMap(compareByDescending { it }).toList()
-                _state.update { HistoryState(loading = false, months = months) }
+                _state.update { HistoryState(loading = false, months = months, catalog = service.catalog) }
             }
         }
     }
@@ -90,7 +93,7 @@ fun TrainingHistoryScreen(
                             add(pluralStringResource(R.plurals.trw_sets_done, row.sets, row.sets))
                         }.joinToString(" · ")
                         ListItem(
-                            headlineContent = { Text(workoutTitle(w)) },
+                            headlineContent = { Text(workoutTitle(w, state.catalog)) },
                             supportingContent = { Text(details) },
                             trailingContent = { Icon(Icons.Default.ChevronRight, contentDescription = null) },
                             modifier = Modifier.testTag("history_${w.id}").clickable { onOpenWorkout(w.id) },

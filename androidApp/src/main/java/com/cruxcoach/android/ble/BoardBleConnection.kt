@@ -27,6 +27,7 @@ import com.cruxcoach.domain.board.QuantumBroadcast
 import com.cruxcoach.domain.board.QuantumActivePlayer
 import com.cruxcoach.domain.board.QuantumCommand
 import kotlinx.coroutines.CancellationException
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -453,6 +454,21 @@ internal fun quantumRefreshFailureRequiresDisconnect(
     connectedBrand: BoardBrand?,
 ): Boolean = currentGattMatches && connectedBrand == BoardBrand.QUANTUM
 
+/**
+ * Whether the last chunk of a frame asks for an answer although the link writes without one.
+ *
+ * Without an answer Android only knows that it handed the bytes over, so a board whose service
+ * is gone from a live link (a relay phone that stopped sharing, a closed simulator) took every
+ * climb as "sent". A characteristic that offers both kinds of write has to answer, and one
+ * answer per frame is enough: the chunks before it travel in order.
+ */
+internal fun lastChunkAsksForAnswer(writeType: Int, characteristicProperties: Int): Boolean =
+    writeType == BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE &&
+        (characteristicProperties and BluetoothGattCharacteristic.PROPERTY_WRITE) != 0
+
+/** ATT "Invalid Handle" and "Attribute Not Found": what was written to does not exist any more. */
+internal fun meansServiceIsGone(status: Int): Boolean = status == 0x01 || status == 0x0A
+
 /** Gap the Kilter app leaves between chunks to a write-only LED box. */
 internal const val AURORA_WRITE_ONLY_CHUNK_DELAY_MS = 100L
 
@@ -514,9 +530,9 @@ enum class FrameSendResult {
 /**
  * The outcome of one write to the board: whether it went through, and the [BoardBleConnection.boardWrites]
  * count of its last attempt, or null when nothing was written. A failed write may still have changed
- * what the board shows.
+ * what the board shows. [replaced] is the climb that was lit until then, where the write tells.
  */
-data class BoardWrite(val done: Boolean, val write: Long?) {
+data class BoardWrite(val done: Boolean, val write: Long?, val replaced: SentPicture? = null) {
     companion object {
         val NONE = BoardWrite(false, null)
     }
@@ -543,6 +559,8 @@ class BoardBleConnection(
     private companion object {
         const val TAG = "BoardBleConnection"
         const val WRITE_TIMEOUT_MS = 5000L
+        /** In place of a GATT status: nothing came within [WRITE_TIMEOUT_MS]. */
+        const val NO_ANSWER = -1
         const val QUANTUM_CONFIRM_TIMEOUT_MS = 3000L
         const val QUANTUM_REFRESH_INTERVAL_MS = 10_000L
         const val CLOSE_SAFETY_TIMEOUT_MS = 5000L
@@ -654,6 +672,8 @@ class BoardBleConnection(
     private var serviceDiscoveryGatt: BluetoothGatt? = null
     private var serviceDiscoveryHandledGatt: BluetoothGatt? = null
     private var mtuRequestGatt: BluetoothGatt? = null
+    /** The GATT object whose radio link came up; an attempt called off before that has no end to wait for. */
+    private var linkUpGatt: BluetoothGatt? = null
     private var negotiatedMtu: Int = DEFAULT_ATT_MTU
     /** What this link last put on a Shiny Wall (variant + state vector), so
      *  editor and game updates can send only the holds that change. Null
@@ -663,6 +683,10 @@ class BoardBleConnection(
     private var writeCharacteristic: BluetoothGattCharacteristic? = null
     /** Default gap between chunks for this link; see [auroraWritePacingMs]. */
     private var writePacingMs = 0L
+    /** The board offers writes with an answer but refuses them, or never gave one; see [writeLastChunk]. */
+    private var refusesAnswers = false
+    /** By address: whether a board that offers writes with an answer ever gave one, or stayed silent when first asked. */
+    private val answersWrites = ConcurrentHashMap<String, Boolean>()
     /** Completed [writeChunks] calls; with [animationFrameWrite] it tells whether
      *  the wall shows an LED-animation frame. Written under [writeMutex]. */
     private var writeCount = 0L
@@ -689,6 +713,9 @@ class BoardBleConnection(
 
     /** The GATT whose services are being re-read after onServiceChanged, if any. */
     @Volatile private var serviceRecheckGatt: BluetoothGatt? = null
+
+    /** Completed with the status of that re-read. */
+    private var serviceRecheckResult: CompletableDeferred<Int>? = null
 
     private fun dropAfterServiceLoss(detail: String) {
         Log.w(TAG, "Board service gone from a live link ($detail) — disconnecting")
@@ -1062,11 +1089,16 @@ class BoardBleConnection(
      *
      * [writeChunks] is the only place that sets it, under [writeMutex]: a send that
      * names its climbs sets them once every byte is out, and every other write
-     * (a relay guest, a playlist, the editor, a game, a clear) empties it, as do a
+     * (a relay guest, the editor, a game, a clear) empties it, as do a
      * failed write and the end of the connection. So a climb in here is one the
      * wall shows as far as this phone can know.
      */
     val wallClimbs: StateFlow<List<WallClimb>> = _wallClimbs.asStateFlow()
+
+    private val _wallContent = MutableStateFlow(WallContent.CLIMB)
+
+    /** What kind of picture this phone's last finished write put up; an LED effect and a clear leave it as it is. */
+    val wallContent: StateFlow<WallContent> = _wallContent.asStateFlow()
 
     private val _wallChoice = MutableStateFlow(WallChoice())
 
@@ -1099,6 +1131,17 @@ class BoardBleConnection(
 
     /** The climbs [lastHolds] belong to, for [resendWithColors]. */
     private var lastWallClimbs: List<WallClimb> = emptyList()
+    private var lastRoleColors: Map<Int, Int>? = null
+    private var lastHoldColors: Map<Int, Int>? = null
+
+    /** The climb that is lit now, to put it back later; null when something else is, or nobody knows. */
+    private fun litPicture(): SentPicture? {
+        val frame = _litFrame.value ?: return null
+        val holds = lastHolds ?: return null
+        val leds = lastPlacementToLed ?: return null
+        if (frame.climbUuid != lastClimbUuid || _connectedBoardBrand.value?.usesAuroraProtocol != true) return null
+        return SentPicture(holds, leds, lastRoleColors, lastHoldColors, lastClimbUuid, lastWallClimbs)
+    }
 
     /** Nothing sent before may come back by itself: another writer has the wall. */
     private fun forgetLastSend() {
@@ -1106,6 +1149,8 @@ class BoardBleConnection(
         lastPlacementToLed = null
         lastClimbUuid = null
         lastWallClimbs = emptyList()
+        lastRoleColors = null
+        lastHoldColors = null
     }
 
     private fun resetIdleTimer() {
@@ -1189,21 +1234,52 @@ class BoardBleConnection(
                     alreadyHandled = serviceDiscoveryHandledGatt === currentGatt,
                 )
             ) return@postDelayed
-            val expectedWrite = if (_connectedBoardBrand.value == BoardBrand.QUANTUM) {
-                (currentGatt.getService(BoardBleUuids.QUANTUM_SERVICE)
-                    ?: currentGatt.getService(BoardBleUuids.QUANTUM_SERVICE_OLD))
-                    ?.getCharacteristic(BoardBleUuids.QUANTUM_WRITE_CHAR)
-            } else if (_connectedBoardBrand.value == BoardBrand.SHINYWALL) {
-                findCharacteristicInServices(currentGatt.services, BoardBleUuids.SHINY_WALL_WRITE_CHAR)
-            } else {
-                currentGatt.getService(BoardBleUuids.DATA_TRANSFER_SERVICE)
-                    ?.getCharacteristic(BoardBleUuids.DATA_TRANSFER_CHAR)
-            }
-            if (expectedWrite != null) {
+            if (boardWriteCharacteristic(currentGatt) != null) {
                 Log.w(TAG, "service discovery callback missing; completing from populated GATT services")
                 gattCallback.onServicesDiscovered(currentGatt, BluetoothGatt.GATT_SUCCESS)
             }
         }, SERVICE_DISCOVERY_CALLBACK_FALLBACK_MS)
+    }
+
+    /** The characteristic climbs are written to on the connected kind of board; null without its service. */
+    private fun boardWriteCharacteristic(gatt: BluetoothGatt): BluetoothGattCharacteristic? =
+        when (_connectedBoardBrand.value) {
+            BoardBrand.QUANTUM ->
+                (gatt.getService(BoardBleUuids.QUANTUM_SERVICE) ?: gatt.getService(BoardBleUuids.QUANTUM_SERVICE_OLD))
+                    ?.getCharacteristic(BoardBleUuids.QUANTUM_WRITE_CHAR)
+            BoardBrand.SHINYWALL -> findCharacteristicInServices(gatt.services, BoardBleUuids.SHINY_WALL_WRITE_CHAR)
+            else -> gatt.getService(BoardBleUuids.DATA_TRANSFER_SERVICE)?.getCharacteristic(BoardBleUuids.DATA_TRANSFER_CHAR)
+        }
+
+    /**
+     * Reads the services of a live link again after the peer announced a change, and leaves the
+     * link when the board's own is gone. Under [writeMutex]: while the services are read Android
+     * has none, and the answer to a write under way would get lost.
+     */
+    @SuppressLint("MissingPermission")
+    private suspend fun recheckBoardServiceLocked(changed: BluetoothGatt) {
+        if (gatt !== changed || isGattClosed(changed) || _connectionState.value != ConnectionState.CONNECTED) return
+        val result = CompletableDeferred<Int>()
+        serviceRecheckResult = result
+        serviceRecheckGatt = changed
+        val queued = try {
+            changed.discoverServices()
+        } catch (e: SecurityException) {
+            false
+        }
+        val status = if (queued) withTimeoutOrNull(WRITE_TIMEOUT_MS) { result.await() } else null
+        if (serviceRecheckGatt === changed) serviceRecheckGatt = null
+        if (serviceRecheckResult === result) serviceRecheckResult = null
+        if (gatt !== changed || isGattClosed(changed)) return
+        val found = if (status == BluetoothGatt.GATT_SUCCESS) boardWriteCharacteristic(changed) else null
+        if (found == null) {
+            dropAfterServiceLoss(if (queued) "status=$status" else "rediscovery could not be queued")
+            return
+        }
+        Log.i(TAG, "Service change re-check: board service still present")
+        // Rediscovery made new characteristic objects; answers to writes come for those.
+        writeCharacteristic?.let { found.writeType = it.writeType }
+        writeCharacteristic = found
     }
 
     @SuppressLint("MissingPermission")
@@ -1393,6 +1469,7 @@ class BoardBleConnection(
                         Log.w(TAG, "Ignoring STATE_CONNECTED during user disconnect")
                         return
                     }
+                    linkUpGatt = gatt
                     // Don't set CONNECTED yet — wait for onServicesDiscovered to find
                     // the write characteristic. Otherwise auto-send races with service
                     // discovery and fails because writeCharacteristic is still null.
@@ -1440,7 +1517,6 @@ class BoardBleConnection(
             }
         }
 
-        @SuppressLint("MissingPermission")
         /**
          * The remote GATT table changed under a live link.
          *
@@ -1449,51 +1525,19 @@ class BoardBleConnection(
          * phones survives — cancelConnection() from the server side does not drop a link the
          * other phone opened — so no disconnect ever arrives and the link watchdog, which
          * looks at the link, sees nothing wrong. The guest stayed "connected" to a service
-         * that no longer existed. Look again, and leave if the board service is gone.
+         * that no longer existed. Look again, and leave if the board service is gone. A send
+         * that is under way finishes first.
          */
         override fun onServiceChanged(gatt: BluetoothGatt) {
-            if (this@BoardBleConnection.gatt !== gatt || isGattClosed(gatt)) return
-            if (_connectionState.value != ConnectionState.CONNECTED) return
+            if (this@BoardBleConnection.gatt !== gatt || isGattClosed(gatt) || !isLinkUp()) return
             Log.i(TAG, "onServiceChanged — re-checking the board service")
-            serviceRecheckGatt = gatt
-            val queued = try {
-                gatt.discoverServices()
-            } catch (e: SecurityException) {
-                false
-            }
-            if (!queued) {
-                serviceRecheckGatt = null
-                dropAfterServiceLoss("rediscovery could not be queued")
-            }
+            scope.launch { writeMutex.withLock { recheckBoardServiceLocked(gatt) } }
         }
 
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
             if (serviceRecheckGatt === gatt) {
                 serviceRecheckGatt = null
-                if (this@BoardBleConnection.gatt !== gatt || isGattClosed(gatt)) return
-                val shinyWrite = if (_connectedBoardBrand.value == BoardBrand.SHINYWALL) {
-                    findCharacteristicInServices(gatt.services, BoardBleUuids.SHINY_WALL_WRITE_CHAR)
-                } else null
-                val stillThere = status == BluetoothGatt.GATT_SUCCESS && (
-                    gatt.getService(BoardBleUuids.DATA_TRANSFER_SERVICE)
-                        ?.getCharacteristic(BoardBleUuids.DATA_TRANSFER_CHAR) != null ||
-                        gatt.getService(BoardBleUuids.QUANTUM_SERVICE) != null ||
-                        gatt.getService(BoardBleUuids.QUANTUM_SERVICE_OLD) != null ||
-                        shinyWrite != null
-                    )
-                if (stillThere) {
-                    Log.i(TAG, "Service change re-check: board service still present")
-                    // Rediscovery invalidates the old characteristic objects.
-                    gatt.getService(BoardBleUuids.DATA_TRANSFER_SERVICE)
-                        ?.getCharacteristic(BoardBleUuids.DATA_TRANSFER_CHAR)
-                        ?.let { writeCharacteristic = it }
-                    shinyWrite?.let {
-                        it.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
-                        writeCharacteristic = it
-                    }
-                } else {
-                    dropAfterServiceLoss("status=$status")
-                }
+                serviceRecheckResult?.complete(status)
                 return
             }
             if (!serviceDiscoveryCompletionAllowed(
@@ -1509,25 +1553,20 @@ class BoardBleConnection(
             // Log.i so the R8 Log.d/v stripping rule doesn't erase the diagnostic marker.
             Log.i(TAG, "onServicesDiscovered status=$status services=${gatt.services.size}")
             if (status == BluetoothGatt.GATT_SUCCESS) {
-                val service = gatt.getService(BoardBleUuids.DATA_TRANSFER_SERVICE)
-                writeCharacteristic = if (_connectedBoardBrand.value == BoardBrand.QUANTUM) {
-                    val quantumService = gatt.getService(BoardBleUuids.QUANTUM_SERVICE)
-                        ?: gatt.getService(BoardBleUuids.QUANTUM_SERVICE_OLD)
-                    quantumService?.getCharacteristic(BoardBleUuids.QUANTUM_WRITE_CHAR)?.also {
+                writeCharacteristic = boardWriteCharacteristic(gatt)?.also {
+                    if (_connectedBoardBrand.value == BoardBrand.QUANTUM) {
                         // eWalls 2.0.14 treats Quantum as a framed binary
                         // protocol: every complete command is a single GATT
                         // write-with-response. WRITE_NO_RESPONSE plus 15-byte
                         // fragments is transport-successful but the controller
                         // discards those partial protocol frames.
                         it.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
-                    }
-                } else if (_connectedBoardBrand.value == BoardBrand.SHINYWALL) {
-                    findCharacteristicInServices(gatt.services, BoardBleUuids.SHINY_WALL_WRITE_CHAR)?.also {
+                    } else if (_connectedBoardBrand.value == BoardBrand.SHINYWALL) {
                         // Always with response, like the controller's own app.
                         it.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
                         Log.i(TAG, "Shiny Wall write characteristic in ${it.service?.uuid} properties=${it.properties}")
                     }
-                } else service?.getCharacteristic(BoardBleUuids.DATA_TRANSFER_CHAR)
+                }
                 writePacingMs = writeCharacteristic?.let {
                     auroraWritePacingMs(
                         _connectedBoardBrand.value,
@@ -2052,6 +2091,8 @@ class BoardBleConnection(
         }
 
         gatt = newGatt
+        linkUpGatt = null
+        refusesAnswers = answersWrites[board.address] == false
         serviceDiscoveryGatt = null
         serviceDiscoveryHandledGatt = null
         mtuRequestGatt = null
@@ -2074,19 +2115,27 @@ class BoardBleConnection(
         }
     }
 
-    /**
-     * Write a single BLE chunk with flow control.
-     * Waits for onCharacteristicWrite callback before returning.
-     */
-    @SuppressLint("MissingPermission")
     private suspend fun writeChunk(
         currentGatt: BluetoothGatt,
         characteristic: BluetoothGattCharacteristic,
         chunk: ByteArray
-    ): Boolean {
+    ): Boolean = writeChunkForStatus(currentGatt, characteristic, chunk) == BluetoothGatt.GATT_SUCCESS
+
+    /**
+     * Write a single BLE chunk with flow control.
+     * Waits for onCharacteristicWrite callback before returning its status;
+     * [NO_ANSWER] when none came in time, which ends the link, and null when
+     * the chunk never went out or its link is gone.
+     */
+    @SuppressLint("MissingPermission")
+    private suspend fun writeChunkForStatus(
+        currentGatt: BluetoothGatt,
+        characteristic: BluetoothGattCharacteristic,
+        chunk: ByteArray
+    ): Int? {
         // A long cleaning frame may span a disconnect/reconnect. Never write
         // remaining chunks to a retired link or let its timeout retire a new one.
-        if (gatt !== currentGatt || writeCharacteristic !== characteristic) return false
+        if (gatt !== currentGatt || writeCharacteristic !== characteristic) return null
         val deferred = CompletableDeferred<Int>()
         val pending = PendingGattWrite(currentGatt, characteristic, deferred)
         pendingWrite = pending
@@ -2097,7 +2146,7 @@ class BoardBleConnection(
             Log.w(TAG, "writeCharacteristic returned false (not queued)")
             if (pendingWrite === pending) pendingWrite = null
             delay(100)
-            return false
+            return null
         }
 
         val status = withTimeoutOrNull(WRITE_TIMEOUT_MS) { deferred.await() }
@@ -2108,10 +2157,54 @@ class BoardBleConnection(
             // Android does not give write callbacks an operation token. Retire
             // this GATT so a late callback cannot acknowledge a later write on
             // the same characteristic.
-            if (gatt === currentGatt) disconnect()
+            if (gatt !== currentGatt) return null
+            disconnect()
+            return NO_ANSWER
+        }
+        if (gatt !== currentGatt) return null
+        // Nothing sent over this link can reach a board any more. Staying "connected" would let
+        // the next climb count as sent.
+        if (meansServiceIsGone(status)) dropAfterServiceLoss("write status=$status")
+        return status
+    }
+
+    /**
+     * The last chunk of a frame, with an answer where the board offers one ([lastChunkAsksForAnswer]).
+     * A board that offers it and then refuses gets the chunk the way it takes the others.
+     *
+     * One that says nothing at all costs the link, because a late answer could pass for the next
+     * write's. If it has never answered, that is how it is built: from the next link on it is
+     * written without asking, or no climb would ever count as sent. One that has answered before
+     * is out of reach or gone, and is asked again.
+     */
+    private suspend fun writeLastChunk(
+        currentGatt: BluetoothGatt,
+        characteristic: BluetoothGattCharacteristic,
+        chunk: ByteArray,
+    ): Boolean {
+        if (refusesAnswers || !lastChunkAsksForAnswer(characteristic.writeType, characteristic.properties)) {
+            return writeChunk(currentGatt, characteristic, chunk)
+        }
+        val address = currentBoard?.address
+        val status = try {
+            characteristic.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+            writeChunkForStatus(currentGatt, characteristic, chunk)
+        } finally {
+            characteristic.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+        } ?: return false
+        if (status == NO_ANSWER) {
+            if (address != null && answersWrites[address] != true) {
+                Log.w(TAG, "The board has never answered a write; it is not asked from the next link on")
+                answersWrites[address] = false
+            }
             return false
         }
-        return status == BluetoothGatt.GATT_SUCCESS && gatt === currentGatt
+        if (address != null) answersWrites[address] = true
+        if (status == BluetoothGatt.GATT_SUCCESS) return true
+        if (gatt !== currentGatt) return false
+        Log.w(TAG, "The board refuses writes with an answer (status=$status); going on without")
+        refusesAnswers = true
+        return writeChunk(currentGatt, characteristic, chunk)
     }
 
     /**
@@ -2127,12 +2220,17 @@ class BoardBleConnection(
         shows: List<WallClimb> = emptyList(),
         /** The write only changes how the lit climbs look (an LED effect). */
         keepsWallClimbs: Boolean = false,
+        /** What is up once this is written, for [wallContent]; null when that stays as it is. */
+        content: WallContent? = null,
     ): Boolean {
         var written = false
         try {
-            written = writeChunksToLink(chunks, interChunkDelayMs)
+            // An animation frame claims nothing and comes many times a second.
+            written = writeChunksToLink(chunks, interChunkDelayMs, askForAnswer = !keepsWallClimbs)
             return written
         } finally {
+            // First, so whoever sees a climb go knows what took its place.
+            if (written && content != null) _wallContent.value = content
             // Cancelled or failed half way, the wall shows nobody knows what.
             if (!written) wallShows(emptyList())
             else if (!keepsWallClimbs) wallShows(shows)
@@ -2143,6 +2241,7 @@ class BoardBleConnection(
     private suspend fun writeChunksToLink(
         chunks: List<ByteArray>,
         interChunkDelayMs: Long,
+        askForAnswer: Boolean,
     ): Boolean {
         val characteristic = writeCharacteristic ?: return false
         val currentGatt = gatt ?: return false
@@ -2160,7 +2259,11 @@ class BoardBleConnection(
         }
 
         for ((i, chunk) in chunks.withIndex()) {
-            val success = writeChunk(currentGatt, characteristic, chunk)
+            val success = if (askForAnswer && i == chunks.lastIndex) {
+                writeLastChunk(currentGatt, characteristic, chunk)
+            } else {
+                writeChunk(currentGatt, characteristic, chunk)
+            }
             if (!success) {
                 Log.w(TAG, "Write failed at chunk $i/${chunks.size}")
                 return false
@@ -2187,6 +2290,7 @@ class BoardBleConnection(
      * [shows]: the climbs of this picture, for [wallClimbs]. [onWall]: what the
      * caller built it on; when another writer was faster, nothing is sent.
      * [holdColors]: the colour byte per placement, for a picture of several climbs.
+     * [content]: what the holds are, when they are no climb.
      */
     suspend fun sendClimb(
         holds: List<BoardHold>,
@@ -2203,11 +2307,31 @@ class BoardBleConnection(
         shows: List<WallClimb> = emptyList(),
         onWall: List<WallClimb>? = null,
         holdColors: Map<Int, Int>? = null,
+        content: WallContent = WallContent.CLIMB,
     ): Boolean = writeMutex.withLock {
         sendClimbLocked(
             holds, placementToLed, roleColors, routeId, quantumUserId, quantumColor, expectedQuantumPlayers,
-            expectedQuantumBoard, expectedBrand, climbUuid, quantumHoldTypes, shows, onWall, holdColors,
+            expectedQuantumBoard, expectedBrand, climbUuid, quantumHoldTypes, shows, onWall, holdColors, content,
         )
+    }
+
+    /**
+     * [picture] again after something else was lit for a moment, with [placementToLed] of the
+     * size the board has. Only while [ifLastWrite] is still the last of [boardWrites]: a frame
+     * written since is someone else's and stays.
+     */
+    suspend fun showAgain(
+        picture: SentPicture,
+        placementToLed: Map<Int, Int>,
+        ifLastWrite: Long,
+        expectedBrand: BoardBrand,
+    ): BoardWrite = writeMutex.withLock {
+        if (_boardWrites.value != ifLastWrite) return BoardWrite.NONE
+        val done = sendClimbLocked(
+            picture.holds, placementToLed, picture.roleColors, expectedBrand = expectedBrand,
+            climbUuid = picture.climbUuid, shows = picture.shows, holdColors = picture.holdColors,
+        )
+        BoardWrite(done, _boardWrites.value.takeIf { it != ifLastWrite })
     }
 
     private suspend fun sendClimbLocked(
@@ -2225,6 +2349,7 @@ class BoardBleConnection(
         shows: List<WallClimb> = emptyList(),
         onWall: List<WallClimb>? = null,
         holdColors: Map<Int, Int>? = null,
+        content: WallContent = WallContent.CLIMB,
     ): Boolean {
         if (cleaningState.value.active) return false
         if (!wallStillShows(onWall)) return false
@@ -2296,6 +2421,8 @@ class BoardBleConnection(
         lastPlacementToLed = placementToLed
         lastClimbUuid = climbUuid
         lastWallClimbs = shows
+        lastRoleColors = roleColors
+        lastHoldColors = holdColors
         lastSendBoardAddress = currentBoard?.address
         lastSendBoardBrand = _connectedBoardBrand.value
 
@@ -2390,6 +2517,7 @@ class BoardBleConnection(
                         QuantumHoldTypePolicy.diodes(holds, placementToLed),
                     )
                 }
+                _wallContent.value = content
                 return true
             }
             // Resolve each hold's colour by canonical role CLASS, not raw
@@ -2422,7 +2550,7 @@ class BoardBleConnection(
             }
             val chunks = encoder.encodeClimb(holdPairs)
 
-            val success = writeChunks(chunks, shows = shows)
+            val success = writeChunks(chunks, shows = shows, content = content)
             // After a failed write the wall's state is unknown; animating the
             // previous climb on top of it would only add to the confusion.
             _litFrame.value = if (success) litLeds.ifEmpty { null }?.let { LitFrame(it, ++litFrameSends, climbUuid) } else null
@@ -2898,6 +3026,7 @@ class BoardBleConnection(
             currentBoard?.address != expectedAddress || !cleaningState.value.available) return false
         shinyWallShown = null
         disconnectJob?.cancel()
+        if (!cleaningState.value.active) climbsBeforeCleaning = _wallClimbs.value
         try {
             cleaning.start(
                 encode = { positions ->
@@ -2922,10 +3051,12 @@ class BoardBleConnection(
     suspend fun finishCleaning(expectedAddress: String, markCleaned: Boolean): Boolean = writeMutex.withLock {
         if (_connectionState.value != ConnectionState.CONNECTED || currentBoard?.address != expectedAddress) return false
         shinyWallShown = null
+        var turnsDark = false
         try {
-            cleaning.finish(
+            val done = cleaning.finish(
                 markCleaned = markCleaned,
                 clear = {
+                    turnsDark = true
                     when (_connectedBoardBrand.value) {
                         BoardBrand.MOONBOARD -> listOf("l##".encodeToByteArray())
                         BoardBrand.SHINYWALL -> ShinyWallFrameEncoder.clearWrites(negotiatedMtu)
@@ -2934,10 +3065,19 @@ class BoardBleConnection(
                 },
                 write = { writeCleaningChunks(it) },
             )
+            if (done && !cleaningState.value.active) {
+                // What was lit before is lit again, or the wall is dark.
+                if (turnsDark) _wallContent.value = WallContent.OTHER_PICTURE else wallShows(climbsBeforeCleaning)
+                climbsBeforeCleaning = emptyList()
+            }
+            done
         } finally {
             resetIdleTimer()
         }
     }
+
+    /** The lit climbs that hold cleaning took over from; its end puts them back. */
+    private var climbsBeforeCleaning: List<WallClimb> = emptyList()
 
     // Aurora keeps the link's pacing: a cleaning frame is the longest write a
     // write-only Kilter-built box gets.
@@ -2993,7 +3133,7 @@ class BoardBleConnection(
             !auroraPacketsAllowed(_connectedBoardBrand.value) ||
             !boardScopedCommandAllowed(_connectedBoardBrand.value, expectedBrand)
         ) return false
-        val success = writeChunks(chunks)
+        val success = writeChunks(chunks, content = WallContent.GUEST_CLIMB)
         // Relayed bytes are not a climb the LED animation knows, and a colour change
         // in the settings must not put this phone's last climb over the guest's.
         _litFrame.value = null
@@ -3022,7 +3162,8 @@ class BoardBleConnection(
      *
      * @param userSend a send the user sees (PaintBox, the easter animation): the link shows
      *   [ConnectionState.SENDING] meanwhile and the idle timer starts again. The board-size
-     *   check leaves both alone: its sheet lights again whenever the link turns ready.
+     *   check leaves both alone: its sheet lights again whenever the link turns ready, and it
+     *   puts the climb back that it took the place of ([BoardWrite.replaced], [showAgain]).
      */
     suspend fun sendRawFrame(
         leds: List<Pair<Int, Int>>,
@@ -3048,14 +3189,19 @@ class BoardBleConnection(
         try {
             val chunks = frameEncoder.encodeClimb(leds)
             val before = _boardWrites.value
+            val replaced = litPicture()
             // A frame that has started is finished even if the caller leaves: a
             // torn Aurora packet would garble the next send (see sendAnimationLeds).
-            val success = withContext(NonCancellable) { writeChunks(chunks) }
+            val success = withContext(NonCancellable) {
+                writeChunks(chunks, content = WallContent.OTHER_PICTURE.takeIf { userSend })
+            }
             // The easter frames replace whatever climb was lit.
             _litFrame.value = null
             if (success) cleaning.projected(ticket, chunks)
+            // No climb any more, so a colour change in the settings must not bring the last one back.
+            forgetLastSend()
             // Read under the lock: the next writer's count must not pass for this one.
-            return BoardWrite(success, _boardWrites.value.takeIf { it != before })
+            return BoardWrite(success, _boardWrites.value.takeIf { it != before }, replaced)
         } finally {
             if (userSend && _connectionState.value == ConnectionState.SENDING) {
                 _connectionState.value = ConnectionState.CONNECTED
@@ -3138,6 +3284,7 @@ class BoardBleConnection(
         ledMode: MoonBoardLedMode = MoonBoardLedMode.BELOW,
         shows: List<WallClimb> = emptyList(),
         onWall: List<WallClimb>? = null,
+        content: WallContent = WallContent.CLIMB,
     ): Boolean = writeMutex.withLock {
         if (cleaningState.value.active) return false
         if (!wallStillShows(onWall)) return false
@@ -3166,6 +3313,7 @@ class BoardBleConnection(
                     chunks,
                     interChunkDelayMs = MOONBOARD_UART_INTER_CHUNK_DELAY_MS,
                     shows = shows,
+                    content = content,
                 )
             }
             _litFrame.value = null
@@ -3244,7 +3392,8 @@ class BoardBleConnection(
         // Re-armed from the finally below once we flip back to CONNECTED.
         disconnectJob?.cancel()
         try {
-            val success = writeChunks(writes, shows = shows)
+            val content = if (incremental) WallContent.OTHER_PICTURE else WallContent.CLIMB
+            val success = writeChunks(writes, shows = shows, content = content)
             Log.i(TAG, "Shiny Wall ${if (writes === fullWrites) "route" else "changes"} ${variant.code}: ${holds.size} holds, ${writes.size} writes, mtu=$negotiatedMtu ok=$success")
             shinyWallShown = if (success) variant to target else null
             _litFrame.value = null
@@ -3268,12 +3417,14 @@ class BoardBleConnection(
     /**
      * [clearBoard] that also tells which [boardWrites] count its last write had. With [ifLastWrite]
      * it clears only while that is still the last count, checked under the write lock: a frame
-     * written since is someone else's and stays.
+     * written since is someone else's and stays. [endsClimb]: what is cleared had taken the place
+     * of a climb that does not come back.
      */
     suspend fun clearBoardWrite(
         expectedBrand: BoardBrand? = null,
         ifLastWrite: Long? = null,
         onWall: List<WallClimb>? = null,
+        endsClimb: Boolean = false,
     ): BoardWrite = writeMutex.withLock {
         if (ifLastWrite != null && _boardWrites.value != ifLastWrite) return BoardWrite.NONE
         if (!wallStillShows(onWall)) return BoardWrite.NONE
@@ -3288,6 +3439,7 @@ class BoardBleConnection(
         val cleared = clearConnectedBoardLocked(
             allowQuantumGlobalClear = false,
             expectedQuantumBoard = null,
+            content = WallContent.OTHER_PICTURE.takeIf { endsClimb },
         )
         // Read under the lock: the next writer's count must not pass for this one.
         return BoardWrite(cleared, _boardWrites.value.takeIf { it != before })
@@ -3317,6 +3469,7 @@ class BoardBleConnection(
     private suspend fun clearConnectedBoardLocked(
         allowQuantumGlobalClear: Boolean,
         expectedQuantumBoard: BoardLayerBoardIdentity?,
+        content: WallContent? = null,
     ): Boolean {
         shinyWallShown = null
         _connectionState.value = ConnectionState.SENDING
@@ -3350,7 +3503,7 @@ class BoardBleConnection(
                 BoardBrand.SHINYWALL -> ShinyWallFrameEncoder.clearWrites(negotiatedMtu)
                 else -> encoder.encodeClear()
             }
-            val success = writeChunks(chunks)
+            val success = writeChunks(chunks, content = content)
             if (success) {
                 cleaning.projected(ticket, chunks)
                 // Nothing is lit any more — an LED animation watching this must
@@ -3435,14 +3588,16 @@ class BoardBleConnection(
         if (activeGatt != null) {
             userDisconnecting = true
             pendingClose = CompletableDeferred()
-            val disconnectQueued = runCatching {
+            // An attempt whose link never came up ends without a callback. Waiting for one held
+            // up the next search by the whole safety timeout; a retry closes it at once too.
+            val endWillBeReported = runCatching {
                 activeGatt.disconnect()
-                true
+                linkUpGatt === activeGatt
             }.getOrElse { error ->
                 Log.w(TAG, "GATT disconnect() threw; force-closing", error)
                 false
             }
-            if (!disconnectQueued) {
+            if (!endWillBeReported) {
                 if (userDisconnectGatt === activeGatt) userDisconnectGatt = null
                 closeGatt(activeGatt)
                 userDisconnecting = false

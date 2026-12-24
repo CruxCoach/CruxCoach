@@ -5,6 +5,7 @@ import androidx.lifecycle.SavedStateHandle
 import com.cruxcoach.android.ble.BoardBleConnection
 import com.cruxcoach.android.ble.BoardLayerManager
 import com.cruxcoach.android.ble.BoardLayerState
+import com.cruxcoach.android.ble.ClimbBleAdvertiser
 import com.cruxcoach.android.ble.ConnectionState
 import com.cruxcoach.android.ble.QuantumControllerState
 import com.cruxcoach.android.ble.WallChoice
@@ -60,6 +61,7 @@ abstract class BoardClimbDetailTestBase {
     protected val sessionQueueManager = mockk<SessionQueueManager>(relaxed = true)
     protected val cruxRelayManager = mockk<CruxRelayManager>(relaxed = true)
     protected val bleShareManager = mockk<BleShareManager>(relaxed = true)
+    protected val climbAdvertiser = mockk<ClimbBleAdvertiser>(relaxed = true) { every { getActiveClimb() } returns null }
 
     protected val climbUuid = "11111111-aaaa-bbbb-cccc-000000000002"
     protected val otherUuid = "11111111-aaaa-bbbb-cccc-000000000003"
@@ -165,7 +167,7 @@ abstract class BoardClimbDetailTestBase {
         quantumWaitingClimbs = idleQuantumWaitingClimbs(),
         sessionManager = sessionManager,
         zoneManager = zoneManager,
-        climbAdvertiser = mockk(relaxed = true),
+        climbAdvertiser = climbAdvertiser,
         sessionQueueManager = sessionQueueManager,
         cruxRelayManager = cruxRelayManager,
         bleShareManager = bleShareManager,

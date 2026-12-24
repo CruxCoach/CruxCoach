@@ -284,7 +284,7 @@ object ComebackContent {
                 listOf(
                     Txt("The injured hand holds at least 90\u00A0% of your reference in half crimp for 6\u00A0×\u00A010\u00A0s.",
                         "Die verletzte Hand hält halb aufgestellt mindestens 90\u00A0% deines Referenzwerts für 6\u00A0×\u00A010\u00A0s."),
-                    Txt("At most 1 of 10 pain doing so, the next morning not worse.",
+                    Txt("Pain of at most 1 out of 10 doing so, and no worse the next morning.",
                         "Dabei höchstens 1 von 10 Schmerz, am Morgen danach nicht schlechter."),
                     Txt("Pressure pain clearly falling for at least a week.", "Der Druckschmerz fällt seit mindestens einer Woche klar."),
                     Txt("A full, pain-free fist and straight finger, no swelling.", "Volle, schmerzfreie Faust und Streckung, keine Schwellung."),
@@ -447,7 +447,7 @@ object ComebackContent {
                 listOf(SessionSpec(ComebackSessionKind.STRENGTH, perDay = 1, perWeek = 2, minHoursBetween = 48, minutes = 20, items = r.heavy)),
                 PainRule(1),
                 listOf(
-                    Txt("Strength at least 90\u00A0% of the other side, at most 1 of 10 pain.",
+                    Txt("Strength at least 90\u00A0% of the other side, with pain of at most 1 out of 10.",
                         "Kraft mindestens 90\u00A0% der anderen Seite, höchstens 1 von 10 Schmerz."),
                     Txt("You feel ready for it (at least 7 of 10).", "Du traust es dir zu (mindestens 7 von 10)."),
                     CRITERIA_NOT_HEALED,

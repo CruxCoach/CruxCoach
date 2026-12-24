@@ -24,6 +24,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cruxcoach.android.R
 import com.cruxcoach.android.data.BoardConstants
 import com.cruxcoach.android.ui.board.ZoomableBoardPreview
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.common.LocateResult
 import com.cruxcoach.android.ui.common.distanceLabel
 import com.cruxcoach.android.ui.common.locateFailureText
@@ -153,6 +154,7 @@ internal fun GymBoardSearchSheet(
             title = {
                 Text(stringResource(R.string.feat007_gym_search_title), fontWeight = FontWeight.Bold)
             },
+            textScrolls = false,
             text = {
                 // Single scroll container for the whole dialog body (search
                 // field scrolls with content) — same pattern as

@@ -133,4 +133,4 @@ internal fun NameField(text: String, onChange: (String) -> Unit, error: PublishE
  */
 @Composable
 internal fun rememberFieldValue(text: String): MutableState<TextFieldValue> =
-    rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(text, TextRange(text.length))) }
+    rememberSaveable(stateSaver = LongTexts.FieldSaver) { mutableStateOf(TextFieldValue(text, TextRange(text.length))) }

@@ -37,7 +37,7 @@
     <string name="trp_record">Neuer Bestwert: %1$s</string>
     <string name="trp_benchmark_raised">Kraftwert angehoben: %1$s</string>
     <string name="trp_benchmark_first">Dein Startwert: %1$s</string>
-    <string name="trp_capacity_e1rm">max. 1\u00A0Wdh. mit %1$s</string>
+    <string name="trp_capacity_e1rm">etwa %1$s für 1\u00A0Wdh.</string>
     <string name="trp_capacity_ten">10\u00A0s mit %1$s</string>
     <string name="trp_capacity_ten_pct">10\u00A0s mit %1$s (%2$s)</string>
     <plurals name="trp_capacity_reps">

@@ -87,6 +87,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.cruxcoach.data.repository.ClimbBetaLink
+import com.cruxcoach.data.repository.ClimbWithStats
 import com.cruxcoach.android.ui.settings.BoardPickerDialog
 import com.cruxcoach.android.ui.settings.BoardMismatchFixAction
 import com.cruxcoach.android.ble.BoardProjectionPolicy
@@ -117,10 +118,12 @@ import androidx.compose.ui.res.stringResource
 import com.cruxcoach.android.ui.onboarding.*
 import androidx.compose.runtime.DisposableEffect
 import com.cruxcoach.android.R
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.util.ClimbShareLink
 import com.cruxcoach.android.util.PerfLogger
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -2973,7 +2976,8 @@ internal fun CompactClimbOverview(
     isSharingEnabled: Boolean,
 ) {
     val climb = state.climb ?: return
-    val setter = state.setterProfile?.displayName ?: climb.setterUsername
+    val setter = state.setterProfile?.displayName
+        ?: com.cruxcoach.android.community.setterName(climb.setterUsername, climb.createdByPubkey)
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -3028,7 +3032,7 @@ internal fun CompactClimbOverview(
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                     itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
-                    climb.difficultyAverage?.let { difficulty ->
+                    shownGrade(climb, state.angle, state.availableAngles)?.let { (difficulty, gradeAngle) ->
                         val french = GradeDisplayHelper.formatDifficulty(difficulty, GradeScale.FRENCH)
                         val vScale = GradeDisplayHelper.formatDifficulty(difficulty, GradeScale.V_SCALE)
                         Surface(
@@ -3036,7 +3040,7 @@ internal fun CompactClimbOverview(
                             shape = RoundedCornerShape(8.dp),
                         ) {
                             Text(
-                                "$french / $vScale",
+                                "$french / $vScale" + gradeAngle?.let { " · $it°" }.orEmpty(),
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.ExtraBold,
@@ -3243,7 +3247,8 @@ private fun ClimbDetailInfoSheet(
             Text(
                 stringResource(
                     R.string.board_detail_by_setter,
-                    state.setterProfile?.displayName ?: climb.setterUsername.orEmpty(),
+                    state.setterProfile?.displayName
+                        ?: com.cruxcoach.android.community.setterName(climb.setterUsername, climb.createdByPubkey).orEmpty(),
                 ),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -3629,4 +3634,13 @@ private fun MatchIcon(crossed: Boolean, tint: Color, size: Int = 16) {
             }
         }
     }
+}
+
+/** The grade the page shows, and its angle when it is that of another one: a climb that is listed at every angle
+ *  has a grade in the list too, so its page may not leave it out. */
+internal fun shownGrade(climb: ClimbWithStats, angle: Int, angles: List<AngleOption>): Pair<Double, Int?>? {
+    climb.difficultyAverage?.let { return it to null }
+    if (!climb.isListedAtEveryAngle) return null
+    val nearest = angles.filter { it.difficultyAverage != null }.minByOrNull { abs(it.angle - angle) } ?: return null
+    return nearest.difficultyAverage!! to nearest.angle
 }

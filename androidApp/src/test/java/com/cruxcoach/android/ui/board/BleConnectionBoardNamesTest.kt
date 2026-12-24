@@ -21,9 +21,11 @@ import com.cruxcoach.android.data.setup
 import com.cruxcoach.android.data.toRemembered
 import com.cruxcoach.android.fakes.createTestUserPreferences
 import com.cruxcoach.domain.board.BoardBrand
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -41,7 +43,9 @@ import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -150,6 +154,33 @@ class BleConnectionBoardNamesTest {
 
         viewModel.renameBoard(stored, "")
         assertEquals("Tension Board", viewModel.await { s -> s.rememberedBoards.none { it.customName != null } }.connectedBoardShownName)
+    }
+
+    @Test
+    fun `a search that waits for the last connection to close shows as a search`() {
+        val closed = CompletableDeferred<Unit>()
+        coEvery { connection.awaitGattClosed() } coAnswers { closed.await() }
+        val viewModel = viewModel()
+        assertFalse(viewModel.state.value.isScanning)
+        viewModel.startScan()
+        // The sheet said "No boards found" here, before anything had been searched.
+        assertTrue(viewModel.state.value.isScanning)
+        verify(exactly = 0) { scanner.startScan() }
+        closed.complete(Unit)
+        verify(exactly = 1) { scanner.startScan() }
+    }
+
+    @Test
+    fun `a search stopped while it waits does not start later`() {
+        val closed = CompletableDeferred<Unit>()
+        coEvery { connection.awaitGattClosed() } coAnswers { closed.await() }
+        val viewModel = viewModel()
+        viewModel.startScanWithAutoConnect()
+        assertTrue(viewModel.state.value.isScanning)
+        viewModel.stopScan()
+        assertFalse(viewModel.state.value.isScanning)
+        closed.complete(Unit)
+        verify(exactly = 0) { scanner.startScan() }
     }
 
     @Test

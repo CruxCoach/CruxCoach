@@ -187,7 +187,9 @@ object NextTargets {
             val least = item.repsMin ?: def.defaults.repsMin
             val stuck = kind == CapacityKind.E1RM_TOTAL && def.load == LoadMode.BODYWEIGHT_PLUS && !LoadPrescriber.assistable(def) &&
                 next.loadKg != null && next.loadKg <= 1e-9 && next.reps != null && least != null && next.reps < least
-            return if (stuck) next.copy(atBottom = true) else next
+            // The plan's own load goes on the athlete's plates; one written into the workout stays as written.
+            val loadable = if (item.loadKg != null) next else next.copy(loadKg = next.loadKg?.let { Units.onPlates(it, ProgressionAdvisor.plateStep(def, incrementKg)) })
+            return if (stuck) loadable.copy(atBottom = true) else loadable
         }
         if (last == null || steps == Steps.OFF) return checked(valueOnly())
         val lastAt = last.maxOf { it.completedAt ?: 0L }

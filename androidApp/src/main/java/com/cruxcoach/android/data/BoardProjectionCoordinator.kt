@@ -41,11 +41,11 @@ class BoardProjectionCoordinator(
             val sharingEnabled = runCatching {
                 userPreferences.nearbyClimbSharing.first()
             }.getOrDefault(true)
-            if (sharingEnabled && sessionQueueManager.state.value.role == SessionRole.HOST) {
+            if (sessionQueueManager.state.value.role == SessionRole.HOST) {
                 // A first, identity-free marker may already have gone out so
                 // nobody claims the old queue item is still projected. Push a
                 // second delta now that the relay resolved the real climb.
-                sessionQueueManager.markExternalBoardWrite(identified.uuid, identified.angle)
+                sessionQueueManager.markExternalBoardWrite(identified.uuid, identified.angle, sharingEnabled)
             }
             // The identifier matched the write against the selected board's
             // catalogue, so that is the board the climb is on.

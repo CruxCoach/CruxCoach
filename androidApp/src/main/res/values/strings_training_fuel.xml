@@ -86,7 +86,6 @@
         <item quantity="other">%d entries will be copied.</item>
     </plurals>
     <string name="trf_copy_confirm">Copy</string>
-    <string name="trf_entry_macros">C\u00A0%2$s · P\u00A0%1$s · F\u00A0%3$s</string>
     <string name="trf_entry_macros_g">C\u00A0%2$s · P\u00A0%1$s · F\u00A0%3$s\u00A0g</string>
     <string name="trf_entry_portions">%1$s\u00A0× portion</string>
     <string name="trf_entry_menu">Options for %1$s</string>
@@ -129,6 +128,8 @@
     <string name="trf_foods_empty">No saved foods yet. Create one or save a quick entry.</string>
     <string name="trf_food_per_portion">per portion</string>
     <string name="trf_food_per_100">per 100\u00A0g</string>
+    <string name="trf_food_per_oz">per 3.5\u00A0oz</string>
+    <string name="trf_no_values">No nutrition values</string>
     <string name="trf_food_favorite">Mark as favourite</string>
     <string name="trf_food_unfavorite">Remove from favourites</string>
     <string name="trf_food_delete_confirm_title">Delete “%1$s”?</string>

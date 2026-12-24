@@ -35,6 +35,7 @@ import com.cruxcoach.android.ui.common.BleStatusArea
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import com.cruxcoach.android.R
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.theme.*
 import com.cruxcoach.android.util.GradeDisplayHelper
 import com.cruxcoach.data.repository.Climb_list_entries
@@ -464,7 +465,7 @@ private fun ListEntryCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 ClimbMetaLine(
-                    setter = climb.setterUsername,
+                    setter = com.cruxcoach.android.community.setterName(climb.setterUsername, climb.createdByPubkey),
                     isRoute = climb.isRoute,
                     framesCount = climb.framesCount,
                     moveCount = moveCount,

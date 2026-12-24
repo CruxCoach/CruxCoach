@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
@@ -19,6 +20,8 @@ import kotlin.time.TimeSource
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.random.Random
@@ -223,6 +226,31 @@ class CommunitySession(
         inbox.trySend(Msg.Subscribe(id, filters) { trySend(it) })
         awaitClose { inbox.trySend(Msg.Unsubscribe(id)) }
     }.buffer(Channel.UNLIMITED)
+
+    /**
+     * [subscribe] for a view that stays open: a subscription the relay ends (an error of its own, its
+     * limits) is asked for again after a wait that grows ([FOLLOW_WAITS_SECONDS]) and starts over once
+     * one stood for a while. Each end is passed on as [SubscriptionItem.Closed]; the filters say from
+     * when on, so what came meanwhile follows. A refusal ([REFUSALS]) stays one.
+     */
+    fun follow(filters: List<RelayFilter>): Flow<SubscriptionItem> = flow {
+        var ends = 0
+        while (true) {
+            var openSince: TimeMark? = null
+            val closed = subscribe(filters)
+                .onEach { item ->
+                    if (item == SubscriptionItem.Eose) openSince = timeSource.markNow()
+                    emit(item)
+                }
+                .first { it is SubscriptionItem.Closed } as SubscriptionItem.Closed
+            if (relayReasonPrefix(closed.reason) in REFUSALS) awaitCancellation()
+            if ((openSince?.elapsedNow()?.inWholeSeconds ?: 0) >= FOLLOW_WAITS_SECONDS.last()) ends = 0
+            val waitMs = FOLLOW_WAITS_SECONDS[minOf(ends, FOLLOW_WAITS_SECONDS.lastIndex)] * 1000
+            ends++
+            // Up to a quarter longer, at random: phones whose subscriptions ended together spread out.
+            delay(waitMs + random.nextLong(waitMs / 4 + 1))
+        }
+    }
 
     /**
      * Stored events matching [filters], up to EOSE. Throws [CommunityException] if the relay
@@ -584,6 +612,12 @@ class CommunitySession(
     private fun newSubscriptionId(): String =
         "c" + Random.nextLong().toULong().toString(16) + Random.nextInt().toUInt().toString(16)
 }
+
+/** Waits before a subscription the relay ended is asked for again ([CommunitySession.follow]). */
+internal val FOLLOW_WAITS_SECONDS = listOf(5L, 15L, 30L, 60L)
+
+/** Reasons (NIP-01 prefixes) that would only be repeated: the relay does not want this request. */
+private val REFUSALS = setOf("restricted", "auth-required", "blocked", "invalid", "unsupported")
 
 private const val MAX_RATE_LIMIT_RETRIES = 3
 private const val MAX_RATE_LIMIT_WAIT_SECONDS = 10L

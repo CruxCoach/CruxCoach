@@ -18,6 +18,7 @@ import com.cruxcoach.android.ble.PhysicalBoardIdentity
 import com.cruxcoach.android.ble.QuantumMarkedRouteRef
 import com.cruxcoach.android.ble.WallChoice
 import com.cruxcoach.android.ble.WallClimb
+import com.cruxcoach.android.ble.WallContent
 import com.cruxcoach.android.ble.ConnectionState
 import com.cruxcoach.android.led.AnimationPauseOwner
 import com.cruxcoach.android.data.BleShareManager
@@ -158,13 +159,13 @@ data class NearbySharingState(
 
 /**
  * Display data for the climb's setter, resolved through the
- * `display_name → setter_username → npub:short` fallback chain. Only
+ * `display_name → setter_username → short npub` fallback chain. Only
  * populated for climbs with `origin='cruxcoach'`; Kilter-Original climbs
  * keep the existing setter_username display path (no Kind 0 lookup).
  */
 data class SetterProfile(
     /** Resolved display name — display_name from Kind 0, else setter_username,
-     *  else `npub:<short>` derived from pubkey. Always non-blank. */
+     *  else the short npub of the pubkey. Always non-blank. */
     val displayName: String,
     /** Optional avatar URL from Kind 0 `picture` field. */
     val pictureUrl: String?,
@@ -644,11 +645,26 @@ class BoardClimbDetailViewModel @Inject constructor(
         }
     }
 
+    /** Something that is no climb of this phone took the page's climb off the wall: the page must not go on
+     *  saying it was sent. A route's next picture names no climb and leaves the line alone. */
+    private fun observeReplacedClimb() {
+        viewModelScope.launch {
+            bleConnection.wallClimbs.collect { lit ->
+                _state.update { s ->
+                    val replaced = s.ble.success && s.climb?.brand != BoardBrand.QUANTUM &&
+                        lit.none { it.uuid == s.climb?.uuid } && bleConnection.wallContent.value != WallContent.CLIMB
+                    if (replaced) s.copy(ble = s.ble.copy(success = false, warning = null)) else s
+                }
+            }
+        }
+    }
+
     private data class WallInput(val key: WallPageKey?, val lit: List<WallClimb>, val choice: WallChoice)
 
     init {
         PerfLogger.navMilestone("BoardClimbDetailVM.init start")
         observeWallClimbs()
+        observeReplacedClimb()
         quantumWaitingClimbs.attachPage(quantumPageBusy)
         viewModelScope.launch {
             quantumWaitingClimbs.waiting.collect { waiting ->
@@ -1524,15 +1540,12 @@ class BoardClimbDetailViewModel @Inject constructor(
      * Build a [SetterProfile] using only the locally-known data. For
      * Kilter-Original climbs this returns null (existing setter_username
      * display path is enough). For CruxCoach climbs this falls back to
-     * `setter_username` from the row, or the `npub:<short>` stub if even
+     * `setter_username` from the row, or the short npub if even
      * that is missing.
      */
     private fun seedSetterProfile(climb: ClimbWithStats): SetterProfile? {
         if (climb.origin != "cruxcoach") return null
-        val setterUsername = climb.setterUsername?.takeIf { it.isNotBlank() }
-        val pubkey = climb.createdByPubkey
-        val displayName = setterUsername
-            ?: pubkey?.let { "npub:${it.take(16)}" }
+        val displayName = com.cruxcoach.android.community.setterName(climb.setterUsername, climb.createdByPubkey)
             ?: "Unbekannt"
         return SetterProfile(
             displayName = displayName,
@@ -1546,7 +1559,7 @@ class BoardClimbDetailViewModel @Inject constructor(
      * detail screen. No-op for non-community climbs and for climbs
      * without a [createdByPubkey] (Kilter-imported rows). When the
      * profile resolves, [SetterProfile.displayName] is rebuilt with the
-     * `display_name → setter_username → npub:short` fallback chain and
+     * `display_name → setter_username → short npub` fallback chain and
      * `pictureUrl` populated if the setter has set a `picture` field
      * in their Kind 0 metadata.
      */
@@ -1560,8 +1573,7 @@ class BoardClimbDetailViewModel @Inject constructor(
             // already shown — avoids triggering a stutter when the cache
             // returns the same data we seeded with.
             val newDisplayName = profile.displayName?.takeIf { it.isNotBlank() }
-                ?: climb.setterUsername?.takeIf { it.isNotBlank() }
-                ?: "npub:${pubkey.take(16)}"
+                ?: com.cruxcoach.android.community.setterName(climb.setterUsername, pubkey).orEmpty()
             _state.update { s ->
                 if (s.climb?.uuid != climb.uuid) return@update s   // user navigated away
                 s.copy(setterProfile = SetterProfile(
@@ -1804,6 +1816,7 @@ class BoardClimbDetailViewModel @Inject constructor(
                 }
             }
             bleConnection.relabelWallClimbs(angle, difficulty)
+            sendController.announceAngle(lit, angle)
         }
     }
 

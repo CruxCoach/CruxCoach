@@ -31,6 +31,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cruxcoach.android.R
 import com.cruxcoach.android.foodvision.OffRepository
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.common.InfoButton
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
 import com.cruxcoach.android.ui.training.*
@@ -104,6 +105,8 @@ fun FuelScreen(
     // Review lists after a photo or a typed meal show amounts in the same units.
     LaunchedEffect(units) { photoViewModel.units = units }
     LaunchedEffect(Unit) { photoViewModel.prepareProducts() }
+    // After a change of the app's language: saved foods of the bundled table are named in it.
+    LaunchedEffect(Unit) { photoViewModel.followLanguage() }
     val productsState by photoViewModel.productsState.collectAsState()
     // Changes of the shown day go to Health Connect once the export is on (training settings).
     LaunchedEffect(state.day, state.entries, state.water, state.profile.healthConnectExport) {
@@ -180,15 +183,7 @@ fun FuelScreen(
         // One way in for every kind of food: search, scan, describe, photo or plain values.
         floatingActionButton = {
             if (!state.loading) {
-                // The FAB's merged node carries no text of its own (device dump 2026-10-19): TalkBack needs the label.
-                val fabLabel = stringResource(R.string.tru_fuel_add)
-                ExtendedFloatingActionButton(
-                    onClick = { openAdd(mealNow()) },
-                    icon = { Icon(Icons.Default.Add, null) },
-                    text = { Text(stringResource(R.string.tru_fuel_add)) },
-                    containerColor = CruxCoachDesign.colors.brandAccent, contentColor = CruxCoachDesign.colors.onBrandAccent,
-                    modifier = Modifier.testTag("fuel_my_foods").semantics { contentDescription = fabLabel },
-                )
+                com.cruxcoach.android.ui.training.TrainingFab(stringResource(R.string.tru_fuel_add), "fuel_my_foods", onClick = { openAdd(mealNow()) })
             }
         },
         bottomBar = tabBar,
@@ -987,7 +982,7 @@ private fun WaterCard(state: FuelState, onAddWater: (Int) -> Unit, onRemoveWater
     val glass = FuelUnits.waterPresetsMl(units).first()
     val target = state.targets?.waterMl
     val glasses = ((target ?: glass * 8) + glass - 1) / glass
-    val full = (state.waterMl / glass).coerceAtMost(glasses)
+    val full = FuelUnits.fullGlasses(state.waterMl, glass, glasses, target)
     val blue = com.cruxcoach.android.ui.training.today.WaterBlue
     val reached = target != null && state.waterMl >= target
     Card(Modifier.fillMaxWidth().testTag("fuel_water")) {
@@ -1073,6 +1068,19 @@ private fun remainingText(value: Double, target: Int): String {
 /** Grams for display: one decimal below 10 g, whole grams above. */
 fun grams(value: Double): String = formatNumber(value, if (value < 10) 1 else 0)
 
+/**
+ * What 100 g of a food from the tables hold: "per 100 g: 52 kcal · C 11 · P 0.3 · F 0.2 g", in US units "per 3.5 oz".
+ * Rounded like every other line; the product database gave "371,8 kcal" (#153).
+ */
+@Composable
+fun per100Text(kcal: Double, protein: Double, carbs: Double, fat: Double, units: UnitSystem, showCalories: Boolean = true): String =
+    per100Label(units) + ": " + macrosText(protein, carbs, fat, MacroTotals.Energy(kcal, estimated = false), showCalories)
+
+/** "per 100 g", or the same weight in ounces for athletes who weigh in them. */
+@Composable
+fun per100Label(units: UnitSystem): String =
+    stringResource(if (units == UnitSystem.IMPERIAL) R.string.trf_food_per_oz else R.string.trf_food_per_100)
+
 /** "470 kcal", or "≈ 470 kcal" when (part of) it comes from the macros. */
 @Composable
 private fun kcalText(kcal: Double, estimated: Boolean): String =
@@ -1084,6 +1092,10 @@ private fun kcalText(kcal: Double, estimated: Boolean): String =
  */
 @Composable
 fun macrosText(protein: Double?, carbs: Double?, fat: Double?, energy: MacroTotals.Energy?, showCalories: Boolean): String {
+    // A food saved without any values: said in words, not as three dashes (#153).
+    if (protein == null && carbs == null && fat == null) {
+        return if (showCalories && energy != null) kcalText(energy.kcal, energy.estimated) else stringResource(R.string.trf_no_values)
+    }
     val macros = stringResource(R.string.trf_entry_macros_g,
         protein?.let(::grams) ?: "–", carbs?.let(::grams) ?: "–", fat?.let(::grams) ?: "–")
     return if (showCalories && energy != null) kcalText(energy.kcal, energy.estimated) + " · " + macros else macros

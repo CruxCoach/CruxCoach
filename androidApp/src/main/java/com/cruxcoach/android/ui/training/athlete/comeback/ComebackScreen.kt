@@ -25,6 +25,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cruxcoach.android.R
 import com.cruxcoach.android.athlete.ComebackService
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.training.LabelBesideOrAbove
 import com.cruxcoach.android.ui.training.SectionTitle
 import com.cruxcoach.android.ui.training.TrainingScaffold
@@ -126,7 +127,7 @@ fun ComebackScreen(onBack: () -> Unit, onOpenPlayer: () -> Unit, viewModel: Come
 @Composable
 private fun InjuryHeader(injury: Injury) {
     Column {
-        Text(listOfNotNull(regionLabel(injury.region), injury.side?.let { injurySideLabel(it) }, injury.detail).joinToString(" · "),
+        Text(com.cruxcoach.android.ui.training.injuryLabel(injury.region, injury.side, injury.detail),
             style = MaterialTheme.typography.titleLarge)
         Text(stringResource(R.string.tra_injury_since, com.cruxcoach.android.ui.training.coach.formatIsoDay(injury.startedOn)), style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -463,6 +464,15 @@ private fun Bullet(text: String) {
     Row { Text("•  ", style = MaterialTheme.typography.bodyMedium); Text(text, style = MaterialTheme.typography.bodyMedium) }
 }
 
+/** How long and how often. Once a day has nothing to be apart from ("up to 1× a day, 12 h apart", #153). */
+@Composable
+internal fun sessionFrequency(spec: com.cruxcoach.athlete.logic.SessionSpec): String = when {
+    spec.perDay > 1 -> stringResource(R.string.cb_session_per_day, spec.minutes, spec.perDay, spec.minHoursBetween)
+    spec.perWeek >= 7 -> stringResource(R.string.cb_session_once_a_day, spec.minutes)
+    spec.minHoursBetween < 24 -> stringResource(R.string.cb_session_times_a_week, spec.minutes, spec.perWeek)
+    else -> stringResource(R.string.cb_session_per_week, spec.minutes, spec.perWeek, spec.minHoursBetween)
+}
+
 @Composable
 private fun SessionCard(d: DueSession, plan: ComebackPlan, injury: Injury, state: ComebackUiState, onStart: (String) -> Unit) {
     val language = catalogLanguage()
@@ -475,8 +485,7 @@ private fun SessionCard(d: DueSession, plan: ComebackPlan, injury: Injury, state
                 if (d.spec.optional) AssistChip(onClick = {}, label = { Text(stringResource(R.string.cb_session_optional)) })
             }
             Text(
-                if (d.spec.perDay > 1 || d.spec.minHoursBetween < 24) stringResource(R.string.cb_session_per_day, d.spec.minutes, d.spec.perDay, d.spec.minHoursBetween)
-                else stringResource(R.string.cb_session_per_week, d.spec.minutes, d.spec.perWeek, d.spec.minHoursBetween),
+                sessionFrequency(d.spec),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             d.spec.items.filter { item -> item.side != SideTarget.HEALTHY || injury.side in setOf(com.cruxcoach.athlete.model.InjurySide.LEFT, com.cruxcoach.athlete.model.InjurySide.RIGHT) }

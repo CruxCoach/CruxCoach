@@ -1,9 +1,11 @@
 package com.cruxcoach.android.ui.training
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.MonitorWeight
@@ -18,6 +20,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.booleanResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -241,6 +245,14 @@ fun regionLabel(r: InjuryRegion): String = stringResource(when (r) {
 @Composable
 fun sideLabel(s: Side): String = stringResource(if (s == Side.LEFT) R.string.tr_side_left else R.string.tr_side_right)
 
+/** "Wrist, left · A2": region and side belong together; as a list ("Wrist · Left · A2") they read as three things (#153). */
+@Composable
+fun injuryLabel(region: InjuryRegion, side: InjurySide?, detail: String? = null): String =
+    listOfNotNull(
+        regionLabel(region) + side?.let { ", " + injurySideLabel(it).replaceFirstChar { c -> c.lowercase() } }.orEmpty(),
+        detail?.takeIf { it.isNotBlank() },
+    ).joinToString(" · ")
+
 @Composable
 fun injurySideLabel(s: InjurySide): String = stringResource(when (s) {
     InjurySide.LEFT -> R.string.tr_side_left
@@ -367,10 +379,65 @@ fun formatClock(seconds: Int): String {
     else String.format(Locale.ROOT, "%d:%02d", s / 60, s % 60)
 }
 
+/** Loads the app takes, in kg; assisted body-weight work goes below zero. */
+val LOAD_RANGE_KG = 0.0..500.0
+val ADDED_LOAD_RANGE_KG = -200.0..500.0
+
+/** Typed, but no number or one outside [rangeKg]: "2025" as added weight, "7217821994" as body weight (#153). */
+fun massInvalid(text: String, units: UnitSystem, rangeKg: ClosedFloatingPointRange<Double>): Boolean =
+    text.isNotBlank() && parseDecimal(text)?.let { Units.massFromDisplay(it, units) in rangeKg } != true
+
+/** "Between 20 kg and 300 kg", under a field whose entry the app will not take. */
+@Composable
+fun massRangeText(units: UnitSystem, rangeKg: ClosedFloatingPointRange<Double>): String =
+    stringResource(R.string.tr_value_range, formatMass(rangeKg.start, units), formatMass(rangeKg.endInclusive, units))
+
+/** The [massRangeText] as a field's supporting text while its entry is invalid; else [otherwise]. */
+@Composable
+fun massHint(text: String, units: UnitSystem, rangeKg: ClosedFloatingPointRange<Double>, otherwise: (@Composable () -> Unit)? = null): (@Composable () -> Unit)? =
+    if (massInvalid(text, units, rangeKg)) { { Text(massRangeText(units, rangeKg)) } } else otherwise
+
 /** Parses user input with comma or dot decimals; null when empty/invalid. */
 fun parseDecimal(text: String): Double? = text.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() }
 
 // ── Building blocks ──────────────────────────────────────────────────
+
+/**
+ * The one main action of a list, floating. Only its icon at a large font: there the label made the button as wide as
+ * the screen and covered a fifth of the list (#153). The merged node carries no text of its own (device dump
+ * 2026-10-19): TalkBack gets the label as a description.
+ */
+@Composable
+fun TrainingFab(label: String, tag: String, onClick: () -> Unit) {
+    ExtendedFloatingActionButton(
+        onClick = onClick,
+        icon = { Icon(Icons.Default.Add, contentDescription = null) },
+        text = { Text(label) },
+        expanded = androidx.compose.ui.platform.LocalDensity.current.fontScale < 1.3f,
+        containerColor = com.cruxcoach.android.ui.theme.CruxCoachDesign.colors.brandAccent,
+        contentColor = com.cruxcoach.android.ui.theme.CruxCoachDesign.colors.onBrandAccent,
+        modifier = Modifier.testTag(tag).semantics { contentDescription = label },
+    )
+}
+
+/** A switch with its label: the whole row toggles, not only the small switch at its end (#153). */
+@Composable
+fun ToggleRow(
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    label: @Composable () -> Unit,
+) {
+    Row(
+        modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .toggleable(value = checked, enabled = enabled, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.weight(1f).padding(end = 12.dp)) { label() }
+        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -393,8 +460,15 @@ fun TrainingScaffold(
         topBar = {
             Column {
                 TopAppBar(
-                    // One line with "…": at 320 dp and the largest font a clipped title read "Fingerkraf" (UI pass 0.2.5).
-                    title = { Text(title, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
+                    // One line, smaller where it does not fit ("Trainingseinstellung…" at the largest font, #153), and only
+                    // then with "…": a clipped title read "Fingerkraf" (UI pass 0.2.5).
+                    title = {
+                        val style = LocalTextStyle.current
+                        androidx.compose.foundation.text.BasicText(title, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            style = style.copy(color = LocalContentColor.current),
+                            autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(
+                                minFontSize = style.fontSize * 0.6f, maxFontSize = style.fontSize))
+                    },
                     navigationIcon = {
                         if (onBack != null) {
                             IconButton(onClick = onBack, modifier = Modifier.testTag("training_back")) {

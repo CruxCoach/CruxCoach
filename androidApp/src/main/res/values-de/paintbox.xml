@@ -4,7 +4,6 @@
     <string name="paintbox_extras">Extras</string>
     <string name="paintbox_description">Griffe bemalen, Bilder speichern und am Board anzeigen.</string>
     <string name="paintbox_board">Board wählen</string>
-    <string name="paintbox_bluetooth">Mit Board verbinden</string>
     <string name="paintbox_brush">Pinsel</string>
     <string name="paintbox_eraser">Radierer</string>
     <string name="paintbox_color">Farbe</string>

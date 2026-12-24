@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -28,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import com.cruxcoach.android.R
 import com.cruxcoach.android.data.SyncInterval
 import com.cruxcoach.android.nostr.backup.BackupInfo
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.common.BackupKeyWarningCard
 import java.time.Instant
 import java.time.ZoneId
@@ -234,6 +234,7 @@ internal fun DeleteRemoteBackupsDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.settings_backup_delete_remote_dialog_title)) },
+        textScrolls = false,
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(stringResource(R.string.settings_backup_delete_remote_dialog_body))
@@ -267,6 +268,7 @@ internal fun BackupRestoreDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.settings_backup_restore_dialog_title)) },
+        textScrolls = false,
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(

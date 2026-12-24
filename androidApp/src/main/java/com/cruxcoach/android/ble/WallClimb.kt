@@ -23,6 +23,29 @@ data class WallClimb(
     val leds: Set<Int>,
 )
 
+/** What kind of picture this phone put on the wall last. See [BoardBleConnection.wallContent]. */
+enum class WallContent {
+    /** A climb; whoever sent it says which. */
+    CLIMB,
+
+    /** A relay guest's bytes. */
+    GUEST_CLIMB,
+
+    /** A game, a PaintBox picture, the editor's holds or an LED show: the climb that was lit before is gone,
+     *  and nothing may go on calling it the one on the board. */
+    OTHER_PICTURE,
+}
+
+/** A lit climb, or several, as they went out, for [BoardBleConnection.showAgain]. */
+class SentPicture internal constructor(
+    val holds: List<BoardHold>,
+    val placementToLed: Map<Int, Int>,
+    val roleColors: Map<Int, Int>?,
+    val holdColors: Map<Int, Int>?,
+    val climbUuid: String?,
+    val shows: List<WallClimb>,
+)
+
 /** What the climber has chosen for the next climb while others are lit; it ends with them. */
 data class WallChoice(
     /** The plus is on: the next climb the lamp lights joins the lit ones. */

@@ -1102,11 +1102,13 @@ class AthleteService @Inject constructor(
     }
 
     fun reopenSet(set: ExerciseSet) = repo.saveSet(set.copy(completedAt = null))
-    fun updateSet(set: ExerciseSet) {
+    /** Returns the value the changed set leaves, for the line that names it; null when none was stored. */
+    fun updateSet(set: ExerciseSet): Capacity? {
         repo.saveSet(set)
         // The reserve answer comes after the set: it counts for the value too (device test 2026-10-17: a first
         // value ignored "3+ in reserve" and placed a 7a climber at 5a). It counts like a fresh set ([ValueUpdates]).
-        if (set.isCompleted && set.setType != SetType.WARMUP) runCatching { updateBenchmark(set) }
+        if (!set.isCompleted || set.setType == SetType.WARMUP) return null
+        return runCatching { updateBenchmark(set) }.getOrNull()?.second
     }
     fun addSet(workoutId: String, blockIndex: Int) {
         val block = repo.setsFor(workoutId).filter { it.blockIndex == blockIndex }

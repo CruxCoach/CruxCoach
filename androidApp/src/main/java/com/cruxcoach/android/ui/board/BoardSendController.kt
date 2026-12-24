@@ -1489,6 +1489,21 @@ internal class BoardSendController(
         if (named == null) onWallDark()
     }
 
+    /** The lit climbs were given another angle, without a send: the phones around read the new one too. */
+    suspend fun announceAngle(lit: List<WallClimb>, angle: Int) {
+        if (isBoardOwnedBySession()) return
+        val (uuid, announced) = climbAdvertiser.getActiveClimb() ?: return
+        val climb = lit.firstOrNull { it.uuid == uuid } ?: return
+        if (announced == angle) return
+        climbAdvertiser.advertiseClimb(
+            climbUuid = uuid,
+            angle = angle,
+            sharingEnabled = isSharingEnabled(),
+            projectionSurvivesDisconnect = BoardProjectionPolicy.projectionSurvivesDisconnect(climb.brand),
+            board = ProjectedBoard(climb.brand, climb.layoutId),
+        )
+    }
+
     /** Whether the BLE board is currently connected. */
     fun isConnected(): Boolean =
         bleConnection.connectionState.value == ConnectionState.CONNECTED
@@ -1709,18 +1724,20 @@ internal class BoardSendController(
 /** The climb of this page as it goes on the wall, in the colour a single climb has ready for
  *  when another joins it. Null before the climb is loaded. */
 internal fun ClimbDetailState.toWallClimb(productSizeId: Long?, leds: Set<Int>): WallClimb? {
-    val climb = climb ?: return null
-    return WallClimb(
-        uuid = climb.uuid,
-        name = climb.name,
+    return (climb ?: return null).toWallClimb(angle, holds, productSizeId, leds)
+}
+
+internal fun ClimbWithStats.toWallClimb(angle: Int, holds: List<BoardHold>, productSizeId: Long?, leds: Set<Int>): WallClimb? =
+    WallClimb(
+        uuid = uuid,
+        name = name,
         angle = angle,
-        difficultyAverage = climb.difficultyAverage,
-        brand = climb.brand,
-        layoutId = climb.layoutId ?: return null,
+        difficultyAverage = difficultyAverage,
+        brand = brand,
+        layoutId = layoutId ?: return null,
         productSizeId = productSizeId,
-        holds = if (climb.brand == BoardBrand.MOONBOARD) emptyList() else holds,
-        frames = climb.frames,
-        color = WallClimbPolicy.palette(climb.brand).firstOrNull() ?: return null,
+        holds = if (brand == BoardBrand.MOONBOARD) emptyList() else holds,
+        frames = frames,
+        color = WallClimbPolicy.palette(brand).firstOrNull() ?: return null,
         leds = leds,
     )
-}

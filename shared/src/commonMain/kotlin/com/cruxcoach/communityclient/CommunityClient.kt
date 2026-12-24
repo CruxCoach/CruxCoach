@@ -302,7 +302,7 @@ class CommunityClient(
                 // runs, the ones that come in meanwhile cause a single further reload.
                 // A new snapshot of the hidden DMs (another device hid one) loads the list again too.
                 val now = clock.nowSeconds()
-                session.subscribe(listOf(CommunityFilters.myMembershipNotices(me, now), CommunityFilters.dmVisibility(me, now)))
+                session.follow(listOf(CommunityFilters.myMembershipNotices(me, now), CommunityFilters.dmVisibility(me, now)))
                     .filter { it is SubscriptionItem.Event }
                     // Each snapshot in the order it came, before the reloads are merged: one shown and
                     // hidden again meanwhile must not look like one listed all along.
@@ -340,7 +340,7 @@ class CommunityClient(
                     .distinctUntilChanged()
                     .collectLatest { mine ->
                         if (mine.isEmpty()) return@collectLatest
-                        session.subscribe(listOf(UnreadRecount.liveFilter(mine, clock.nowSeconds()))).collect { item ->
+                        session.follow(listOf(UnreadRecount.liveFilter(mine, clock.nowSeconds()))).collect { item ->
                             val event = (item as? SubscriptionItem.Event)?.event ?: return@collect
                             dmPreviews.live(event, hiddenAuthors.value, ::isDm)
                             if (event.kind == CommunityKinds.DELETION || event.kind == CommunityKinds.GROUP_DELETE_EVENT) {
@@ -1101,13 +1101,22 @@ class CommunityClient(
             }
             val firstPage = CompletableDeferred<Unit>()
             // Live first, so nothing falls between the stored page and the live stream.
+            var liveEnded: String? = null
             val live = launch {
-                session.subscribe(listOf(CommunityFilters.streamLive(channelId, clock.nowSeconds() - 2))).collect { item ->
+                session.follow(listOf(CommunityFilters.streamLive(channelId, clock.nowSeconds() - 2))).collect { item ->
                     if (item is SubscriptionItem.Event) {
                         if (!firstPage.isCompleted) beforePage += item.event
                         if (buffer.add(listOf(item.event))) emit()
                     }
-                    if (item is SubscriptionItem.Closed) emit { copy(error = item.reason) }
+                    if (item is SubscriptionItem.Closed) {
+                        liveEnded = item.reason
+                        emit { copy(error = item.reason) }
+                    }
+                    // Open again: the line about its end goes, one about a page stays.
+                    if (item == SubscriptionItem.Eose) liveEnded?.let { ended ->
+                        liveEnded = null
+                        if (state.error == ended) emit { copy(error = null) }
+                    }
                 }
             }
             // Where the next older window page starts; null without window paging.
@@ -1298,11 +1307,11 @@ class CommunityClient(
             update { rootLoaded = true; event?.let { buffer.add(listOf(it)) }; true }
         }
         launch {
-            session.subscribe(listOf(CommunityFilters.roomAuxLive(channelId, clock.nowSeconds() - 2))).collect { item ->
+            session.follow(listOf(CommunityFilters.roomAuxLive(channelId, clock.nowSeconds() - 2))).collect { item ->
                 if (item is SubscriptionItem.Event) update { buffer.add(listOf(item.event)) }
             }
         }
-        session.subscribe(listOf(CommunityFilters.thread(channelId, rootId, pageSize))).collect { item ->
+        session.follow(listOf(CommunityFilters.thread(channelId, rootId, pageSize))).collect { item ->
             when (item) {
                 is SubscriptionItem.Event -> update {
                     if (!firstPageDone) {
@@ -1318,6 +1327,7 @@ class CommunityClient(
                     // the newest page again, which says nothing about how far paging already got.
                     update {
                         repliesLoaded = true
+                        error = null
                         if (!firstPageDone) hasOlder = firstPageEvents >= pageSize
                         firstPageDone = true
                         true
@@ -1325,7 +1335,7 @@ class CommunityClient(
                     val ids = lock.withLock { buffer.messages().map { it.id } }
                     launch { auxOf(ids) }
                 }
-                is SubscriptionItem.Closed -> update { repliesLoaded = true; error = item.reason; true }
+                is SubscriptionItem.Closed -> update { repliesLoaded = true; error = item.reason; firstPageEvents = 0; true }
             }
         }
     }
@@ -1453,12 +1463,12 @@ class CommunityClient(
             }
         }
         launch {
-            session.subscribe(listOf(CommunityFilters.roomAuxLive(channelId, clock.nowSeconds() - 2))).collect { item ->
+            session.follow(listOf(CommunityFilters.roomAuxLive(channelId, clock.nowSeconds() - 2))).collect { item ->
                 if (item is SubscriptionItem.Event) update { forum.addAux(listOf(item.event)) }
             }
         }
         launch {
-            session.subscribe(listOf(CommunityFilters.forumComments(channelId))).collect { item ->
+            session.follow(listOf(CommunityFilters.forumComments(channelId))).collect { item ->
                 when (item) {
                     is SubscriptionItem.Event -> {
                         update { forum.addComment(item.event) }
@@ -1473,7 +1483,7 @@ class CommunityClient(
                 }
             }
         }
-        session.subscribe(listOf(CommunityFilters.forumPosts(channelId, pageSize))).collect { item ->
+        session.follow(listOf(CommunityFilters.forumPosts(channelId, pageSize))).collect { item ->
             when (item) {
                 is SubscriptionItem.Event -> update {
                     if (!firstPageDone) {
@@ -1489,6 +1499,7 @@ class CommunityClient(
                     // the newest page again, which says nothing about how far paging already got.
                     update {
                         topicsLoaded = true
+                        error = null
                         if (!firstPageDone) hasMore = firstPageEvents >= pageSize
                         firstPageDone = true
                         true
@@ -1498,7 +1509,7 @@ class CommunityClient(
                     launch { auxOf(ids) }
                 }
                 is SubscriptionItem.Closed -> {
-                    update { topicsLoaded = true; error = item.reason; true }
+                    update { topicsLoaded = true; error = item.reason; firstPageEvents = 0; true }
                     firstPage.complete(Unit)
                 }
             }

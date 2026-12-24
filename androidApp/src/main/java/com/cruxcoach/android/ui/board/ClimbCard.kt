@@ -98,15 +98,22 @@ internal fun ClimbCard(
                     Surface(
                         color = zoneColorForDifficulty(climb.difficultyAverage ?: 0.0, zones),
                         shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.size(48.dp)
+                        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
                             Text(
                                 grade,
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = DarkBackground
                             )
+                            // The grade of another angle says which.
+                            climb.statsAngle?.let {
+                                Text("$it°", style = MaterialTheme.typography.labelSmall, color = DarkBackground)
+                            }
                         }
                     }
 
@@ -151,17 +158,14 @@ internal fun ClimbCard(
                             }
                         }
                         // Setter line: prefer the Kind-0/setter_username already
-                        // resolved into the row; else fall back to a short
-                        // `npub:<…>` stub for cruxcoach/local rows so own drafts
+                        // resolved into the row; else fall back to the short
+                        // npub for cruxcoach/local rows so own drafts
                         // and own published climbs always show *something* even
                         // when the local Kind-0 profile hasn't been published
                         // yet (cache miss → setter_username column is NULL).
                         // Mirrors BoardClimbDetailViewModel.seedSetterProfile.
-                        val setterDisplay = climb.setterUsername?.takeIf { it.isNotBlank() }
-                            ?: if (climb.origin == "cruxcoach" || climb.source == "local") {
-                                climb.createdByPubkey?.takeIf { it.isNotBlank() }
-                                    ?.let { "npub:${it.take(16)}" }
-                            } else null
+                        val setterDisplay = com.cruxcoach.android.community.setterName(climb.setterUsername,
+                            climb.createdByPubkey.takeIf { climb.origin == "cruxcoach" || climb.source == "local" })
                         // Click behaviour mirrors BoardClimbDetailScreen: only
                         // cruxcoach-origin rows with a known pubkey navigate to the
                         // setter's profile. Native Kilter rows render as plain

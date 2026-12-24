@@ -24,8 +24,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -36,6 +34,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cruxcoach.android.data.BleShareUiState
+import com.cruxcoach.android.data.BoardMismatch
 import com.cruxcoach.android.data.OnBoardClimbEntry
 import com.cruxcoach.android.data.OnBoardSource
 import com.cruxcoach.android.data.OwnSessionState
@@ -64,7 +63,8 @@ internal fun BleStatusChip(
             effectiveOnBoard = effectiveOnBoard,
             onExpand = onExpand,
             onAddToQueue = onAddToQueue,
-            onRandomToQueue = onRandomToQueue
+            onRandomToQueue = onRandomToQueue,
+            boardShowsInstead = state.boardShowsInstead,
         )
         return
     }
@@ -152,7 +152,8 @@ internal fun SessionChipContent(
     effectiveOnBoard: OnBoardClimbEntry?,
     onExpand: () -> Unit,
     onAddToQueue: (() -> Unit)?,
-    onRandomToQueue: (() -> Unit)? = null
+    onRandomToQueue: (() -> Unit)? = null,
+    boardShowsInstead: BoardMismatch? = null,
 ) {
     val playback = LocalPlaylistPlayback.current
     val playbackState by playback.state.collectAsStateWithLifecycle()
@@ -169,7 +170,7 @@ internal fun SessionChipContent(
 
     // The climb shares its line with the timer and up to four buttons. Where that leaves no room
     // for it, it gets a line of its own.
-    val ownClimbLine = LocalConfiguration.current.screenWidthDp < 360 || LocalDensity.current.fontScale > 1.2f
+    val ownClimbLine = climbNeedsOwnLine()
     val queueClimb: @Composable (Modifier) -> Unit = { modifier ->
         ClimbLine(
             name = session.currentClimbName ?: "",
@@ -309,39 +310,52 @@ internal fun SessionChipContent(
             effectiveOnBoard.climbUuid != session.queue.getOrNull(session.currentIndex)?.climbUuid
         // A climb the board refused for its size says why the wall shows another one.
         val tooBig = playbackState.currentClimbTooBig
-        if (tooBig || session.externalBoardOverride || boardDiffers) {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = WarningYellow.copy(alpha = 0.10f)),
-                shape = RoundedCornerShape(0.dp)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Default.SignalCellularAlt, null, tint = WarningYellow, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    if (tooBig || session.externalBoardOverride || effectiveOnBoard == null) {
-                        Text(
-                            stringResource(if (tooBig) R.string.ble_queue_too_big else R.string.ble_external_board_override),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = if (tooBig) 2 else 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                    } else {
-                        ClimbLine(
-                            name = stringResource(
-                                R.string.ble_board_shows_instead,
-                                effectiveOnBoard.name ?: stringResource(R.string.ble_unknown),
-                            ),
-                            detail = gradeAndAngle(effectiveOnBoard.grade, effectiveOnBoard.angle),
-                            nameLines = if (ownClimbLine) 2 else 1,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
+        val onWall = boardShowsInstead ?: effectiveOnBoard?.takeIf { boardDiffers }
+            ?.let { BoardMismatch(it.climbUuid, it.angle, it.name, it.grade) }
+        if (tooBig || session.externalBoardOverride || onWall != null) {
+            WallShowsInstead(onWall, tooBig = tooBig)
+        }
+    }
+}
+
+/**
+ * The wall shows something else than the playlist or session expects: [climb], or, when nobody
+ * knows it, only that another app changed the lights. [tooBig]: the board refused the climb.
+ */
+@Composable
+internal fun WallShowsInstead(
+    climb: BoardMismatch?,
+    tooBig: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Card(
+        modifier = modifier.fillMaxWidth().testTag("ble_wall_shows_instead"),
+        colors = CardDefaults.cardColors(containerColor = WarningYellow.copy(alpha = 0.10f)),
+        shape = RoundedCornerShape(0.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Default.SignalCellularAlt, null, tint = WarningYellow, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            if (tooBig || climb == null) {
+                Text(
+                    stringResource(if (tooBig) R.string.ble_queue_too_big else R.string.ble_external_board_override),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+            } else {
+                ClimbLine(
+                    name = stringResource(
+                        R.string.ble_board_shows_instead,
+                        climb.name ?: stringResource(R.string.ble_unknown),
+                    ),
+                    detail = gradeAndAngle(climb.grade, climb.angle),
+                    nameLines = if (climbNeedsOwnLine()) 2 else 1,
+                    modifier = Modifier.weight(1f),
+                )
             }
         }
     }

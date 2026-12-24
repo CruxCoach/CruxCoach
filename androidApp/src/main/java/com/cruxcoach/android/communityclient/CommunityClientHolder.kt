@@ -274,6 +274,9 @@ class CommunityClientHolder @Inject constructor(
         .flowOn(Dispatchers.Default)
 
     private var client: CommunityClient? = null
+
+    /** The read marks of [client]. */
+    private var readStore: PrefsReadStateStore? = null
     private var media: CommunityMediaStore? = null
     private var clientScope: CoroutineScope? = null
     private var clientCache: SqlCommunityCache? = null
@@ -507,6 +510,7 @@ class CommunityClientHolder @Inject constructor(
     fun removeFromDevice() {
         vault.retryNow()
         CommunityLocalData.wipeMedia(context, media)
+        readStore?.end()
         closeClient()
         ahead.drop()
         // The offline cache of every community key goes too, once the open files closed.
@@ -641,7 +645,7 @@ class CommunityClientHolder @Inject constructor(
                 elapsedMillis = { SystemClock.elapsedRealtime() },
                 onTiming = { step, millis -> Log.i(TAG, "event=timing step=$step ms=$millis") },
                 cipher = QuartzSelfCipher(signer = boundSigner, publicKey = { pubkey }),
-                readStore = PrefsReadStateStore(prefs, "$KEY_READ_STATE_PREFIX${key.second}@${endpoint.host}"),
+                readStore = PrefsReadStateStore(prefs, "$KEY_READ_STATE_PREFIX${key.second}@${endpoint.host}").also { readStore = it },
                 ownerSignatures = QuartzSchnorrVerifier,
                 // Uploads go through their own client too, to this community's /upload only.
                 uploader = CommunityMediaUpload(endpoint, communitySigner, clock, store.outgoing),
@@ -773,6 +777,7 @@ class CommunityClientHolder @Inject constructor(
         media?.close()
         media = null
         client?.stop()
+        readStore = null
         // Drafts still waiting for their write are asked for first, so they land before the file closes.
         drafts?.close()
         drafts = null
@@ -864,6 +869,14 @@ class CommunityClientHolder @Inject constructor(
  * NIP-RS installation ids and the read time per room. No database migration.
  */
 internal class PrefsReadStateStore(private val prefs: SharedPreferences, private val key: String) : ReadStateStore {
+    private var ended = false
+
+    /** "Remove from device" wipes the file next: a save the ending client still has on its way writes nothing. */
+    @Synchronized
+    fun end() {
+        ended = true
+    }
+
     override fun load(): StoredReadState {
         val obj = prefs.getString(key, null)?.let { runCatching { Json.parseToJsonElement(it).jsonObject }.getOrNull() }
         val clientId = obj?.get("client_id")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotEmpty() }
@@ -878,7 +891,9 @@ internal class PrefsReadStateStore(private val prefs: SharedPreferences, private
         return state
     }
 
+    @Synchronized
     override fun save(state: StoredReadState) {
+        if (ended) return
         val json = buildJsonObject {
             put("client_id", state.clientId)
             put("slot_id", state.slotId)

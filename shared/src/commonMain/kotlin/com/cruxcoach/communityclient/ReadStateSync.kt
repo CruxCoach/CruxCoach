@@ -69,7 +69,7 @@ class ReadStateSync(
                     if (state == SessionState.Ready && lock.withLock { stored.unpublished }) schedulePublish()
                 }
             }
-            session.subscribe(listOf(CommunityFilters.readStates(me))).collect { item ->
+            session.follow(listOf(CommunityFilters.readStates(me))).collect { item ->
                 if (item is SubscriptionItem.Event) absorb(item.event)
             }
         }

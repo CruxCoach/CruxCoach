@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
@@ -174,6 +175,32 @@ class ForumAndThreadPagingTest {
         runCurrent()
         answerRelay()
         assertEquals(pages, topicPages().size)
+        job.cancel()
+        client.stop()
+        scope.cancel()
+    }
+
+    @Test
+    fun aForumTheRelayEnded_opensAgainByItself_andTheErrorGoes() = runTest {
+        events += listOf(topic(1, now - 700), topic(2, now - 600))
+        val (client, scope) = startedClient()
+        refuse = { f -> f["kinds"]?.jsonArray?.map { it.jsonPrimitive.int } == listOf(CommunityKinds.FORUM_POST) }
+        var view = ForumView()
+        val job = scope.launch { client.forum(FORUM, pageSize = 3).collect { view = it } }
+        runCurrent()
+        answerRelay()
+        assertTrue(view.error.orEmpty().contains("database error"), "${view.error}")
+        assertTrue(view.posts.isEmpty())
+
+        refuse = { false }
+        advanceTimeBy(6_251)
+        runCurrent()
+        answerRelay()
+        assertEquals(listOf(id(2), id(1)), view.posts.map { it.id })
+        assertNull(view.error)
+        // Live again too.
+        live(CommunityKinds.FORUM_POST, topic(3, now))
+        assertEquals(id(3), view.posts.first().id)
         job.cancel()
         client.stop()
         scope.cancel()

@@ -716,6 +716,10 @@ class BoardBrowserViewModel @Inject constructor(
     // The rows' own-log lookup built from the two caches above; reused while its angle is browsed.
     @Volatile
     private var logLookup: ClimbLogLookup? = null
+    // Counts how often the three caches above were dropped. A read that began before the last drop may miss
+    // the new log: its result is used once, but not kept.
+    @Volatile
+    private var logsVersion = 0
     // When each climb was last logged at ONE wall angle, for the "last climbed" order. Read only while that
     // order is chosen.
     @Volatile
@@ -745,6 +749,10 @@ class BoardBrowserViewModel @Inject constructor(
     private var refreshJob: Job? = null
     /** A board switch is on screen ([showPendingBoard]) but its catalogue angles are not read yet. */
     private var boardSwitchPending = false
+
+    /** The product size id whose rows were last looked up, found or not. */
+    @Volatile
+    private var boardSizeReadFor: Int? = null
     /** Board + catalogue revision the missing angle chips were last read for, so a board whose catalogue
      *  has no angles for its layout is not asked again on every refresh. */
     private var catalogueAnglesReadFor: String? = null
@@ -1121,6 +1129,7 @@ class BoardBrowserViewModel @Inject constructor(
 
         // Invalidate caches so new ascents/bids + ignore-toggles are picked up
         // (the rows' own-log badges read the same logs: #120)
+        logsVersion++
         statusSets = null
         logAnglesByClimb = null
         logLookup = null
@@ -1162,7 +1171,10 @@ class BoardBrowserViewModel @Inject constructor(
                 // board_images rows — the Kilter-only lookups below would just
                 // return empty. Skip them entirely for a MoonBoard board.
                 val isMoonBoard = !BoardBrand.fromWire(prefBoardBrand).usesAuroraPlacements
-                val needsBoardReload = _state.value.boardSize == null || _state.value.boardSize!!.id.toInt() != prefSizeId
+                // A board can have no size to load (every MoonBoard). That is no reason to load it again on each
+                // return: only a catalogue change (force) can bring the missing row.
+                val sizeLoaded = boardSizeReadFor == prefSizeId && !(force && _state.value.boardSize == null)
+                val needsBoardReload = !sizeLoaded
                     || _state.value.filter.layoutId != prefLayoutId
                     || _state.value.filter.boardBrand != prefBoardBrand
                 if (needsBoardReload) {
@@ -1235,6 +1247,7 @@ class BoardBrowserViewModel @Inject constructor(
                         _state.update { it.copy(placements = placements) }
                         PerfLogger.milestone("BoardBrowserVM placements loaded (${placements.size})")
                     }
+                    boardSizeReadFor = prefSizeId
                     if (needsBoardReload && !isMoonBoard) {
                         val boardSize = PerfLogger.traceQuery("getProductSize") {
                             boardRepository.getProductSize(prefSizeId, prefBoardBrand)
@@ -1546,6 +1559,7 @@ class BoardBrowserViewModel @Inject constructor(
      *  after a log dropped the cache. */
     private suspend fun ensureStatusLoaded(angle: Int): StatusSets {
         statusSets?.takeIf { it.angle == angle }?.let { return it }
+        val version = logsVersion
         val sent = PerfLogger.traceQuery("getUserSentClimbUuidsAtAngle") {
             boardRepository.canonicalizeClimbUuids(
                 personalBoardRepo.getUserSentClimbUuidsAtAngle(angle.toLong())
@@ -1559,13 +1573,14 @@ class BoardBrowserViewModel @Inject constructor(
             )
         } - sent
         PerfLogger.milestone("Status UUIDs loaded (angle=$angle, sent=${sent.size}, attempted=${attempted.size})")
-        return StatusSets(angle, sent, attempted).also { statusSets = it }
+        return StatusSets(angle, sent, attempted).also { if (version == logsVersion) statusSets = it }
     }
 
     /** The rows' own-log lookup at [angle] (#120): the status sets of that angle, shared with the status filter,
      *  plus the angles each climb was sent and tried at. Cached like the sets and dropped with them after a log. */
     private suspend fun ensureLogLookup(angle: Int): ClimbLogLookup {
         logLookup?.takeIf { it.angle == angle }?.let { return it }
+        val version = logsVersion
         val status = ensureStatusLoaded(angle)
         val angles = logAnglesByClimb ?: PerfLogger.traceQuery("getUserSentAndTriedClimbAngles") {
             LogAngles(
@@ -1576,8 +1591,8 @@ class BoardBrowserViewModel @Inject constructor(
                     personalBoardRepo.getUserTriedClimbAngles(), boardRepository::canonicalizeClimbUuids,
                 ),
             )
-        }.also { logAnglesByClimb = it }
-        return ClimbLogLookup(angle, status.sent, status.attempted, angles.sent, angles.tried).also { logLookup = it }
+        }.also { if (version == logsVersion) logAnglesByClimb = it }
+        return ClimbLogLookup(angle, status.sent, status.attempted, angles.sent, angles.tried).also { if (version == logsVersion) logLookup = it }
     }
 
     /** [ensureLogLookup], or null when the logbook cannot be read: a row badge must never cost the list. */
