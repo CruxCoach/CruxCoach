@@ -1,13 +1,18 @@
 package com.cruxcoach.android.ble
 
 import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.bluetooth.le.AdvertiseData
 import android.bluetooth.le.AdvertisingSet
 import android.bluetooth.le.AdvertisingSetCallback
 import android.bluetooth.le.AdvertisingSetParameters
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.ParcelUuid
+import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.VisibleForTesting
 import com.cruxcoach.android.data.ProjectedBoard
@@ -19,6 +24,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 
@@ -31,7 +37,8 @@ import kotlinx.coroutines.launch
  */
 class ClimbBleAdvertiser(
     private val context: Context,
-    private val boardStateManager: com.cruxcoach.android.data.BoardStateManager
+    private val boardStateManager: com.cruxcoach.android.data.BoardStateManager,
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob()),
 ) {
 
     /** Stable for this process; never persisted and not a user/device identifier. */
@@ -40,6 +47,11 @@ class ClimbBleAdvertiser(
     companion object {
         private const val TAG = "CruxBLE/Advertiser"
         private const val DISCONNECT_REQUEST_TIMEOUT_MS = 20_000L
+        /** Long enough for phones nearby to hear a message that is sent only once. */
+        private const val GONE_MS = 200L
+        private const val ANSWER_MS = 400L
+        /** A request is on the air for seconds, several times each; a "no" to it is not repeated sooner. */
+        private const val SAME_REJECTION_MS = 2_000L
     }
 
     private val bluetoothManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
@@ -52,7 +64,6 @@ class ClimbBleAdvertiser(
     private val _isSupported = MutableStateFlow<Boolean?>(null)
     val isSupported: StateFlow<Boolean?> = _isSupported.asStateFlow()
 
-    private val scope = CoroutineScope(SupervisorJob())
     private var disconnectTimeoutJob: Job? = null
     private var goneStopJob: Job? = null
 
@@ -113,48 +124,66 @@ class ClimbBleAdvertiser(
             }
         }
 
-    // Primary AdvertisingSet — for climb/boardConnected/disconnectRequest
-    private var currentSet: AdvertisingSet? = null
-    // Dedicated Session AdvertisingSet — runs in parallel, independent of climb advertising
-    private var sessionSet: AdvertisingSet? = null
+    // Primary advertisement — for climb/boardConnected/disconnectRequest
+    @SuppressLint("MissingPermission")
+    private val climbSet = AdvertisingSlot(
+        name = "Climb",
+        advertiser = { advertiser },
+        start = { data, _, callback ->
+            startAdvertisingSet(advertisingParameters(connectable = false), data, null, null, null, callback)
+        },
+        onChanged = { onAir, error ->
+            _isAdvertising.value = onAir
+            if (onAir) _lastError.value = null else if (error != null) _lastError.value = error
+        },
+    )
 
-    private val advertisingSetCallback = object : AdvertisingSetCallback() {
-        override fun onAdvertisingSetStarted(advertisingSet: AdvertisingSet?, txPower: Int, status: Int) {
-            if (status == AdvertisingSetCallback.ADVERTISE_SUCCESS) {
-                Log.d(TAG, "AdvertisingSet started (txPower=$txPower)")
-                currentSet = advertisingSet
-                _isAdvertising.value = true
-                _lastError.value = null
-            } else {
-                val reason = when (status) {
-                    ADVERTISE_FAILED_DATA_TOO_LARGE -> "data too large"
-                    ADVERTISE_FAILED_TOO_MANY_ADVERTISERS -> "too many advertisers"
-                    ADVERTISE_FAILED_ALREADY_STARTED -> "already started"
-                    ADVERTISE_FAILED_INTERNAL_ERROR -> "internal error"
-                    ADVERTISE_FAILED_FEATURE_UNSUPPORTED -> "feature unsupported"
-                    else -> "code=$status"
-                }
-                Log.e(TAG, "AdvertisingSet start failed: $reason")
-                currentSet = null
-                _isAdvertising.value = false
-                _lastError.value = reason
+    /** Guards what [climbSet] shows: the four below. */
+    private val airLock = Any()
+    /** What stays on the air until something else is said; null for nothing. */
+    private var lasting: AdvertiseData? = null
+    /** Our request for the board while it is the [lasting] one. */
+    private var request: AdvertiseData? = null
+    /** An answer to another phone's request is on the air; [lasting] goes on after it. */
+    private var answerJob: Job? = null
+    private var rejectedAt: Long? = null
+
+    // Dedicated session advertisement — runs in parallel, independent of climb advertising.
+    // Connectable so GATT clients can connect using the same address they see in the scan result.
+    @SuppressLint("MissingPermission")
+    private val sessionSet = AdvertisingSlot(
+        name = "Session",
+        advertiser = { advertiser },
+        start = { data, scanResponse, callback ->
+            startAdvertisingSet(advertisingParameters(connectable = true), data, scanResponse, null, null, callback)
+        },
+    )
+    private var sessionStopJob: Job? = null
+
+    private fun advertisingParameters(connectable: Boolean): AdvertisingSetParameters =
+        AdvertisingSetParameters.Builder()
+            .setLegacyMode(true) // BLE 4.x compatible (wider device support)
+            .setConnectable(connectable)
+            .setScannable(connectable)
+            .setInterval(AdvertisingSetParameters.INTERVAL_LOW) // ~100ms
+            .setTxPowerLevel(AdvertisingSetParameters.TX_POWER_MEDIUM)
+            .build()
+
+    private val bluetoothReceiver = object : BroadcastReceiver() {
+        override fun onReceive(ctx: Context, intent: Intent) {
+            val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+            if (state != BluetoothAdapter.STATE_TURNING_OFF && state != BluetoothAdapter.STATE_OFF) return
+            synchronized(airLock) {
+                lasting = null
+                climbSet.lost()
             }
+            sessionSet.lost()
         }
+    }
 
-        override fun onAdvertisingDataSet(advertisingSet: AdvertisingSet?, status: Int) {
-            if (status != AdvertisingSetCallback.ADVERTISE_SUCCESS) {
-                Log.w(TAG, "setAdvertisingData failed: status=$status")
-                _lastError.value = "data update failed ($status)"
-            } else {
-                Log.d(TAG, "AdvertisingData updated in-place (same MAC)")
-            }
-        }
-
-        override fun onAdvertisingSetStopped(advertisingSet: AdvertisingSet?) {
-            Log.d(TAG, "AdvertisingSet stopped")
-            currentSet = null
-            _isAdvertising.value = false
-        }
+    init {
+        // Never unregistered: this class is a @Singleton, the receiver lives as long as the process.
+        context.registerReceiver(bluetoothReceiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED))
     }
 
     /**
@@ -344,12 +373,12 @@ class ClimbBleAdvertiser(
         climbAngle: Int = 0
     ): String {
         Log.d(TAG, "advertiseSession: sessionId=$sessionId, count=$participantCount, " +
-            "host='$hostName', climb=${climbUuid?.take(8)}, sessionSet=${sessionSet != null}")
+            "host='$hostName', climb=${climbUuid?.take(8)}, sessionSet=${sessionSet.isUsed}")
         if (!BlePermissionHelper.hasAdvertisingPermission(context)) {
             Log.w(TAG, "advertiseSession: no advertising permission")
             return "no permission"
         }
-        val adv = advertiser ?: run {
+        advertiser ?: run {
             Log.w(TAG, "advertiseSession: advertiser is null (BT off?)")
             return "no advertiser (BT off?)"
         }
@@ -359,116 +388,28 @@ class ClimbBleAdvertiser(
         val scanResponse = buildSessionScanResponse(climbUuid, climbAngle)
         Log.d(TAG, "advertiseSession: payload=${payload.size} bytes (in ADV_IND, climb in SCAN_RSP)")
 
-        val existingSet = sessionSet
-        if (existingSet != null) {
-            // Update ADV_IND + SCAN_RSP payloads in-place — keeps the same MAC
-            try {
-                existingSet.setAdvertisingData(advData)
-                existingSet.setScanResponseData(scanResponse)
-                Log.d(TAG, "Session advertising updated in-place (same MAC)")
-                return "updated"
-            } catch (e: Exception) {
-                Log.w(TAG, "Session setAdvertisingData failed, restarting", e)
-                stopSessionAdvertisingInternal()
-            }
-        }
-
-        // Clean up any pending/active session advertising to avoid
-        // "callback instance already associated" if recovery races with normal start.
-        stopSessionAdvertisingInternal()
-
-        // Start new session advertising set — connectable so GATT clients
-        // can connect using the same address they see in the scan result
-        val params = AdvertisingSetParameters.Builder()
-            .setLegacyMode(true)
-            .setConnectable(true)
-            .setScannable(true)
-            .setInterval(AdvertisingSetParameters.INTERVAL_LOW) // ~100ms
-            .setTxPowerLevel(AdvertisingSetParameters.TX_POWER_MEDIUM)
-            .build()
-
-        Log.d(TAG, "advertiseSession: starting NEW advertising set " +
-            "(legacy, connectable, scannable, payload in ADV_IND, TX power in SCAN_RSP)")
-        try {
-            adv.startAdvertisingSet(params, advData, scanResponse, null, null, sessionSetCallback)
-            Log.d(TAG, "Session advertising started successfully")
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to start session advertising set", e)
-            return "failed: ${e.message}"
-        }
-        return "started"
+        // Updates ADV_IND + SCAN_RSP in place — keeps the same MAC — or starts the set.
+        sessionStopJob?.cancel()
+        val result = sessionSet.show(advData, scanResponse)
+        Log.d(TAG, "Session advertising: $result")
+        return result
     }
 
     /** Stops session advertising. Sends GONE via the session set first so scanners clean up
      *  immediately instead of waiting for stale timeout. Does NOT affect climb advertising. */
-    @SuppressLint("MissingPermission")
     fun stopSessionAdvertising() {
-        val set = sessionSet
-        if (set != null && BlePermissionHelper.hasAdvertisingPermission(context)) {
-            try {
-                val gonePayload = NearbyClimbProtocol.encodeGone()
-                set.setAdvertisingData(buildAdvertiseData(gonePayload))
-                // Brief delay for scanner to pick up GONE, then stop
-                scope.launch {
-                    delay(200)
-                    stopSessionAdvertisingInternal()
-                }
-                Log.d(TAG, "Session advertising: sent GONE (via scan response), stopping shortly")
-                return
-            } catch (e: Exception) {
-                Log.w(TAG, "Failed to send session GONE, stopping immediately", e)
-            }
+        sessionStopJob?.cancel()
+        if (!sessionSet.isUsed || !BlePermissionHelper.hasAdvertisingPermission(context)) {
+            sessionSet.stop()
+            return
         }
-        stopSessionAdvertisingInternal()
-        Log.d(TAG, "Session advertising stopped")
-    }
-
-    private val sessionSetCallback = object : AdvertisingSetCallback() {
-        override fun onAdvertisingSetStarted(advertisingSet: AdvertisingSet?, txPower: Int, status: Int) {
-            if (status == ADVERTISE_SUCCESS) {
-                sessionSet = advertisingSet
-                Log.d(TAG, "Session AdvertisingSet started (txPower=$txPower)")
-            } else {
-                Log.e(TAG, "Session AdvertisingSet start failed: status=$status")
-                sessionSet = null
-            }
+        sessionSet.show(buildAdvertiseData(NearbyClimbProtocol.encodeGone()))
+        // Brief delay for scanner to pick up GONE, then stop
+        sessionStopJob = scope.launch {
+            delay(GONE_MS)
+            sessionSet.stop()
         }
-
-        override fun onAdvertisingDataSet(advertisingSet: AdvertisingSet?, status: Int) {
-            if (status != ADVERTISE_SUCCESS) {
-                Log.w(TAG, "Session setAdvertisingData failed: status=$status")
-                // Set might have been stopped (e.g. after GATT client connected).
-                // Clear it so the next advertiseSession() call creates a new set.
-                sessionSet = null
-            }
-        }
-
-        override fun onAdvertisingEnabled(advertisingSet: AdvertisingSet?, enable: Boolean, status: Int) {
-            if (!enable) {
-                // BLE controller disabled advertising (e.g. after a client connected
-                // to this connectable set). Clear the reference so it gets restarted.
-                Log.d(TAG, "Session advertising disabled by controller (client connected?)")
-                sessionSet = null
-            }
-        }
-
-        override fun onAdvertisingSetStopped(advertisingSet: AdvertisingSet?) {
-            sessionSet = null
-        }
-    }
-
-    @SuppressLint("MissingPermission")
-    private fun stopSessionAdvertisingInternal() {
-        val set = sessionSet ?: return
-        val adv = advertiser
-        if (adv != null) {
-            try {
-                adv.stopAdvertisingSet(sessionSetCallback)
-            } catch (e: Exception) {
-                Log.e(TAG, "Error stopping session advertising set", e)
-            }
-        }
-        sessionSet = null
+        Log.d(TAG, "Session advertising: sent GONE, stopping shortly")
     }
 
     // --- CruxRelay board-emulation advertising (FEAT-044) ---
@@ -588,22 +529,36 @@ class ClimbBleAdvertiser(
         relayStartResult = null
     }
 
-    /** Broadcasts a disconnect response (accepted/rejected), then stops after 200ms. */
-    @SuppressLint("MissingPermission")
+    /**
+     * Broadcasts a disconnect response (accepted/rejected) for a moment. What was on the air goes on
+     * afterwards: a phone that keeps its board after a "no" still says so, and which climb it lit.
+     */
     fun advertiseDisconnectResponse(accepted: Boolean) {
         if (!BlePermissionHelper.hasAdvertisingPermission(context)) return
         advertiser ?: return
-        goneStopJob?.cancel()
-        goneStopJob = null
-
-        val payload = NearbyClimbProtocol.encodeDisconnectResponse(accepted)
-        val data = buildAdvertiseData(payload)
-        stopAdvertisingInternal()
-        startAdvertisingSet(data)
-        scope.launch {
-            delay(200)
-            stopAdvertisingInternal()
+        synchronized(airLock) {
+            val now = SystemClock.elapsedRealtime()
+            if (!accepted) {
+                // The request is heard about ten times a second for as long as the other phone asks.
+                if (answerJob != null || rejectedAt?.let { now - it < SAME_REJECTION_MS } == true) return
+                rejectedAt = now
+            }
+            // A GONE on its way out is over; LastClimb's own end stays planned.
+            if (lasting == null) goneStopJob?.cancel()
+            climbSet.show(buildAdvertiseData(NearbyClimbProtocol.encodeDisconnectResponse(accepted)))
+            answerJob?.cancel()
+            answerJob = scope.launch {
+                delay(ANSWER_MS)
+                synchronized(airLock) { if (isActive) goOnAfterAnswer() }
+            }
         }
+    }
+
+    /** Under [airLock]. */
+    private fun goOnAfterAnswer() {
+        answerJob = null
+        val next = lasting
+        if (next != null) climbSet.show(next) else sendGoneAndStop()
     }
 
     @SuppressLint("MissingPermission")
@@ -617,21 +572,24 @@ class ClimbBleAdvertiser(
             return
         }
         disconnectTimeoutJob?.cancel()
-        // Cancel any pending GONE delayed stop — it would kill the disconnect request set
-        goneStopJob?.cancel()
-        goneStopJob = null
-
-        val payload = NearbyClimbProtocol.encodeDisconnectRequest()
-        val data = buildAdvertiseData(payload)
-        // Disconnect request is ephemeral — stop existing set and start fresh
-        // (different payload type, don't want to keep the old set)
-        stopAdvertisingInternal()
-        startAdvertisingSet(data)
+        val data = buildAdvertiseData(NearbyClimbProtocol.encodeDisconnectRequest())
+        synchronized(airLock) {
+            updateOrStartAdvertising(data)
+            request = data
+        }
 
         disconnectTimeoutJob = scope.launch {
             delay(DISCONNECT_REQUEST_TIMEOUT_MS)
             stopAdvertising()
         }
+    }
+
+    /** The request of [advertiseDisconnectRequest] was answered or is given up; anything else stays on the air. */
+    fun endDisconnectRequest() = synchronized(airLock) {
+        if (request == null || lasting !== request) return@synchronized
+        disconnectTimeoutJob?.cancel()
+        disconnectTimeoutJob = null
+        sendGoneAndStop()
     }
 
     /**
@@ -679,25 +637,22 @@ class ClimbBleAdvertiser(
      * scanner recognises the sender), waits briefly for it to broadcast, then stops.
      * If no set is active, just stops immediately.
      */
-    @SuppressLint("MissingPermission")
-    private fun sendGoneAndStop() {
+    private fun sendGoneAndStop() = synchronized(airLock) {
         goneStopJob?.cancel()
-        val set = currentSet
-        if (set != null && BlePermissionHelper.hasAdvertisingPermission(context)) {
-            try {
-                val gonePayload = NearbyClimbProtocol.encodeGone()
-                set.setAdvertisingData(buildAdvertiseData(gonePayload))
-                // Give the scanner ~200ms to pick up the GONE packet before tearing down
-                goneStopJob = scope.launch {
-                    delay(200)
-                    stopAdvertisingInternal()
-                }
-                return
-            } catch (e: Exception) {
-                Log.w(TAG, "Failed to send GONE payload, stopping immediately", e)
-            }
+        goneStopJob = null
+        lasting = null
+        // An answer is on the air: it is followed by this.
+        if (answerJob != null || !climbSet.isUsed) return@synchronized
+        if (!BlePermissionHelper.hasAdvertisingPermission(context)) {
+            climbSet.stop()
+            return@synchronized
         }
-        stopAdvertisingInternal()
+        climbSet.show(buildAdvertiseData(NearbyClimbProtocol.encodeGone()))
+        // Give the scanner ~200ms to pick up the GONE packet before tearing down
+        goneStopJob = scope.launch {
+            delay(GONE_MS)
+            synchronized(airLock) { if (isActive) climbSet.stop() }
+        }
     }
 
     // --- Internal ---
@@ -731,68 +686,15 @@ class ClimbBleAdvertiser(
             .build()
     }
 
-    /** Exposed for tests to verify session advertising configuration. */
-    @VisibleForTesting
-    internal fun getSessionSet(): AdvertisingSet? = sessionSet
-
     /**
-     * If an AdvertisingSet is already running, updates its payload in-place
-     * (preserving the MAC address). Otherwise starts a new set.
+     * Puts [data] on the air until something else is said. A set that runs keeps its MAC address
+     * and only changes its payload; otherwise a new one starts.
      */
-    @SuppressLint("MissingPermission")
-    private fun updateOrStartAdvertising(data: AdvertiseData): String {
+    private fun updateOrStartAdvertising(data: AdvertiseData): String = synchronized(airLock) {
         // Cancel any pending GONE delayed stop — it would kill this new advertising.
         goneStopJob?.cancel()
         goneStopJob = null
-        val set = currentSet
-        if (set != null) {
-            // Update payload without stop/restart — keeps the same BLE MAC address.
-            try {
-                set.setAdvertisingData(data)
-                return "updated"
-            } catch (e: Exception) {
-                Log.w(TAG, "setAdvertisingData failed, restarting set", e)
-                stopAdvertisingInternal()
-            }
-        }
-        startAdvertisingSet(data)
-        return "started"
-    }
-
-    @SuppressLint("MissingPermission")
-    private fun startAdvertisingSet(data: AdvertiseData) {
-        val adv = advertiser ?: return
-
-        val params = AdvertisingSetParameters.Builder()
-            .setLegacyMode(true) // BLE 4.x compatible (wider device support)
-            .setConnectable(false)
-            .setScannable(false)
-            .setInterval(AdvertisingSetParameters.INTERVAL_LOW) // ~100ms
-            .setTxPowerLevel(AdvertisingSetParameters.TX_POWER_MEDIUM)
-            .build()
-
-        try {
-            adv.startAdvertisingSet(params, data, null, null, null, advertisingSetCallback)
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to start advertising set", e)
-            _isAdvertising.value = false
-        }
-    }
-
-    @SuppressLint("MissingPermission")
-    private fun stopAdvertisingInternal() {
-        val set = currentSet
-        if (set != null) {
-            val adv = advertiser
-            if (adv != null) {
-                try {
-                    adv.stopAdvertisingSet(advertisingSetCallback)
-                } catch (e: Exception) {
-                    Log.e(TAG, "Error stopping advertising set", e)
-                }
-            }
-            currentSet = null
-        }
-        _isAdvertising.value = false
+        lasting = data
+        if (answerJob != null) "updated" else climbSet.show(data)
     }
 }
