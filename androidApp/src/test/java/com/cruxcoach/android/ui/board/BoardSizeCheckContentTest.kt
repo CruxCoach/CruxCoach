@@ -119,10 +119,20 @@ class BoardSizeCheckContentTest {
         compose.onNodeWithText("Nochmal leuchten lassen").assertExists()
         compose.mainClock.autoAdvance = false
         compose.onNodeWithTag("board_size_check_relight").performClick()
-        compose.mainClock.advanceTimeBy(500)
+        pass(500)
         compose.onNodeWithText("An Board gesendet").assertExists()
-        compose.mainClock.advanceTimeBy(2_500)
+        pass(2_500)
         compose.onNodeWithText("Nochmal leuchten lassen").assertExists()
+    }
+
+    /** [ms] go by, with a frame at each end: a change reaches the composition only once the looper is idle. */
+    private fun pass(ms: Long) {
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeByFrame()
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(ms)
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeByFrame()
     }
 
     @Test fun `lit holds can be answered yes or no`() {
