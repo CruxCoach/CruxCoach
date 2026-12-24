@@ -567,6 +567,7 @@
     <string name="settings_share_error">Fehler: %s</string>
     <string name="settings_share_server_error">Server-Fehler: %s</string>
     <string name="settings_share_active_title">Offline-Freigabe bereit</string>
+    <string name="settings_share_missing_space">Zu wenig Speicher frei: Um die Boulder zu teilen, fehlen noch %d MB. Die App selbst lässt sich trotzdem teilen.</string>
     <string name="settings_share_install_step1">1. Mit dem Share-WLAN verbinden</string>
     <string name="settings_share_install_step2">2. Lokale Seite öffnen</string>
     <string name="settings_share_install_step3">QR-Code scannen. Dort CruxCoach installieren oder – falls bereits vorhanden – direkt öffnen.</string>

@@ -273,13 +273,25 @@ class LocalShareModernSchemaTest {
     }
 
     /**
-     * A peer's gym directory is the sender's copy, not the published dataset. It used to
-     * replace the receiver's whole directory: a receiver that had MoonBoard, Aurora and
-     * Shiny Wall gyms kept only what the snapshot carried (3169 → 1162 on a device), and
-     * as the locations chunk still counted as current they never came back.
+     * A peer's gym directory is the sender's copy, not the published dataset, and nothing in it
+     * says how old it is. It used to replace the receiver's: gyms were lost (3169 → 1162 on a
+     * device) and walls went back to older details, and as the locations chunk still counted as
+     * current they did not return before the next published one.
      */
     @Test
-    fun existingInstall_peerGymDirectoryReplacesOnlyTheFamiliesItCarries() {
+    fun existingInstall_peerGymDirectoryOnlyAddsWhatIsMissing() {
+        fun SQLiteDatabase.wall(uuid: String, gym: String, name: String, size: Int) = execSQL(
+            "INSERT INTO kilter_board_wall(wall_uuid, gym_uuid, name, product_size_id) VALUES (?, ?, ?, ?)",
+            arrayOf<Any?>(uuid, gym, name, size),
+        )
+        SQLiteDatabase.openDatabase(srcPath.absolutePath, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+            db.execSQL(
+                "INSERT INTO kilter_board_location(gym_uuid, name, lat, lng, country_code, board_brand) " +
+                    "VALUES ('gym-kilter', 'Former name', 48.0, 11.0, 'DE', 'kilter')",
+            )
+            db.wall("wall-known", "gym-kilter", "Former wall", 7)
+            db.wall("wall-new", "gym-kilter", "Second wall", 10)
+        }
         openTarget().use { db ->
             fun gym(uuid: String, brand: String) = db.execSQL(
                 "INSERT INTO kilter_board_location(gym_uuid, name, lat, lng, country_code, board_brand) " +
@@ -289,10 +301,12 @@ class LocalShareModernSchemaTest {
             gym("gym-kilter", "kilter")
             gym("gym-tension", "tension")
             gym("gym-shiny", "shinywall")
-            gym("gym-moon-closed", "moonboard")
+            gym("gym-moon-other", "moonboard")
+            db.wall("wall-known", "gym-kilter", "Main wall", 28)
+            db.wall("wall-own", "gym-tension", "Only here", 6)
         }
 
-        // The sender's directory carries one MoonBoard gym only.
+        // The sender's directory carries one MoonBoard gym and older Kilter details.
         importer.importFromLocalDb(srcPath)
 
         openTarget().use { db ->
@@ -300,13 +314,18 @@ class LocalShareModernSchemaTest {
             assertEquals(1, countWhere(db, "kilter_board_location", "gym_uuid = 'gym-kilter'"))
             assertEquals(1, countWhere(db, "kilter_board_location", "gym_uuid = 'gym-tension'"))
             assertEquals(1, countWhere(db, "kilter_board_location", "gym_uuid = 'gym-shiny'"))
-            // The family it carries is the sender's: its list replaces this phone's.
+            // A family it carries keeps this phone's gyms, their details too, and gains the new one.
+            assertEquals(1, countWhere(db, "kilter_board_location", "gym_uuid = 'gym-moon-other'"))
+            assertEquals(1, countWhere(db, "kilter_board_location", "gym_uuid = 'gym-kilter' AND name = 'Gym'"))
             assertEquals(
                 1,
                 countWhere(db, "kilter_board_location", "gym_uuid = 'gym-1' AND board_brand = 'moonboard'"),
             )
-            assertEquals(0, countWhere(db, "kilter_board_location", "gym_uuid = 'gym-moon-closed'"))
-            assertEquals(4, countWhere(db, "kilter_board_location", "1=1"))
+            assertEquals(5, countWhere(db, "kilter_board_location", "1=1"))
+            assertEquals(1, countWhere(db, "kilter_board_wall", "wall_uuid = 'wall-known' AND name = 'Main wall' AND product_size_id = 28"))
+            assertEquals(1, countWhere(db, "kilter_board_wall", "wall_uuid = 'wall-own'"))
+            assertEquals(1, countWhere(db, "kilter_board_wall", "wall_uuid = 'wall-new' AND gym_uuid = 'gym-kilter'"))
+            assertEquals(3, countWhere(db, "kilter_board_wall", "1=1"))
         }
     }
 

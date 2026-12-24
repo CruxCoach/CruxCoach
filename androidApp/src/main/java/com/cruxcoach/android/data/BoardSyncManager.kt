@@ -2081,6 +2081,9 @@ class BoardSyncManager(
                 }
             } else if (offeredBoard == null && !importer.isImported()) {
                 throw java.io.IOException("Sender has no board snapshot")
+            } else if (offeredBoard == null && firstManifest.boardStatus == "preparing" && apkDownload == null) {
+                // It had catalogues and could not prepare them: nothing came over, so this is no success.
+                throw java.io.IOException("Sender could not prepare its board snapshot")
             }
 
             // The Shiny Wall catalogue travels as its own artifact (never in the board
