@@ -3,6 +3,7 @@ package com.cruxcoach.android.ui.board
 import com.cruxcoach.android.ble.ConnectionState
 import com.cruxcoach.android.ble.WallChoice
 import com.cruxcoach.android.ble.WallClimb
+import com.cruxcoach.android.ble.WallContent
 import com.cruxcoach.domain.board.BoardBrand
 import com.cruxcoach.domain.board.BoardHold
 import com.cruxcoach.domain.board.WallClimbColor
@@ -11,6 +12,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.verify
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -73,6 +75,43 @@ class BoardClimbDetailWallTest : BoardClimbDetailTestBase() {
         settle()
         assertEquals(emptyList<List<Int>>(), sent.toList())
         coVerify { bleConnection.relabelWallClimbs(45, match { it.keys == setOf(climbUuid, "lit elsewhere") }) }
+    }
+
+    @Test
+    fun aNewAngleOfTheLitClimbs_isWhatPhonesNearbyRead() = runBlocking<Unit> {
+        connection.value = ConnectionState.CONNECTED
+        lit.value = listOf(here, other)
+        // The climb that is named nearby is not the one of this page: the wall has one angle.
+        every { climbAdvertiser.getActiveClimb() } returns ("lit elsewhere" to 40)
+        val vm = buildViewModel()
+        vm.awaitWall()
+        vm.onAngleSelected(45)
+        coVerify(timeout = 5_000, exactly = 1) {
+            climbAdvertiser.advertiseClimb("lit elsewhere", 45, any(), any(), any())
+        }
+        assertEquals(emptyList<List<Int>>(), sent.toList())
+    }
+
+    @Test
+    fun aGameOnTheWall_endsTheLineThatTheClimbWasSent() = runBlocking<Unit> {
+        connection.value = ConnectionState.CONNECTED
+        val content = MutableStateFlow(WallContent.CLIMB)
+        every { bleConnection.wallContent } returns content
+        val vm = buildViewModel()
+        awaitSends(1)
+        lit.value = listOf(here)
+        withTimeout(5_000) { vm.state.first { it.ble.success } }
+
+        // The link went, not the climb: it was sent, and still is.
+        lit.value = emptyList()
+        settle()
+        assertTrue(vm.state.value.ble.success)
+
+        lit.value = listOf(here)
+        settle()
+        content.value = WallContent.OTHER_PICTURE
+        lit.value = emptyList()
+        withTimeout(5_000) { vm.state.first { !it.ble.success } }
     }
 
     @Test

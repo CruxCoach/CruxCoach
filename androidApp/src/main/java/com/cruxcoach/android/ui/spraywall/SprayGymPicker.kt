@@ -11,7 +11,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -31,6 +30,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.cruxcoach.android.R
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.map.MapVenue
 import com.cruxcoach.android.ui.map.PagesBoardMapDataSource
 import com.cruxcoach.android.ui.map.PagesBoardMapSnapshot
@@ -73,6 +73,7 @@ fun SprayGymPickerDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.spray_gym_pick_title)) },
+        textScrolls = false,
         text = {
             Column {
                 OutlinedTextField(

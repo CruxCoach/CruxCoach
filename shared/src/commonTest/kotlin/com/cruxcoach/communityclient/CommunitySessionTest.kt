@@ -9,6 +9,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -241,6 +242,50 @@ class CommunitySessionTest {
         factory.last.listener.onMessage("""["EOSE","$subId"]""")
         runCurrent()
         assertTrue(querying.await().isEmpty())
+        scope.cancel()
+    }
+
+    @Test
+    fun aFollowedSubscription_theRelayEnds_isAskedForAgain_butNotARefusedOne() = runTest {
+        val factory = FakeSocketFactory()
+        val signer = FakeSigner()
+        val (session, scope) = newSession(factory, signer)
+        session.start()
+        runCurrent()
+        factory.last.listener.onOpen()
+        factory.last.listener.onMessage("""["AUTH","c"]""")
+        runCurrent()
+        factory.last.listener.onMessage("""["OK","${signer.signed.last().id}",true,""]""")
+        runCurrent()
+        val items = mutableListOf<SubscriptionItem>()
+        scope.launch { session.follow(listOf(CommunityFilters.channelDirectory())).collect { items += it } }
+        runCurrent()
+        fun newest() = factory.last.frames("REQ").last().substringAfter("[\"REQ\",\"").substringBefore('"')
+        val first = newest()
+        factory.last.listener.onMessage("""["EOSE","$first"]""")
+        factory.last.listener.onMessage("""["CLOSED","$first","error: shutting down"]""")
+        runCurrent()
+        assertEquals(listOf(SubscriptionItem.Eose, SubscriptionItem.Closed("error: shutting down")), items)
+        assertEquals(1, factory.last.frames("REQ").size, "not at once")
+        advanceTimeBy(6_251) // the first wait and up to a quarter of it
+        runCurrent()
+        assertEquals(2, factory.last.frames("REQ").size, "asked for again")
+
+        // It ends again: the next wait is longer.
+        factory.last.listener.onMessage("""["CLOSED","${newest()}","error: shutting down"]""")
+        advanceTimeBy(6_251)
+        runCurrent()
+        assertEquals(2, factory.last.frames("REQ").size)
+        advanceTimeBy(12_500)
+        runCurrent()
+        assertEquals(3, factory.last.frames("REQ").size)
+
+        // No longer a member of the room: that answer stands.
+        factory.last.listener.onMessage("""["CLOSED","${newest()}","restricted: not a member"]""")
+        advanceTimeBy(600_000)
+        runCurrent()
+        assertEquals(3, factory.last.frames("REQ").size)
+        assertEquals(SubscriptionItem.Closed("restricted: not a member"), items.last())
         scope.cancel()
     }
 

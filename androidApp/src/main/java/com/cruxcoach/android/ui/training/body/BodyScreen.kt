@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cruxcoach.android.R
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.common.InfoButton
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
 import com.cruxcoach.android.ui.training.*
@@ -512,15 +513,14 @@ internal fun MeasurementDialog(
                 modifier = Modifier.testTag("body_entry_save"),
             ) { Text(stringResource(R.string.tr_action_save)) }
         },
+        // No row of their own: the dialog wraps the buttons one by one, so none breaks at a large font.
         dismissButton = {
-            Row {
-                if (onDelete != null) {
-                    TextButton(onClick = onDelete, modifier = Modifier.testTag("body_entry_delete")) {
-                        Text(stringResource(R.string.tr_action_delete), color = MaterialTheme.colorScheme.error)
-                    }
+            if (onDelete != null) {
+                TextButton(onClick = onDelete, modifier = Modifier.testTag("body_entry_delete")) {
+                    Text(stringResource(R.string.tr_action_delete), color = MaterialTheme.colorScheme.error)
                 }
-                TextButton(onClick = onDismiss) { Text(stringResource(R.string.tr_action_cancel)) }
             }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.tr_action_cancel)) }
         },
     )
 

@@ -7,6 +7,7 @@ import com.cruxcoach.android.ble.BoardConnectionOwner
 import com.cruxcoach.android.ble.BoardWrite
 import com.cruxcoach.android.ble.ConnectionState
 import com.cruxcoach.android.ble.DiscoveredBoard
+import com.cruxcoach.android.ble.SentPicture
 import com.cruxcoach.domain.board.BoardBrand
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
@@ -17,7 +18,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  * While the sheet is open the link stays up ([hold]): the user walks to the board and back, and
  * an idle disconnect in between would leave the marked holds lit with no way to clear them. An
  * Aurora controller keeps its last frame after the link drops, so [clear] reconnects once to each
- * board the check lit when the link is gone, and disconnects again afterwards. A board that was
+ * board the check lit when the link is gone, and disconnects again afterwards. The climb that was
+ * lit before the check comes back. A board that was
  * sent something else since is left alone: it shows someone else's frame now. So is a board whose
  * link has been gone for longer than [goneLimitMs]: another phone may have used it meanwhile.
  */
@@ -31,9 +33,17 @@ internal class BoardSizeCheckConnection(
 ) {
     /**
      * A board the check's points went to, the [BoardBleConnection.boardWrites] count of the
-     * check's last write to it, and since when its link is gone.
+     * check's last write to it, since when its link is gone, and the climb the points replaced.
      */
-    private class Lit(val board: DiscoveredBoard, var write: Long, var goneAt: Long? = null)
+    private class Lit(val board: DiscoveredBoard, var write: Long, val before: SentPicture?, var goneAt: Long? = null)
+
+    /** The climb that was put back on [address] by the write [write]: a light right after it replaces it again. */
+    private class PutBack(val address: String, val write: Long, val picture: SentPicture, val at: Long)
+
+    private var putBack: PutBack? = null
+
+    /** The size the user confirmed on the board and its LEDs, for the climb that is put back. */
+    private var confirmedSize: Pair<Int, Map<Int, Int>>? = null
 
     /** Boards that may still show the check's points, by address, until they are cleared or sent over. */
     private val litBoards = linkedMapOf<String, Lit>()
@@ -59,7 +69,10 @@ internal class BoardSizeCheckConnection(
      * The user confirmed [selection] on the connected board. Saving it keeps the link also after
      * the check has closed, as the board picker does ([com.cruxcoach.android.ble.BoardSwitchLinkPolicy]).
      */
-    fun confirmed(selection: ActiveBoardSelection) = connection.noteSizeConfirmed(selection)
+    fun confirmed(selection: ActiveBoardSelection, placementToLed: Map<Int, Int>) {
+        connection.noteSizeConfirmed(selection)
+        if (placementToLed.isNotEmpty()) confirmedSize = selection.productSizeId to placementToLed
+    }
 
     /**
      * The app went to the background: the link is let go, and the check's board is disconnected
@@ -121,6 +134,7 @@ internal class BoardSizeCheckConnection(
     suspend fun light(brand: BoardBrand, leds: List<Pair<Int, Int>>): Boolean {
         noteWrites()
         val board = connection.connectedBoardDescriptor.value
+        val before = board?.address?.let { litBoards[it]?.before ?: stillPutBack(it) }
         val sent = connection.sendRawFrame(leds, expectedBrand = brand)
         // A send that failed half way may have left part of its frame: that is the check's to clear too.
         sent.write?.let { write ->
@@ -128,10 +142,16 @@ internal class BoardSizeCheckConnection(
             pausedBoard = null
             awaySince = null
             ownWrite = write
-            board?.let { litBoards[it.address] = Lit(it, write) }
+            putBack = null
+            board?.let { litBoards[it.address] = Lit(it, write, sent.replaced ?: before) }
         }
         return sent.done
     }
+
+    /** The climb the check put back on [address], as long as nobody can have changed it since. */
+    private fun stillPutBack(address: String): SentPicture? = putBack?.takeIf {
+        it.address == address && it.write == connection.boardWrites.value && now() - it.at <= goneLimitMs
+    }?.picture
 
     /** Nothing was written to any board since the check's last write. */
     fun showsCheckFrame(): Boolean = ownWrite != null && ownWrite == connection.boardWrites.value
@@ -176,8 +196,9 @@ internal class BoardSizeCheckConnection(
     }
 
     /**
-     * Clears the check's frames from the boards they were sent to and nothing was sent to since,
-     * once each: a board whose clear failed is not tried again by a later close. Another board
+     * Takes the check's frames off the boards they were sent to and nothing was sent to since,
+     * once each: a board whose clear failed is not tried again by a later close. The climb that
+     * was lit before comes back, with the LEDs of the size the user confirmed. Another board
      * connected meanwhile is left alone: clearing it would wipe what that board shows, and leaving
      * it to reach an earlier board would drop a link the user made. Returns whether nothing is
      * left to clear.
@@ -203,8 +224,29 @@ internal class BoardSizeCheckConnection(
 
     /** A clear is the check's write too, also one that failed half way: a frame after it is someone else's. */
     private fun settle(lit: Lit, cleared: BoardWrite) {
-        cleared.write?.let { write -> ownWrite = write }
+        cleared.write?.let { write ->
+            ownWrite = write
+            if (cleared.done && lit.before != null) putBack = PutBack(lit.board.address, write, lit.before, now())
+        }
         litBoards.remove(lit.board.address)
+    }
+
+    /**
+     * Only if nothing went to the board since, checked under the write lock: a session or the
+     * relay may send the moment the link is up.
+     */
+    private suspend fun endOn(lit: Lit, brand: BoardBrand): BoardWrite {
+        lit.before?.let { picture ->
+            val size = confirmedSize
+            val shown = connection.showAgain(
+                if (size == null) picture else picture.onSize(size.first, size.second),
+                size?.second ?: picture.placementToLed,
+                ifLastWrite = lit.write,
+                expectedBrand = brand,
+            )
+            if (shown.write != null) return shown
+        }
+        return connection.clearBoardWrite(expectedBrand = brand, ifLastWrite = lit.write, endsClimb = true)
     }
 
     /**
@@ -222,9 +264,7 @@ internal class BoardSizeCheckConnection(
             }
         }
         if (!stillLit(lit)) return null
-        // Only if nothing went to the board since, checked under the write lock: a session or the
-        // relay may send the moment the link is up.
-        return connection.clearBoardWrite(expectedBrand = brand, ifLastWrite = lit.write)
+        return endOn(lit, brand)
     }
 
     /** Still the check's to clear at the moment of the clear: waiting for the link counts against the limit. */
@@ -244,15 +284,22 @@ internal class BoardSizeCheckConnection(
             if (state == null) connection.disconnect()
             return BoardWrite.NONE
         }
-        val cleared = if (stillLit(lit)) {
-            connection.clearBoardWrite(expectedBrand = brand, ifLastWrite = lit.write)
-        } else {
-            BoardWrite.NONE
-        }
+        val cleared = if (stillLit(lit)) endOn(lit, brand) else BoardWrite.NONE
         // Back to how the user left it: disconnected, unless a session or the relay wants the board now.
         if (!connection.hasOtherKeepAliveOwners(BoardConnectionOwner.SIZE_CHECK)) connection.disconnect()
         return cleared
     }
+
+    /** The climbs name the size and the LEDs they are lit with: the next one beside them is compared with those. */
+    private fun SentPicture.onSize(sizeId: Int, placementToLed: Map<Int, Int>) = SentPicture(
+        holds, placementToLed, roleColors, holdColors, climbUuid,
+        shows.map { climb ->
+            climb.copy(
+                productSizeId = sizeId.toLong(),
+                leds = climb.holds.mapNotNullTo(mutableSetOf()) { placementToLed[it.placementId] },
+            )
+        },
+    )
 
     companion object {
         /** One connect attempt takes about 10 s; this leaves room for service discovery. */

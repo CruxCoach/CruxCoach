@@ -29,7 +29,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -62,6 +61,7 @@ import com.cruxcoach.android.ui.common.InfoButton
 import com.cruxcoach.android.ui.common.InfoHeading
 import com.cruxcoach.android.nostr.AmberIntegration
 import com.cruxcoach.android.nostr.SignerMode
+import com.cruxcoach.android.ui.common.AlertDialog
 import kotlin.system.exitProcess
 
 @OptIn(ExperimentalMaterial3Api::class)

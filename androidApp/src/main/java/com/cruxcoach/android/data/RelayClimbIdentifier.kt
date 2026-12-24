@@ -31,8 +31,7 @@ import javax.inject.Singleton
  * ties: the @2 wire format scales colours by a power budget, so a colour is a
  * hint, never a key.
  *
- * A miss is normal (mirrored climb, unlisted climb, a board the catalogue does
- * not cover) and costs nothing but a log line — the relay forward has already
+ * A miss is normal (mirrored climb, a board the catalogue does not cover) and costs nothing but a log line — the relay forward has already
  * happened before this runs and must never depend on it.
  */
 @Singleton
@@ -47,11 +46,15 @@ class RelayClimbIdentifier @Inject constructor(
     private var indexEnsured = false
     private var ledMapKey: Pair<String, Int>? = null
     private var ledToPlacement: Map<Int, Int> = emptyMap()
+    /** The same lights mean another climb on another board. */
+    private data class Lit(val framesHash: Long, val brand: String, val layoutId: Int, val productSizeId: Int)
+
     /** Small LRU: the official app re-sends the same climb on every angle
      *  change and every re-light, and a repeat must not re-scan the DB. Only
-     *  the uuid: the angle is the one set now, not the one of the first send. */
-    private val resolved = object : LinkedHashMap<Long, String?>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, String?>?) = size > 32
+     *  the uuid: the angle is the one set now, not the one of the first send.
+     *  Hits only: a draft may be saved, or a climb arrive, after the first try. */
+    private val resolved = object : LinkedHashMap<Lit, String>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Lit, String>?) = size > 32
     }
 
     /**
@@ -74,24 +77,29 @@ class RelayClimbIdentifier @Inject constructor(
         findUuid(climb)?.let { Identified(it, userPreferences.boardAngle.first()) }
 
     private suspend fun findUuid(climb: CompleteClimb): String? = mutex.withLock {
-        if (resolved.containsKey(climb.framesHash)) {
-            val hit = resolved[climb.framesHash]
-            Log.d(TAG, "cache ${if (hit != null) "hit ${hit.take(8)}" else "miss (known)"}")
+        val lit = Lit(
+            climb.framesHash,
+            userPreferences.boardBrand.first(),
+            userPreferences.boardLayoutId.first(),
+            userPreferences.boardProductSizeId.first(),
+        )
+        resolved[lit]?.let { hit ->
+            Log.d(TAG, "cache hit ${hit.take(8)}")
             return@withLock hit
         }
         val result = try {
-            withContext(Dispatchers.IO) { resolve(climb) }
+            withContext(Dispatchers.IO) { resolve(climb, lit) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "relay climb identification failed", e)
             null
         }
-        resolved[climb.framesHash] = result
+        if (result != null) resolved[lit] = result
         result
     }
 
-    private suspend fun resolve(climb: CompleteClimb): String? {
+    private fun resolve(climb: CompleteClimb, lit: Lit): String? {
         val decoded = RelayLedDecoder.decode(climb.rawBytes) ?: run {
             Log.d(TAG, "no decodable packet in a ${climb.rawBytes.size}-byte write")
             return null
@@ -101,9 +109,7 @@ class RelayClimbIdentifier @Inject constructor(
             return null
         }
 
-        val brand = userPreferences.boardBrand.first()
-        val productSizeId = userPreferences.boardProductSizeId.first()
-        val layoutId = userPreferences.boardLayoutId.first()
+        val (_, brand, layoutId, productSizeId) = lit
 
         if (ledMapKey != brand to productSizeId) {
             // placement→LED is a bijection per product size, so it inverts.
@@ -157,7 +163,7 @@ class RelayClimbIdentifier @Inject constructor(
             anchor1 = RelayClimbMatcher.anchorPattern(sorted.first()),
             anchor2 = sorted.last().takeIf { it != sorted.first() }
                 ?.let { RelayClimbMatcher.anchorPattern(it) },
-        )
+        ) + boardRepository.findCompactClimbCandidates(brand, layoutId, placementSet)
         val matches = candidates.filter { RelayClimbMatcher.holdsMatch(it.frames, placementSet) }
         val elapsed = System.currentTimeMillis() - started
         Log.d(

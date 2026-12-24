@@ -47,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -76,6 +77,8 @@ import java.time.format.DateTimeFormatter
  * board and the whole logbook. Green means better, so fewer tries per send is
  * green as well. [boards] are all boards the user has logged on; with more
  * than one, each record names its board. Tapping it opens the statistics.
+ * With [outline] the card is drawn empty, as large as [glance] makes it: see
+ * [StatsHighlightsComputer.outline].
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -84,6 +87,7 @@ internal fun LogbookOverviewCard(
     milestones: List<Milestone>,
     boards: List<String>,
     onOpenStats: () -> Unit,
+    outline: Boolean = false,
 ) {
     if (glance.hardestSend == null && glance.recent == null) return
     val colors = boardSeriesColors(boards)
@@ -98,7 +102,9 @@ internal fun LogbookOverviewCard(
         ),
         shape = RoundedCornerShape(16.dp),
     ) {
-        Column(Modifier.fillMaxWidth().padding(start = CARD_PADDING, end = CARD_PADDING, top = 4.dp, bottom = 14.dp)) {
+        val content = if (outline) Modifier.alpha(0f).clearAndSetSemantics {} else Modifier
+        Column(content.fillMaxWidth().padding(start = CARD_PADDING, end = CARD_PADDING, top = 4.dp, bottom = 14.dp)) {
+            val largeFont = LocalDensity.current.fontScale >= LARGE_FONT_SCALE
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val title = stringResource(R.string.board_stats_glance_title)
                 // The title may wrap; the link to the statistics keeps its line.
@@ -115,23 +121,10 @@ internal fun LogbookOverviewCard(
                             "\n\n" + stringResource(R.string.board_stats_milestones_help, StatsHighlightsComputer.BIGGEST_DAY_MIN),
                     )
                 }
-                // At the largest font sizes the arrow alone stands for the link:
-                // the whole card opens the statistics and says so to screen readers.
-                if (LocalDensity.current.fontScale < LARGE_FONT_SCALE) {
-                    Text(
-                        stringResource(R.string.board_stats_title),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = OrangeAccent,
-                        maxLines = 1,
-                    )
-                }
-                Icon(
-                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = OrangeAccent,
-                    modifier = Modifier.size(20.dp),
-                )
+                if (!largeFont) StatisticsLink()
             }
+            // Beside the title there is no room for its name at the largest font sizes.
+            if (largeFont) Row(Modifier.align(Alignment.End), verticalAlignment = Alignment.CenterVertically) { StatisticsLink() }
             if (glance.hardestSend != null) {
                 Spacer(Modifier.height(4.dp))
                 val sendLabel = stringResource(R.string.board_stats_glance_hardest_send)
@@ -189,6 +182,23 @@ internal fun LogbookOverviewCard(
  * and rows of labelled values stack their label above the value.
  */
 internal const val LARGE_FONT_SCALE = 1.5f
+
+/** "Statistics >": where a tap on the card leads. */
+@Composable
+private fun StatisticsLink() {
+    Text(
+        stringResource(R.string.board_stats_title),
+        style = MaterialTheme.typography.labelLarge,
+        color = OrangeAccent,
+        maxLines = 1,
+    )
+    Icon(
+        Icons.AutoMirrored.Filled.KeyboardArrowRight,
+        contentDescription = null,
+        tint = OrangeAccent,
+        modifier = Modifier.size(20.dp),
+    )
+}
 
 private val CARD_PADDING = 16.dp
 

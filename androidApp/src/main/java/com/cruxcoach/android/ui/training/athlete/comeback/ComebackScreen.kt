@@ -25,6 +25,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cruxcoach.android.R
 import com.cruxcoach.android.athlete.ComebackService
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.training.LabelBesideOrAbove
 import com.cruxcoach.android.ui.training.SectionTitle
 import com.cruxcoach.android.ui.training.TrainingScaffold
@@ -657,13 +658,12 @@ private fun Actions(state: ComebackUiState, injury: Injury, vm: ComebackViewMode
                     Text(stringResource(R.string.cb_end_resolved))
                 }
             },
+            // No row of their own: the dialog wraps the buttons one by one, so none breaks at a large font.
             dismissButton = {
-                Row {
-                    TextButton(onClick = { ending = false; vm.end(resolved = false) }, modifier = Modifier.testTag("comeback_end_keep")) {
-                        Text(stringResource(R.string.cb_end_keep))
-                    }
-                    TextButton(onClick = { ending = false }) { Text(stringResource(R.string.tr_action_cancel)) }
+                TextButton(onClick = { ending = false; vm.end(resolved = false) }, modifier = Modifier.testTag("comeback_end_keep")) {
+                    Text(stringResource(R.string.cb_end_keep))
                 }
+                TextButton(onClick = { ending = false }) { Text(stringResource(R.string.tr_action_cancel)) }
             },
         )
     }

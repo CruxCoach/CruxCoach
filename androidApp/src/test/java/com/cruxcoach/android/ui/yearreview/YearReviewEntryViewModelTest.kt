@@ -41,7 +41,12 @@ class YearReviewEntryViewModelTest {
         every { writes() } answers { writes }
         coEvery { load() } answers { input }
     }
-    private val preferences = mockk<UserPreferences> { every { yearReviewHiddenYears } returns MutableStateFlow(emptySet()) }
+    private val cardYear = MutableStateFlow<Int?>(null)
+    private val preferences = mockk<UserPreferences> {
+        every { yearReviewHiddenYears } returns MutableStateFlow(emptySet())
+        every { yearReviewCardYear } returns cardYear
+        coEvery { setYearReviewCardYear(any()) } answers { cardYear.value = firstArg() }
+    }
 
     /** Ended before Main goes away ([endViewModels]). */
     private val built = mutableListOf<androidx.lifecycle.ViewModel>()
@@ -69,6 +74,26 @@ class YearReviewEntryViewModelTest {
         viewModel.checkCard()
         await { viewModel.state.value.cardYear == 2026 }
         coVerify(exactly = 2) { source.load() }
+    }
+
+    @Test
+    fun theCardOfTheLastScreenShowsBeforeTheLogbookIsRead() {
+        input = days(2026, 8)
+        val first = YearReviewEntryViewModel(source, preferences).also { built += it }
+        first.checkCard()
+        await { first.state.value.cardYear == 2026 }
+        await { cardYear.value == 2026 }
+
+        val logbook = CompletableDeferred<Unit>()
+        coEvery { source.load() } coAnswers { logbook.await(); input }
+        val next = YearReviewEntryViewModel(source, preferences).also { built += it }
+        next.checkCard()
+        await { next.state.value.cardYear == 2026 }
+        // The days are gone, and with them the card.
+        input = days(2026, 2)
+        logbook.complete(Unit)
+        await { next.state.value.cardYear == null }
+        await { cardYear.value == null }
     }
 
     @Test

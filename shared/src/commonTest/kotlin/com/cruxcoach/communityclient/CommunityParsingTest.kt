@@ -160,6 +160,9 @@ class CommunityParsingTest {
         assertEquals("edited", result[0].displayContent)
         assertEquals(mapOf("🔥" to setOf(BOB)), result[0].reactions)
         assertEquals(reaction.id, result[0].reactionId("🔥", BOB))
+        // A whole text sent as a "reaction" is none.
+        val text = event(7, listOf(listOf("e", msg.id)), "x".repeat(200_000), pubkey = BOB, id = id(36))
+        assertEquals(setOf("🔥"), applyAux(listOf(msg), listOf(reaction, text))[0].reactions.keys)
         assertFalse(result[1].isDeleted)
         assertTrue(applyAux(listOf(msg, other), listOf(delete))[1].isDeleted)
         // The relay decides who may delete (an agent's owner may too), so a kind:5 it delivers counts.

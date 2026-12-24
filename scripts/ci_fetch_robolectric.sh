@@ -5,6 +5,9 @@
 # Central answers one of them with 429, every test class that needs that runtime fails. curl retries
 # with a growing pause (and honours Retry-After); Robolectric then finds the files and fetches nothing.
 #
+# A connection can also fall silent in the middle of a file, which held a test job for over 40 minutes.
+# The files come at 100 MB/s and more, so one that stays under 0.5 MB/s for 20 seconds is asked for again.
+#
 # A runtime that still cannot be fetched is not an error here: Robolectric tries it once more.
 # A file with a wrong checksum is.
 #
@@ -15,6 +18,7 @@ LIST="${1:-$(dirname "$0")/robolectric-jars.txt}"
 BASE_URL="${ROBOLECTRIC_BASE_URL:-https://repo.maven.apache.org/maven2}"
 LOCAL_REPO="${ROBOLECTRIC_LOCAL_REPO:-$HOME/.m2/repository}"
 RETRIES="${ROBOLECTRIC_RETRIES:-8}"
+STALL_SECONDS="${ROBOLECTRIC_STALL_SECONDS:-20}"
 
 matches() { [ -f "$1" ] && [ "$(sha256sum "$1" | cut -d' ' -f1)" = "$2" ]; }
 
@@ -28,8 +32,9 @@ while read -r version sha256 _; do
     continue
   fi
   mkdir -p "$(dirname "$target")"
-  if ! curl --fail --silent --show-error --location --connect-timeout 20 --max-time 600 \
-      --retry "$RETRIES" --retry-all-errors --output "$target.part" "$BASE_URL/$path/$jar"; then
+  if ! curl --fail --silent --show-error --location --connect-timeout 20 --max-time 300 \
+      --speed-limit 500000 --speed-time "$STALL_SECONDS" \
+      --retry "$RETRIES" --retry-all-errors --retry-max-time 600 --output "$target.part" "$BASE_URL/$path/$jar"; then
     rm -f "$target.part"
     echo "::warning::Robolectric runtime $version was not fetched; the tests will try it themselves"
     continue

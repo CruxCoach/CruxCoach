@@ -356,6 +356,7 @@ class UpdaterRepository @Inject constructor(
                         pendingDownloadSourceIndex = sourceIndex,
                         pendingAllowMobile = allowMobile,
                         pipelineStage = PipelineStage.DOWNLOADING,
+                        lastDownloadError = null,
                     )
                 }
                 if (showProgressNotification) notifier.showDownloading(info, progressPercent = 0)
@@ -370,7 +371,7 @@ class UpdaterRepository @Inject constructor(
             is ApkDownloader.StartResult.InsufficientStorage -> {
                 Log.w(TAG, "Insufficient storage: need=${enqueue.neededBytes} free=${enqueue.freeBytes}")
                 preferences.update { it.copy(pipelineStage = PipelineStage.PENDING_DOWNLOAD) }
-                notifier.showDownloadError(info, reason = UpdateNotifier.DownloadError.NO_SPACE)
+                reportDownloadError(info, UpdateNotifier.DownloadError.NO_SPACE)
             }
             is ApkDownloader.StartResult.Error -> {
                 Log.w(TAG, "Download enqueue failed for source=$sourceIndex: ${enqueue.message}")
@@ -381,10 +382,16 @@ class UpdaterRepository @Inject constructor(
                             pipelineStage = PipelineStage.PENDING_DOWNLOAD,
                         )
                     }
-                    notifier.showDownloadError(info, reason = UpdateNotifier.DownloadError.GENERIC)
+                    reportDownloadError(info, UpdateNotifier.DownloadError.GENERIC)
                 }
             }
         }
+    }
+
+    /** The notification can be switched off or swiped away, so the update page keeps the reason too. */
+    private suspend fun reportDownloadError(info: UpdateInfo, reason: UpdateNotifier.DownloadError) {
+        preferences.update { it.copy(lastDownloadError = reason) }
+        notifier.showDownloadError(info, reason)
     }
 
     private fun monitorDownload(
@@ -494,7 +501,7 @@ class UpdaterRepository @Inject constructor(
                                 pipelineStage = PipelineStage.PENDING_DOWNLOAD,
                             )
                         }
-                        notifier.showDownloadError(info, reason = UpdateNotifier.DownloadError.GENERIC)
+                        reportDownloadError(info, UpdateNotifier.DownloadError.GENERIC)
                     }
                 }
             }
@@ -616,7 +623,7 @@ class UpdaterRepository @Inject constructor(
                             pipelineStage = PipelineStage.PENDING_DOWNLOAD,
                         )
                     }
-                    notifier.showDownloadError(info, reason = UpdateNotifier.DownloadError.CORRUPT)
+                    reportDownloadError(info, UpdateNotifier.DownloadError.CORRUPT)
                 }
             }
         }

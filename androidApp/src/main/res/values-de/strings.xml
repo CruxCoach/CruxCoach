@@ -77,8 +77,8 @@
     <string name="climb_creator_save_failed">Entwurf konnte nicht gespeichert werden. Bitte versuche es erneut.</string>
     <string name="climb_creator_publish_failed">Veröffentlichen fehlgeschlagen. Bitte versuche es erneut.</string>
     <string name="climb_creator_publish_failed_will_retry">Kein Relay hat den Climb angenommen — der Entwurf bleibt gespeichert und CruxCoach versucht es im Hintergrund weiter.</string>
-    <string name="climb_creator_publish_waiting_for_sync">Board-Sync läuft. Bleib im Editor, dein Climb wird danach veröffentlicht.</string>
-    <string name="climb_creator_draft_waiting_for_sync">Board-Sync läuft. Bleib im Editor, dein Entwurf wird danach gespeichert.</string>
+    <string name="climb_creator_publish_waiting_for_sync">Board-Sync läuft. Dein Climb wird veröffentlicht, sobald er fertig ist.</string>
+    <string name="climb_creator_draft_waiting_for_sync">Board-Sync läuft. Dein Entwurf wird gespeichert, sobald er fertig ist.</string>
     <string name="climb_creator_auto_note_text_label">Notiz-Text</string>
     <string name="climb_creator_auto_note_placeholders_hint">Platzhalter bleiben unverändert: {name}, {naddr}, {npub_cruxcoach}, {cruxcoach_url}</string>
     <string name="climb_creator_auto_note_zero_relays">Climb veröffentlicht, aber die Auto-Note hat kein Relay erreicht.</string>
@@ -204,8 +204,8 @@
     <string name="setters_list_empty_board">Noch keine CruxCoach-Community-Climbs für %1$s. Schau später wieder rein oder leg selbst los.</string>
     <string name="setters_list_count">%1$d Climbs</string>
     <string name="setters_list_browse_button">Setter durchstöbern</string>
-    <string name="board_lists_community_banner_title">CruxCoach-Community</string>
-    <string name="board_lists_community_banner_subtitle">Setter und ihre Climbs entdecken</string>
+    <string name="board_lists_community_banner_title">Setter entdecken</string>
+    <string name="board_lists_community_banner_subtitle">Setter und ihre Climbs aus der CruxCoach-Community</string>
     <string name="board_lists_section_title">Deine Listen</string>
 
     <!-- Profil-Hinweis vor erstem Publish -->
@@ -567,6 +567,7 @@
     <string name="settings_share_error">Fehler: %s</string>
     <string name="settings_share_server_error">Server-Fehler: %s</string>
     <string name="settings_share_active_title">Offline-Freigabe bereit</string>
+    <string name="settings_share_missing_space">Zu wenig Speicher frei: Um die Boulder zu teilen, fehlen noch %d MB. Die App selbst lässt sich trotzdem teilen.</string>
     <string name="settings_share_install_step1">1. Mit dem Share-WLAN verbinden</string>
     <string name="settings_share_install_step2">2. Lokale Seite öffnen</string>
     <string name="settings_share_install_step3">QR-Code scannen. Dort CruxCoach installieren oder – falls bereits vorhanden – direkt öffnen.</string>
@@ -900,7 +901,7 @@
     <string name="crash_dialog_dont_ask_again">Auswahl merken</string>
     <string name="crash_viewer_title">Crash-Bericht</string>
     <string name="crash_viewer_close">Schließen</string>
-    <string name="crash_send_success">Crash-Bericht gesendet</string>
+    <string name="crash_send_success">Crash-Bericht wird gesendet</string>
     <string name="crash_send_failure">Senden fehlgeschlagen — Bericht wird beim nächsten Start erneut angeboten</string>
     <string name="crash_section_title">Crash-Berichte</string>
     <string name="crash_opt_in_label">Crash-Berichte anbieten</string>
@@ -946,8 +947,9 @@
     <string name="payment_zap_title_private">Lightning-Geschenk</string>
     <string name="payment_zap_title_public">Lightning Zap</string>
     <string name="payment_zap_amount">Betrag in Sats:</string>
-    <string name="payment_zap_message_private">Nachricht (optional, verschlüsselt)</string>
-    <string name="payment_zap_message_public">Nachricht (optional, öffentlich)</string>
+    <string name="payment_zap_message">Nachricht</string>
+    <string name="payment_zap_message_private">Optional, verschlüsselt</string>
+    <string name="payment_zap_message_public">Optional, öffentlich</string>
     <string name="payment_open">Öffnen</string>
     <string name="payment_invoice_title">Lightning-Rechnung</string>
     <string name="payment_invoice_qr">QR-Code der Lightning-Rechnung</string>
@@ -1881,7 +1883,7 @@
     <string name="devcontact_app_version">App-Version</string>
     <string name="devcontact_badge_bug">[FEHLER]</string>
     <string name="devcontact_badge_wish">[WUNSCH]</string>
-    <string name="devcontact_bug_sent">Fehlerbericht gesendet</string>
+    <string name="devcontact_bug_sent">Fehlerbericht wird gesendet</string>
     <string name="devcontact_bugs_empty">Keine Fehlerberichte gesendet</string>
     <string name="devcontact_category_general">Allgemein</string>
     <string name="devcontact_category_issue">Problem</string>
@@ -1892,7 +1894,7 @@
     <string name="devcontact_developer">Entwickler</string>
     <string name="devcontact_device">Gerät</string>
     <string name="devcontact_device_info">Geräteinformationen</string>
-    <string name="devcontact_feature_sent">Wunsch gesendet</string>
+    <string name="devcontact_feature_sent">Wunsch wird gesendet</string>
     <string name="devcontact_language">Sprache</string>
     <string name="devcontact_message">Nachricht</string>
     <string name="devcontact_messages">Nachrichten</string>
@@ -2598,6 +2600,8 @@
     <string name="history_empty_body">Geschickte Boulder erscheinen hier, sobald du sie kletterst.</string>
     <string name="history_backup_local_only">Nur auf diesem Gerät gespeichert — nicht im Backup enthalten.</string>
     <string name="history_subtitle">Zuletzt ans Board gesendet</string>
+    <string name="history_retention_off">Aus</string>
+    <string name="history_retention_days">%1$d Tage</string>
     <string name="history_delete_title">Einträge löschen</string>
     <string name="cd_navigate_back">Zurück</string>
     <string name="cd_clear_selection">Auswahl löschen</string>

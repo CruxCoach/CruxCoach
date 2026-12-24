@@ -128,6 +128,7 @@ import com.cruxcoach.android.ui.settings.KeyManagementScreen
 import com.cruxcoach.android.ui.settings.KeyImportScreen
 import com.cruxcoach.android.nostr.NostrConfig
 import com.cruxcoach.android.payment.ui.PaymentViewModel
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.util.PerfLogger
 import com.cruxcoach.android.ui.training.openTrainingArea
 
@@ -270,6 +271,14 @@ private val wakeLockRoutes = setOf(
     Routes.PLAYLIST_DETAIL, Routes.PLAYLIST_PLAYER, Routes.BOARD_GAMES,
 )
 
+/**
+ * An account change restarts the app with the backup page on top. During the setup that page would cover the
+ * setup's own search for the backup and its "backup found" question, so the restore it promised to continue
+ * never went on by itself.
+ */
+internal fun hiddenDuringSetup(route: String, startDestination: String): Boolean =
+    startDestination == Routes.ONBOARDING && route == Routes.BACKUP_SETTINGS
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CruxCoachNavHost(
@@ -321,6 +330,7 @@ fun CruxCoachNavHost(
         val route = deepLinkRoute ?: return@LaunchedEffect
         navController.currentBackStackEntryFlow.first()
         when {
+            hiddenDuringSetup(route, dest) -> Unit
             // A community notification: its room or thread, a fresh screen unless it is on top.
             Routes.isCommunityTarget(route) ->
                 com.cruxcoach.android.communityclient.openCommunityTarget(navController, route)

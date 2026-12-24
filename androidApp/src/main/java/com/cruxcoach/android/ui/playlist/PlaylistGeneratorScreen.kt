@@ -26,7 +26,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.FilterList
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -80,6 +79,7 @@ import androidx.compose.ui.res.pluralStringResource
 import com.cruxcoach.domain.playlist.structureRange
 import com.cruxcoach.android.ui.board.ClimbStatusFilter
 import com.cruxcoach.android.ui.board.OriginFilter
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.data.repository.ClimbTypeFilter
 import kotlin.math.roundToInt
 import androidx.compose.material3.RangeSlider

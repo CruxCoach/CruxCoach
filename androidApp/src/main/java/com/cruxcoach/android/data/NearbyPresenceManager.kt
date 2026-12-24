@@ -115,7 +115,8 @@ class NearbyPresenceManager(
                         session.currentClimbUuid?.let { add(ClimbAtAngle(it, session.currentClimbAngle)) }
                     }
                     lastClimb?.let { add(ClimbAtAngle(it.uuid, it.angle)) }
-                    queue.currentClimb?.let { add(ClimbAtAngle(it.climbUuid, it.angle)) }
+                    listOfNotNull(queue.currentClimb, queue.externalBoardClimb)
+                        .forEach { add(ClimbAtAngle(it.climbUuid, it.angle)) }
                 }
             }.collect { wanted.value = it }
         }

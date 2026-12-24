@@ -55,6 +55,9 @@ class CruxRelayService : android.app.Service() {
     /** Set right before this service stops itself because sharing ended. */
     private var stoppingBecauseSharingEnded = false
 
+    /** The app's language, also before Android 13 ([com.cruxcoach.android.CruxCoachApp.getResources]). */
+    override fun getResources(): android.content.res.Resources = application?.resources ?: super.getResources()
+
     override fun onCreate() {
         super.onCreate()
         createChannel()

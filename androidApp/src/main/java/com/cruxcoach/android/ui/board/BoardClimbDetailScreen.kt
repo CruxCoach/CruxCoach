@@ -13,7 +13,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -88,6 +87,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.cruxcoach.data.repository.ClimbBetaLink
+import com.cruxcoach.data.repository.ClimbWithStats
 import com.cruxcoach.android.ui.settings.BoardPickerDialog
 import com.cruxcoach.android.ui.settings.BoardMismatchFixAction
 import com.cruxcoach.android.ble.BoardProjectionPolicy
@@ -118,10 +118,12 @@ import androidx.compose.ui.res.stringResource
 import com.cruxcoach.android.ui.onboarding.*
 import androidx.compose.runtime.DisposableEffect
 import com.cruxcoach.android.R
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.util.ClimbShareLink
 import com.cruxcoach.android.util.PerfLogger
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -2963,8 +2965,9 @@ internal fun BoardDetailActionDock(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CompactClimbOverview(
+internal fun CompactClimbOverview(
     state: ClimbDetailState,
     onShowDetails: () -> Unit,
     onShowBetaVideos: () -> Unit,
@@ -3023,12 +3026,12 @@ private fun CompactClimbOverview(
                         }
                     }
                 }
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    verticalAlignment = Alignment.CenterVertically,
+                // Wraps when it does not fit: at a large font the ascent count sat beyond the edge, with no hint to scroll.
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
-                    climb.difficultyAverage?.let { difficulty ->
+                    shownGrade(climb, state.angle, state.availableAngles)?.let { (difficulty, gradeAngle) ->
                         val french = GradeDisplayHelper.formatDifficulty(difficulty, GradeScale.FRENCH)
                         val vScale = GradeDisplayHelper.formatDifficulty(difficulty, GradeScale.V_SCALE)
                         Surface(
@@ -3036,7 +3039,7 @@ private fun CompactClimbOverview(
                             shape = RoundedCornerShape(8.dp),
                         ) {
                             Text(
-                                "$french / $vScale",
+                                "$french / $vScale" + gradeAngle?.let { " · $it°" }.orEmpty(),
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.ExtraBold,
@@ -3103,7 +3106,7 @@ private fun CompactClimbOverview(
                             modifier = Modifier.size(15.dp),
                         )
                         Text(
-                            // With a large font the row runs out of the card at the count: thousands are enough then.
+                            // With a large font thousands are enough, so the row wraps less often.
                             text = (climb.ascensionistCount ?: 0).let { count ->
                                 if (count >= 10_000 && androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.3f) {
                                     stringResource(R.string.board_detail_count_thousands, count / 1000)
@@ -3629,4 +3632,13 @@ private fun MatchIcon(crossed: Boolean, tint: Color, size: Int = 16) {
             }
         }
     }
+}
+
+/** The grade the page shows, and its angle when it is that of another one: a climb that is listed at every angle
+ *  has a grade in the list too, so its page may not leave it out. */
+internal fun shownGrade(climb: ClimbWithStats, angle: Int, angles: List<AngleOption>): Pair<Double, Int?>? {
+    climb.difficultyAverage?.let { return it to null }
+    if (!climb.isListedAtEveryAngle) return null
+    val nearest = angles.filter { it.difficultyAverage != null }.minByOrNull { abs(it.angle - angle) } ?: return null
+    return nearest.difficultyAverage!! to nearest.angle
 }

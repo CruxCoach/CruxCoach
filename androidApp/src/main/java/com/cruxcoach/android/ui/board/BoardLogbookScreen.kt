@@ -38,6 +38,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import com.cruxcoach.android.R
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.common.InfoHeading
 import com.cruxcoach.android.ui.theme.*
 import com.cruxcoach.domain.board.BoardBrand
@@ -224,7 +225,7 @@ fun BoardLogbookScreen(
                         }
                     },
                     actions = {
-                        if (state.hasData) {
+                        if (state.offersFiltersAndStats) {
                             IconButton(onClick = { showFilters = true }) {
                                 Icon(
                                     Icons.Default.FilterList,
@@ -338,16 +339,18 @@ fun BoardLogbookScreen(
                     // Records, the last 30 days and the milestones; tapping
                     // it opens the statistics. Not tied to the list filters.
                     item(key = "overview") {
-                        // The overview is computed after the list loads; let it grow in
-                        // instead of pushing the entries down in one jump.
+                        // The overview is computed after the list loads. Until then its outline holds its
+                        // place, so that the entries do not move under a finger; a small rest grows in.
                         Column(Modifier.fillMaxWidth().animateContentSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             // The year in review's invitation in December and January (#64).
                             com.cruxcoach.android.ui.yearreview.YearReviewEntryCard(onOpen = onOpenYearReview)
+                            val outline = state.overviewOutline
                             LogbookOverviewCard(
-                                glance = state.atAGlance,
+                                glance = outline ?: state.atAGlance,
                                 milestones = state.milestones,
-                                boards = state.availableBoardBrands,
+                                boards = if (outline == null) state.availableBoardBrands else state.ascents.map { it.boardBrand }.distinct(),
                                 onOpenStats = { viewModel.toggleStatsSheet() },
+                                outline = outline != null,
                             )
                         }
                     }

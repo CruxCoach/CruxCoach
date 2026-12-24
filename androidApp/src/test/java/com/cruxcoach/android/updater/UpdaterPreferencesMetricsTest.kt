@@ -47,6 +47,17 @@ class UpdaterPreferencesMetricsTest {
     }
 
     @Test
+    fun `the reason of a failed download is kept and goes with the pending update`() = runTest {
+        val preferences = preferences(backgroundScope)
+
+        preferences.update { it.copy(lastDownloadError = UpdateNotifier.DownloadError.NO_SPACE) }
+        assertEquals(UpdateNotifier.DownloadError.NO_SPACE, preferences.snapshot().lastDownloadError)
+
+        preferences.update { it.withoutPendingUpdate() }
+        assertNull(preferences.snapshot().lastDownloadError)
+    }
+
+    @Test
     fun `both legacy automatic modes migrate to confirmed automatic update`() {
         assertEquals(
             UpdateAutomationMode.AUTO_UPDATE,

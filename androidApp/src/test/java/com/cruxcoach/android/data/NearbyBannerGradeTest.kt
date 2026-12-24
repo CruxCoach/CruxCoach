@@ -73,6 +73,13 @@ class NearbyBannerGradeTest {
     private val queueManager = mockk<SessionQueueManager>(relaxed = true) {
         every { state } returns queue
         every { currentClimbInfo } returns MutableStateFlow(null)
+        every { markExternalBoardWrite(any(), any(), any()) } answers {
+            queue.value = queue.value.copy(
+                externalBoardOverride = true,
+                externalBoardClimb = firstArg<String?>()?.let { QueueItem(it, secondArg()) },
+                externalBoardClimbShared = thirdArg(),
+            )
+        }
     }
     private val scale = MutableStateFlow(GradeScale.FRENCH)
     private val angleSetInApp = MutableStateFlow(40)
@@ -265,12 +272,68 @@ class NearbyBannerGradeTest {
 
     // ── a relayed app ───────────────────────────────────────────────────────
 
-    private fun relayed(): CompleteClimb = RelayFrameReassembler().let { reassembler ->
-        BoardPacketEncoder(apiLevel = 3).encodeClimbFromHolds(BoardClimbParser.parseFrames(FRAMES), LEDS)
+    private fun relayed(frames: String): CompleteClimb = RelayFrameReassembler().let { reassembler ->
+        BoardPacketEncoder(apiLevel = 3).encodeClimbFromHolds(BoardClimbParser.parseFrames(frames), LEDS)
             .flatMap { reassembler.offer(it) }.single()
     }
 
-    private fun relaySend() = runBlocking { coordinator.onExternalBoardWrite(relayed()) }
+    private fun relaySend(frames: String = FRAMES) = runBlocking { coordinator.onExternalBoardWrite(relayed(frames)) }
+
+    private fun draft(uuid: String, name: String, frames: String, layoutId: Long = 1) = repo.insertLocalDraft(
+        LocalClimbDraft(uuid, name, "", frames, "hash", "2026-12-01T10:00:00Z", null, 3), layoutId, 40, 20, null, "kilter",
+    )
+
+    @Test fun `a relayed own draft is named, also when it was saved after the first try`() {
+        start()
+        relaySend(SHORT_FRAMES)
+        repeat(20) { main.scheduler.runCurrent(); Thread.sleep(5) }
+        assertNull(banner())
+        draft("draft", "Mine", SHORT_FRAMES)
+        // Same length, same first and last hold, one other hold between them.
+        draft("other", "Other", SHORT_FRAMES.replace("p1131", "p1146"))
+        relaySend(SHORT_FRAMES)
+        awaitBanner("LOCAL_ACTIVE Mine 6c 40")
+    }
+
+    @Test fun `the same lights on another layout are another climb`() {
+        draft("first", "First", SHORT_FRAMES)
+        draft("second", "Second", SHORT_FRAMES, layoutId = 8)
+        start()
+        relaySend(SHORT_FRAMES)
+        awaitBanner("LOCAL_ACTIVE First 6c 40")
+        layout.value = 8
+        relaySend(SHORT_FRAMES)
+        awaitBanner("LOCAL_ACTIVE Second 6c 40")
+    }
+
+    private fun wall(): String? = share.uiState.value.boardShowsInstead?.let { "${it.name} ${it.grade} ${it.angle}" }
+
+    @Test fun `during a playlist the relayed climb is named beside the playlist's own`() {
+        climb("next", "Next", 40 to 16.0)
+        queue.value = SessionQueueState(role = SessionRole.HOST, isPlaylist = true, queue = listOf(QueueItem("next", 40)), currentIndex = 0)
+        start()
+        relaySend()
+        await("Alpha 6c 40") { wall() }
+        assertNull(banner())
+        // A picture nobody can name: the wall shows neither the playlist's climb nor the last one.
+        relaySend(SHORT_FRAMES)
+        await(null) { wall() }
+        assertNull(banner())
+        // The playlist lights its climb again.
+        queue.value = queue.value.copy(externalBoardOverride = false, externalBoardClimb = null)
+        await("Next 6a") { share.uiState.value.ownSession?.let { "${it.currentClimbName} ${it.currentClimbGrade}" } }
+        assertNull(wall())
+    }
+
+    @Test fun `with sharing off the relayed climb is named here and kept from phones nearby`() {
+        every { preferences.nearbyClimbSharing } returns flowOf(false)
+        climb("next", "Next", 40 to 16.0)
+        queue.value = SessionQueueState(role = SessionRole.HOST, queue = listOf(QueueItem("next", 40)), currentIndex = 0)
+        start()
+        relaySend()
+        await("Alpha 6c 40") { wall() }
+        assertNull(queue.value.advertisedClimb)
+    }
 
     @Test fun `the sharing phone shows the grade of a climb another app sent, at the angle set now`() {
         start()
@@ -343,6 +406,7 @@ class NearbyBannerGradeTest {
     private companion object {
         const val ALPHA = "AC9FCF7F01FC44BD835CFC41CB2224DA"
         const val FRAMES = "p1080r15p1110r15p1131r12p1146r12p1164r13p1202r13p1246r13p1250r13p1282r13p1331r13p1351r13p1385r14"
+        const val SHORT_FRAMES = "p1080r15p1131r12p1164r13p1385r14"
         val LEDS = mapOf(
             1080 to 15, 1110 to 143, 1131 to 244, 1146 to 191, 1164 to 203, 1202 to 308,
             1246 to 131, 1250 to 233, 1282 to 179, 1331 to 124, 1351 to 219, 1385 to 221,

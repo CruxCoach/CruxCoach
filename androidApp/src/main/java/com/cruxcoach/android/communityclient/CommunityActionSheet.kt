@@ -25,7 +25,6 @@ import androidx.compose.material.icons.outlined.MailOutline
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -66,6 +65,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import com.cruxcoach.android.R
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
 import com.cruxcoach.android.ui.theme.OrangeAccent
 import com.cruxcoach.communityclient.CommunityMessage
@@ -361,7 +361,7 @@ internal fun DeleteDialog(remove: Boolean, onConfirm: () -> Unit, onDismiss: () 
 private fun ReportDialog(onSend: (person: Boolean, ReportType, String) -> Unit, onDismiss: () -> Unit) {
     var person by rememberSaveable { mutableStateOf(false) }
     var type by rememberSaveable { mutableStateOf<ReportType?>(null) }
-    var reason by rememberSaveable { mutableStateOf("") }
+    var reason by rememberSaveable(stateSaver = LongTexts.StringSaver) { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(if (person) R.string.community_client_report_person_title else R.string.community_client_report_message_title)) },

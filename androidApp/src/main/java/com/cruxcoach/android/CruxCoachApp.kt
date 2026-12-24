@@ -96,6 +96,22 @@ class CruxCoachApp : Application(), Configuration.Provider {
             .setWorkerFactory(workerFactory)
             .build()
 
+    @Volatile
+    private var languageResources: android.content.res.Resources? = null
+
+    /** Texts of notifications, workers and services come from here: in the app's language, also before Android 13. */
+    override fun getResources(): android.content.res.Resources = languageResources ?: super.getResources()
+
+    /** Takes the language chosen in the app (again): at the start, when it changes, when the phone's does. */
+    internal fun followAppLanguage() {
+        languageResources = com.cruxcoach.android.ui.settings.appLanguageResources(baseContext)
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (languageResources != null) followAppLanguage()
+    }
+
     /** Re-evaluate locale when user preference is "system". */
     private fun applySystemLocaleIfNeeded() {
         val prefs = getSharedPreferences(
@@ -125,6 +141,8 @@ class CruxCoachApp : Application(), Configuration.Provider {
         // When SecureDatabase is eventually needed (lazy), the lib is already loaded.
         Thread({ try { System.loadLibrary("sqlcipher") } catch (_: UnsatisfiedLinkError) {} }, "sqlcipher-preload").start()
 
+        // Before anything makes a notification channel.
+        followAppLanguage()
         PerfLogger.trace("super.onCreate") { super.onCreate() }
 
         // Per-app locale: apply on cold start

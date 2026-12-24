@@ -98,15 +98,22 @@ internal fun ClimbCard(
                     Surface(
                         color = zoneColorForDifficulty(climb.difficultyAverage ?: 0.0, zones),
                         shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.size(48.dp)
+                        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
                             Text(
                                 grade,
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = DarkBackground
                             )
+                            // The grade of another angle says which.
+                            climb.statsAngle?.let {
+                                Text("$it°", style = MaterialTheme.typography.labelSmall, color = DarkBackground)
+                            }
                         }
                     }
 
@@ -233,7 +240,10 @@ internal fun ClimbCard(
                         Spacer(modifier = Modifier.width(2.dp))
                     }
 
-                    if (!stackStats) ClimbCatalogueStats(climb, qualityText)
+                    // The "+" keeps its own distance; without it a long setter pushed "6 moves" against the ascents.
+                    if (!stackStats) {
+                        ClimbCatalogueStats(climb, qualityText, modifier = Modifier.padding(start = if (onAddToBoardPlaylist == null) 8.dp else 0.dp))
+                    }
                 }
                 if (stackStats && (logStatus != null || qualityText != null || climb.ascensionistCount != null || climb.benchmarkDifficulty > 0.0)) {
                     ClimbCatalogueStats(

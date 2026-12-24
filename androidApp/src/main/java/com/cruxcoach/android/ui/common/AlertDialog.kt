@@ -1,0 +1,130 @@
+package com.cruxcoach.android.ui.common
+
+import android.view.Window
+import android.view.WindowManager
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialogDefaults
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ProvideTextStyle
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.material3.AlertDialog as MaterialAlertDialog
+
+/**
+ * The app's alert dialog: Material's, with its look and its parameters, for every dialog that asks or tells something.
+ *
+ * Two things Material leaves to the caller are done here, because each of them hid something on a phone:
+ * - **The keyboard.** The window ends above it, so the buttons below a text field stay in sight. Left alone, Android
+ *   does that only for a dialog with something scrollable in it and otherwise just moves the field into view.
+ * - **Little height** (a large font, the keyboard, a long text). Title and text scroll together, a line marks the edge
+ *   where more follows, and the buttons keep their place. Material cuts the text off instead.
+ *
+ * @param textScrolls false for a [text] that scrolls by itself: one that keeps its scroll state, or has its own list
+ *   with something pinned beside it (a search field, say). The title then stays in place and [text] has to fit itself
+ *   into the height it is given.
+ */
+@Composable
+fun AlertDialog(
+    onDismissRequest: () -> Unit,
+    confirmButton: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    dismissButton: @Composable (() -> Unit)? = null,
+    icon: @Composable (() -> Unit)? = null,
+    title: @Composable (() -> Unit)? = null,
+    text: @Composable (() -> Unit)? = null,
+    textScrolls: Boolean = true,
+    shape: Shape = AlertDialogDefaults.shape,
+    containerColor: Color = AlertDialogDefaults.containerColor,
+    iconContentColor: Color = AlertDialogDefaults.iconContentColor,
+    titleContentColor: Color = AlertDialogDefaults.titleContentColor,
+    textContentColor: Color = AlertDialogDefaults.textContentColor,
+    tonalElevation: Dp = AlertDialogDefaults.TonalElevation,
+    properties: DialogProperties = DialogProperties(),
+) {
+    // Below an icon Material centres the title, so there it stays Material's.
+    val titleScrolls = textScrolls && text != null && icon == null
+    MaterialAlertDialog(
+        onDismissRequest = onDismissRequest,
+        confirmButton = {
+            MakeRoomForKeyboard()
+            confirmButton()
+        },
+        modifier = modifier,
+        dismissButton = dismissButton,
+        icon = icon,
+        title = title.takeUnless { titleScrolls },
+        text = if (text == null || !textScrolls) text else {
+            {
+                ScrollingColumn {
+                    if (titleScrolls && title != null) {
+                        CompositionLocalProvider(LocalContentColor provides titleContentColor) {
+                            ProvideTextStyle(MaterialTheme.typography.headlineSmall) {
+                                Box(Modifier.padding(bottom = 16.dp)) { title() }
+                            }
+                        }
+                    }
+                    Box { text() }
+                }
+            }
+        },
+        shape = shape,
+        containerColor = containerColor,
+        iconContentColor = iconContentColor,
+        titleContentColor = titleContentColor,
+        textContentColor = textContentColor,
+        tonalElevation = tonalElevation,
+        properties = properties,
+    )
+}
+
+/** A column that scrolls once it does not fit, with a line at the edge where more follows. */
+@Composable
+private fun ScrollingColumn(content: @Composable () -> Unit) {
+    val scroll = rememberScrollState()
+    val line = MaterialTheme.colorScheme.outlineVariant
+    Column(
+        Modifier
+            .drawWithContent {
+                drawContent()
+                val width = 1.dp.toPx()
+                if (scroll.canScrollBackward) drawLine(line, Offset(0f, width / 2), Offset(size.width, width / 2), width)
+                if (scroll.canScrollForward) drawLine(line, Offset(0f, size.height - width / 2), Offset(size.width, size.height - width / 2), width)
+            }
+            .verticalScroll(scroll)
+            // Finite, so a text that scrolls on its own may stand in here: it gets all the height it wants.
+            .heightIn(max = 8000.dp),
+    ) { content() }
+}
+
+/** Ends the window of the dialog this runs in above the keyboard. Compose itself only ever passes "unspecified". */
+@Composable
+private fun MakeRoomForKeyboard() {
+    val view = LocalView.current
+    SideEffect { (view.parent as? DialogWindowProvider)?.window?.resizeForKeyboard() }
+}
+
+@Suppress("DEPRECATION") // ADJUST_RESIZE: how a window that fits the system bars still makes room for the keyboard.
+private fun Window.resizeForKeyboard() {
+    val mode = attributes.softInputMode
+    val adjust = WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST
+    if (mode and adjust != WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE) {
+        setSoftInputMode(mode and adjust.inv() or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+    }
+}

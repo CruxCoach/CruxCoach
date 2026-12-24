@@ -49,6 +49,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cruxcoach.android.R
 import com.cruxcoach.android.foodvision.VisionModelStore
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.training.formatNumber
 import com.cruxcoach.athlete.logic.BlsFood
 import com.cruxcoach.athlete.logic.VisionCapability
@@ -485,6 +486,7 @@ private fun ChooseFoodDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("fuel_photo_choose"),
         title = { Text(stringResource(R.string.fvp_choose_title)) },
+        textScrolls = false,
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(

@@ -506,12 +506,13 @@ object AppModule {
         boardSessionManager: BoardSessionManager,
         userPreferences: UserPreferences,
         boardLayerManager: com.cruxcoach.android.ble.BoardLayerManager,
+        bleConnection: BoardBleConnection,
     ): BleShareManager {
         return PerfLogger.trace("DI: BleShareManager") {
             BleShareManager(
                 boardStateManager, nearbyPresenceManager, nearbyClimbScanner,
                 sharingConfig, climbBleAdvertiser, sessionQueueManager, boardSessionManager,
-                userPreferences, boardLayerManager,
+                userPreferences, boardLayerManager, bleConnection.wallContent,
             )
         }
     }
@@ -620,6 +621,7 @@ object AppModule {
         userPreferences: UserPreferences,
         boardLayerManager: com.cruxcoach.android.ble.BoardLayerManager,
         climbAdvertiser: ClimbBleAdvertiser,
+        relayServer: RelayGattServer,
     ): SessionQueueManager {
         return SessionQueueManager(
             bleConnection = bleConnection,
@@ -628,6 +630,7 @@ object AppModule {
             userPreferences = userPreferences,
             boardLayerManager = boardLayerManager,
             climbAdvertiser = climbAdvertiser,
+            relayGuests = relayServer::getConnectedCount,
         )
     }
 
