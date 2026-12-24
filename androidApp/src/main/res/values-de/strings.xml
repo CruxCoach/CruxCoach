@@ -797,7 +797,7 @@
     <string name="board_filter_grade">Grad: V%1$d – V%2$d</string>
     <string name="board_filter_min_ascents">Min. Begehungen: %d</string>
     <string name="board_show_on_board">Auf Board anzeigen</string>
-    <string name="board_log_send">Send loggen</string>
+    <string name="board_log_send">Top loggen</string>
     <string name="board_log_attempt">Attempt loggen</string>
     <string name="board_browser_search_hint">Name oder Schrauber suchen…</string>
     <string name="board_browser_climbs_count">%d Climbs</string>
@@ -1108,7 +1108,7 @@
     <!-- Board: Session Summary -->
     <string name="board_session_summary_title">Session beendet</string>
     <string name="board_session_summary_attempts">Versuche</string>
-    <string name="board_session_summary_hardest_send">Härtester Send</string>
+    <string name="board_session_summary_hardest_send">Schwerste Begehung</string>
     <string name="board_session_summary_total_time">Gesamtzeit</string>
     <string name="board_session_summary_active_time">Aktive Zeit</string>
     <string name="board_session_summary_pause_time">Pausenzeit</string>
@@ -1478,7 +1478,7 @@
     <string name="updater_settings_nudge_enable">Aktivieren</string>
 
     <!-- Board Ascent Types -->
-    <string name="board_ascent_send">Send</string>
+    <string name="board_ascent_send">Top</string>
     <string name="board_ascent_attempt">Versuch</string>
     <string name="board_dock_attempt">Versuch</string>
     <string name="board_dock_top">Top</string>
@@ -1561,7 +1561,7 @@
     </plurals>
     <string name="board_detail_benchmark">Benchmark</string>
     <string name="board_detail_more_information">Climb-Details und Log-Verlauf</string>
-    <string name="board_detail_quick_send_logged">Send geloggt</string>
+    <string name="board_detail_quick_send_logged">Top geloggt</string>
     <string name="board_detail_quick_attempt_logged">Versuch geloggt</string>
     <string name="board_detail_quick_log_failed">Log konnte nicht gespeichert werden. Versuche es erneut.</string>
     <string name="board_detail_personal_note">Persönliche Notiz</string>
@@ -2710,9 +2710,9 @@
     <string name="playlist_attempts_badge">%1$d Versuche</string>
     <string name="playlist_add_to_running">Zur laufenden Playlist hinzufügen</string>
     <string name="playlist_added_to_running">Zur Playlist hinzugefügt</string>
-    <string name="playlist_log_send">Geschafft</string>
+    <string name="playlist_log_send">Top</string>
     <string name="playlist_log_attempt">Versuch</string>
-    <string name="playlist_logged_send">Send geloggt</string>
+    <string name="playlist_logged_send">Top geloggt</string>
     <string name="playlist_logged_attempt">Versuch geloggt</string>
     <string name="playlist_player_add_climbs">Climbs hinzufügen</string>
     <string name="playlist_generator_selection">Climb-Auswahl</string>
@@ -2731,7 +2731,7 @@
     <string name="list_playback_default_rest">Pause zwischen Climbs</string>
     <string name="list_playback_advance">Weiter</string>
     <string name="list_playback_advance_manual">Manuell</string>
-    <string name="list_playback_advance_send">Nach einem Send</string>
+    <string name="list_playback_advance_send">Nach einem Top</string>
     <string name="list_playback_advance_log">Nach jedem geloggten Versuch</string>
     <string name="list_playback_plan_info">Reihenfolge, Wiederholungen, Winkel und Pausen kommen aus dem Trainingsablauf dieser Liste.</string>
     <string name="list_playback_edit_plan">Trainingsablauf bearbeiten</string>
@@ -3134,7 +3134,7 @@
     <string name="board_filter_quantum_overlap_one">Höchstens 1</string>
     <string name="board_filter_quantum_overlap_hint">Gemessen an den Ebenen, die der Controller gerade bestätigt. „Ohne Überschneidung“ ist direkt sendbar; bei „höchstens 1“ muss ein gemeinsames Hold entfernt werden.</string>
     <string name="board_filter_quantum_overlap_inert">Es liegt nichts an der Wand, also passt jeder Climb.</string>
-    <string name="board_filter_quantum_overlap_incomplete">Eine Ebene an der Wand konnte nicht aufgelöst werden. Die Liste filtert nur nach bekannten Holds; ein konfliktfreier Send ist daher nicht garantiert.</string>
+    <string name="board_filter_quantum_overlap_incomplete">Eine Ebene an der Wand konnte nicht aufgelöst werden. Die Liste filtert nur nach bekannten Holds; konfliktfreies Senden ist daher nicht garantiert.</string>
     <string name="board_filter_quantum_overlap_count">%1$d Climbs passen</string>
     <plurals name="board_playlist_already_queued">
         <item quantity="one">Schon einmal in der Playlist</item>
