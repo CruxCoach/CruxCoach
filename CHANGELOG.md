@@ -376,6 +376,8 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
   and nutrition data are in the JSON backup only.
 - A mirrored climb stays mirrored when you pick another angle. The button said so, but the picture and the
   wall showed the original side.
+- More than half of the Kilter routes opened without holds and without the play buttons, and the app said
+  that they do not fit your board. They now show their holds and play.
 
 ## [0.2.5] - 2026-11-27
 
