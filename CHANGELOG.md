@@ -367,6 +367,8 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
   on a climb's page.
 - After a CSV or Excel export the message counts only the categories that are in the file. Training, body
   and nutrition data are in the JSON backup only.
+- A mirrored climb stays mirrored when you pick another angle. The button said so, but the picture and the
+  wall showed the original side.
 
 ## [0.2.5] - 2026-11-27
 
