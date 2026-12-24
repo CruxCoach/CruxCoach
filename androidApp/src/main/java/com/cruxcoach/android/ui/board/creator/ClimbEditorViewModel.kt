@@ -59,6 +59,8 @@ data class ClimbEditorUiState(
     val placements: Map<Int, BoardPlacement> = emptyMap(),
     val boardImages: List<BoardImage> = emptyList(),
     val placementToLed: Map<Int, Int> = emptyMap(),
+    /** The board's own LED colours by role; empty when its catalogue brings none. */
+    val boardRoleColors: Map<Int, Int> = emptyMap(),
     val editor: ClimbEditorState = ClimbEditorState(),
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
@@ -519,7 +521,7 @@ class ClimbEditorViewModel @Inject constructor(
         }
 
         val brandWire = brand.wireValue
-        val (size, placements, images, ledMap, supportedAngles) = withContext(Dispatchers.IO) {
+        val (size, placements, images, ledMap, supportedAngles, roleColors) = withContext(Dispatchers.IO) {
             val size = boardRepository.getProductSize(sizeId, brandWire)
             // Filter to set_ids actually rendered for this (brand, layout) —
             // see BoardRepository.getPlacementsForLayout for the why. Without
@@ -533,7 +535,7 @@ class ClimbEditorViewModel @Inject constructor(
             // scoped, incl. negatives) — the same source the browse angle
             // chips read. Empty only for a brand-new board with no climbs yet.
             val angles = boardRepository.getSupportedAnglesForLayout(layoutId, brandWire)
-            BoardLoad(size, placements, images, led, angles)
+            BoardLoad(size, placements, images, led, angles, boardRepository.getRoleColorMapForBrand(brandWire))
         }
         _state.update {
             val options = CreatorAnglePicker.optionsFor(brand, layoutIdLong, supportedAngles)
@@ -546,6 +548,7 @@ class ClimbEditorViewModel @Inject constructor(
                 placements = placements,
                 boardImages = images,
                 placementToLed = ledMap,
+                boardRoleColors = roleColors,
                 editor = it.editor.copy(angle = seedAngle, boardBrand = brand.wireValue),
             )
         }
@@ -557,6 +560,7 @@ class ClimbEditorViewModel @Inject constructor(
         val images: List<BoardImage>,
         val ledMap: Map<Int, Int>,
         val supportedAngles: List<Int>,
+        val roleColors: Map<Int, Int>,
     )
 
     /**
@@ -1356,14 +1360,9 @@ class ClimbEditorViewModel @Inject constructor(
         if (holds.isEmpty()) {
             Log.d(TAG, "syncLeds: no holds selected — sending empty frame to clear board")
         }
-        // Pass the user's customised hold-colour palette through. Without
-        // this, sendClimb falls back to BoardPacketEncoder.roleToColor's
-        // hardcoded defaults so a user who picked custom colours in
-        // Settings (red starts, etc.) saw their editor preview render
-        // those colours on screen but the BLE-mirrored board lit up in
-        // the unchanged factory palette. Same pattern as
-        // BoardSendController.kt:83.
-        val roleColors = cur.ledColors.toRoleColorMap()
+        // The colours the saved climb will light in. Without them sendClimb
+        // falls back to BoardPacketEncoder.roleToColor's Kilter defaults.
+        val roleColors = cur.wallColors()
         val result = runCatching {
             bleConnection.sendClimb(
                 holds,
@@ -1408,12 +1407,15 @@ internal fun <T> MutableStateFlow<T>.consumePending(isPending: (T) -> Boolean, c
 internal fun MutableStateFlow<ClimbEditorUiState>.claimDraftSave(): Boolean =
     consumePending({ !it.isSavingDraft && !it.isPublishing }) { it.copy(isSavingDraft = true, errorMessage = null) }
 
-/** Colours the editor draws: Shiny Wall and Quantum in the palette their climb detail
- *  uses, so a colour means the same role on both screens (red is the top on a
- *  Quantum climb's page, and was the foot here); every other board in the user's
- *  configured palette, as before. */
+/** Colours the editor draws, the same as the climb's page: a colour means the same role on both screens.
+ *  Only Kilter has a palette of the user's own; every other board has its standard one. */
 internal fun ClimbEditorUiState.displayColors(): LedHoldColors =
     when (val brand = BoardBrand.fromWire(editor.boardBrand)) {
-        BoardBrand.SHINYWALL, BoardBrand.QUANTUM -> LedHoldColors.standardFor(brand)
-        else -> ledColors
+        BoardBrand.KILTER -> ledColors
+        else -> LedHoldColors.standardFor(brand)
     }
+
+/** Colours the live preview lights, by role, the same as sending the saved climb from its page. */
+internal fun ClimbEditorUiState.wallColors(): Map<Int, Int> =
+    if (BoardBrand.fromWire(editor.boardBrand) == BoardBrand.KILTER) ledColors.toRoleColorMap()
+    else boardRoleColors.ifEmpty { displayColors().toRoleColorMap() }
