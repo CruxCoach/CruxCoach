@@ -631,7 +631,15 @@ class BoardClimbDetailViewModel @Inject constructor(
                 .collectLatest { (key, lit, choice) ->
                     // A page that is still loading keeps what it shows; the lamp waits for it anyway.
                     if (key == null && lit.isNotEmpty()) return@collectLatest
-                    _wall.value = key?.let { wallPage(it, lit, choice) }
+                    _wall.value = try {
+                        key?.let { wallPage(it, lit, choice) }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        // The catalogue can be replaced under an open page. The lamp then changes nothing.
+                        Log.w(TAG, "the lit climbs of this page could not be read", e)
+                        null
+                    }
                 }
         }
     }
@@ -1790,7 +1798,10 @@ class BoardClimbDetailViewModel @Inject constructor(
         relabelJob?.cancel()
         relabelJob = viewModelScope.launch {
             val difficulty = withContext(Dispatchers.IO) {
-                lit.associate { it.uuid to boardRepository.getClimbByUuid(it.uuid, angle)?.difficultyAverage }
+                lit.associate { climb ->
+                    // Without a grade there the angle still holds.
+                    climb.uuid to runCatching { boardRepository.getClimbByUuid(climb.uuid, angle)?.difficultyAverage }.getOrNull()
+                }
             }
             bleConnection.relabelWallClimbs(angle, difficulty)
         }

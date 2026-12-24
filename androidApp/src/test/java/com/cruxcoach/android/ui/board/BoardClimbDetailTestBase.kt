@@ -2,6 +2,7 @@ package com.cruxcoach.android.ui.board
 
 import android.content.Context
 import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.viewModelScope
 import com.cruxcoach.android.ble.BoardBleConnection
 import com.cruxcoach.android.ble.BoardLayerManager
 import com.cruxcoach.android.ble.BoardLayerState
@@ -35,11 +36,15 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.job
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -128,8 +133,9 @@ abstract class BoardClimbDetailTestBase {
 
     @After
     fun tearDown() {
-        // Let the IO tail of the load resume while Main is still installed.
-        Thread.sleep(200)
+        // The IO tail of a page must end while Main is still installed: later it would throw
+        // where nobody catches it, and fail whichever test runs next.
+        runBlocking { withTimeoutOrNull(5_000) { built.forEach { it.viewModelScope.coroutineContext.job.cancelAndJoin() } } }
         Dispatchers.resetMain()
     }
 
@@ -152,7 +158,11 @@ abstract class BoardClimbDetailTestBase {
         placementId = id, holeId = id, setId = 1L, x = x, y = y,
     )
 
-    protected fun buildViewModel() = BoardClimbDetailViewModel(
+    private val built = CopyOnWriteArrayList<BoardClimbDetailViewModel>()
+
+    protected fun buildViewModel() = newViewModel().also { built += it }
+
+    private fun newViewModel() = BoardClimbDetailViewModel(
         savedStateHandle = SavedStateHandle(mapOf("climbUuid" to climbUuid, "angle" to "40")),
         boardRepository = boardRepository,
         personalBoardRepo = mockk(relaxed = true),
