@@ -4,6 +4,7 @@ import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.db.SqlCursor
 import app.cash.sqldelight.db.SqlDriver
 import com.cruxcoach.domain.board.FramesBinaryCodec
+import kotlin.random.Random
 
 /** The climbs a list or a count is about. All of them are listed climbs of one board layout with stats at [angle]. */
 internal class BrowseScope(
@@ -75,8 +76,21 @@ internal class BrowseLists(private val driver: SqlDriver) {
         return rows(sql, whole, order, map)
     }
 
-    fun <T> random(scope: BrowseScope, limit: Int, map: (SqlCursor) -> T): List<T> = Sql(scope).let { sql ->
-        rows(sql, "SELECT c.uuid FROM ${matches(sql)} ORDER BY RANDOM() LIMIT $limit", "RANDOM()", map)
+    fun <T> random(scope: BrowseScope, limit: Int, map: (SqlCursor) -> T): List<T> {
+        val sql = Sql(scope)
+        val matches = matches(sql)
+        val uuids = if (scope.text != null || matches != sql.climbsWithStatsInSet) {
+            "SELECT c.uuid FROM $matches ORDER BY RANDOM() LIMIT $limit"
+        } else {
+            // To shuffle so many takes as long as to count them. So the climbs from some row on, and then from the top.
+            // The row is drawn here: SQLite before 3.35 (Android 13 and older) would draw one for each half, and climbs
+            // between the two would come twice or never.
+            val start = Random.nextLong(number(sql, "SELECT IFNULL(MAX(rowid), 0) FROM climb_stats") + 1)
+            fun half(side: String) = "SELECT c.uuid FROM climb_stats cs NOT INDEXED CROSS JOIN climbs c ON c.uuid = cs.climb_uuid " +
+                "WHERE cs.rowid $side $start AND ${sql.stats} AND ${sql.climbs}"
+            "${half(">=")} UNION ALL ${half("<")} LIMIT $limit"
+        }
+        return rows(sql, uuids, "RANDOM()", map)
     }
 
     fun count(scope: BrowseScope): Long = Sql(scope).let { sql -> number(sql, "SELECT COUNT(*) FROM ${matches(sql)}") }
@@ -120,8 +134,7 @@ internal class BrowseLists(private val driver: SqlDriver) {
     /** Every climb of the scope once, in no order. */
     private fun matches(sql: Sql): String = when {
         !isWide(sql) -> sql.climbsOfStats
-        hasManyClimbs(sql) ->
-            "${sql.climbsInFileOrder} AND +c.uuid IN (SELECT cs.climb_uuid FROM climb_stats cs WHERE ${sql.stats})"
+        hasManyClimbs(sql) -> sql.climbsWithStatsInSet
         else -> sql.climbsWithStatsLookedUp
     }
 
@@ -194,6 +207,9 @@ internal class BrowseLists(private val driver: SqlDriver) {
 
         /** The index lists a board's climbs in the order of the file: one pass, no jumping. */
         val climbsInFileOrder = "climbs c INDEXED BY idx_climbs_board_brand WHERE $climbs"
+
+        val climbsWithStatsInSet =
+            "$climbsInFileOrder AND +c.uuid IN (SELECT cs.climb_uuid FROM climb_stats cs WHERE $stats)"
 
         /** For few climbs, those with a rare word: their stats are looked up, not those of the whole angle. */
         val climbsWithStatsLookedUp =

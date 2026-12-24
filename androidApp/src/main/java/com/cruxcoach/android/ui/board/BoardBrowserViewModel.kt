@@ -2313,7 +2313,7 @@ class BoardBrowserViewModel @Inject constructor(
         }
     }
 
-    // RANDOM browse mode. Page 1: a fast SQL random sample (browseRandom),
+    // RANDOM browse mode. Page 1: a fast SQL random sample,
     // served immediately so the list never blocks on the full enumeration.
     // Pages 2+: a single Kotlin shuffle of every *other* matching UUID,
     // built in the background (randomCacheJob) and awaited only when the

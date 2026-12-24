@@ -251,18 +251,12 @@ class BoardRepositoryImpl(
         sortField: ClimbSortField, sortDirection: SortDirection, limit: Int, offset: Int,
         climbType: ClimbTypeFilter, selProductSizeId: Int, hsmExcludedMask: Long, showUngraded: Boolean
     ): List<ClimbWithStats> {
-        if (sortField == ClimbSortField.RANDOM) {
-            return q.browseRandom(
-                layoutId.toLong(), boardBrand, angle.toLong(), climbType.minFrames(), climbType.maxFrames(), minDifficulty,
-                maxDifficulty, if (showUngraded) 1L else 0L, minAscensionists.toLong(), hsmExcludedMask,
-                selProductSizeId.toLong(), limit.toLong(), offset.toLong(),
-            ).executeAsList().map { mapBrowse(it) }
-        }
         val scope = browseScope(
             angle, layoutId, boardBrand, minDifficulty, maxDifficulty, minAscensionists, climbType, selProductSizeId,
             hsmExcludedMask, showUngraded,
         ) ?: return emptyList()
-        return lists.page(scope, sortField, sortDirection, limit, offset, ::mapListed)
+        return if (sortField == ClimbSortField.RANDOM) lists.random(scope, limit, ::mapListed)
+        else lists.page(scope, sortField, sortDirection, limit, offset, ::mapListed)
     }
 
     /** Null when the selected size is not in the database, so nothing is known to fit on it. */

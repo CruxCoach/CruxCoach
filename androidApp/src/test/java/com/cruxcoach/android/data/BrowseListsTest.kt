@@ -72,6 +72,8 @@ class BrowseListsTest {
         fun chance(percent: Int) = random.nextInt(100) < percent
         val left = random.nextLong(0, 60)
         val word = WORDS[random.nextInt(WORDS.size)]
+        // A deleted climb is never a listed one.
+        val deleted = chance(3)
         return Row(
             uuid = "$brand-$number", brand = brand, layout = 1,
             name = when {
@@ -82,7 +84,7 @@ class BrowseListsTest {
             },
             setter = if (chance(5)) null else "setter ${random.nextInt(40)}",
             frames = if (chance(5)) 3 else 1,
-            listed = !chance(3), deleted = chance(3),
+            listed = !chance(3) && !deleted, deleted = deleted,
             hsm = listOf(0L, 1L, 2L, 3L, 8L).random(random),
             edges = if (chance(10)) null else listOf(left, left + 60 + random.nextLong(0, 30), random.nextLong(0, 20), 100 + random.nextLong(0, 60)),
             created = if (chance(5)) null else "20%02d-01-02".format(10 + number * 15 / 50_500),
@@ -131,7 +133,7 @@ class BrowseListsTest {
     )
 
     private fun matches(f: Filter, benchmark: Boolean = false): List<Row> = rows.filter { row ->
-        val size = listOf(10L, 120L, 0L, 140L)
+        val size = if (f.brand == "kilter") listOf(10L, 120L, 0L, 140L) else listOf(-9L, 999L, -9L, 999L)
         row.brand == f.brand && row.angle == f.angle && row.listed && !row.deleted &&
             row.frames in f.type.minFrames()..f.type.maxFrames() && (row.hsm and f.mask) == 0L &&
             (f.size == 0 || row.edges == null || row.edges.let { it[0] > size[0] && it[1] < size[1] && it[2] > size[2] && it[3] < size[3] }) &&
@@ -233,6 +235,8 @@ class BrowseListsTest {
             assertEquals(minOf(PAGE, expected.size), page.distinct().size, "$f")
             assertTrue(expected.containsAll(page), "$f")
         }
+        // Where the page starts is not for SQLite to draw: before 3.35 it draws anew at every mention, of a WITH too.
+        assertTrue(driver.asked.none { "RANDOM()" in it.sql.replace("ORDER BY RANDOM()", "") })
     }
 
     @Test
