@@ -12,8 +12,11 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import java.io.File
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -59,8 +62,12 @@ class EditorSavesTest {
             nostrProfileManager = mockk { every { getProfileFromCache(any()) } returns null },
             boardSyncManager = mockk<BoardSyncManager> { every { state } returns sync },
         ),
-        autosave = autosave, navigation = navigation, scope = backgroundScope, retryPublishing = { retries++ },
+        autosave = autosave, navigation = navigation, scope = likeTheApps(), retryPublishing = { retries++ },
     )
+
+    /** With a supervisor of its own, as in the app: backgroundScope itself reports a failed publish as a failed test. */
+    private fun TestScope.likeTheApps() =
+        CoroutineScope(backgroundScope.coroutineContext + SupervisorJob(backgroundScope.coroutineContext.job))
 
     @Test fun `a draft saved during a catalogue load is written after the editor closed`() = runTest {
         val autosave = autosave()
