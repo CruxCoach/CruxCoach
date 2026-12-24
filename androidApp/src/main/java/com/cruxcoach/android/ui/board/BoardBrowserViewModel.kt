@@ -912,7 +912,7 @@ class BoardBrowserViewModel @Inject constructor(
                                 browseRequestGate.invalidate()
                                 searchJob?.cancel()
                                 countJob?.cancel()
-                                holdMatchCacheKey = null
+                                catalogueHolds = null
                                 boardSwitchPending = true
                                 _state.update { it.showPendingBoard(prefBrand, prefLayout, prefAngle) }
                             } else if (_state.value.filter.angle != prefAngle) {
@@ -1170,7 +1170,7 @@ class BoardBrowserViewModel @Inject constructor(
                     // plus a zone rect in the old board's coordinate space would
                     // produce an empty browse list under a stale filter banner.
                     _state.update { it.copy(holdSearch = HoldSearchState()) }
-                    holdMatchCacheKey = null
+                    catalogueHolds = null
                 }
                 // Load/reload board data (placements once, boardSize + layoutId on change)
                 if (count > 0) {

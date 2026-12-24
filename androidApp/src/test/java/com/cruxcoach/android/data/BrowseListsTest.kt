@@ -36,6 +36,7 @@ class BrowseListsTest {
 
     private lateinit var dbFile: java.io.File
     private lateinit var driver: Recording
+    private lateinit var db: BoardDatabase
     private lateinit var repo: BoardRepositoryImpl
     private val rows = ArrayList<Row>()
 
@@ -49,7 +50,8 @@ class BrowseListsTest {
         dbFile = Files.createTempDirectory("cruxcoach-browse-lists-").resolve("board.db").toFile()
         driver = Recording(JdbcSqliteDriver("jdbc:sqlite:${dbFile.absolutePath}"))
         BoardDatabase.Schema.create(driver)
-        repo = BoardRepositoryImpl(BoardDatabase(driver, Climbs.Adapter(framesAdapter = framesAdapter)), driver)
+        db = BoardDatabase(driver, Climbs.Adapter(framesAdapter = framesAdapter))
+        repo = BoardRepositoryImpl(db, driver)
 
         val random = Random(26)
         // The newest 24,000 Kilter climbs have no stats at 40°, so a list by date at 40° has to look far back.
@@ -93,8 +95,8 @@ class BrowseListsTest {
         )
     }
 
-    private fun store() {
-        run("BEGIN")
+    /** In one transaction: outside of one, the driver opens the file anew for every statement. */
+    private fun store() = db.transaction {
         for (row in rows) {
             driver.execute(
                 1,
@@ -120,7 +122,6 @@ class BrowseListsTest {
             }
         }
         run("INSERT INTO product_sizes VALUES ('kilter', 7, 1, 'small', 10, 120, 0, 140, NULL), ('grasshopper', 7, 1, 'any', -9, 999, -9, 999, NULL)")
-        run("COMMIT")
     }
 
     private data class Filter(

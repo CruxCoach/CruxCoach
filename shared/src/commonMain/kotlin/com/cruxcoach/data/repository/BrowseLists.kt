@@ -227,7 +227,7 @@ internal class BrowseLists(private val driver: SqlDriver) {
         /** How many climbs an order by date or moves keeps for the first page: sorting all of a brand takes twice as long. */
         private const val SORTED_CLIMBS = 20_000
 
-        /** So many climbs with their frames take about 1 MB. */
+        /** So many climbs with their frames take 0.7 to 1.6 MB, less than the 2 MB of one cursor window on Android. */
         private const val PART = 8_000
 
         /** The LIKE pattern for climbs that have [text] somewhere; `\` escapes what LIKE would read as a wildcard. */
