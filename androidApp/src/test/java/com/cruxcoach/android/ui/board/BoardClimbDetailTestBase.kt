@@ -26,6 +26,7 @@ import com.cruxcoach.data.repository.BoardPlacement
 import com.cruxcoach.data.repository.BoardRepository
 import com.cruxcoach.data.repository.BoardSize
 import com.cruxcoach.data.repository.ClimbWithStats
+import com.cruxcoach.domain.board.MoonBoardLedMode
 import com.cruxcoach.domain.board.BoardBrand
 import com.cruxcoach.domain.board.BoardHold
 import com.cruxcoach.domain.board.IntensityZones
@@ -96,6 +97,7 @@ abstract class BoardClimbDetailTestBase {
         every { cruxRelayManager.state } returns MutableStateFlow(CruxRelayState())
         every { userPreferences.gradeScale } returns flowOf(GradeScale.V_SCALE)
         every { userPreferences.ledHoldColors } returns flowOf(LedHoldColors())
+        every { userPreferences.moonBoardLedMode } returns flowOf(MoonBoardLedMode.BELOW)
         every { userPreferences.singleConnectionBoardSendMode } returns flowOf(BoardSendMode.AUTOMATIC)
         every { userPreferences.multiConnectionBoardSendMode } returns flowOf(BoardSendMode.AUTOMATIC)
         every { zoneManager.zones } returns

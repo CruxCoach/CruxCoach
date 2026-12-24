@@ -86,6 +86,7 @@ class WallClimbSendTest {
             coEvery { clearBoardWrite(expectedBrand = any(), onWall = any()) } returns BoardWrite(true, 2)
         }
         val advertiser = mockk<ClimbBleAdvertiser>(relaxed = true)
+        every { advertiser.getActiveClimb() } returns null
         val queue = mockk<SessionQueueManager>(relaxed = true)
         every { queue.state } returns MutableStateFlow(SessionQueueState())
         val scope = CoroutineScope(coroutineContext + Job())
