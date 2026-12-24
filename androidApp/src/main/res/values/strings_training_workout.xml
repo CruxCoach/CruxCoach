@@ -41,6 +41,7 @@
     <string name="trw_rpe_info_title">Effort</string>
     <string name="trw_rpe_info_text">1 = very easy, 10 = maximal. Together with the duration this gives the training load, which CruxCoach uses for example for your carbohydrate target. It is optional.</string>
     <string name="trw_notes_label">Notes (optional)</string>
+    <string name="trw_summary_effort">Effort: %1$d of 10</string>
     <string name="trw_finish_confirm">Finish</string>
     <string name="trw_discard">Discard</string>
     <string name="trw_discard_title">Discard training?</string>

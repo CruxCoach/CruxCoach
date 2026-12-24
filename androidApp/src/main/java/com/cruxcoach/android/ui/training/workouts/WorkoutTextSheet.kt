@@ -177,18 +177,22 @@ internal fun routineItemSummary(
     item: RoutineItem, def: ExerciseDefinition, units: UnitSystem,
     /** Only sets and reps or time ("3 × 8"), for a one-line list. */
     short: Boolean = false,
+    /** One round of a circuit, whose header names the rounds: "4–8 reps" instead of "3 × 4–8". */
+    perRound: Boolean = false,
 ): String {
     val kind = def.kind
     val load = def.load
+    val times = if (perRound) "" else "${item.sets}\u00A0×\u00A0"
     val amount = when (kind) {
         ExerciseKind.REPS, ExerciseKind.LOAD_REPS -> {
             val min = item.repsMin
             val max = item.repsMax ?: min
             val reps = if (min != null && max != null && min != max) "$min–$max" else max?.toString()
-            reps?.let { "${item.sets}\u00A0×\u00A0$it" } ?: "${item.sets}\u00A0×"
+            if (perRound && reps != null) stringResource(R.string.trcirc_reps, reps)
+            else reps?.let { "${item.sets}\u00A0×\u00A0$it" } ?: "${item.sets}\u00A0×"
         }
-        ExerciseKind.TIME, ExerciseKind.HANG -> "${item.sets}\u00A0×\u00A0" + stringResource(R.string.tr_format_seconds, item.durationS ?: 0)
-        ExerciseKind.INTERVAL -> "${item.sets}\u00A0×\u00A0" + stringResource(R.string.trw_interval_format, item.workS ?: 7, item.restBetweenS ?: 3, item.repsPerSet ?: 6)
+        ExerciseKind.TIME, ExerciseKind.HANG -> times + stringResource(R.string.tr_format_seconds, item.durationS ?: 0)
+        ExerciseKind.INTERVAL -> times + stringResource(R.string.trw_interval_format, item.workS ?: 7, item.restBetweenS ?: 3, item.repsPerSet ?: 6)
         ExerciseKind.CLIMB -> item.durationS?.let { stringResource(R.string.trwo_minutes, it / 60) }
             ?: pluralStringResource(R.plurals.trp_rounds, item.repsPerSet ?: 4, item.repsPerSet ?: 4)
     }

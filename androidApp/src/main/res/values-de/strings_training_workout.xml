@@ -39,6 +39,7 @@
     <string name="trw_rpe_info_title">Anstrengung</string>
     <string name="trw_rpe_info_text">1 = sehr locker, 10 = maximal. Zusammen mit der Dauer ergibt das die Trainingslast, aus der CruxCoach zum Beispiel dein Kohlenhydrat-Ziel ableitet. Die Angabe ist freiwillig.</string>
     <string name="trw_notes_label">Notizen (optional)</string>
+    <string name="trw_summary_effort">Anstrengung: %1$d von 10</string>
     <string name="trw_finish_confirm">Beenden</string>
     <string name="trw_discard">Verwerfen</string>
     <string name="trw_discard_title">Training verwerfen?</string>

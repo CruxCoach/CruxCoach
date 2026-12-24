@@ -11,7 +11,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlaylistAdd
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
@@ -247,16 +246,7 @@ fun ExerciseCatalogScreen(
         snackbarHost = { TrainingSnackbarHost(snackbar) },
         floatingActionButton = {
             if (pickForWorkout == null) {
-                // The FAB's merged node carries no text of its own (device dump 2026-10-19): TalkBack needs the label.
-                val fabLabel = stringResource(R.string.trx_create_custom)
-                ExtendedFloatingActionButton(
-                    onClick = onCreateCustom,
-                    icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                    text = { Text(stringResource(R.string.trx_create_custom)) },
-                    containerColor = com.cruxcoach.android.ui.theme.CruxCoachDesign.colors.brandAccent,
-                    contentColor = com.cruxcoach.android.ui.theme.CruxCoachDesign.colors.onBrandAccent,
-                    modifier = Modifier.testTag("exercise_create_custom").semantics { contentDescription = fabLabel },
-                )
+                com.cruxcoach.android.ui.training.TrainingFab(stringResource(R.string.trx_create_custom), "exercise_create_custom", onClick = onCreateCustom)
             }
         },
     ) { padding ->

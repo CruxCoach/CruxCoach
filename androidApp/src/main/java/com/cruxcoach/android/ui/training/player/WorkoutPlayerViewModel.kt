@@ -701,7 +701,13 @@ class WorkoutPlayerViewModel @Inject constructor(private val service: AthleteSer
         replaceLocal(updated)
         pend(updated)
         enqueue {
-            service.updateSet(updated)
+            // "Starting value learned" names what is stored after the answer, not what the set alone had given (#153).
+            service.updateSet(updated)?.let { value ->
+                _state.update { s ->
+                    if (s.lastDone?.set?.id != updated.id || s.feedback?.raisedCapacity == null) s
+                    else s.copy(feedback = s.feedback.copy(raisedCapacity = value))
+                }
+            }
             written(updated)
             // The athlete set the next load by hand: that wins over the answer. Older sessions' sets never move anything.
             if (updated.id in manualAfter || !applied.containsKey(updated.id)) return@enqueue

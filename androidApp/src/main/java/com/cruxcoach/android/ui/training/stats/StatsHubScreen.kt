@@ -69,6 +69,9 @@ data class ExerciseRow(
     /** The value of the first training with it, to say "start → now" from the second training on. */
     val first: Double? = null,
     val trainings: Int = 0,
+    /** A hang with body weight reads as a share of it ("99 %"), like the tile and the climbing profile: first and current. */
+    val firstPct: Double? = null,
+    val lastPct: Double? = null,
 )
 
 data class StatsHubState(
@@ -86,6 +89,8 @@ data class StatsHubState(
     /** % body weight per strength exercise and day. */
     val strength: Map<String, List<Pair<LocalDate, Double>>> = emptyMap(),
     val strengthDefs: Map<String, ExerciseDefinition> = emptyMap(),
+    /** The current finger strength of the climbing profile, also when it is older than the range shown. */
+    val fingerPct: Double? = null,
     val exercises: List<ExerciseRow> = emptyList(),
     /** Teaser of the climber profile and the current load per structure. */
     val logbook: LogbookSummary = LogbookSummary(),
@@ -146,6 +151,9 @@ class StatsHubViewModel @Inject constructor(private val service: AthleteService)
             val setsWithDay = setsInRange.mapNotNull { s -> s.completedAt?.let { ProgressStats.dayOf(it, zone) to s } }
             val weeks = ProgressStats.weekly(activities, setsWithDay.map { it.first }, today, range.weeks)
             val bodyweight = service.currentBodyweight()
+            // Tile, chart, exercise list and climbing profile read one series: logged sets and entered values (#153).
+            val allStrength = com.cruxcoach.athlete.logic.PerformanceProfiles.strengthToWeight(service.climberProfile())
+                .filterKeys { it in STRENGTH_TO_WEIGHT_SLUGS }.mapValues { (_, points) -> points.map { it.day to it.pctBw } }
 
             val trained = repo.trainedExercises().sortedByDescending { it.lastAt ?: 0L }
             var records = 0
@@ -161,11 +169,22 @@ class StatsHubViewModel @Inject constructor(private val service: AthleteService)
                         PersonalRecords.detect(def, set, chronological.subList(0, i)) != null) records++
                 }
                 val progress = ProgressStats.exerciseProgress(def, history, zone, bodyweight)
+                // A value entered or tested after the last training is the current one.
+                val entered = repo.benchmarks(t.slug).maxByOrNull { it.measuredAt }
+                    ?.takeIf { it.source != com.cruxcoach.athlete.model.BenchmarkSource.AUTO && it.measuredAt > (t.lastAt ?: 0L) }
+                val enteredBw = entered?.bodyweightKg ?: bodyweight
+                val enteredCapacity = entered?.let { com.cruxcoach.athlete.logic.BenchmarkMath.capacity(def, it, enteredBw) }?.value
+                val percent = if (progress.kind != CapacityKind.TEN_SECOND_MAX || def.load != LoadMode.BODYWEIGHT_PLUS) emptyList()
+                    else allStrength[t.slug]?.map { it.second } ?: (progress.sessions.mapNotNull { s ->
+                        s.bodyweightKg?.takeIf { it > 0 }?.let { bw -> s.bestCapacity?.let { it / bw * 100.0 } }
+                    } + listOfNotNull(enteredBw?.takeIf { it > 0 }?.let { bw -> enteredCapacity?.let { it / bw * 100.0 } }))
                 ExerciseRow(
                     def = def,
                     kind = progress.kind,
-                    last = progress.last,
-                    change = progress.change28,
+                    last = enteredCapacity?.let { ProgressStats.displayValue(def, progress.kind, it, enteredBw) } ?: progress.last,
+                    change = progress.change28.takeIf { enteredCapacity == null },
+                    firstPct = percent.firstOrNull(),
+                    lastPct = percent.lastOrNull(),
                     spark = progress.sessions.mapNotNull { it.bestDisplay }.takeLast(12),
                     lastAt = t.lastAt,
                     first = progress.sessions.firstOrNull()?.bestDisplay,
@@ -173,15 +192,7 @@ class StatsHubViewModel @Inject constructor(private val service: AthleteService)
                 )
             }
             val strength = STRENGTH_TO_WEIGHT_SLUGS.mapNotNull { slug ->
-                val def = catalog[slug] ?: return@mapNotNull null
-                val points = ProgressStats.exerciseProgress(def, repo.history(slug, AthleteService.HISTORY_LIMIT), zone, bodyweight)
-                    .sessions.filter { it.day >= rangeStart }
-                    .mapNotNull { s ->
-                        val cap = s.bestCapacity ?: return@mapNotNull null
-                        val bw = s.bodyweightKg?.takeIf { it > 0 } ?: return@mapNotNull null
-                        s.day to cap / bw * 100.0
-                    }
-                if (points.isEmpty()) null else slug to points
+                allStrength[slug]?.filter { it.first >= rangeStart }?.takeIf { it.isNotEmpty() }?.let { slug to it }
             }.toMap()
 
             val logbook = service.logbookSummary()
@@ -208,6 +219,7 @@ class StatsHubViewModel @Inject constructor(private val service: AthleteService)
                 benchmarkCount = repo.allBenchmarks().size,
                 weeklyRateKg = com.cruxcoach.athlete.logic.TrendWeight.weeklyRate(service.weightTrend()),
                 strength = strength,
+                fingerPct = allStrength["finger.max_hang"]?.lastOrNull()?.second,
                 strengthDefs = strength.keys.mapNotNull { slug -> catalog[slug]?.let { slug to it } }.toMap(),
                 exercises = rows,
                 logbook = logbook,
@@ -471,10 +483,11 @@ private fun ProgressHub(
 private fun ExerciseStatsRow(row: ExerciseRow, lang: String, profile: AthleteProfile, color: Color, onClick: () -> Unit) {
     val units = profile.units
     // From the second training on: where it started and where it stands. The first training has only its value.
-    val startNow = if (row.trainings >= 2 && row.first != null && row.last != null) stringResource(R.string.trpr_start_now,
-        capacityText(row.def, row.kind, row.first, units), capacityText(row.def, row.kind, row.last, units)) else null
+    val first = row.firstPct?.let { percentText(it) } ?: row.first?.let { capacityText(row.def, row.kind, it, units) }
+    val last = row.lastPct?.let { percentText(it) } ?: row.last?.let { capacityText(row.def, row.kind, it, units) }
+    val startNow = if (row.trainings >= 2 && first != null && last != null) stringResource(R.string.trpr_start_now, first, last) else null
     val supporting = startNow ?: listOfNotNull(
-        row.last?.let { capacityLabel(row.kind) + ": " + capacityText(row.def, row.kind, it, units) },
+        last?.let { capacityLabel(row.kind) + ": " + it },
         row.change?.let { stringResource(R.string.trs_change_28, changeText(row.def, row.kind, it, units)) },
     ).joinToString(" · ").ifBlank { stringResource(R.string.trs_no_value) }
     ListItem(
@@ -490,10 +503,12 @@ private fun ExerciseStatsRow(row: ExerciseRow, lang: String, profile: AthletePro
     )
 }
 
+private fun percentText(pct: Double): String = "${pct.roundToInt()}\u00A0%"
+
 /** Entry to the climber profile: grade, finger strength, and how the two relate. */
 @Composable
 private fun ClimberProfileCard(s: StatsHubState, onOpen: () -> Unit) {
-    val finger = s.strength["finger.max_hang"]?.lastOrNull()?.second
+    val finger = s.fingerPct
     val parts = listOfNotNull(
         s.logbook.workingDifficulty?.let { stringResource(R.string.trl_card_grade, fontLabel(it)) },
         finger?.let { stringResource(R.string.trl_card_finger, "${it.roundToInt()}\u00A0%") },
