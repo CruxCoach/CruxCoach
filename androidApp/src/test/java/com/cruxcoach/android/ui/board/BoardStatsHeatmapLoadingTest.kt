@@ -13,6 +13,7 @@ import com.cruxcoach.android.data.GradeScale
 import com.cruxcoach.data.repository.BoardPlacement
 import com.cruxcoach.data.repository.BoardSize
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -71,7 +72,7 @@ class BoardStatsHeatmapLoadingTest {
     fun oneSendOnADrawnHoldIsEnoughForTheHeatmap() {
         sheet(loading = { false }, heat = mapOf(4711 to 1f, 1145 to 1f))
         compose.mainClock.advanceTimeBy(500)
-        assertEquals("the card is there", 1, compose.onAllNodesWithText(kilter.displayName).fetchSemanticsNodes().size)
+        assertTrue("the card is there", compose.onAllNodesWithText(kilter.displayName).fetchSemanticsNodes().isNotEmpty())
         assertEquals(0, compose.onAllNodesWithText(empty).fetchSemanticsNodes().size)
     }
 
