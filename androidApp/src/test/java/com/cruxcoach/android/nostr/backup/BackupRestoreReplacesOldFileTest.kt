@@ -2,14 +2,13 @@ package com.cruxcoach.android.nostr.backup
 
 import android.app.Application
 import com.cruxcoach.android.data.PendingImports
-import com.cruxcoach.android.nostr.NostrSigner
-import com.cruxcoach.android.nostr.SignerMode
 import com.cruxcoach.data.CruxCoachBackup
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
+import io.mockk.spyk
 import io.mockk.unmockkObject
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -26,11 +25,9 @@ import org.robolectric.annotation.Config
 @Config(application = Application::class)
 class BackupRestoreReplacesOldFileTest {
     private val prefs = mockk<BackupPreferences>(relaxed = true)
-    private val signer = mockk<NostrSigner>()
-    private val uploader = mockk<BlossomUploader>()
     private val pending = mockk<PendingImports>()
-    private val repository = BackupRepository(mockk(), signer, uploader, mockk(), prefs,
-        mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), pending)
+    private val repository = spyk(BackupRepository(mockk(), mockk(), mockk(), mockk(), prefs,
+        mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), pending))
 
     private val key = ByteArray(32) { 7 }
     private val keyHex = key.joinToString("") { "%02x".format(it) }
@@ -47,11 +44,10 @@ class BackupRestoreReplacesOldFileTest {
     @Before fun setUp() {
         mockkObject(CruxCoachBackup)
         every { CruxCoachBackup.preview(any()) } returns CruxCoachBackup.ImportPreview(boardAscents = 3)
-        every { signer.getPublicKeyHex() } returns OWNER
-        every { signer.getStoredSignerMode() } returns SignerMode.LOCAL
-        coEvery { signer.signer.nip44Decrypt("wrapped", OWNER) } returns keyHex
-        coEvery { signer.signer.nip44Encrypt(keyHex, OWNER) } returns "wrapped again"
-        coEvery { uploader.download(sha, any(), any()) } answers {
+        every { repository.ownPubkey() } returns OWNER
+        coEvery { repository.nip44DecryptToSelf("wrapped") } returns keyHex
+        coEvery { repository.nip44EncryptToSelf(keyHex) } returns "wrapped again"
+        coEvery { repository.downloadBlob(pointer, any()) } answers {
             BackupCrypto.encrypt(BackupCompression.compress("{}".toByteArray()), key)
         }
         every { pending.restoreOrStageOwnClimbs(any(), any()) } returns PendingImports.OwnClimbsOutcome()
