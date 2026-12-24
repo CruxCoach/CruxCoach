@@ -18,6 +18,7 @@ import com.cruxcoach.android.ble.PhysicalBoardIdentity
 import com.cruxcoach.android.ble.QuantumMarkedRouteRef
 import com.cruxcoach.android.ble.WallChoice
 import com.cruxcoach.android.ble.WallClimb
+import com.cruxcoach.android.ble.WallContent
 import com.cruxcoach.android.ble.ConnectionState
 import com.cruxcoach.android.led.AnimationPauseOwner
 import com.cruxcoach.android.data.BleShareManager
@@ -644,11 +645,26 @@ class BoardClimbDetailViewModel @Inject constructor(
         }
     }
 
+    /** Something that is no climb of this phone took the page's climb off the wall: the page must not go on
+     *  saying it was sent. A route's next picture names no climb and leaves the line alone. */
+    private fun observeReplacedClimb() {
+        viewModelScope.launch {
+            bleConnection.wallClimbs.collect { lit ->
+                _state.update { s ->
+                    val replaced = s.ble.success && s.climb?.brand != BoardBrand.QUANTUM &&
+                        lit.none { it.uuid == s.climb?.uuid } && bleConnection.wallContent.value != WallContent.CLIMB
+                    if (replaced) s.copy(ble = s.ble.copy(success = false, warning = null)) else s
+                }
+            }
+        }
+    }
+
     private data class WallInput(val key: WallPageKey?, val lit: List<WallClimb>, val choice: WallChoice)
 
     init {
         PerfLogger.navMilestone("BoardClimbDetailVM.init start")
         observeWallClimbs()
+        observeReplacedClimb()
         quantumWaitingClimbs.attachPage(quantumPageBusy)
         viewModelScope.launch {
             quantumWaitingClimbs.waiting.collect { waiting ->
@@ -1804,6 +1820,7 @@ class BoardClimbDetailViewModel @Inject constructor(
                 }
             }
             bleConnection.relabelWallClimbs(angle, difficulty)
+            sendController.announceAngle(lit, angle)
         }
     }
 

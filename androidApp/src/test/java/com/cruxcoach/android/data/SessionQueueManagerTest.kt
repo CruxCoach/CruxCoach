@@ -292,7 +292,7 @@ class SessionQueueManagerTest {
 
         verify(exactly = 0) { boardRepository.getClimbByUuid(any(), any()) }
         coVerify(exactly = 0) { bleConnection.sendClimb(any(), any(), any()) }
-        coVerify(exactly = 0) { bleConnection.sendMoonBoardClimb(any(), any(), any()) }
+        coVerify(exactly = 0) { bleConnection.sendMoonBoardClimb(any(), any(), any(), shows = any()) }
     }
 
     @Test
@@ -631,7 +631,7 @@ class SessionQueueManagerTest {
         every { bleConnection.connectionState } returns MutableStateFlow(ConnectionState.CONNECTED)
         every { bleConnection.connectedBoardBrand } returns MutableStateFlow(connectedBrand)
         every { boardRepository.getClimbByUuid(any(), any()) } returns moonBoardClimb(uuid)
-        coEvery { bleConnection.sendMoonBoardClimb(any(), any(), any()) } returns true
+        coEvery { bleConnection.sendMoonBoardClimb(any(), any(), any(), shows = any()) } returns true
         queueManager.startQueue("Host")
         queueManager.addClimb(uuid, 40)
     }
@@ -644,7 +644,7 @@ class SessionQueueManagerTest {
 
         queueManager.sendCurrentClimbToBoard()
 
-        coVerify(exactly = 0) { bleConnection.sendMoonBoardClimb(any(), any(), any()) }
+        coVerify(exactly = 0) { bleConnection.sendMoonBoardClimb(any(), any(), any(), shows = any()) }
         coVerify(exactly = 0) { bleConnection.sendClimb(any(), any(), any()) }
     }
 
@@ -654,7 +654,7 @@ class SessionQueueManagerTest {
 
         queueManager.sendCurrentClimbToBoard()
 
-        coVerify(exactly = 1) { bleConnection.sendMoonBoardClimb(any(), any(), any()) }
+        coVerify(exactly = 1) { bleConnection.sendMoonBoardClimb(any(), any(), any(), shows = any()) }
     }
 
     @Test
@@ -665,20 +665,20 @@ class SessionQueueManagerTest {
 
         queueManager.sendCurrentClimbToBoard()
 
-        coVerify(exactly = 1) { bleConnection.sendMoonBoardClimb(any(), any(), any()) }
+        coVerify(exactly = 1) { bleConnection.sendMoonBoardClimb(any(), any(), any(), shows = any()) }
     }
 
     @Test
     fun `a MoonBoard climb the box cannot show is refused and the player says so`() {
         setupConnectedSendScenario(connectedBrand = BoardBrand.MOONBOARD)
-        coVerify(exactly = 1) { bleConnection.sendMoonBoardClimb(any(), any(), any()) }
+        coVerify(exactly = 1) { bleConnection.sendMoonBoardClimb(any(), any(), any(), shows = any()) }
         // More holds than one frame carries: nothing goes out, the wall keeps the climb before.
         val big = moonBoardClimb("big").copy(frames = (1..60).joinToString("") { "p${it}r43" })
         every { boardRepository.getClimbByUuid("big", any()) } returns big
         queueManager.addClimb("big", 40)
         queueManager.nextClimb()
 
-        coVerify(exactly = 1) { bleConnection.sendMoonBoardClimb(any(), any(), any()) }
+        coVerify(exactly = 1) { bleConnection.sendMoonBoardClimb(any(), any(), any(), shows = any()) }
         assertTrue(queueManager.state.value.currentClimbTooBig)
         assertFalse(queueManager.isCurrentClimbOnBoard())
         // A rest time set for it (a logged send) keeps the message: the wall still shows the climb before.
@@ -687,7 +687,7 @@ class SessionQueueManagerTest {
 
         // Back to a climb that fits: it goes up and the message is cleared.
         queueManager.previousClimb()
-        coVerify(exactly = 2) { bleConnection.sendMoonBoardClimb(any(), any(), any()) }
+        coVerify(exactly = 2) { bleConnection.sendMoonBoardClimb(any(), any(), any(), shows = any()) }
         assertNull(queueManager.state.value.tooBigForBoard)
     }
 
@@ -703,13 +703,13 @@ class SessionQueueManagerTest {
         // explicit wall-write authority.
         queueManager.requestRemoteResend()
 
-        coVerify(exactly = 0) { bleConnection.sendMoonBoardClimb(any(), any(), any()) }
+        coVerify(exactly = 0) { bleConnection.sendMoonBoardClimb(any(), any(), any(), shows = any()) }
         assertTrue(queueManager.state.value.awaitingExplicitSend)
 
         // The host's own lamp action is explicit and force-bypasses dedup.
         queueManager.resendCurrentClimb()
 
-        coVerify(exactly = 1) { bleConnection.sendMoonBoardClimb(any(), any(), any()) }
+        coVerify(exactly = 1) { bleConnection.sendMoonBoardClimb(any(), any(), any(), shows = any()) }
         assertFalse(queueManager.state.value.awaitingExplicitSend)
     }
 
@@ -724,7 +724,7 @@ class SessionQueueManagerTest {
         every { bleConnection.connectionState } returns connection
         every { bleConnection.connectedBoardBrand } returns MutableStateFlow(BoardBrand.MOONBOARD)
         every { boardRepository.getClimbByUuid(any(), any()) } returns moonBoardClimb(uuid)
-        coEvery { bleConnection.sendMoonBoardClimb(any(), any(), any()) } returns true
+        coEvery { bleConnection.sendMoonBoardClimb(any(), any(), any(), shows = any()) } returns true
         // The manager of this class was built on a constant flow; this one watches the link.
         val manager = SessionQueueManager(
             bleConnection,
@@ -737,11 +737,11 @@ class SessionQueueManagerTest {
 
         // "Start" is the climber's request for the wall, and there is no board yet.
         manager.loadPlaylist("Playlist", listOf(QueueItem(uuid, 40)))
-        coVerify(exactly = 0) { bleConnection.sendMoonBoardClimb(any(), any(), any()) }
+        coVerify(exactly = 0) { bleConnection.sendMoonBoardClimb(any(), any(), any(), shows = any()) }
 
         connection.value = ConnectionState.CONNECTED
 
-        coVerify(exactly = 1) { bleConnection.sendMoonBoardClimb(any(), any(), any()) }
+        coVerify(exactly = 1) { bleConnection.sendMoonBoardClimb(any(), any(), any(), shows = any()) }
         assertFalse(manager.state.value.awaitingExplicitSend)
     }
 
@@ -756,7 +756,7 @@ class SessionQueueManagerTest {
         every { bleConnection.connectionState } returns connection
         every { bleConnection.connectedBoardBrand } returns MutableStateFlow(BoardBrand.MOONBOARD)
         every { boardRepository.getClimbByUuid(any(), any()) } returns moonBoardClimb(uuid)
-        coEvery { bleConnection.sendMoonBoardClimb(any(), any(), any()) } returns true
+        coEvery { bleConnection.sendMoonBoardClimb(any(), any(), any(), shows = any()) } returns true
         val manager = SessionQueueManager(
             bleConnection,
             boardRepository,
@@ -771,7 +771,7 @@ class SessionQueueManagerTest {
 
         connection.value = ConnectionState.CONNECTED
 
-        coVerify(exactly = 0) { bleConnection.sendMoonBoardClimb(any(), any(), any()) }
+        coVerify(exactly = 0) { bleConnection.sendMoonBoardClimb(any(), any(), any(), shows = any()) }
         assertTrue(manager.state.value.awaitingExplicitSend)
     }
 
@@ -783,7 +783,7 @@ class SessionQueueManagerTest {
         // a real resend in AUTOMATIC mode, despite the matching dedup key.
         queueManager.requestRemoteResend()
 
-        coVerify(exactly = 2) { bleConnection.sendMoonBoardClimb(any(), any(), any()) }
+        coVerify(exactly = 2) { bleConnection.sendMoonBoardClimb(any(), any(), any(), shows = any()) }
         assertFalse(queueManager.state.value.awaitingExplicitSend)
     }
 
@@ -799,7 +799,7 @@ class SessionQueueManagerTest {
 
         queueManager.nextClimb()
 
-        coVerify(exactly = 2) { bleConnection.sendMoonBoardClimb(any(), any(), any()) }
+        coVerify(exactly = 2) { bleConnection.sendMoonBoardClimb(any(), any(), any(), shows = any()) }
         assertFalse(queueManager.state.value.awaitingExplicitSend)
     }
 
@@ -859,7 +859,7 @@ class SessionQueueManagerTest {
         every { bleConnection.connectionState } returns MutableStateFlow(ConnectionState.CONNECTED)
         every { bleConnection.connectedBoardBrand } returns MutableStateFlow(BoardBrand.MOONBOARD)
         every { boardRepository.getClimbByUuid(any(), any()) } returns moonBoardClimb("resolved")
-        coEvery { bleConnection.sendMoonBoardClimb(any(), any(), any()) } returns true
+        coEvery { bleConnection.sendMoonBoardClimb(any(), any(), any(), shows = any()) } returns true
         queueManager.loadPlaylist(
             "Host",
             listOf(QueueItem("first", 40), QueueItem("second", 40)),
@@ -868,11 +868,32 @@ class SessionQueueManagerTest {
         queueManager.setCurrentClimb(1)
 
         assertEquals(1, queueManager.state.value.currentIndex)
-        coVerify(exactly = 2) { bleConnection.sendMoonBoardClimb(any(), any(), any()) }
+        coVerify(exactly = 2) { bleConnection.sendMoonBoardClimb(any(), any(), any(), shows = any()) }
         verify(exactly = 2) {
             climbAdvertiser.advertiseClimb(any(), any(), true, any(), any())
         }
         assertFalse(queueManager.state.value.awaitingExplicitSend)
+    }
+
+    @Test
+    fun `a playlist climb counts as lit, so its page knows it once the playlist is over`() {
+        every { userPreferences.singleConnectionBoardSendMode } returns flowOf(BoardSendMode.AUTOMATIC)
+        every { userPreferences.multiConnectionBoardSendMode } returns flowOf(BoardSendMode.AUTOMATIC)
+        every { userPreferences.moonBoardLedMode } returns flowOf(com.cruxcoach.domain.board.MoonBoardLedMode.BELOW)
+        every { bleConnection.connectionState } returns MutableStateFlow(ConnectionState.CONNECTED)
+        every { bleConnection.connectedBoardBrand } returns MutableStateFlow(BoardBrand.MOONBOARD)
+        val climb = moonBoardClimb("resolved").copy(frames = "p1r42p20r43p190r44")
+        every { boardRepository.getClimbByUuid(any(), any()) } returns climb
+        val shown = mutableListOf<List<com.cruxcoach.android.ble.WallClimb>>()
+        coEvery { bleConnection.sendMoonBoardClimb(any(), any(), any(), shows = capture(shown)) } returns true
+        queueManager.loadPlaylist("Host", listOf(QueueItem("first", 35)))
+
+        val lit = shown.last().single()
+        assertEquals(climb.uuid, lit.uuid)
+        assertEquals(35, lit.angle)
+        assertTrue(lit.leds.isNotEmpty())
+        // A plus from before must not join the next climb to the playlist's.
+        verify { bleConnection.chooseOnWall(com.cruxcoach.android.ble.WallChoice()) }
     }
 
     @Test
@@ -884,7 +905,7 @@ class SessionQueueManagerTest {
         every { bleConnection.connectionState } returns MutableStateFlow(ConnectionState.CONNECTED)
         every { bleConnection.connectedBoardBrand } returns MutableStateFlow(BoardBrand.MOONBOARD)
         every { boardRepository.getClimbByUuid(any(), any()) } returns moonBoardClimb("resolved")
-        coEvery { bleConnection.sendMoonBoardClimb(any(), any(), any()) } returns true
+        coEvery { bleConnection.sendMoonBoardClimb(any(), any(), any(), shows = any()) } returns true
         queueManager.loadPlaylist(
             "Host",
             listOf(QueueItem("first", 40), QueueItem("second", 40)),
@@ -893,7 +914,7 @@ class SessionQueueManagerTest {
         queueManager.setCurrentClimb(1)
 
         assertEquals(1, queueManager.state.value.currentIndex)
-        coVerify(exactly = 1) { bleConnection.sendMoonBoardClimb(any(), any(), any()) }
+        coVerify(exactly = 1) { bleConnection.sendMoonBoardClimb(any(), any(), any(), shows = any()) }
         verify(exactly = 1) {
             climbAdvertiser.advertiseClimb(any(), any(), true, any(), any())
         }
@@ -1094,14 +1115,14 @@ class SessionQueueManagerTest {
 
         assertTrue(queueManager.state.value.externalBoardOverride)
         coVerify(exactly = 0) { bleConnection.sendClimb(any(), any(), any()) }
-        coVerify(exactly = 0) { bleConnection.sendMoonBoardClimb(any(), any(), any()) }
+        coVerify(exactly = 0) { bleConnection.sendMoonBoardClimb(any(), any(), any(), shows = any()) }
     }
 
     @Test
     fun `successful host resend restores queue projection and clears external override`() {
         setupConnectedSendScenario(connectedBrand = BoardBrand.MOONBOARD)
         queueManager.markExternalBoardWrite()
-        coEvery { bleConnection.sendMoonBoardClimb(any(), any(), any()) } returns true
+        coEvery { bleConnection.sendMoonBoardClimb(any(), any(), any(), shows = any()) } returns true
 
         queueManager.sendCurrentClimbToBoard()
 
@@ -1113,7 +1134,7 @@ class SessionQueueManagerTest {
     fun `failed host resend keeps external override honest`() {
         setupConnectedSendScenario(connectedBrand = BoardBrand.MOONBOARD)
         queueManager.markExternalBoardWrite()
-        coEvery { bleConnection.sendMoonBoardClimb(any(), any(), any()) } returns false
+        coEvery { bleConnection.sendMoonBoardClimb(any(), any(), any(), shows = any()) } returns false
 
         queueManager.sendCurrentClimbToBoard()
 

@@ -45,6 +45,8 @@ data class BoardSizeCheckState(
     val onBoard: Boolean = false,
     val busy: Boolean = false,
     val sendFailed: Boolean = false,
+    /** How often the points went out: lit again, the wall looks the same, so the sheet says it. */
+    val sends: Int = 0,
     val confirmedSizeId: Int? = null,
     /** The app is in the background: the board was cleared, the check keeps its place. */
     val paused: Boolean = false,
@@ -117,8 +119,9 @@ class BoardSizeCheckSession(private val source: Source) {
         suspend fun light(brand: BoardBrand, leds: List<Pair<Int, Int>>): Boolean
 
         /**
-         * Clears what the check lit, also when the link dropped shortly before; a frame sent over
-         * it stays. Returns whether nothing is left to clear.
+         * Takes what the check lit off the board, also when the link dropped shortly before; a frame
+         * sent over it stays, and the climb that was lit before the check comes back. Returns whether
+         * nothing is left to clear.
          */
         suspend fun clear(brand: BoardBrand): Boolean
 
@@ -207,7 +210,10 @@ class BoardSizeCheckSession(private val source: Source) {
         // A failed send may have left part of its frame or the previous one up: keep it marked
         // for clearing.
         mutableState.update {
-            it.copy(busy = false, lit = sent, replaced = false, onBoard = true, sendFailed = !sent, away = false)
+            it.copy(
+                busy = false, lit = sent, replaced = false, onBoard = true, sendFailed = !sent, away = false,
+                sends = if (sent) it.sends + 1 else it.sends,
+            )
         }
     }
 
@@ -287,7 +293,7 @@ class BoardSizeCheckSession(private val source: Source) {
 
     /**
      * The app went to the background (phone locked, another app): a gym board takes one phone
-     * at a time, so it is left dark and free. The check keeps its size and answers; [resume]
+     * at a time, so it is left free, without the check's points. The check keeps its size and answers; [resume]
      * lights the points again unless something else was sent meanwhile or the board stays
      * let go ([BoardSizeCheckState.away]).
      */
@@ -309,7 +315,7 @@ class BoardSizeCheckSession(private val source: Source) {
         lightIfDark()
     }
 
-    /** Leaves the board dark if the check lit it. Safe to call more than once. */
+    /** Leaves the board as it was before the check lit it. Safe to call more than once. */
     suspend fun close() {
         val brand = mutableState.value.brand ?: return
         // A sheet opened while the board is cleared shows nothing of this check.

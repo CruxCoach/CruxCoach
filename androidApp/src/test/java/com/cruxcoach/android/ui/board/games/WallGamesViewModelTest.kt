@@ -6,6 +6,7 @@ import androidx.lifecycle.SavedStateHandle
 import com.cruxcoach.android.ble.BoardBleConnection
 import com.cruxcoach.android.ble.BoardCleaningState
 import com.cruxcoach.android.ble.ConnectionState
+import com.cruxcoach.android.ble.WallContent
 import com.cruxcoach.android.communityclient.ViewModelMainRule
 import com.cruxcoach.android.data.SessionQueueManager
 import com.cruxcoach.android.data.UserPreferences
@@ -230,7 +231,7 @@ class WallGamesViewModelTest {
 
     @Test
     fun theHoldThiefOnAMoonBoardIsRefusedWholeWhenTheBoxCannotShowIt() {
-        coEvery { ble.sendMoonBoardClimb(any(), any(), any()) } returns true
+        coEvery { ble.sendMoonBoardClimb(any(), any(), any(), content = any()) } returns true
         val vm = moonViewModel()
         vm.selectGame(WallGame.THIEF)
         // The first share is the highest whose climb fits, so the first climb lights whole.
@@ -238,27 +239,27 @@ class WallGamesViewModelTest {
         assertTrue(first.thiefDensity < HoldsThief.DEFAULT_DENSITY)
         vm.start()
         assertNull(vm.state.value.sendProblem)
-        coVerify(exactly = 1) { ble.sendMoonBoardClimb(WallGameHolds.moonBoardFrames(first.thiefRoute), moon, MoonBoardLedMode.BELOW) }
+        coVerify(exactly = 1) { ble.sendMoonBoardClimb(WallGameHolds.moonBoardFrames(first.thiefRoute), moon, MoonBoardLedMode.BELOW, content = WallContent.OTHER_PICTURE) }
 
         // More than 52 holds: nothing goes out, not even the part that would fit (without its start holds).
         vm.setThiefDensity(HoldsThief.DEFAULT_DENSITY)
         assertTrue(vm.state.value.thiefRoute.size > MoonBoardFrameEncoder.MAX_FRAME_LEDS)
         assertEquals(WallSendProblem.TOO_MANY_HOLDS, vm.state.value.sendProblem)
-        coVerify(exactly = 1) { ble.sendMoonBoardClimb(any(), any(), any()) }
+        coVerify(exactly = 1) { ble.sendMoonBoardClimb(any(), any(), any(), content = any()) }
 
         // A lower share fits: the whole climb goes up, start holds included, and the message goes.
         vm.setThiefDensity(10)
         val fewer = vm.state.value.thiefRoute
         assertEquals(2, fewer.count { it.roleId == HoldRole.START })
         assertNull(vm.state.value.sendProblem)
-        coVerify(exactly = 1) { ble.sendMoonBoardClimb(WallGameHolds.moonBoardFrames(fewer), moon, MoonBoardLedMode.BELOW) }
+        coVerify(exactly = 1) { ble.sendMoonBoardClimb(WallGameHolds.moonBoardFrames(fewer), moon, MoonBoardLedMode.BELOW, content = WallContent.OTHER_PICTURE) }
     }
 
     @Test
     fun aWallStateWrittenLateKeepsTheRulesOfItsGame() {
         val gate = CompletableDeferred<Unit>()
         var calls = 0
-        coEvery { ble.sendMoonBoardClimb(any(), any(), any()) } coAnswers { if (++calls == 1) gate.await(); true }
+        coEvery { ble.sendMoonBoardClimb(any(), any(), any(), content = any()) } coAnswers { if (++calls == 1) gate.await(); true }
         val vm = moonViewModel()
         vm.selectGame(WallGame.THIEF)
         vm.start()
@@ -267,7 +268,7 @@ class WallGamesViewModelTest {
         vm.selectGame(WallGame.LAVA)
         gate.complete(Unit)
         // The waiting hold-thief climb is refused whole, not cut down like lava; the lava screen shows no message.
-        coVerify(exactly = 1) { ble.sendMoonBoardClimb(any(), any(), any()) }
+        coVerify(exactly = 1) { ble.sendMoonBoardClimb(any(), any(), any(), content = any()) }
         assertNull(awaitState(vm) { it.game == WallGame.LAVA }.sendProblem)
     }
 
@@ -640,7 +641,7 @@ class WallGamesViewModelTest {
 
     @Test
     fun knotOnAMoonBoardSendsItsThreeColoursAsRoles() {
-        coEvery { ble.sendMoonBoardClimb(any(), any(), any()) } returns true
+        coEvery { ble.sendMoonBoardClimb(any(), any(), any(), content = any()) } returns true
         connectedBrand.value = BoardBrand.MOONBOARD
         val full = moonBoard.copy(rows = WallRows.of(WallGameHolds.moonBoard(moon, emptySet())))
         val vm = viewModel(loader = mockk(relaxed = true) { coEvery { load() } returns WallGameBoardLoad.Ready(full) })
@@ -650,7 +651,7 @@ class WallGamesViewModelTest {
         vm.start()
         val field = awaitState(vm) { it.knot.run.phase == KnotPhase.POSITIONS }.knot.run.field!!
         assertEquals(KnotColour.BLUE, field.colours[1])
-        coVerify(timeout = 5_000) { ble.sendMoonBoardClimb(Knot.moonBoardFrames(field.spots), moon, MoonBoardLedMode.BELOW) }
+        coVerify(timeout = 5_000) { ble.sendMoonBoardClimb(Knot.moonBoardFrames(field.spots), moon, MoonBoardLedMode.BELOW, content = WallContent.OTHER_PICTURE) }
     }
 
     @Test
