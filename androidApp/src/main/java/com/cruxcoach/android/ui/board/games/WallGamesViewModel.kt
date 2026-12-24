@@ -9,6 +9,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.cruxcoach.android.ble.BoardBleConnection
 import com.cruxcoach.android.ble.ConnectionState
+import com.cruxcoach.android.ble.WallContent
 import com.cruxcoach.android.data.SessionQueueManager
 import com.cruxcoach.data.repository.BoardRepository
 import com.cruxcoach.data.repository.PersonalBoardRepository
@@ -807,10 +808,14 @@ internal suspend fun sendToBoard(ble: BoardBleConnection, board: WallGameBoard, 
             if (shown.isEmpty() || !WallGameHolds.moonBoardFits(shown, variant, board.moonLedMode)) {
                 return WallSendProblem.TOO_MANY_HOLDS
             }
-            ble.sendMoonBoardClimb(WallGameHolds.moonBoardFrames(shown), variant, board.moonLedMode)
+            ble.sendMoonBoardClimb(
+                WallGameHolds.moonBoardFrames(shown), variant, board.moonLedMode, content = WallContent.OTHER_PICTURE,
+            )
         } ?: false
         BoardBrand.QUANTUM -> false
-        else -> ble.sendClimb(holds, board.ledMap, board.roleColors, expectedBrand = board.brand)
+        else -> ble.sendClimb(
+            holds, board.ledMap, board.roleColors, expectedBrand = board.brand, content = WallContent.OTHER_PICTURE,
+        )
     }
     return if (sent) null else WallSendProblem.FAILED
 }
@@ -835,7 +840,7 @@ internal suspend fun sendKnotToBoard(ble: BoardBleConnection, board: WallGameBoa
         board.brand == BoardBrand.MOONBOARD -> board.moonVariant?.let { variant ->
             val frames = Knot.moonBoardFrames(spots)
             if (!MoonBoardFrameEncoder.fits(frames, variant, board.moonLedMode)) return WallSendProblem.TOO_MANY_HOLDS
-            ble.sendMoonBoardClimb(frames, variant, board.moonLedMode)
+            ble.sendMoonBoardClimb(frames, variant, board.moonLedMode, content = WallContent.OTHER_PICTURE)
         } ?: false
         else -> false
     }

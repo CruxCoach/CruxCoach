@@ -2,6 +2,7 @@ package com.cruxcoach.android.ui.board
 
 import android.app.Application
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -100,6 +101,28 @@ class BoardSizeCheckContentTest {
     @Test fun `while it connects the tap waits`() {
         show(ask(lit = false).copy(away = true), connected = false, ready = false, connecting = true)
         compose.onNodeWithTag("board_size_check_relight").performScrollTo().assertIsNotEnabled()
+    }
+
+    @Test fun `lit again, the button says for a moment that the holds went out`() {
+        compose.mainClock.autoAdvance = false
+        val state = mutableStateOf(ask())
+        compose.setContent {
+            MaterialTheme {
+                BoardSizeCheckContent(
+                    state = state.value, brand = BoardBrand.KILTER, connected = true, ready = true,
+                    otherBoardConnected = false, applyOnConfirm = true, onConnect = {},
+                    onLight = { state.value = state.value.copy(sends = state.value.sends + 1) },
+                    onYes = {}, onNo = {}, onTest = {}, onClose = {},
+                )
+            }
+        }
+        compose.mainClock.advanceTimeBy(500)
+        compose.onNodeWithText("Nochmal leuchten lassen").assertExists()
+        compose.onNodeWithTag("board_size_check_relight").performClick()
+        compose.mainClock.advanceTimeBy(500)
+        compose.onNodeWithText("An Board gesendet").assertExists()
+        compose.mainClock.advanceTimeBy(2_500)
+        compose.onNodeWithText("Nochmal leuchten lassen").assertExists()
     }
 
     @Test fun `lit holds can be answered yes or no`() {

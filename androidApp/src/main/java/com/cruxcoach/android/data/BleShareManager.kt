@@ -5,7 +5,9 @@ import com.cruxcoach.android.ble.ClimbBleAdvertiser
 import com.cruxcoach.android.ble.NearbyClimb
 import com.cruxcoach.android.ble.NearbyClimbScanner
 import com.cruxcoach.android.ble.NearbySession
+import com.cruxcoach.android.ble.WallContent
 import com.cruxcoach.android.util.PerfLogger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -40,6 +42,8 @@ class BleShareManager @Inject constructor(
     private val boardSessionManager: BoardSessionManager,
     private val userPreferences: UserPreferences,
     private val boardLayerManager: com.cruxcoach.android.ble.BoardLayerManager,
+    /** [com.cruxcoach.android.ble.BoardBleConnection.wallContent]. */
+    private val wallContent: StateFlow<WallContent> = MutableStateFlow(WallContent.CLIMB),
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -66,6 +70,33 @@ class BleShareManager @Inject constructor(
                         .onFailure { Log.w(TAG, "last climb not cleared after its route went off", it) }
                 }
             }
+        }
+    }
+
+    init {
+        scope.launch {
+            wallContent.collect { if (it == WallContent.OTHER_PICTURE) forgetReplacedClimb() }
+        }
+    }
+
+    /**
+     * A game, a PaintBox picture or an LED show took the place of the climb on the board: nothing may
+     * go on calling that climb the one on the board, neither here nor on the phones around.
+     */
+    private suspend fun forgetReplacedClimb() {
+        try {
+            val sharing = userPreferences.nearbyClimbSharing.first()
+            // The next climb was faster: it is named by whoever sent it.
+            if (wallContent.value != WallContent.OTHER_PICTURE) return
+            if (climbAdvertiser.hasActiveClimb()) {
+                // With sharing off nothing went out, and clearClimb could start advertising the link.
+                if (sharing) climbAdvertiser.clearClimb() else climbAdvertiser.clearActiveClimb()
+            }
+            if (boardStateManager.lastClimb.value != null) boardStateManager.clearLastClimb()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w(TAG, "the replaced climb is still named as the one on the board", e)
         }
     }
 

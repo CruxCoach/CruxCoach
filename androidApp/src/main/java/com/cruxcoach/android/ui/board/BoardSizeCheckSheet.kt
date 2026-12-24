@@ -36,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -57,7 +58,9 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -81,6 +84,7 @@ import com.cruxcoach.android.ui.theme.DarkSurface
 import com.cruxcoach.android.ui.theme.OrangeAccent
 import com.cruxcoach.data.repository.BoardSize
 import com.cruxcoach.domain.board.BoardBrand
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 /** What the board picker hands to the size check. */
@@ -256,11 +260,7 @@ internal fun BoardSizeCheckContent(
                                 modifier = Modifier.testTag("board_size_check_no"),
                             ) { Text(stringResource(R.string.board_size_check_no)) }
                         }
-                        TextButton(
-                            onClick = onLight,
-                            enabled = ready && !state.busy,
-                            modifier = Modifier.fillMaxWidth().testTag("board_size_check_relight"),
-                        ) { Text(stringResource(R.string.board_size_check_relight), textAlign = TextAlign.Center) }
+                        RelightButton(state.sends, enabled = ready && !state.busy, onLight = onLight)
                         if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                     }
                     state.sendFailed || state.replaced -> {
@@ -356,6 +356,43 @@ internal fun BoardSizeCheckContent(
         }
     }
 }
+
+/**
+ * "Light them again" while the holds are lit. Lit again they look the same, so for a moment after the
+ * tap the button itself says that they went out.
+ */
+@Composable
+private fun RelightButton(sends: Int, enabled: Boolean, onLight: () -> Unit) {
+    var tappedAt by remember { mutableIntStateOf(NOT_TAPPED) }
+    val sent = tappedAt != NOT_TAPPED && sends > tappedAt
+    LaunchedEffect(sent, sends) {
+        if (sent) {
+            delay(SENT_SHOWN_MS)
+            tappedAt = NOT_TAPPED
+        }
+    }
+    TextButton(
+        onClick = {
+            tappedAt = sends
+            onLight()
+        },
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth().testTag("board_size_check_relight"),
+    ) {
+        if (sent) {
+            Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(
+            stringResource(if (sent) R.string.board_detail_sent else R.string.board_size_check_relight),
+            textAlign = TextAlign.Center,
+            modifier = Modifier.semantics { if (sent) liveRegion = LiveRegionMode.Polite },
+        )
+    }
+}
+
+private const val NOT_TAPPED = -1
+private const val SENT_SHOWN_MS = 2_000L
 
 /** What the sheet is waiting for or what a tap does: quieter than the question and its answers. */
 @Composable

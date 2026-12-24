@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.cruxcoach.android.ble.BoardBleConnection
+import com.cruxcoach.android.ble.WallContent
 import com.cruxcoach.android.community.ClimbCreatorRepository
 import com.cruxcoach.android.community.EditorAutosave
 import com.cruxcoach.android.data.LedHoldColors
@@ -1327,6 +1328,7 @@ class ClimbEditorViewModel @Inject constructor(
                     frames,
                     variant,
                     userPreferences.moonBoardLedMode.first(),
+                    content = WallContent.OTHER_PICTURE,
                 )
             }
             result.fold(
@@ -1370,6 +1372,7 @@ class ClimbEditorViewModel @Inject constructor(
                 ledMap,
                 roleColors,
                 expectedBrand = cur.editor.brand,
+                content = WallContent.OTHER_PICTURE,
             )
         }
         result.fold(

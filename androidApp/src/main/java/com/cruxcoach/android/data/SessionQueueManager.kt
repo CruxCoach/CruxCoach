@@ -13,6 +13,8 @@ import com.cruxcoach.android.ble.BoardLayerRouteDetails
 import com.cruxcoach.android.ble.BoardLayerStatus
 import com.cruxcoach.android.ble.BoardProjectionPolicy
 import com.cruxcoach.android.ble.PhysicalBoardIdentity
+import com.cruxcoach.android.ble.WallChoice
+import com.cruxcoach.android.ble.WallClimb
 import com.cruxcoach.android.ble.reservedLayerColors
 import com.cruxcoach.android.ble.hasCompleteQuantumLedMapping
 import com.cruxcoach.android.ble.hasConfirmableQuantumDiodeCount
@@ -24,7 +26,9 @@ import com.cruxcoach.android.R
 import com.cruxcoach.android.ui.board.BoardSendModePolicy
 import com.cruxcoach.android.ui.board.QueueDeliveryPolicy
 import com.cruxcoach.android.ui.board.QuantumLayerUiPolicy
+import com.cruxcoach.android.ui.board.isOnePicture
 import com.cruxcoach.android.ui.board.sharedHoldMessage
+import com.cruxcoach.android.ui.board.toWallClimb
 import com.cruxcoach.android.ui.settings.BoardConfigurationMismatch
 import com.cruxcoach.android.ui.settings.BoardSendIdentity
 import com.cruxcoach.android.ui.settings.boardSizeMismatch
@@ -960,8 +964,13 @@ class SessionQueueManager(
                         Log.w(TAG, "sendCurrentClimbToBoard: MoonBoard climb ${item.climbUuid.take(8)} too big for one frame")
                         return@withLock
                     }
-                    val sent = bleConnection.sendMoonBoardClimb(climb.frames, variant, ledMode)
+                    val leds = com.cruxcoach.domain.board.MoonBoardFrameEncoder.ledsByHold(climb.frames, variant, ledMode)
+                    val sent = bleConnection.sendMoonBoardClimb(
+                        climb.frames, variant, ledMode,
+                        shows = aloneOnWall(climb, item, emptyList(), null, leds.values.flatten().toSet()),
+                    )
                     if (sent) {
+                        bleConnection.chooseOnWall(WallChoice())
                         lastSentOnLayerBoard = false
                         advertisePrivatePlaylistProjection(climb, item)
                         markCurrentClimbProjected(key)
@@ -978,7 +987,10 @@ class SessionQueueManager(
                     // layout is skipped rather than sent to a guessed variant.
                     val variant = com.cruxcoach.domain.board.ShinyWallVariant.fromLayoutId(climb.layoutId)
                         ?: return@withLock
-                    bleConnection.sendShinyWallClimb(holds, variant)
+                    bleConnection.sendShinyWallClimb(
+                        holds, variant,
+                        shows = aloneOnWall(climb, item, holds, null, holds.mapTo(mutableSetOf()) { it.placementId }),
+                    )
                 } else {
                     val productSizeId = userPreferences.boardProductSizeId.first()
                     // Brand-scope the LED map + colours, keyed off the CLIMB's own
@@ -1002,9 +1014,13 @@ class SessionQueueManager(
                         roleColors,
                         climbUuid = climb.uuid,
                         expectedBrand = climb.brand,
+                        shows = aloneOnWall(
+                            climb, item, holds, productSizeId.toLong(), holds.mapNotNullTo(mutableSetOf()) { ledMap[it.placementId] },
+                        ),
                     )
                 }
                 if (sent) {
+                    bleConnection.chooseOnWall(WallChoice())
                     lastSentOnLayerBoard = climb.brand.supportsIndependentClimbLayers
                     advertisePrivatePlaylistProjection(climb, item)
                     markCurrentClimbProjected(key)
@@ -1016,6 +1032,20 @@ class SessionQueueManager(
             }
         }
     }
+
+    /**
+     * The queue's climb as the one that is lit from now on: it still is when the climber leaves the queue
+     * on a climb page. None on another phone's relay and for a route, as when a page sends them.
+     */
+    private fun aloneOnWall(
+        climb: com.cruxcoach.data.repository.ClimbWithStats,
+        item: QueueItem,
+        holds: List<com.cruxcoach.domain.board.BoardHold>,
+        productSizeId: Long?,
+        leds: Set<Int>,
+    ): List<WallClimb> =
+        if (bleConnection.connectedBoard?.isCruxRelay == true || !isOnePicture(climb.brand, climb.frames)) emptyList()
+        else listOfNotNull(climb.toWallClimb(item.angle, holds, productSizeId, leds))
 
     /** Keep the Nearby screen aligned with a private playlist's actual wall.
      * A saved playlist never opens the joinable session advertiser, so without
