@@ -67,7 +67,7 @@ internal class WallClimbBoard(
 
     companion object {
         fun moonBoardVariant(layoutId: Long?): MoonBoardVariant =
-            MoonBoardVariant.fromLayoutId(layoutId) ?: MoonBoardVariant.MOONBOARD_2016
+            layoutId?.let(MoonBoardVariant::fromLayoutId) ?: MoonBoardVariant.MOONBOARD_2016
 
         /** The colour byte of every hold in a picture of several climbs. */
         fun holdColors(climbs: List<WallClimb>, apiLevel: Int): Map<Int, Int> = buildMap {
