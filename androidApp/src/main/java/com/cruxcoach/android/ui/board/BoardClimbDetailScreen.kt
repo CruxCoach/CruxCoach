@@ -304,7 +304,11 @@ fun BoardClimbDetailScreen(
     if (showLayers && quantumWall == null) {
         wall?.let { shown ->
             var focus by remember { mutableStateOf(shown.dots.firstOrNull { it.lampTarget || it.onPage }?.climbUuid) }
-            ModalBottomSheet(onDismissRequest = { showLayers = false }) {
+            ModalBottomSheet(
+                onDismissRequest = { showLayers = false },
+                // Half open, four climbs hide the button that turns all off.
+                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
