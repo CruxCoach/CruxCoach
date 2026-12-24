@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -131,7 +130,7 @@ fun DevChatScreen(
                 )
             }
         } else {
-            LazyColumn(
+            MessageList(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),
@@ -210,27 +209,30 @@ private fun ChatBubble(message: UiMessage) {
                 )
             }
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(top = 2.dp)
-            ) {
-                if (isQueued) {
-                    Text(
-                        text = "\u23F3 ",
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                }
-                Text(
-                    text = if (isQueued) {
-                        stringResource(R.string.queue_pending_label)
-                    } else {
-                        formatTimestamp(message.timestamp)
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+            MessageTime(message, Modifier.padding(top = 2.dp))
         }
+    }
+}
+
+/** When [message] was sent, or that it still waits for a relay to take it. */
+@Composable
+internal fun MessageTime(message: UiMessage, modifier: Modifier = Modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        if (message.isQueued) {
+            Text(
+                text = "\u23F3 ",
+                style = MaterialTheme.typography.labelSmall
+            )
+        }
+        Text(
+            text = if (message.isQueued) {
+                stringResource(R.string.queue_pending_label)
+            } else {
+                formatTimestamp(message.timestamp)
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 

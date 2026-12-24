@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -114,7 +113,7 @@ fun MessageThreadScreen(
             )
         }
     ) { padding ->
-        LazyColumn(
+        MessageList(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
@@ -167,20 +166,22 @@ private fun OriginalMessageCard(message: UiMessage) {
                 style = MaterialTheme.typography.bodyMedium
             )
 
-            Text(
-                text = formatTimestamp(message.timestamp),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            MessageTime(message)
         }
     }
 }
 
 @Composable
-private fun ThreadBubble(message: UiMessage) {
+internal fun ThreadBubble(message: UiMessage) {
     val isSent = message.isSent
-    val bubbleColor = if (isSent) OrangeAccent else MaterialTheme.colorScheme.surfaceVariant
-    val textColor = if (isSent) {
+    // On the brand colour only once a relay has it, as in the chat.
+    val onAccent = isSent && !message.isQueued
+    val bubbleColor = when {
+        message.isQueued -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+        isSent -> OrangeAccent
+        else -> MaterialTheme.colorScheme.surfaceVariant
+    }
+    val textColor = if (onAccent) {
         MaterialTheme.colorScheme.onPrimary
     } else {
         MaterialTheme.colorScheme.onSurfaceVariant
@@ -222,16 +223,11 @@ private fun ThreadBubble(message: UiMessage) {
                     text = message.content,
                     color = textColor,
                     style = MaterialTheme.typography.bodyMedium,
-                    selectionColors = if (isSent) onAccentSelectionColors(textColor) else LocalTextSelectionColors.current
+                    selectionColors = if (onAccent) onAccentSelectionColors(textColor) else LocalTextSelectionColors.current
                 )
             }
 
-            Text(
-                text = formatTimestamp(message.timestamp),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 2.dp)
-            )
+            MessageTime(message, Modifier.padding(top = 2.dp))
         }
     }
 }

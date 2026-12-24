@@ -901,7 +901,7 @@
     <string name="crash_dialog_dont_ask_again">Remember choice</string>
     <string name="crash_viewer_title">Crash report</string>
     <string name="crash_viewer_close">Close</string>
-    <string name="crash_send_success">Crash report sent</string>
+    <string name="crash_send_success">Sending the crash report</string>
     <string name="crash_send_failure">Sending failed — report will be offered again on next launch</string>
     <string name="crash_section_title">Crash reports</string>
     <string name="crash_opt_in_label">Offer crash reports</string>
@@ -1841,7 +1841,7 @@
     <string name="devcontact_app_version">App version</string>
     <string name="devcontact_badge_bug">[BUG]</string>
     <string name="devcontact_badge_wish">[FEATURE]</string>
-    <string name="devcontact_bug_sent">Bug report sent</string>
+    <string name="devcontact_bug_sent">Sending your bug report</string>
     <string name="devcontact_bugs_empty">No bug reports sent</string>
     <string name="devcontact_category_general">General</string>
     <string name="devcontact_category_issue">Issue</string>
@@ -1852,7 +1852,7 @@
     <string name="devcontact_developer">Developer</string>
     <string name="devcontact_device">Device</string>
     <string name="devcontact_device_info">Device information</string>
-    <string name="devcontact_feature_sent">Feature request sent</string>
+    <string name="devcontact_feature_sent">Sending your feature request</string>
     <string name="devcontact_language">Language</string>
     <string name="devcontact_message">Message</string>
     <string name="devcontact_messages">Messages</string>

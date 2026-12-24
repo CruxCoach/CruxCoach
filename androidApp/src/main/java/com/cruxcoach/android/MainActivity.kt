@@ -289,23 +289,18 @@ class MainActivity : AppCompatActivity() {
                 if (showDialog && currentCrashReport != null) {
                     CrashReportDialog(
                         reportText = currentCrashReport,
-                        onSend = {
-                            sendCrashReport(currentCrashReport)
-                            true // Always "success" since we either sent or queued
-                        },
+                        onSend = { sendCrashReport(currentCrashReport) },
                         onDismiss = {
                             CruxCoachCrashHandler.deleteCrashReport(this@MainActivity)
                             showDialog = false
                         },
                         onSendResult = { success ->
-                            if (success) {
-                                Toast.makeText(
-                                    this@MainActivity,
-                                    getString(R.string.crash_send_success),
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                                showDialog = false
-                            }
+                            Toast.makeText(
+                                this@MainActivity,
+                                getString(if (success) R.string.crash_send_success else R.string.crash_send_failure),
+                                Toast.LENGTH_LONG
+                            ).show()
+                            showDialog = false
                         },
                         onRememberChoice = { optIn ->
                             scope.launch { userPreferences.setCrashReportOptIn(optIn) }
@@ -553,7 +548,8 @@ class MainActivity : AppCompatActivity() {
         return com.cruxcoach.android.util.LocalShareProtocol.isPrivateIpv4(uri.host)
     }
 
-    private suspend fun sendCrashReport(savedText: String) {
+    /** True once the report is queued for delivery; false if it could not be built, then its file stays. */
+    private suspend fun sendCrashReport(savedText: String): Boolean {
         val now = System.currentTimeMillis()
         val sender = nostrMessageSender.get()
         // A report saved by an older version can be too big for one message.
@@ -565,7 +561,7 @@ class MainActivity : AppCompatActivity() {
         // replies to this report. A failed build stores nothing; the crash
         // file stays for the next launch.
         val buildResult = sender.buildMessage(crashText, MessageType.CRASH)
-        when (buildResult) {
+        return when (buildResult) {
             is SendResult.Queued -> {
                 val eventId = buildResult.selfWrapId ?: UUID.randomUUID().toString()
                 withContext(Dispatchers.IO) {
@@ -594,11 +590,13 @@ class MainActivity : AppCompatActivity() {
                 // App-scoped delivery: a quick app exit inside the random
                 // send delay must not strand the report until next launch.
                 deliveryCoordinator.get().deliver(eventId, buildResult.eventJsons)
+                true
             }
             is SendResult.Failed -> {
                 android.util.Log.w("MainActivity", "Crash report build failed, keeping file for retry: ${buildResult.error}")
+                false
             }
-            is SendResult.Sent -> {}
+            is SendResult.Sent -> true // buildMessage never returns it.
         }
     }
 }
