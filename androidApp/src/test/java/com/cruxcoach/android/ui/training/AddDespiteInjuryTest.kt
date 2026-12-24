@@ -1,6 +1,8 @@
 package com.cruxcoach.android.ui.training
 
 import android.app.Application
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTextReplacement
 import com.cruxcoach.android.ui.training.exercises.ExerciseCatalogScreen
 import com.cruxcoach.android.ui.training.exercises.ExerciseCatalogViewModel
 import com.cruxcoach.android.ui.training.exercises.ExerciseDetailScreen
@@ -58,6 +60,22 @@ class AddDespiteInjuryTest : AthleteScreenTest() {
 
         assertTrue(service.addExercise(id, maxHang, despiteInjury = true))
         assertTrue(repo.setsFor(id).any { it.exerciseSlug == maxHang })
+    }
+
+    @Test
+    fun `typing an exercise the injury rules out says so before it is added`() {
+        // #153: the preview showed a green tick, the warning came only after "Add".
+        service.startWorkout(null, null)
+        val vm = WorkoutPlayerViewModel(service).tracked()
+        compose.waitUntil(WAIT_MS) { vm.state.value.phase == PlayerPhase.EMPTY }
+        render { WorkoutPlayerScreen({}, {}, {}, {}, viewModel = vm, learningBadge = { _, _ -> }) }
+        click("player_type")
+        waitForTag("workout_text_input")
+        compose.onNodeWithTag("workout_text_input").performTextReplacement("Max Hang 5x10s\nKlimmzüge 3x5")
+        waitForTag("workout_text_line_1")
+
+        waitForTag("workout_text_injury_0")
+        compose.onNodeWithTag("workout_text_injury_1", useUnmergedTree = true).assertDoesNotExist()
     }
 
     @Test

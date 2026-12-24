@@ -28,6 +28,7 @@
     <!-- Diese Begründungen kommen aus den Wochenzielen, auch ohne Wochenplan: Sie sagen nicht „Plan“. -->
     <string name="trv_reason_weekly">Deine Wochenziele: In diesem Bereich fehlt diese Woche noch am meisten.</string>
     <string name="trv_reason_week_full">Diese Woche hat schon fast alle Sätze davon, deshalb stehen heute weniger an.</string>
+    <string name="trv_reason_week_full_area">%1$s: Diese Woche hat schon fast alle Sätze davon, deshalb stehen heute weniger an.</string>
     <string name="trv_reason_week_climbing_ahead">Das Klettern, das du diese Woche noch planst, bringt Zug- und Rumpfarbeit, deshalb stehen heute weniger dieser Sätze an.</string>
     <string name="trv_reason_week_done">Diese Woche hat ihre Sätze für diese Trainingsart schon, deshalb heute eine lockere Einheit Mobilität. Wähl eine Trainingsart, wenn du trotzdem trainieren willst.</string>
     <string name="trv_reason_week_days_done">Deine Trainingstage für diese Woche sind geschafft, heute ist Erholung dran. Mit „Trotzdem trainieren“ bekommst du ein Training.</string>

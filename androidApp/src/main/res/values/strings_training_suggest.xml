@@ -41,4 +41,5 @@
     <string name="trsg_reason_favorites">Your favourite exercises are preferred.</string>
     <string name="trsg_reason_shortened">Shortened to fit your preferred session length.</string>
     <string name="trsg_reason_no_finger_equipment">No hangboard or pick-up block at hand – pull and push today instead of fingers.</string>
+    <string name="trsg_reason_no_fingers_injury">Your injury leaves no finger training today – pull and push instead.</string>
 </resources>
