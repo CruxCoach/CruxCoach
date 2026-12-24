@@ -3,6 +3,7 @@ import hashlib
 import http.server
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -17,13 +18,14 @@ SDK_OF_ANDROID = {"9": 28, "10": 29, "11": 30, "12": 31, "12.1": 32, "13": 33, "
 
 
 class Repository(http.server.BaseHTTPRequestHandler):
-    """A Maven repository that answers a path with 429 as often as `busy` says, or falls silent in the middle
-    of the file as often as `silent` says, then with its file."""
+    """A Maven repository that answers a path with 429 as often as `busy` says (with `retry_after` if set), or falls
+    silent in the middle of the file as often as `silent` says, then with its file."""
 
     files: dict = {}
     busy: collections.Counter = collections.Counter()
     silent: collections.Counter = collections.Counter()
     asked: collections.Counter = collections.Counter()
+    retry_after: str | None = None
     over = threading.Event()
 
     def do_GET(self):
@@ -31,6 +33,8 @@ class Repository(http.server.BaseHTTPRequestHandler):
         self.asked[name] += 1
         if self.asked[name] <= self.busy[name]:
             self.send_response(429)
+            if self.retry_after:
+                self.send_header("Retry-After", self.retry_after)
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
@@ -53,6 +57,7 @@ class FetchRobolectricTest(unittest.TestCase):
     def setUp(self):
         Repository.files, Repository.busy, Repository.asked = {}, collections.Counter(), collections.Counter()
         Repository.silent, Repository.over = collections.Counter(), threading.Event()
+        Repository.retry_after = None
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Repository)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.temp = tempfile.TemporaryDirectory()
@@ -73,15 +78,17 @@ class FetchRobolectricTest(unittest.TestCase):
             out.write(f"{version} {sha256 or hashlib.sha256(body).hexdigest()}\n")
         return self.local / "org/robolectric/android-all-instrumented" / version / name
 
-    def fetch(self, retries=2):
+    def fetch(self, retries=2, path=os.environ["PATH"]):
         return subprocess.run(
             [str(SCRIPT), str(self.list)],
             env={
                 **os.environ,
+                "PATH": path,
                 "ROBOLECTRIC_BASE_URL": f"http://127.0.0.1:{self.server.server_address[1]}",
                 "ROBOLECTRIC_LOCAL_REPO": str(self.local),
                 "ROBOLECTRIC_RETRIES": str(retries),
                 "ROBOLECTRIC_STALL_SECONDS": "2",
+                "ROBOLECTRIC_PAUSES": "0 0",
             },
             capture_output=True, text=True, timeout=60,
         )
@@ -114,6 +121,44 @@ class FetchRobolectricTest(unittest.TestCase):
         self.assertIn("::warning::", result.stdout)
         self.assertFalse(gone.exists())
         self.assertEqual(b"two", there.read_bytes())
+
+    def test_a_retry_after_of_hours_is_not_waited_for_and_the_file_asked_for_again(self):
+        jar = self.serve("1-x", b"one", busy=2)
+        gone = self.serve("2-x", b"two", busy=99)
+        Repository.retry_after = "21600"
+        started = time.monotonic()
+        result = self.fetch()
+        self.assertLess(time.monotonic() - started, 30)
+        self.assertEqual(0, result.returncode, result.stdout)
+        self.assertEqual(b"one", jar.read_bytes())
+        self.assertIn("::warning::Robolectric runtime 2-x", result.stdout)
+        self.assertEqual([], list(gone.parent.iterdir()))
+        self.assertEqual(3, Repository.asked[gone.name])
+
+    def test_a_curl_that_reports_success_without_a_file_is_no_wrong_checksum(self):
+        # What the runner's curl did after a 429 on 2026-12-24: the message, no file, exit code 0.
+        for leaves in ("", ': > "$file"; '):
+            with self.subTest(leaves=leaves):
+                self.list.write_text("")
+                version = f"1-{len(leaves)}"
+                jar = self.serve(version, b"one")
+                there = self.serve(f"2-{len(leaves)}", b"two")
+                tools = Path(self.temp.name) / f"bin{len(leaves)}"
+                tools.mkdir()
+                curl = tools / "curl"
+                curl.write_text(
+                    '#!/usr/bin/env bash\n'
+                    f'case "${{*: -1}}" in *{version}*) ;; *) exec {shutil.which("curl")} "$@";; esac\n'
+                    f'file="${{*: -2:1}}"; {leaves}echo "curl: (22) The requested URL returned error: 429" >&2\n'
+                )
+                curl.chmod(0o755)
+                result = self.fetch(path=f"{tools}:{os.environ['PATH']}")
+                self.assertEqual(0, result.returncode, result.stdout)
+                self.assertNotIn("::error::", result.stdout)
+                self.assertIn(f"::warning::Robolectric runtime {version}", result.stdout)
+                self.assertEqual(3, result.stderr.count("429"))
+                self.assertEqual([], list(jar.parent.iterdir()))
+                self.assertEqual(b"two", there.read_bytes())
 
     def test_a_wrong_checksum_fails_and_leaves_no_file(self):
         jar = self.serve("1-x", b"tampered", sha256="0" * 64)
