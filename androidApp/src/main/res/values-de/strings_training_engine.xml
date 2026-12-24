@@ -80,8 +80,8 @@
     <string name="tre_reason_block_event">Heute ist dein Termin – nur etwas Mobilität, komm frisch an.</string>
     <string name="tre_reason_block_intro">Leichter Einstieg: etwas weniger Umfang zum Reinkommen.</string>
     <string name="tre_reason_block_taper">Entlastung vor deinem Termin: weniger Umfang, die Intensität bleibt.</string>
-    <string name="tre_reason_climbing_day">Heute kletterst du meistens – gut aufwärmen, das Board ist die Haupteinheit.</string>
-    <string name="tre_reason_finger_none">Du willst kein Fingertraining ohne Wand – deine Finger trainiert das Board.</string>
+    <string name="tre_reason_climbing_day">Heute kletterst du meistens – gut aufwärmen, das Klettern ist die Haupteinheit.</string>
+    <string name="tre_reason_finger_none">Du willst kein Fingertraining ohne Wand – deine Finger trainiert das Klettern.</string>
     <string name="tre_reason_finger_rising">Deine Fingerlast steigt deutlich schneller als in deinen üblichen Wochen – heute keine maximale Fingerlast.</string>
     <string name="tre_reason_focus">Deine Schwerpunkte haben die Einheit geprägt.</string>
     <string name="tre_reason_goal_comeback">Comeback: erst leichtere Varianten, dein Niveau kommt Schritt für Schritt zurück.</string>
@@ -97,7 +97,7 @@
     <string name="tre_reason_recovery_hard">Deine letzte Klettereinheit war für dein Niveau hart – die Finger brauchen ihre Erholung, heute Zug, Druck, Beine oder Rumpf.</string>
     <string name="tre_reason_recovery_limit">Deine letzte Klettereinheit war am Limit – 48 bis 72\u00A0Stunden keine maximale Fingerlast.</string>
     <string name="tre_reason_recovery_volume">Deine letzte Klettereinheit war Volumen – Zug und Rumpf gehen heute, die Finger ruhen.</string>
-    <string name="tre_reason_skin_rising">Deine Hautlast steigt stark – heute keine maximale Fingerlast und kein Board.</string>
+    <string name="tre_reason_skin_rising">Deine Hautlast steigt stark – heute keine maximale Fingerlast und kein Klettern.</string>
     <string name="tre_struct_finger">Finger</string>
     <string name="tre_struct_shoulder">Schulter</string>
     <string name="tre_struct_skin">Haut</string>

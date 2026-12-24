@@ -26,6 +26,7 @@
     <string name="trn_everyday_physical">Physical work</string>
     <string name="trn_age_assumed">Age assumed: %1$d. Your birth year makes it more accurate.</string>
     <string name="trn_sex_assumed">No sex given: the mean of both formulas.</string>
+    <string name="trn_sex_mean">Calculated with the mean of both formulas.</string>
     <string name="trn_needs_height">The energy need needs your height.</string>
     <string name="trn_needs_weight">The energy need needs your body weight.</string>
     <string name="trn_estimate_note" formatted="false">An estimate (Mifflin-St Jeor plus everyday life and training time), often 10–15\u00A0% off. Your weight trend over a few weeks shows whether it fits.</string>

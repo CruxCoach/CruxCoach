@@ -704,7 +704,7 @@ private fun LearnedSection(state: AthleteSettingsState, viewModel: AthleteSettin
         learned.weekdays.forEach { u ->
             val day = java.time.DayOfWeek.of(u.isoDay).getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.getDefault())
             val parts = listOfNotNull(
-                u.focus?.let { focusChoiceLabel(it) },
+                u.focus?.let { com.cruxcoach.android.ui.training.today.kindLabel(it, com.cruxcoach.android.ui.training.today.climbsOnlyOffBoards(state.profile.coach)) },
                 u.minutes?.let { stringResource(R.string.trt_duration_value, it) },
             )
             row(day, parts.joinToString(" · "), "learned_day_${u.isoDay}") { viewModel.forgetWeekday(u.isoDay) }
@@ -779,15 +779,6 @@ private fun LearnedSection(state: AthleteSettingsState, viewModel: AthleteSettin
         )
     }
 }
-
-@Composable
-private fun focusChoiceLabel(focus: com.cruxcoach.athlete.logic.SuggestionFocus): String = stringResource(when (focus) {
-    com.cruxcoach.athlete.logic.SuggestionFocus.FINGER_STRENGTH -> R.string.trt_kind_finger
-    com.cruxcoach.athlete.logic.SuggestionFocus.PULL_PUSH -> R.string.trt_kind_pull_push
-    com.cruxcoach.athlete.logic.SuggestionFocus.LEGS_CORE -> R.string.trt_kind_legs_core
-    com.cruxcoach.athlete.logic.SuggestionFocus.BOARD_DAY -> R.string.trt_kind_board
-    else -> R.string.trt_kind_mobility
-})
 
 @Composable
 private fun Stepper(label: String, tag: String, onMinus: () -> Unit, onPlus: () -> Unit) {

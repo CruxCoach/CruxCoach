@@ -240,6 +240,7 @@ fun WeekDaySheet(
     onLogClimbing: () -> Unit,
     onOpenHistory: () -> Unit,
     onPlanDays: (() -> Unit)? = null,
+    catalog: com.cruxcoach.athlete.catalog.ExerciseCatalog = com.cruxcoach.athlete.catalog.ExerciseCatalog.EMPTY,
 ) {
     val isToday = cell.date == today
     val past = cell.date < today
@@ -263,7 +264,7 @@ fun WeekDaySheet(
                     style = MaterialTheme.typography.bodyMedium)
             }
             cell.workouts.forEach { w ->
-                Text("• " + com.cruxcoach.android.ui.training.workout.workoutTitle(w) +
+                Text("• " + com.cruxcoach.android.ui.training.workout.workoutTitle(w, catalog) +
                     (w.durationMinutes?.let { " · " + pluralStringResource(R.plurals.trt_minutes, it, it) } ?: ""),
                     style = MaterialTheme.typography.bodyMedium)
             }

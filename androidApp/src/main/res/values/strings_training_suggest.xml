@@ -12,6 +12,7 @@
 
     <string name="trsg_focus_planned">Your planned workout</string>
     <string name="trsg_focus_board">Board day with warm-up</string>
+    <string name="trsg_focus_climbing">Climbing day with warm-up</string>
     <string name="trsg_focus_finger">Finger strength</string>
     <string name="trsg_focus_pull_push">Pull &amp; push</string>
     <string name="trsg_focus_legs_core">Legs &amp; core</string>
@@ -26,8 +27,8 @@
     <string name="trsg_reason_week_plan_rest">Week plan: rest day. Light mobility is optional.</string>
     <string name="trsg_reason_plan_filtered">Exercises that load your injury were taken out of the planned workout.</string>
     <string name="trsg_reason_plan_replaced">The planned training would load your injury too much – here is an alternative.</string>
-    <string name="trsg_reason_board_skipped">The board is not a good idea today – an off-wall session instead.</string>
-    <string name="trsg_reason_board_light">A light board session today: the fingers are still recovering, so easy volume instead of limit moves.</string>
+    <string name="trsg_reason_board_skipped">Climbing is not a good idea today – an off-wall session instead.</string>
+    <string name="trsg_reason_board_light">Climb easy today: the fingers are still recovering, so easy volume instead of limit moves.</string>
     <string name="trsg_reason_hard_tomorrow">A hard climbing day tomorrow – the fingers stay fresh for it today.</string>
     <string name="trsg_reason_injury">Climbing is paused: only exercises that spare the injury, one-sided work on the healthy side.</string>
     <string name="trsg_reason_fingers_loaded">Your fingers were loaded in the last 48\u00A0hours – today pull, push, legs or core.</string>
