@@ -95,7 +95,7 @@ object YearReviewComputer {
             sessionMinutes = (sessions.sumOf { it.activeSeconds.coerceAtLeast(0) } / 60).toInt(),
             tries = rows.sumOf { it.tries },
             sends = sends.size,
-            problems = rows.map { it.entry.boardBrand to it.entry.climbUuid }.toSet().size,
+            problems = rows.map { it.problem }.toSet().size,
             firstSends = firstSends.size,
             flashes = firstSends.count { it.isFlash },
         )
