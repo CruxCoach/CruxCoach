@@ -194,6 +194,14 @@ class PersonalBoardRepositoryImpl(
         return out
     }
 
+    override fun getUserTriedClimbAngles(): Map<String, Set<Int>> {
+        val out = HashMap<String, MutableSet<Int>>()
+        database.bidsQueries.getAllBidClimbKeys().executeAsList().forEach { row ->
+            out.getOrPut(row.climb_uuid) { HashSet() }.add(row.angle.toInt())
+        }
+        return out
+    }
+
     override fun getUserLastClimbedAtAngle(angle: Long): Map<String, String> {
         val out = HashMap<String, String>()
         fun note(climbUuid: String, at: String?) {
