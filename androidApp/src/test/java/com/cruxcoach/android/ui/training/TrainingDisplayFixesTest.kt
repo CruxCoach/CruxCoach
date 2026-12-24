@@ -7,6 +7,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
@@ -25,6 +26,8 @@ import com.cruxcoach.android.R
 import com.cruxcoach.android.ui.training.athlete.InjuriesScreen
 import com.cruxcoach.android.ui.training.athlete.InjuriesViewModel
 import com.cruxcoach.android.ui.training.common.WeightSheet
+import com.cruxcoach.android.ui.training.exercises.ExerciseDetailScreen
+import com.cruxcoach.android.ui.training.exercises.ExerciseDetailViewModel
 import com.cruxcoach.android.ui.training.player.PlayerPhase
 import com.cruxcoach.android.ui.training.player.WorkoutPlayerViewModel
 import com.cruxcoach.android.ui.training.stats.StatsHubViewModel
@@ -199,5 +202,25 @@ class TrainingDisplayFixesTest : AthleteScreenTest() {
         val text = layouts.single()
         assertEquals(1, text.lineCount)
         assertFalse(text.isLineEllipsized(0), "cut off at ${text.layoutInput.style.fontSize}")
+    }
+
+    @Test
+    @Config(qualifiers = "de-w360dp-h640dp")
+    fun `an exercise name the bar cuts off stands whole on its page`() {
+        val slug = "finger.recruitment_pulls"
+        val vm = loaded(ExerciseDetailViewModel(service).also { it.load(slug) })
+        atLargestFont { ExerciseDetailScreen(slug, {}, {}, {}, viewModel = vm) }
+        waitForTag("exercise_detail_name")
+        compose.onNodeWithTag("exercise_detail_name").assertTextContains("Aktivierungszüge am Hangboard").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "de-w360dp-h480dp")
+    fun `an exercise name that fits the bar is not repeated`() {
+        val slug = "finger.max_hang"
+        val vm = loaded(ExerciseDetailViewModel(service).also { it.load(slug) })
+        render { ExerciseDetailScreen(slug, {}, {}, {}, viewModel = vm) }
+        waitForTag("exercise_detail_bodymap")
+        compose.onNodeWithTag("exercise_detail_name").assertDoesNotExist()
     }
 }

@@ -23,6 +23,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -218,6 +220,7 @@ fun ExerciseDetailScreen(
     val anywayText = stringResource(R.string.trwo_add_anyway)
     val def = state.definition
     val title = def?.name(language).orEmpty()
+    var titleCut by remember { mutableStateOf(false) }
     // The snackbar runs in its own scope: consuming the event restarts the effect below, which would cancel it.
     val snackbarScope = rememberCoroutineScope()
 
@@ -237,6 +240,7 @@ fun ExerciseDetailScreen(
     TrainingScaffold(
         title = def?.name(language) ?: stringResource(R.string.tr_nav_exercises),
         onBack = onBack,
+        onTitleCut = { titleCut = it },
         snackbarHost = { TrainingSnackbarHost(snackbar) },
         actions = {
             if (def != null) {
@@ -294,7 +298,7 @@ fun ExerciseDetailScreen(
                     Modifier.weight(1f).fillMaxWidth().testTag("exercise_detail_list"),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 ) {
-                    item { Header(def, language) }
+                    item { Header(def, language, showName = titleCut) }
                     item { VisualHeader(def) }
                     if (state.excluded) item {
                         AssistChip(onClick = viewModel::toggleExcluded, label = { Text(stringResource(R.string.tre_excluded_info)) },
@@ -353,9 +357,14 @@ fun ExerciseDetailScreen(
 }
 
 @Composable
-private fun Header(def: ExerciseDefinition, language: String) {
+private fun Header(def: ExerciseDefinition, language: String, showName: Boolean) {
     val text = def.text(language)
     Column(Modifier.fillMaxWidth()) {
+        // Only where the bar had to cut it off: a long name at a large font stood nowhere on the page.
+        if (showName) {
+            Text(def.name(language), style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(bottom = 4.dp).semantics { heading() }.testTag("exercise_detail_name"))
+        }
         if (text.aliases.isNotEmpty()) {
             Text(text.aliases.joinToString(" · "), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)

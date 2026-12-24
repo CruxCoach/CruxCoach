@@ -936,7 +936,7 @@
     <string name="payment_kofi_title">Ko-fi</string>
     <string name="payment_kofi_desc">Klassisch mit Karte/PayPal</string>
     <string name="payment_amount_title">Betrag wählen:</string>
-    <string name="payment_custom_amount">Eigener Betrag (Sats)</string>
+    <string name="payment_custom_amount">Eigener Betrag</string>
     <string name="payment_message_hint">Nachricht (optional)</string>
     <string name="payment_send">Geschenk senden</string>
     <string name="payment_sending">Geschenk wird gesendet\u2026</string>
