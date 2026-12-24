@@ -8,11 +8,11 @@ import com.cruxcoach.android.ui.training.athlete.comeback.sessionFrequency
 import com.cruxcoach.android.ui.training.today.climbsOnlyOffBoards
 import com.cruxcoach.android.ui.training.today.kindLabel
 import com.cruxcoach.android.ui.training.workout.StoredTitles
-import com.cruxcoach.athlete.logic.ComebackSessionKind
 import com.cruxcoach.athlete.logic.SessionSpec
 import com.cruxcoach.athlete.logic.SuggestionFocus
 import com.cruxcoach.athlete.model.ClimbingContext
 import com.cruxcoach.athlete.model.CoachProfile
+import com.cruxcoach.athlete.model.ComebackSessionKind
 import com.cruxcoach.athlete.model.InjuryRegion
 import com.cruxcoach.athlete.model.InjurySide
 import org.junit.Assert.assertEquals
