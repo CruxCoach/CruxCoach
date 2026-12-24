@@ -109,6 +109,11 @@ makers' apps count them.
 - After a CSV or Excel export the message counts only what is in the file. Training, body and nutrition
   data are in the JSON backup only.
 
+## Known issue
+- "Share offline" with very many catalogues can end the app on a phone with little memory while it gets
+  ready: seen with eight catalogues on a phone with 3 GB. With two it works. Nothing is lost. This is so since
+  0.2.1.
+
 ## Compatibility
 CruxCoach 0.2.6 requires Android 9 or newer, like 0.2.5, and works without Google services. It
 updates 0.2.5 in place, and backups from 0.2.5 restore in 0.2.6. The community asks for no new
