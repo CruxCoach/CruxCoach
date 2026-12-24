@@ -1,6 +1,7 @@
 package com.cruxcoach.android.ui.bodystat
 
 import android.content.Context
+import android.content.res.Resources
 import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
@@ -13,7 +14,6 @@ import com.cruxcoach.data.CruxCoachBackup
 import com.cruxcoach.data.CruxCoachBackup.Category
 import com.cruxcoach.data.TransactionRunner
 import com.cruxcoach.data.repository.*
-import com.cruxcoach.util.DateTimeUtil
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +25,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.time.OffsetDateTime
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import javax.inject.Inject
 
 enum class DataExchangeFormat { JSON, CSV_ZIP, EXCEL }
@@ -118,6 +121,16 @@ data class DataExchangeState(
 internal val DataExchangeState.writtenCategories: Set<Category>
     get() = exportCategories.intersect(categoriesFor(exportFormat))
 
+/** What the app says after writing a file: "3 categories exported (128 entries)". */
+internal fun exportedMessage(resources: Resources, categories: Int, entries: Int?): String {
+    val exported = resources.getQuantityString(R.plurals.export_categories_exported, categories, categories)
+    return if (entries == null) exported else "$exported (${resources.getQuantityString(R.plurals.export_entries, entries, entries)})"
+}
+
+/** The time of an export with its offset, so that another phone or program reads the same moment. */
+internal fun exportTime(now: OffsetDateTime = OffsetDateTime.now()): String =
+    now.truncatedTo(ChronoUnit.SECONDS).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+
 data class ExportShare(val uri: Uri, val mimeType: String)
 
 @HiltViewModel
@@ -201,9 +214,7 @@ class DataExchangeViewModel @Inject constructor(
                         } ?: throw Exception(context.getString(R.string.error_cannot_open_file))
                     }
                 }
-                val count = s.writtenCategories.size
-                val label = context.resources.getQuantityString(R.plurals.export_categories_exported, count, count) +
-                    trainingMissingNote(export)
+                val label = exportedMessage(context.resources, s.writtenCategories.size, export.entries) + trainingMissingNote(export)
                 _state.update { it.copy(isExporting = false, message = label) }
             } catch (e: Exception) {
                 _state.update { it.copy(isExporting = false, error = context.getString(R.string.error_export_failed, e.message ?: "")) }
@@ -248,8 +259,11 @@ class DataExchangeViewModel @Inject constructor(
         _state.update { it.copy(pendingShare = null) }
     }
 
-    /** An export file; [trainingMissing] = its training, body and nutrition part could not be read. */
-    private class ExportBytes(val bytes: ByteArray, val trainingMissing: Boolean)
+    /**
+     * An export file with its number of [entries], null when they could not be counted;
+     * [trainingMissing] = its training, body and nutrition part could not be read.
+     */
+    private class ExportBytes(val bytes: ByteArray, val entries: Int?, val trainingMissing: Boolean)
 
     private fun trainingMissingNote(export: ExportBytes): String =
         if (export.trainingMissing) " " + context.getString(R.string.export_training_part_missing) else ""
@@ -280,7 +294,7 @@ class DataExchangeViewModel @Inject constructor(
             planRepository = planRepository,
             personalBoardRepo = personalBoardRepo,
             boardRepository = boardRepository,
-            exportedAt = DateTimeUtil.nowIso(),
+            exportedAt = exportTime(),
             nostrPubkey = nostrSigner.getPublicKeyHex(),
             athleteSnapshot = readAthlete,
         )
@@ -295,7 +309,9 @@ class DataExchangeViewModel @Inject constructor(
                 state.exportCategories.withBundledClimbNotes(),
             )
         }
-        return ExportBytes(bytes, trainingMissing)
+        // The file is written either way; a count that fails must not end the export.
+        val entries = runCatching { CruxCoachBackup.preview(json).entries(state.writtenCategories) }.getOrNull()
+        return ExportBytes(bytes, entries, trainingMissing)
     }
 
     /** Suggested filename for the selected CruxCoach export format. */

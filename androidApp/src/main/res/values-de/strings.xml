@@ -1959,6 +1959,10 @@
         <item quantity="one">%d Kategorie exportiert</item>
         <item quantity="other">%d Kategorien exportiert</item>
     </plurals>
+    <plurals name="export_entries">
+        <item quantity="one">%d Eintrag</item>
+        <item quantity="other">%d Einträge</item>
+    </plurals>
     <string name="export_category_profile">Profil &amp; Einstellungen</string>
     <string name="export_category_assessments">Fitness-Assessments</string>
     <string name="export_category_body_stats">Körperdaten</string>

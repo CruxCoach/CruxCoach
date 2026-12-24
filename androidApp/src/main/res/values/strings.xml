@@ -1918,6 +1918,10 @@
         <item quantity="one">%d category exported</item>
         <item quantity="other">%d categories exported</item>
     </plurals>
+    <plurals name="export_entries">
+        <item quantity="one">%d entry</item>
+        <item quantity="other">%d entries</item>
+    </plurals>
     <string name="export_category_profile">Profile &amp; settings</string>
     <string name="export_category_assessments">Fitness assessments</string>
     <string name="export_category_body_stats">Body stats</string>

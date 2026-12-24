@@ -66,6 +66,20 @@ class CruxCoachBackupPreviewTest {
         assertEquals(setOf(CruxCoachBackup.Category.BODY_STATS), p.detectedCategories())
     }
 
+    // ── ImportPreview.entries (pure) ───────────────────────────────
+
+    @Test
+    fun `entries adds up the chosen categories only`() {
+        val p = CruxCoachBackup.ImportPreview(
+            bodyStats = 2, athleteBodyRows = 3, boardAscents = 40, boardBids = 7, climbLists = 5, climbNotes = 11, healthRows = 13,
+        )
+        val category = CruxCoachBackup.Category
+        assertEquals(0, p.entries(emptySet()))
+        assertEquals(47, p.entries(setOf(category.BOARD_LOGBOOK)))
+        assertEquals(57, p.entries(setOf(category.BOARD_LOGBOOK, category.CLIMB_LISTS, category.BODY_STATS)))
+        assertEquals(0, p.entries(setOf(category.OWN_CLIMBS)))
+    }
+
     // ── ImportPreview.summaryLine (pure, user-facing strings) ──────
 
     @Test
