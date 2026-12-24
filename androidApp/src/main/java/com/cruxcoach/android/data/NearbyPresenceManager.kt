@@ -1,8 +1,11 @@
 package com.cruxcoach.android.data
 
 import android.util.Log
+import androidx.lifecycle.Lifecycle
+import com.cruxcoach.android.ble.ConnectionState
 import com.cruxcoach.android.ble.NearbyClimb
 import com.cruxcoach.android.ble.NearbyClimbScanner
+import com.cruxcoach.android.ble.NearbyScanUse
 import com.cruxcoach.android.util.PerfLogger
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -13,8 +16,10 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -42,6 +47,9 @@ class NearbyPresenceManager(
     climbChanges: Flow<Unit>,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
     private val lookupDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    /** Whether the app is on screen. */
+    private val appState: StateFlow<Lifecycle.State> = MutableStateFlow(Lifecycle.State.RESUMED),
+    private val boardLink: StateFlow<ConnectionState> = MutableStateFlow(ConnectionState.DISCONNECTED),
 ) {
     private val _climbs = MutableStateFlow<List<NearbyClimb>>(emptyList())
     val climbs: StateFlow<List<NearbyClimb>> = _climbs.asStateFlow()
@@ -57,8 +65,37 @@ class NearbyPresenceManager(
     private val unknown = mutableSetOf<ClimbAtAngle>()
     private val lookups = Mutex()
 
+    /**
+     * Off screen nobody sees who is nearby, and the search takes as much battery as the radio can
+     * use. A shared session still needs it to find its host again, a board of ours to notice that
+     * another phone lit something there.
+     */
+    private fun scanUse(app: Lifecycle.State, link: ConnectionState, queue: SessionQueueState): NearbyScanUse = when {
+        app.isAtLeast(Lifecycle.State.STARTED) -> NearbyScanUse.FULL
+        queue.role == SessionRole.PARTICIPANT ||
+            queue.role == SessionRole.HOST && queue.visibility == SessionVisibility.JOINABLE -> NearbyScanUse.FULL
+        link != ConnectionState.DISCONNECTED -> NearbyScanUse.LOW
+        else -> NearbyScanUse.OFF
+    }
+
     init {
         PerfLogger.log("📡 NearbyPresenceManager.init — starting BLE scan")
+        var current = NearbyScanUse.FULL
+        fun scanFor(use: NearbyScanUse) {
+            if (use != current) nearbyClimbScanner.setUse(use)
+            current = use
+        }
+        // Android also starts the app off screen, for a sync or a reminder.
+        scanFor(scanUse(appState.value, boardLink.value, sessionQueueManager.state.value))
+        scope.launch {
+            combine(appState, boardLink, sessionQueueManager.state) { app, link, queue -> scanUse(app, link, queue) }
+                .distinctUntilChanged()
+                .collectLatest { use ->
+                    // A look at another app is not worth a new scan: Android takes only a few of them.
+                    if (use != NearbyScanUse.FULL && use != current) delay(LEAVE_MS)
+                    scanFor(use)
+                }
+        }
         nearbyClimbScanner.startScan()
         Log.d(TAG, "Scanner autostart requested")
 
@@ -141,5 +178,6 @@ class NearbyPresenceManager(
         /** A running sync writes climb after climb; the banner needs no more than one look a second. */
         const val CHANGE_PAUSE_MS = 1_000L
         const val UNKNOWN_PAUSE_MS = 30_000L
+        const val LEAVE_MS = 5_000L
     }
 }

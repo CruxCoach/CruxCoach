@@ -181,11 +181,19 @@ class BoardBrowserFilterCombinationsTest {
         personal.markAttempted("name")
         personal.markSent("hold")
         personal.markSent("neither", angle = 25)
+        personal.markAttempted("name+hold", angle = 30)
         val viewModel = viewModel()
         viewModel.awaitClimbs("name+hold", "name", "hold", "neither")
         assertEquals(ClimbLogStatus.Attempted, viewModel.badge("name"))
         assertEquals(ClimbLogStatus.Sent, viewModel.badge("hold"))
         assertEquals(ClimbLogStatus.SentElsewhere(listOf(25), listOf(25)), viewModel.badge("neither"))
+        assertEquals(ClimbLogStatus.TriedElsewhere(listOf(30), listOf(30)), viewModel.badge("name+hold"))
+        settle()
+
+        personal.attemptedLogs.removeAll { it.second == 30L }
+        viewModel.refreshBoardData()
+        await("the badge of the other angle to go") { viewModel.badge("name+hold") == null }
+        assertEquals(ClimbLogStatus.Attempted, viewModel.badge("name"))
         settle()
 
         personal.attemptedLogs.clear()

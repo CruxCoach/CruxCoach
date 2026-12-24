@@ -84,7 +84,8 @@ import kotlin.random.Random
  * screen and state with a synthetic wall into `CRUXCOACH_UI_REVIEW_DIR`, each
  * in dark and light at font scale 1.0 and in dark at 2.0. The subclasses set
  * the language and the width (English and German at 411 dp, German at 320 dp).
- * Skipped unless that variable is set, so CI pays nothing.
+ * Skipped unless that variable is set, so CI pays nothing. The mocks are lazy for that reason: a skipped test
+ * is still constructed, and stubbing mocks there failed at times (a NullPointerException in the constructor).
  */
 abstract class SprayWallUiReview(private val variant: String) {
     @get:Rule val compose = createComposeRule()
@@ -106,18 +107,24 @@ abstract class SprayWallUiReview(private val variant: String) {
     private val lastOutcome = MutableStateFlow<SprayWallPublisher.Outcome?>(null)
     /** The walls being withdrawn (true: deleted afterwards), as the publisher reports them. */
     private val withdrawing = MutableStateFlow<Map<String, Boolean>>(emptyMap())
-    private val publisher = mockk<SprayWallPublisher>(relaxed = true).also {
-        every { it.last } returns lastOutcome
-        every { it.withdrawing } returns withdrawing
-        every { it.hasIdentity() } returns true
+    private val publisher by lazy {
+        mockk<SprayWallPublisher>(relaxed = true).also {
+            every { it.last } returns lastOutcome
+            every { it.withdrawing } returns withdrawing
+            every { it.hasIdentity() } returns true
+        }
     }
-    private val fetcher = mockk<SprayWallFetcher>(relaxed = true)
-    private val zones = mockk<IntensityZoneManager>().also {
-        every { it.zones } returns MutableStateFlow(IntensityZoneEngine.computeFallbackZones(null))
+    private val fetcher by lazy { mockk<SprayWallFetcher>(relaxed = true) }
+    private val zones by lazy {
+        mockk<IntensityZoneManager>().also {
+            every { it.zones } returns MutableStateFlow(IntensityZoneEngine.computeFallbackZones(null))
+        }
     }
     // Owners have account names, as most people who share a wall will.
-    private val profiles = mockk<NostrProfileManager>().also {
-        coEvery { it.getProfile(any()) } answers { NostrProfileData(pubkey = firstArg(), displayName = "Mara K.", lightningAddress = null, pictureUrl = null) }
+    private val profiles by lazy {
+        mockk<NostrProfileManager>().also {
+            coEvery { it.getProfile(any()) } answers { NostrProfileData(pubkey = firstArg(), displayName = "Mara K.", lightningAddress = null, pictureUrl = null) }
+        }
     }
     private val venueSource by lazy { mockk<SprayVenueSource>().also { coEvery { it.venues() } returns venues } }
 

@@ -287,13 +287,29 @@ class SprayWallDetailsViewModel @Inject constructor(
     }
 
     /** A withdrawal the relays took part of: tries the rest again; done, the wall is private. */
-    fun withdrawAgain() {
+    fun withdrawAgain() = finishWithdrawing(delete = false, leavePhotos = false)
+
+    /**
+     * After [SprayWithdrawal.PHOTOS_LEFT], with the warning read: what that try was for (making the wall private, or
+     * deleting it) goes ahead although a photo can stay on its server.
+     */
+    fun withdrawAnyway() {
+        val failure = _state.value.withdrawFailed ?: return
+        dismissWithdrawFailure()
+        finishWithdrawing(delete = failure.deleting, leavePhotos = true)
+    }
+
+    private fun finishWithdrawing(delete: Boolean, leavePhotos: Boolean) {
         if (_state.value.saving || _state.value.withdrawing) return
-        _state.update { it.copy(saving = true) }
+        _state.update { it.copy(saving = true, deleteAsked = delete) }
         viewModelScope.launch {
-            val result = withdraw()
+            val result = withdraw(delete = delete, leavePhotos = leavePhotos)
             if (result != SprayWithdrawal.DONE) {
-                failed(result, deleting = false, keptEdits = false)
+                failed(result, deleting = delete, keptEdits = false)
+                return@launch
+            }
+            if (delete) {
+                _events.emit(SprayWallDetailsEvent.Deleted)
                 return@launch
             }
             wallRead.withLock {
@@ -315,7 +331,8 @@ class SprayWallDetailsViewModel @Inject constructor(
     private suspend fun withdraw(
         before: suspend () -> Unit = {},
         delete: Boolean = false,
-    ): SprayWithdrawal = publisher.withdrawWall(wallId, before, delete)
+        leavePhotos: Boolean = false,
+    ): SprayWithdrawal = publisher.withdrawWall(wallId, before, delete, leavePhotos)
 
     /**
      * The screen says why the withdrawal did not work; the wall stays public (and may now be withdrawn in part, the
@@ -494,6 +511,7 @@ fun SprayWallDetailsScreen(
     }
     state.withdrawFailed?.let { failure ->
         val reason = withdrawFailureReason(failure.reason, failure.started)
+        val anyway = failure.reason == SprayWithdrawal.PHOTOS_LEFT
         SprayConfirmDialog(
             title = stringResource(
                 when {
@@ -504,13 +522,20 @@ fun SprayWallDetailsScreen(
             ),
             text = buildString {
                 append(reason)
-                if (failure.deleting) append(" ").append(stringResource(R.string.spray_delete_failed_note))
+                if (failure.deleting && !anyway) append(" ").append(stringResource(R.string.spray_delete_failed_note))
                 if (failure.keptEdits) append(" ").append(stringResource(R.string.spray_withdraw_failed_kept_edits))
+                if (anyway) append("\n\n").append(stringResource(R.string.spray_withdraw_anyway_text))
             },
-            confirmLabel = stringResource(R.string.action_ok),
-            onConfirm = viewModel::dismissWithdrawFailure,
+            confirmLabel = stringResource(
+                when {
+                    !anyway -> R.string.action_ok
+                    failure.deleting -> R.string.spray_delete_anyway
+                    else -> R.string.spray_withdraw_anyway
+                },
+            ),
+            onConfirm = if (anyway) viewModel::withdrawAnyway else viewModel::dismissWithdrawFailure,
             onDismiss = viewModel::dismissWithdrawFailure,
-            dismissLabel = null,
+            dismissLabel = if (anyway) stringResource(R.string.action_close) else null,
         )
     }
     if (confirmLeave) {

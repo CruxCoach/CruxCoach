@@ -153,6 +153,22 @@ class SprayWallDeleteTextTest {
     }
 
     @Test
+    fun `a photo that cannot be deleted offers to delete the wall anyway, with the warning`() {
+        coEvery { publisher.withdrawWall(ID, any(), any(), leavePhotos = true) } returns SprayWithdrawal.DONE
+        show()
+        delete()
+        withdrawal.complete(SprayWithdrawal.PHOTOS_LEFT)
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Das Foto kann dann auf diesem Server bleiben", substring = true).assertExists()
+        compose.onNodeWithTag("spray_confirm").assert(hasText("Trotzdem löschen"))
+        click("spray_confirm")
+        compose.waitForIdle()
+        coVerify(exactly = 1) { publisher.withdrawWall(ID, any(), delete = true, leavePhotos = true) }
+        assertEquals(1, deleted)
+    }
+
+    @Test
     fun `deleting a wall with an unfinished withdrawal says so on its card`() {
         stored = stored!!.copy(withdrawStarted = 1L)
         show()

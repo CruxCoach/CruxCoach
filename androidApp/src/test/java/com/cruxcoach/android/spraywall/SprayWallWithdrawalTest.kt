@@ -115,6 +115,41 @@ class SprayWallWithdrawalTest {
     }
 
     @Test
+    fun `going ahead without the photos turns the wall private and forgets them`() = runTest {
+        val id = publishedWall()
+        photoResult = SprayWallWithdrawal.PhotoDeletion.LEFT
+        assertEquals(SprayWithdrawal.PHOTOS_LEFT, withdrawal.run(ME, id))
+        deleted.clear()
+
+        assertEquals(SprayWithdrawal.DONE, withdrawal.run(ME, id, leavePhotos = true))
+
+        assertEquals(1, deleted.size, "the server is asked once more")
+        val wall = repository.wall(id)!!
+        assertEquals(SprayWallVisibility.PRIVATE, wall.visibility)
+        assertNull(wall.publishedVersion)
+        assertNull(wall.withdrawStarted)
+        assertNull(wall.current.photoSha256)
+    }
+
+    @Test
+    fun `going ahead without the photos also accepts a declined photo deletion`() = runTest {
+        val id = publishedWall()
+        photoResult = SprayWallWithdrawal.PhotoDeletion.NOT_AUTHORISED
+
+        assertEquals(SprayWithdrawal.DONE, withdrawal.run(ME, id, leavePhotos = true))
+        assertEquals(SprayWallVisibility.PRIVATE, repository.wall(id)!!.visibility)
+    }
+
+    @Test
+    fun `going ahead without the photos still needs a relay to take the wall back`() = runTest {
+        val id = publishedWall()
+        relaysTaking = 0
+
+        assertEquals(SprayWithdrawal.NOT_CONFIRMED, withdrawal.run(ME, id, leavePhotos = true))
+        assertStillPublic(id)
+    }
+
+    @Test
     fun `a failing or declining signer is reported, not thrown`() = runTest {
         val id = publishedWall()
         signing = { throw IllegalStateException("No activity to launch from.") }

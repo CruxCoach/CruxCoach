@@ -51,6 +51,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -195,11 +196,16 @@ class SprayWallViewModel @Inject constructor(
     }
 
     /** A withdrawal the relays took part of: tries the rest again; done, the wall turns private. */
-    fun withdrawAgain() {
+    fun withdrawAgain() = withdraw(leavePhotos = false)
+
+    /** After a photo could not be deleted, with the warning read: the wall turns private although it can stay there. */
+    fun withdrawAnyway() = withdraw(leavePhotos = true)
+
+    private fun withdraw(leavePhotos: Boolean) {
         if (_state.value.withdrawing || wallId in publisher.withdrawing.value) return
         _state.update { it.copy(withdrawing = true, withdrawFailed = null) }
         viewModelScope.launch {
-            val result = publisher.withdrawWall(wallId)
+            val result = publisher.withdrawWall(wallId, leavePhotos = leavePhotos)
             _state.update { it.copy(withdrawFailed = result.takeIf { r -> r != SprayWithdrawal.DONE }) }
         }
     }
@@ -286,6 +292,7 @@ fun SprayWallScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     var menuOpen by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf(false) }
+    var confirmAnyway by remember { mutableStateOf(false) }
     val wall = state.wall
     val hasHolds = state.holdsOnWall.isNotEmpty()
     Scaffold(
@@ -387,6 +394,11 @@ fun SprayWallScreen(
                         state.withdrawFailed?.let {
                             Text(withdrawFailureReason(it, started = true), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                         }
+                        if (state.withdrawFailed == SprayWithdrawal.PHOTOS_LEFT && !state.withdrawing) {
+                            TextButton(onClick = { confirmAnyway = true }, modifier = Modifier.testTag("spray_withdraw_anyway")) {
+                                Text(stringResource(R.string.spray_withdraw_anyway))
+                            }
+                        }
                     }
                 }
             }
@@ -446,6 +458,15 @@ fun SprayWallScreen(
                 ClimbRow(row, state.gradeScale, state.zones) { onOpenClimb(row.climb.uuid) }
             }
         }
+    }
+    if (confirmAnyway) {
+        SprayConfirmDialog(
+            title = stringResource(R.string.spray_withdraw_unfinished_title),
+            text = stringResource(R.string.spray_withdraw_anyway_text),
+            confirmLabel = stringResource(R.string.spray_withdraw_anyway),
+            onConfirm = { confirmAnyway = false; viewModel.withdrawAnyway() },
+            onDismiss = { confirmAnyway = false },
+        )
     }
     if (confirmRemove) {
         SprayConfirmDialog(
