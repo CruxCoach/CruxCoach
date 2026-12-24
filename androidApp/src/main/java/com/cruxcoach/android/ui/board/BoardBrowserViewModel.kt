@@ -737,6 +737,10 @@ class BoardBrowserViewModel @Inject constructor(
     private var refreshJob: Job? = null
     /** A board switch is on screen ([showPendingBoard]) but its catalogue angles are not read yet. */
     private var boardSwitchPending = false
+
+    /** The product size id whose rows were last looked up, found or not. */
+    @Volatile
+    private var boardSizeReadFor: Int? = null
     /** Board + catalogue revision the missing angle chips were last read for, so a board whose catalogue
      *  has no angles for its layout is not asked again on every refresh. */
     private var catalogueAnglesReadFor: String? = null
@@ -1148,7 +1152,10 @@ class BoardBrowserViewModel @Inject constructor(
                 // board_images rows — the Kilter-only lookups below would just
                 // return empty. Skip them entirely for a MoonBoard board.
                 val isMoonBoard = !BoardBrand.fromWire(prefBoardBrand).usesAuroraPlacements
-                val needsBoardReload = _state.value.boardSize == null || _state.value.boardSize!!.id.toInt() != prefSizeId
+                // A board can have no size to load (every MoonBoard). That is no reason to load it again on each
+                // return: only a catalogue change (force) can bring the missing row.
+                val sizeLoaded = boardSizeReadFor == prefSizeId && !(force && _state.value.boardSize == null)
+                val needsBoardReload = !sizeLoaded
                     || _state.value.filter.layoutId != prefLayoutId
                     || _state.value.filter.boardBrand != prefBoardBrand
                 if (needsBoardReload) {
@@ -1221,6 +1228,7 @@ class BoardBrowserViewModel @Inject constructor(
                         _state.update { it.copy(placements = placements) }
                         PerfLogger.milestone("BoardBrowserVM placements loaded (${placements.size})")
                     }
+                    boardSizeReadFor = prefSizeId
                     if (needsBoardReload && !isMoonBoard) {
                         val boardSize = PerfLogger.traceQuery("getProductSize") {
                             boardRepository.getProductSize(prefSizeId, prefBoardBrand)

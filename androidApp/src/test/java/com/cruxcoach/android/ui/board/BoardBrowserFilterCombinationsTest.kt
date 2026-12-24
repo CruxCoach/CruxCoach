@@ -62,14 +62,14 @@ class BoardBrowserFilterCombinationsTest {
     private var boardSeshClimbs = emptyList<ClimbWithStats>()
     private var aliases = emptyMap<String, String>()
     private val searches = AtomicInteger()
+    private var hasSize = true
 
     /** The whole-set queries as in SQL: rows without frames, at any angle, with or without a grade. */
     private val repository = object : BoardRepository by fake {
         override fun hasAnyClimbs() = true
         override fun hasClimbsForBrand(boardBrand: String) = true
-        /** Without a size every return to the list counts as a board switch and reads it again. */
         override fun getProductSize(id: Int, boardBrand: String) =
-            BoardSize(id.toLong(), 1L, "Size", -1000L, 1000L, -1000L, 1000L, null)
+            if (hasSize) BoardSize(id.toLong(), 1L, "Size", -1000L, 1000L, -1000L, 1000L, null) else null
         override fun getPlacementLedMap(productSizeId: Int, boardBrand: String) = (1000..1300).associateWith { it }
         override fun canonicalizeClimbUuids(uuids: Collection<String>) =
             uuids.mapTo(linkedSetOf()) { aliases[it] ?: it }
@@ -232,6 +232,22 @@ class BoardBrowserFilterCombinationsTest {
         settle()
         assertEquals(before, searches.get())
         assertEquals(ClimbLogStatus.Attempted, viewModel.badge("name"))
+    }
+
+    @Test
+    fun `a board without a size keeps its list on the way back from a climb`() {
+        hasSize = false
+        fake.addClimbs(*(100 until 220).map { climb("c$it", "Climb $it", OTHER_HOLDS) }.toTypedArray())
+        val viewModel = viewModel()
+        await("the first page") { viewModel.state.value.run { climbs.size == 50 && !isLoadingMore } }
+        viewModel.loadMore()
+        await("the second page") { viewModel.state.value.run { climbs.size == 100 && !isLoadingMore } }
+        settle()
+        val before = searches.get()
+        viewModel.refreshBoardData()
+        settle()
+        assertEquals(before, searches.get())
+        assertEquals(100, viewModel.state.value.climbs.size)
     }
 
     @Test

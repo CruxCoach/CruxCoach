@@ -110,7 +110,13 @@ data class ClimbWithStats(
      *  rows ISO-8601. Lexicographic comparison is date-correct across both —
      *  backs the NEWEST sort. NULL = unknown (sorts last). */
     val createdAt: String? = null,
+    /** The angle grade and stats belong to, when it is not the angle asked for. Climbs with
+     *  [isListedAtEveryAngle] have them at one angle only, mostly the one their setter chose. */
+    val statsAngle: Int? = null,
 ) {
+    /** Own and community climbs are listed whatever the angle, catalogue climbs only where they have stats. */
+    val isListedAtEveryAngle: Boolean get() = origin == "cruxcoach" || origin == "boardsesh" || source == "local"
+
     /** True when this climb is a multi-frame route (not a boulder). */
     val isRoute: Boolean get() = framesCount > 1
 

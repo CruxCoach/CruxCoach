@@ -224,7 +224,7 @@ fun BoardLogbookScreen(
                         }
                     },
                     actions = {
-                        if (state.hasData) {
+                        if (state.offersFiltersAndStats) {
                             IconButton(onClick = { showFilters = true }) {
                                 Icon(
                                     Icons.Default.FilterList,

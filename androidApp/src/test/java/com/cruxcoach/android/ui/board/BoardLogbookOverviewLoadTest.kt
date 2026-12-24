@@ -27,6 +27,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.time.LocalDate
@@ -107,6 +108,49 @@ class BoardLogbookOverviewLoadTest {
         assertEquals(setOf("s1"), s.flashUuids)
         assertEquals(2, s.stats.totalSends)
         assertNotNull(s.atAGlance.recent)
+    }
+
+    @Test
+    fun theFirstListKnowsItsFlashes() = runTest {
+        // The whole logbook, where the overview finds them, is still being read.
+        val release = CountDownLatch(1)
+        every { personalBoardRepo.getUserLogbookAllLight() } answers { release.await(10, TimeUnit.SECONDS); logbook }
+        val again = entry("s4", "c4", today, isSend = true, tries = 1)
+        every { personalBoardRepo.getUserLogbookPage(any(), any()) } returns logbook + again
+        every { personalBoardRepo.getUserHistoryForClimb("c1") } returns listOf(logbook[0])
+        // Tried weeks ago: one try today is no flash.
+        every { personalBoardRepo.getUserHistoryForClimb("c4") } returns
+            listOf(again, entry("b4", "c4", today.minusDays(20), isSend = false, tries = 3))
+        val vm = buildViewModel()
+        try {
+            val s = vm.state.first { it.ascents.isNotEmpty() }
+            assertEquals(setOf("s1"), s.flashUuids)
+        } finally {
+            release.countDown()
+        }
+        vm.state.first { it.statsReady }
+    }
+
+    @Test
+    fun theStatisticsAreOfferedWhileTheEntriesLoadAndNotForAnEmptyLogbook() = runTest {
+        val release = CountDownLatch(1)
+        every { personalBoardRepo.countUserLogbook() } answers { release.await(10, TimeUnit.SECONDS); 3L }
+        val vm = buildViewModel()
+        try {
+            assertTrue(vm.state.value.offersFiltersAndStats)
+            vm.toggleStatsSheet()
+            assertTrue(vm.state.value.showStatsSheet)
+            assertFalse(vm.state.value.statsReady && vm.state.value.stats.totalSends == 0)
+        } finally {
+            release.countDown()
+        }
+        assertEquals(2, vm.state.first { it.statsReady }.stats.totalSends)
+
+        every { personalBoardRepo.getUserLogbookPage(any(), any()) } returns emptyList()
+        every { personalBoardRepo.getUserLogbookAllLight() } returns emptyList()
+        val empty = buildViewModel()
+        empty.state.first { it.statsReady && !it.isLoading }
+        assertFalse(empty.state.value.offersFiltersAndStats)
     }
 
     @Test
