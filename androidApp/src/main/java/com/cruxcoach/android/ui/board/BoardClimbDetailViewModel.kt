@@ -1335,13 +1335,18 @@ class BoardClimbDetailViewModel @Inject constructor(
                         } else null
 
                         _state.update { s ->
+                            // A mirrored climb stays mirrored when it is read again (another angle,
+                            // an edit): the button, the picture and what the lamp sends are one side.
+                            val mirrored = s.isMirrored && isMirrorable
+                            val shownFrames = if (mirrored) allFrames.map(::mirrorHolds) else allFrames
                             s.copy(
                                 isLoading = false,
                                 error = null,
                                 logbookOnly = null,
                                 climb = climb,
                                 betaLinks = betaLinks,
-                                holds = holds,
+                                isMirrored = mirrored,
+                                holds = shownFrames.firstOrNull() ?: emptyList(),
                                 placements = placementMap,
                                 boardSize = boardSize,
                                 boardImages = boardImages,
@@ -1362,7 +1367,7 @@ class BoardClimbDetailViewModel @Inject constructor(
                                 // is available on relays.
                                 setterProfile = seedSetterProfile(climb),
                                 playback = s.playback.copy(
-                                    allFrames = allFrames,
+                                    allFrames = shownFrames,
                                     currentFrameIndex = 0,
                                     totalFrames = allFrames.size,
                                     isRoute = isRoute,
@@ -1370,7 +1375,11 @@ class BoardClimbDetailViewModel @Inject constructor(
                                 )
                             )
                         }
-                        _pageCache.update { it + (uuid to _state.value) }
+                        // The cached page is the climb as a swipe opens it, never mirrored.
+                        val page = _state.value.let {
+                            it.copy(isMirrored = false, holds = holds, playback = it.playback.copy(allFrames = allFrames))
+                        }
+                        _pageCache.update { it + (uuid to page) }
                         PerfLogger.navMilestone("loadClimb complete ($uuid)")
                         if (!followLitQuantumRoute()) sendAutomaticallyIfEnabled()
                         // Fire-and-forget Kind 0 lookup. Doesn't block UI;
