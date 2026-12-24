@@ -29,6 +29,7 @@ import com.cruxcoach.data.repository.ClimbWithStats
 import com.cruxcoach.data.repository.SortDirection
 import com.cruxcoach.domain.board.BoardBrand
 import com.cruxcoach.domain.board.BoardHold
+import com.cruxcoach.domain.board.MoonBoardLedMode
 import com.cruxcoach.domain.board.WallClimbColor
 import io.mockk.coEvery
 import io.mockk.every
@@ -294,7 +295,7 @@ class BoardBrowserFilterCombinationsTest {
     fun `the plus ends the search that found the lit climb, no other`() {
         fake.addClimbs(climb("lit", "Alpha", "p1010r12p1011r14"), climb("fits", "Beta", "p1020r12p1021r14"))
         val viewModel = viewModel()
-        viewModel.updateSearchQuery("alph")
+        viewModel.type("alph")
         viewModel.awaitClimbs("lit")
         lit.value = listOf(litClimb("lit", 1010, 1011).copy(name = "Alpha"))
         wallChoice.value = WallChoice(plus = true)
@@ -302,7 +303,7 @@ class BoardBrowserFilterCombinationsTest {
         assertEquals("", viewModel.state.value.filter.searchQuery)
 
         wallChoice.value = WallChoice()
-        viewModel.updateSearchQuery("beta")
+        viewModel.type("beta")
         viewModel.awaitClimbs("fits")
         wallChoice.value = WallChoice(plus = true)
         settle()
@@ -325,6 +326,22 @@ class BoardBrowserFilterCombinationsTest {
         assertEquals("a pick of the climber stays", 40, viewModel.state.value.filter.angle)
     }
 
+    @Test
+    fun `another board size ends the list beside the lit climbs, back it is there again`() {
+        fake.addClimbs(climb("lit", "A", "p1010r12p1011r14"), climb("fits", "B", "p1020r12p1021r14"))
+        val viewModel = viewModel()
+        viewModel.awaitClimbs("lit", "fits")
+        lit.value = listOf(litClimb("lit", 1010, 1011))
+        wallChoice.value = WallChoice(plus = true)
+        viewModel.awaitClimbs("fits")
+        productSize.value = 1
+        await("no list beside climbs of another size") { viewModel.state.value.wallFit == null }
+        viewModel.awaitClimbs("lit", "fits")
+        productSize.value = 0
+        viewModel.awaitClimbs("fits")
+    }
+
+    private val productSize = MutableStateFlow(0)
     private val lit = MutableStateFlow<List<WallClimb>>(emptyList())
     private val wallChoice = MutableStateFlow(WallChoice())
 
@@ -409,7 +426,8 @@ class BoardBrowserFilterCombinationsTest {
             )
             every { boardBrand } returns flowOf("kilter")
             every { boardLayoutId } returns flowOf(1)
-            every { boardProductSizeId } returns flowOf(0)
+            every { boardProductSizeId } returns productSize
+            every { moonBoardLedMode } returns flowOf(MoonBoardLedMode.BELOW)
             every { boardAngle } returns flowOf(40)
             every { gradeScale } returns flowOf(GradeScale.V_SCALE)
             every { easterAnimationsUnlocked } returns flowOf(false)

@@ -1693,9 +1693,15 @@ class BoardBrowserViewModel @Inject constructor(
                 bleConnection.wallClimbs,
                 bleConnection.wallChoice.map { it.plus }.distinctUntilChanged(),
                 _state.map { it.filter.boardBrand to it.filter.layoutId }.distinctUntilChanged(),
-            ) { lit, plus, (brand, layoutId) ->
-                lit.takeIf { plus && it.isNotEmpty() && it.first().brand.wireValue == brand && it.first().layoutId == layoutId.toLong() }
-            }.distinctUntilChanged().collectLatest { lit ->
+                // Which LEDs a climb takes hangs on both, so a change reads the wall again.
+                combine(userPreferences.boardProductSizeId, userPreferences.moonBoardLedMode, ::Pair),
+            ) { lit, plus, (brand, layoutId), wall ->
+                lit.takeIf {
+                    val first = it.firstOrNull()
+                    plus && first != null && first.brand.wireValue == brand && first.layoutId == layoutId.toLong() &&
+                        (first.productSizeId == null || first.productSizeId == wall.first.toLong())
+                } to wall
+            }.distinctUntilChanged().collectLatest { (lit, _) ->
                 val before = wallFitActive
                 // The wall has one angle, and what is added is climbed at it.
                 val started = lit != null && wallFit == null
