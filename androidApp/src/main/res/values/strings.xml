@@ -3797,6 +3797,7 @@
     <string name="cd_climb_log_status_sent">Sent at this angle</string>
     <string name="cd_climb_log_status_tried">Tried at this angle, not sent yet</string>
     <string name="cd_climb_log_status_sent_elsewhere">Sent at %1$s, not yet at this angle</string>
+    <string name="cd_climb_log_status_tried_elsewhere">Tried at %1$s, nothing logged at this angle yet</string>
     <string name="board_detail_other_angles_sent">Sent at %1$s</string>
     <string name="board_detail_other_angles_tried">Tried at %1$s</string>
     <string name="board_detail_other_angles_both">Sent at %1$s · tried at %2$s</string>

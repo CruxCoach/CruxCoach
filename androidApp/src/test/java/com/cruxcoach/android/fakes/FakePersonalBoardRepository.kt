@@ -60,6 +60,8 @@ class FakePersonalBoardRepository : PersonalBoardRepository {
             getUserSentClimbUuidsAtAngle(angle)
     override fun getUserSentClimbAngles(): Map<String, Set<Int>> =
         sentLogs.groupBy({ it.first }, { it.second.toInt() }).mapValues { (_, angles) -> angles.toSet() }
+    override fun getUserTriedClimbAngles(): Map<String, Set<Int>> =
+        attemptedLogs.groupBy({ it.first }, { it.second.toInt() }).mapValues { (_, angles) -> angles.toSet() }
     override fun getUserSendDifficulties(since: String): List<Double> = emptyList()
     override fun getUserLogbookPage(limit: Int, offset: Int): List<AscentWithClimb> = emptyList()
     override fun getUserLogbookAllLight(): List<AscentWithClimb> = emptyList()

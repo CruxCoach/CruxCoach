@@ -3792,6 +3792,7 @@
     <string name="cd_climb_log_status_sent">Bei diesem Winkel geschafft</string>
     <string name="cd_climb_log_status_tried">Bei diesem Winkel versucht, noch nicht geschafft</string>
     <string name="cd_climb_log_status_sent_elsewhere">Geschafft bei %1$s, bei diesem Winkel noch nicht</string>
+    <string name="cd_climb_log_status_tried_elsewhere">Versucht bei %1$s, bei diesem Winkel noch nichts geloggt</string>
     <string name="board_detail_other_angles_sent">Geschafft bei %1$s</string>
     <string name="board_detail_other_angles_tried">Versucht bei %1$s</string>
     <string name="board_detail_other_angles_both">Geschafft bei %1$s · versucht bei %2$s</string>
