@@ -108,6 +108,8 @@ internal class BoardSendController(
     private val onClimberCommand: () -> Unit = {},
     /** Whether somebody else sends a climb for this phone right now (a climb that waited). */
     private val otherSendInFlight: () -> Boolean = { false },
+    /** The wall went dark by this phone: no climb is "still visible" on it. */
+    private val onWallDark: suspend () -> Unit = {},
 ) {
 
     private var sendJob: Job? = null
@@ -1484,6 +1486,7 @@ internal class BoardSendController(
             isSharingEnabled() -> climbAdvertiser.clearClimb()
             else -> climbAdvertiser.clearActiveClimb()
         }
+        if (named == null) onWallDark()
     }
 
     /** Whether the BLE board is currently connected. */

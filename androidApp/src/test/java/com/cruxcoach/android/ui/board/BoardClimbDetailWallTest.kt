@@ -1,0 +1,116 @@
+package com.cruxcoach.android.ui.board
+
+import com.cruxcoach.android.ble.ConnectionState
+import com.cruxcoach.android.ble.WallChoice
+import com.cruxcoach.android.ble.WallClimb
+import com.cruxcoach.domain.board.BoardBrand
+import com.cruxcoach.domain.board.BoardHold
+import com.cruxcoach.domain.board.WallClimbColor
+import io.mockk.coEvery
+import io.mockk.coVerify
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * With the plus on or several climbs lit, only the lamp changes the wall: opening a
+ * climb, swiping and picking an angle send nothing.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class BoardClimbDetailWallTest : BoardClimbDetailTestBase() {
+
+    private fun wall(uuid: String, color: WallClimbColor, vararg holds: Int) = WallClimb(
+        uuid = uuid, name = uuid, angle = 40, difficultyAverage = 17.0, brand = BoardBrand.KILTER, layoutId = 1,
+        productSizeId = 10, holds = holds.toList().zip(listOf(12, 14)) { hold, role -> BoardHold(hold, role) },
+        frames = "p1r12p3r14", color = color, leds = holds.toSet(),
+    )
+
+    private val here = wall(climbUuid, WallClimbColor.CYAN, 1, 3)
+    private val other = wall("lit elsewhere", WallClimbColor.MAGENTA, 2, 4)
+
+    private fun settle() = Thread.sleep(400)
+
+    private suspend fun BoardClimbDetailViewModel.awaitWall(): WallClimbPage =
+        withTimeout(5_000) { wall.first { it?.candidate?.uuid == state.value.climb?.uuid && it?.lit == lit.value } }!!
+
+    @Test
+    fun withThePlusOn_openingAnotherClimbSendsNothing() = runBlocking<Unit> {
+        connection.value = ConnectionState.CONNECTED
+        lit.value = listOf(other)
+        wallChoice.value = WallChoice(plus = true)
+        val vm = buildViewModel()
+        settle()
+        assertEquals(emptyList<List<Int>>(), sent.toList())
+        assertTrue(vm.awaitWall().action is WallLampAction.Light)
+    }
+
+    @Test
+    fun withoutThePlus_openingAnotherClimbSendsItAsEver() = runBlocking<Unit> {
+        connection.value = ConnectionState.CONNECTED
+        lit.value = listOf(other)
+        buildViewModel()
+        awaitSends(1)
+        assertEquals(listOf(listOf(1, 3)), sent.toList())
+    }
+
+    @Test
+    fun withSeveralLit_swipingAndAnotherAngleSendNothing() = runBlocking<Unit> {
+        connection.value = ConnectionState.CONNECTED
+        lit.value = listOf(here, other)
+        val vm = buildViewModel()
+        vm.awaitWall()
+        vm.switchClimb(otherUuid, 40)
+        settle()
+        vm.switchClimb(climbUuid, 40)
+        settle()
+        vm.onAngleSelected(45)
+        settle()
+        assertEquals(emptyList<List<Int>>(), sent.toList())
+        coVerify { bleConnection.relabelWallClimbs(45, match { it.keys == setOf(climbUuid, "lit elsewhere") }) }
+    }
+
+    @Test
+    fun theLampOfALitClimb_turnsOnlyThatOneOff() = runBlocking<Unit> {
+        connection.value = ConnectionState.CONNECTED
+        lit.value = listOf(here, other)
+        coEvery {
+            bleConnection.sendClimb(
+                any(), any(), any(), climbUuid = any(), expectedBrand = any(), shows = any(), onWall = any(), holdColors = any(),
+            )
+        } returns true
+        val vm = buildViewModel()
+        assertEquals(WallLampAction.Off(listOf(other)), vm.awaitWall().action)
+        vm.turnOffLitClimb()
+        coVerify(timeout = 5_000, exactly = 1) {
+            bleConnection.sendClimb(
+                other.holds, any(), any(), climbUuid = "lit elsewhere", expectedBrand = BoardBrand.KILTER,
+                shows = listOf(other), onWall = listOf(here, other), holdColors = null,
+            )
+        }
+    }
+
+    @Test
+    fun aMirroredLitClimb_opensAsTheWallShowsIt() = runBlocking<Unit> {
+        connection.value = ConnectionState.CONNECTED
+        // The mirror partners of 1 and 3 are 2 and 4.
+        val mirrored = wall(climbUuid, WallClimbColor.CYAN, 2, 4)
+        lit.value = listOf(mirrored, wall("lit elsewhere", WallClimbColor.MAGENTA, 1, 3))
+        val vm = buildViewModel()
+        val page = vm.awaitWall()
+        assertTrue(vm.state.value.isMirrored)
+        assertEquals(listOf(2, 4), vm.state.value.placements())
+        assertTrue("its lamp turns it off", page.action is WallLampAction.Off)
+    }
+
+    @Test
+    fun aClimbLitAlone_opensOnItsOwnSideAsEver() = runBlocking<Unit> {
+        lit.value = listOf(wall(climbUuid, WallClimbColor.CYAN, 2, 4))
+        val vm = buildViewModel()
+        settle()
+        assertEquals(listOf(1, 3), vm.state.value.placements())
+    }
+}

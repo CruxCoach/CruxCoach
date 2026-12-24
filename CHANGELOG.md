@@ -146,8 +146,8 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
   Shiny Wall. With the plus next to the lamp on, the next climb joins the one on the wall if they share
   no hold, and the list shows only climbs that fit. From two on each climb has one colour, on the wall
   and in the app, and the picture names start and top. Up to two, three or four by the width of the wall;
-  two on MoonBoards and older Aurora boxes. Without the plus nothing changes. Tried with a simulated
-  board, not yet on a real wall. Idea and first version by floriprg (#229).
+  two on MoonBoards and older Aurora boxes. A climb alone lights as before; its lamp now turns it off.
+  Tried with a simulated board, not yet on a real wall. Idea and first version by floriprg (#229).
 - The CruxCoach community in the app (Settings → Community), without a second app. After the update,
   "New in 0.2.6" opens it with one tap. "Join" leads through the community rules and a nickname to
   the rooms. The community gets an account of its own with a separate key, so its members and its

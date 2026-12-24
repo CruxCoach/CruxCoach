@@ -6,6 +6,7 @@ import com.cruxcoach.android.R
 import com.cruxcoach.android.ble.WallChoice
 import com.cruxcoach.android.ble.WallClimb
 import com.cruxcoach.data.repository.ClimbWithStats
+import com.cruxcoach.domain.board.BoardHold
 import com.cruxcoach.data.repository.brand
 import com.cruxcoach.domain.board.MoonBoardFrameEncoder
 import com.cruxcoach.domain.board.WallClimbColor
@@ -82,8 +83,6 @@ internal data class WallClimbPage(
     val plusColor: Int?,
     /** Each climb has one colour: several are lit, or the plus is on and the next one makes it so. */
     val oneColour: Boolean,
-    /** The page's climb in the picture when [oneColour]; null while it is not lit. */
-    val ownColor: Int?,
     /** Holds of the page's climb another lit climb needs, with that climb's colour. */
     val blocked: Map<Int, Int>,
     /** Colours a lit climb can change to. */
@@ -93,17 +92,19 @@ internal data class WallClimbPage(
 
     /** The picture of [climb], this page's or its neighbour in a swipe; null: role colours as ever.
      *  A list can mix boards: another board's climb has nothing to do with this wall. */
-    fun picture(climb: ClimbWithStats?, unlit: Color): WallPicture? {
+    fun picture(climb: ClimbWithStats?, holds: List<BoardHold>, unlit: Color): WallPicture? {
         val uuid = climb?.uuid
         if (!oneColour || uuid == null || climb.brand != lit.first().brand || climb.layoutId != lit.first().layoutId) return null
         // Still alone on the wall it has its role colours there, with the plus on or off.
         if (lit.singleOrNull()?.uuid == uuid) return null
+        // Lit as this page draws it. The other side of a mirrored climb is as unlit as any other climb.
+        val here = lit.firstOrNull { it.uuid == uuid && it.holds.toSet() == holds.toSet() }
+            ?: lit.firstOrNull { it.uuid == uuid && it.holds.isEmpty() }
         val onPage = uuid == candidate.uuid
-        val own = if (onPage) ownColor else lit.firstOrNull { it.uuid == uuid }?.color?.argb
         return WallPicture(
-            ownColor = own?.let(::Color) ?: unlit,
+            ownColor = here?.let { Color(it.color.argb) } ?: unlit,
             otherHolds = buildMap {
-                lit.filterNot { it.uuid == uuid }.forEach { other -> other.holdIds().forEach { put(it, Color(other.color.argb)) } }
+                lit.filterNot { it == here }.forEach { other -> other.holdIds().forEach { put(it, Color(other.color.argb)) } }
             },
             blocked = if (onPage) blocked else emptyMap(),
         )
@@ -203,7 +204,6 @@ internal object WallClimbPages {
             plusArmed = armed && nextColor != null,
             plusColor = nextColor?.argb,
             oneColour = oneColour,
-            ownColor = here?.takeIf { showsPage }?.color?.argb,
             blocked = blocked,
             freeColors = WallClimbPolicy.palette(climb.brand).map(WallClimbColor::argb)
                 .filterNot { argb -> lit.any { it.color.argb == argb } },
@@ -225,7 +225,9 @@ internal object WallClimbPages {
         val wall = others.first()
         return when {
             climb.brand != wall.brand || climb.layoutId != wall.layoutId ||
-                climb.productSizeId != wall.productSizeId || candidate.ledsByHold.isEmpty() -> WallMisfit.BOARD
+                climb.productSizeId != wall.productSizeId || candidate.ledsByHold.isEmpty() ||
+                // Part of a climb beside another one would be hard to spot on the wall.
+                climb.holds.any { it.placementId !in candidate.ledsByHold } -> WallMisfit.BOARD
             !candidate.onePicture -> WallMisfit.ROUTE
             others.any { it.angle != climb.angle } -> WallMisfit.ANGLE
             blockedHolds(others, candidate, limits).isNotEmpty() -> WallMisfit.HOLDS

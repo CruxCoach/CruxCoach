@@ -72,15 +72,34 @@ class WallClimbPagesTest {
             framesCount = 1, difficultyAverage = null, qualityAverage = null, ascensionistCount = null,
         )
         val unlit = Color.White
-        assertNull("role colours while it is alone", page(listOf(a), a)?.picture(stats(a), unlit))
-        assertNull("also with the plus on", page(listOf(a), a, plus = true)?.picture(stats(a), unlit))
-        val next = requireNotNull(page(listOf(a), c, plus = true)?.picture(stats(c), unlit))
+        assertNull("role colours while it is alone", page(listOf(a), a)?.picture(stats(a), a.holds, unlit))
+        assertNull("also with the plus on", page(listOf(a), a, plus = true)?.picture(stats(a), a.holds, unlit))
+        val next = requireNotNull(page(listOf(a), c, plus = true)?.picture(stats(c), c.holds, unlit))
         assertEquals("not lit yet", unlit, next.ownColor)
         assertEquals(setOf(1, 2), next.otherHolds.keys)
-        val both = requireNotNull(page(listOf(a, b), a)?.picture(stats(a), unlit))
+        val both = requireNotNull(page(listOf(a, b), a)?.picture(stats(a), a.holds, unlit))
         assertEquals(Color(WallClimbColor.CYAN.argb), both.ownColor)
         assertEquals(mapOf(3 to Color(WallClimbColor.MAGENTA.argb), 4 to Color(WallClimbColor.MAGENTA.argb)), both.otherHolds)
-        assertNull("another board's climb", page(listOf(a, b), a)?.picture(stats(a).copy(layoutId = 8), unlit))
+        assertNull("another board's climb", page(listOf(a, b), a)?.picture(stats(a).copy(layoutId = 8), a.holds, unlit))
+    }
+
+    @Test fun `the other side of a lit climb is not lit`() {
+        val otherSide = a.copy(holds = listOf(BoardHold(8, HoldRole.HAND)), leds = setOf(8))
+        val stats = ClimbWithStats(
+            uuid = "a", layoutId = 1, setterUsername = null, name = "a", frames = "f-a", framesCount = 1,
+            difficultyAverage = null, qualityAverage = null, ascensionistCount = null,
+        )
+        val picture = requireNotNull(page(listOf(a, b), otherSide)?.picture(stats, otherSide.holds, Color.White))
+        assertEquals(Color.White, picture.ownColor)
+        assertEquals("the lit side stays in the picture", setOf(1, 2, 3, 4), picture.otherHolds.keys)
+    }
+
+    @Test fun `a climb with a hold that has no LED here does not join`() {
+        val climb = climb("d", 7, 9)
+        val page = WallClimbPages.page(
+            listOf(a), WallChoice(plus = true), WallCandidate(climb, mapOf(7 to setOf(7)), true), WallLimits(3, true),
+        )
+        assertEquals(WallLampAction.No(WallMisfit.BOARD), page?.action)
     }
 
     @Test fun `the lamp of a lit climb turns only that one off`() {

@@ -566,6 +566,7 @@ class BoardClimbDetailViewModel @Inject constructor(
         boardLayerManager = boardLayerManager,
         onClimberCommand = quantumWaitingClimbs::yieldToCommand,
         otherSendInFlight = { quantumWaitingClimbs.sending },
+        onWallDark = bleShareManager::forgetLastClimb,
     )
 
     /** Whether a send of this page is on its way: a climb that waits holds back for it. */
@@ -1403,7 +1404,8 @@ class BoardClimbDetailViewModel @Inject constructor(
                         _state.update { s ->
                             // A mirrored climb stays mirrored when it is read again (another angle,
                             // an edit): the button, the picture and what the lamp sends are one side.
-                            val mirrored = s.isMirrored && isMirrorable
+                            val mirrored = isMirrorable &&
+                                (s.isMirrored || fitAngle && isLitMirrored(uuid, allFrames.firstOrNull().orEmpty()))
                             val shownFrames = if (mirrored) allFrames.map(::mirrorHolds) else allFrames
                             s.copy(
                                 isLoading = false,
@@ -1762,16 +1764,27 @@ class BoardClimbDetailViewModel @Inject constructor(
         if (changed != lit) sendController.showOnWall(changed, onWall = lit)
     }
 
+    private var relabelJob: Job? = null
+
     /** The lit climb on this page was given another angle: the wall has one angle, so it holds for all. */
     private fun relabelLitClimbs(uuid: String, angle: Int) {
         val lit = bleConnection.wallClimbs.value
-        if (lit.none { it.uuid == uuid } || lit.all { it.angle == angle }) return
-        viewModelScope.launch {
-            val relabelled = withContext(Dispatchers.IO) {
-                lit.map { it.copy(angle = angle, difficultyAverage = boardRepository.getClimbByUuid(it.uuid, angle)?.difficultyAverage) }
+        if (lit.none { it.uuid == uuid }) return
+        relabelJob?.cancel()
+        relabelJob = viewModelScope.launch {
+            val difficulty = withContext(Dispatchers.IO) {
+                lit.associate { it.uuid to boardRepository.getClimbByUuid(it.uuid, angle)?.difficultyAverage }
             }
-            bleConnection.relabelWallClimbs(lit, relabelled)
+            bleConnection.relabelWallClimbs(angle, difficulty)
         }
+    }
+
+    /** Several climbs are lit, this one mirrored: its page opens as the wall shows it. */
+    private fun isLitMirrored(uuid: String, holds: List<BoardHold>): Boolean {
+        val lit = bleConnection.wallClimbs.value
+        if (lit.size < 2 && !bleConnection.wallChoice.value.plus) return false
+        val shown = lit.firstOrNull { it.uuid == uuid }?.holds?.toSet() ?: return false
+        return shown != holds.toSet() && shown == mirrorHolds(holds).toSet()
     }
 
     /** The lamp of a climb that this phone has lit on the wall turns it off. */

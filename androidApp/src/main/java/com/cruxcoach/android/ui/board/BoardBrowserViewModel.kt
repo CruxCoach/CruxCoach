@@ -1695,6 +1695,8 @@ class BoardBrowserViewModel @Inject constructor(
                 lit.takeIf { plus && it.isNotEmpty() && it.first().brand.wireValue == brand && it.first().layoutId == layoutId.toLong() }
             }.distinctUntilChanged().collectLatest { lit ->
                 val before = wallFitActive
+                // The wall has one angle, and what is added is climbed at it.
+                val angle = lit?.first()?.angle?.takeIf { wallFit == null && it != _state.value.filter.angle }
                 wallFit = lit?.let { WallFit(it, wallBoards.board(it.first().brand)) }
                 _state.update {
                     it.copy(
@@ -1703,7 +1705,10 @@ class BoardBrowserViewModel @Inject constructor(
                         },
                     )
                 }
-                if (before || wallFitActive) searchClimbs()
+                if (angle != null) {
+                    setAngleExact(angle)
+                    commitFilterChange()
+                } else if (before || wallFitActive) searchClimbs()
             }
         }
     }
@@ -1713,8 +1718,8 @@ class BoardBrowserViewModel @Inject constructor(
         searchClimbs()
     }
 
-    /** Only climbs the lamp would add to the lit ones, by the lamp's own rule. The angle is
-     *  left to the lamp: at another angle than the wall's the list would be empty. */
+    /** Only climbs the lamp would add to the lit ones, by the lamp's own rule. The plus sets the
+     *  list to the wall's angle; if the climber picks another one, the lamp says why nothing fits. */
     private fun applyWallFit(climbs: List<ClimbWithStats>): List<ClimbWithStats> {
         val fit = wallFit?.takeIf { _state.value.wallFit?.on == true } ?: return climbs
         val limits = fit.board.limits(fit.lit.first().layoutId)
@@ -1862,7 +1867,7 @@ class BoardBrowserViewModel @Inject constructor(
         val plain = filter.statusFilter.isEmpty() &&
             filter.originFilter == OriginFilter.ALL && !filter.myClimbsOnly &&
             !_state.value.holdSearch.holdFilterActive &&
-            !filter.quantumOverlapFilter.active && !wallFitActive && hiddenUuids.isEmpty()
+            !filter.quantumOverlapFilter.active && hiddenUuids.isEmpty()
         if (plain) return fetchDbCount(filter)
 
         // Counting must not reroll or mutate the random browse cache.
@@ -2087,16 +2092,25 @@ class BoardBrowserViewModel @Inject constructor(
 
         // ALLE (empty selection): no client-side status filtering (benchmark/origin only)
         if (f.statusFilter.isEmpty()) {
-            val rawPage = fetchPage(f, dbOffset, pageSize)
-            val filtered = applyQuantumOverlapFilter(
-                applyHiddenFilter(
-                    applyQuantumRuleFilter(
-                        applyOriginFilter(applyBenchmarkFilter(rawPage, f.benchmarkOnly), f.originFilter), f,
+            val collected = mutableListOf<ClimbWithStats>()
+            var offset = dbOffset
+            // Beside lit climbs a page can hold few that fit or none: read on, an empty list loads no more.
+            repeat(if (wallFitActive) MAX_STATUS_SCAN_PAGES else 1) {
+                currentCoroutineContext().ensureActive()
+                val rawPage = fetchPage(f, offset, pageSize)
+                offset += rawPage.size
+                collected += applyQuantumOverlapFilter(
+                    applyHiddenFilter(
+                        applyQuantumRuleFilter(
+                            applyOriginFilter(applyBenchmarkFilter(rawPage, f.benchmarkOnly), f.originFilter), f,
+                        ),
                     ),
-                ),
-                f,
-            )
-            return Triple(filtered, dbOffset + rawPage.size, rawPage.size < pageSize)
+                    f,
+                )
+                if (rawPage.size < pageSize) return Triple(collected, offset, true)
+                if (collected.size >= pageSize) return Triple(collected, offset, false)
+            }
+            return Triple(collected, offset, false)
         }
 
         // Selection includes NEW (the unbounded complement of the logged sets):

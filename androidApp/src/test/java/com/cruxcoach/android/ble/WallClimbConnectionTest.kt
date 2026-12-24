@@ -132,13 +132,43 @@ class WallClimbConnectionTest {
         assertEquals(emptyList<String>(), link.lit)
     }
 
-    @Test fun `new colours in the settings keep both climbs`() = runTest {
+    @Test fun `new colours in the settings leave several climbs as they are`() = runTest {
         val link = FakeBoardLink()
         link.lightPair()
         link.writes.clear()
-        assertTrue(link.connection.resendWithColors(mapOf(12 to 0xE0, 14 to 0xFF)))
-        assertArrayEquals(pairBytes, link.bytes())
+        assertFalse(link.connection.resendWithColors(mapOf(12 to 0xE0, 14 to 0xFF)))
+        assertTrue("they have colours of their own", link.writes.isEmpty())
         assertEquals(listOf("a", "b"), link.lit)
+    }
+
+    @Test fun `new colours in the settings light a single climb again as before`() = runTest {
+        val link = FakeBoardLink()
+        assertTrue(link.connection.sendClimb(holdsA, ledMap, shows = listOf(a)))
+        link.writes.clear()
+        assertTrue(link.connection.resendWithColors(mapOf(12 to 0xE0, 14 to 0xFF)))
+        assertArrayEquals(
+            BoardPacketEncoder(3).encodeClimb(listOf(5 to 0xE0, 8 to 0xFF)).flatMap { it.toList() }.toByteArray(),
+            link.bytes(),
+        )
+        assertEquals(listOf("a"), link.lit)
+        // Also after a write that failed: the next colour tries again, as it always did.
+        link.status = BluetoothGatt.GATT_FAILURE
+        assertFalse(link.connection.resendWithColors(mapOf(12 to 0xE0)))
+        assertEquals(emptyList<String>(), link.lit)
+        link.status = BluetoothGatt.GATT_SUCCESS
+        assertTrue(link.connection.resendWithColors(mapOf(12 to 0xE0)))
+        assertEquals(listOf("a"), link.lit)
+    }
+
+    @Test fun `another angle holds for every lit climb, the last pick wins`() = runTest {
+        val link = FakeBoardLink()
+        link.lightPair()
+        link.connection.relabelWallClimbs(45, mapOf("a" to 17.0, "b" to 18.0))
+        link.connection.relabelWallClimbs(50, mapOf("a" to 19.0, "b" to null))
+        assertEquals(listOf(50, 50), link.connection.wallClimbs.value.map { it.angle })
+        assertEquals(listOf(19.0, null), link.connection.wallClimbs.value.map { it.difficultyAverage })
+        link.connection.relabelWallClimbs(20, mapOf("a" to 10.0))
+        assertEquals("b was lit meanwhile", listOf(50, 50), link.connection.wallClimbs.value.map { it.angle })
     }
 
     @Test fun `new colours in the settings do not bring a climb back`() = runTest {

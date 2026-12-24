@@ -109,6 +109,7 @@ import com.cruxcoach.android.ui.theme.*
 import com.cruxcoach.android.util.GradeDisplayHelper
 import com.cruxcoach.data.repository.AngleOption
 import com.cruxcoach.data.repository.brand
+import com.cruxcoach.domain.board.WallClimbColor
 import com.cruxcoach.domain.board.BoardBrand
 import com.cruxcoach.domain.board.IntensityZones
 import com.cruxcoach.domain.board.MoonBoardVariant
@@ -750,7 +751,11 @@ fun BoardClimbDetailScreen(
                     boardOwnedByOthers = detailQueueState.isConnecting,
                     onAttempt = { if (tour.step() == TourStep.PROJECT) tour.move(TourStep.LOG); viewModel.quickLogAscent(isSend = false) },
                     onLight = { viewModel.deliverClimb(); if (tour.step() == TourStep.PROJECT) tour.move(TourStep.LOG) },
-                    onTurnOff = viewModel::turnOffLitClimb,
+                    onTurnOff = {
+                        // The tour says "light the holds": they are lit already, and stay lit.
+                        if (wall != null && tour.step() == TourStep.PROJECT) tour.move(TourStep.LOG)
+                        else viewModel.turnOffLitClimb()
+                    },
                     onConnectBoard = {
                         // The tap meant "light this climb": it does, once a board is connected.
                         lightAfterConnect = true
@@ -1390,7 +1395,9 @@ fun BoardClimbDetailScreen(
                     onShowLayers = { showLayers = it },
                     quantumBlocked = if (isActivePage) quantumWall?.blocked.orEmpty() else emptyMap(),
                     // By the page's own board: a list can mix boards, and the neighbour is half on screen.
-                    wallPicture = remember(wall, pageState.climb) { wall?.picture(pageState.climb, UnlitWallHold) },
+                    wallPicture = remember(wall, pageState.climb, pageState.holds) {
+                        wall?.picture(pageState.climb, pageState.holds, UnlitWallHold)
+                    },
                     wallSaysSent = wall?.oneColour == true,
                     quantumColourModel = pageState.climb?.brand?.supportsIndependentClimbLayers == true &&
                         state.boardLayers.quantumSyncStatus ==
@@ -1416,7 +1423,7 @@ fun BoardClimbDetailScreen(
                 onShowLayers = { showLayers = it },
                 quantumBlocked = quantumWall?.blocked.orEmpty(),
                 quantumColourModel = quantumWall?.live == true,
-                wallPicture = remember(wall, state.climb) { wall?.picture(state.climb, UnlitWallHold) },
+                wallPicture = remember(wall, state.climb, state.holds) { wall?.picture(state.climb, state.holds, UnlitWallHold) },
                 wallSaysSent = wall?.oneColour == true,
                 onFixBoardMismatch = { showMismatchPicker = true },
                 onBetaOpenFailed = {
@@ -1446,6 +1453,8 @@ internal fun boardLayerColorName(@ColorInt color: Int): Int = when (color) {
     BoardLayerManager.LAYER_COLORS[1] -> R.string.board_layer_color_cyan
     BoardLayerManager.LAYER_COLORS[2] -> R.string.board_layer_color_magenta
     BoardLayerManager.LAYER_COLORS[3] -> R.string.board_layer_color_yellow
+    WallClimbColor.BLUE.argb -> R.string.board_layer_color_blue
+    WallClimbColor.RED.argb -> R.string.board_layer_color_red
     else -> R.string.board_layer_custom_color
 }
 

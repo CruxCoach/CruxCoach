@@ -54,6 +54,8 @@ class WallClimbSendTest {
         val scope: CoroutineScope,
     )
 
+    private var darkWalls = 0
+
     private fun wall(uuid: String, brand: BoardBrand, layoutId: Long, hold: Int, color: WallClimbColor) = WallClimb(
         uuid = uuid, name = uuid, angle = 40, difficultyAverage = 16.0, brand = brand, layoutId = layoutId,
         productSizeId = 10, holds = listOf(BoardHold(hold, HoldRole.START), BoardHold(hold + 1, HoldRole.FOOT)),
@@ -104,6 +106,7 @@ class WallClimbSendTest {
             isSharingEnabled = { true },
             boardLayerManager = mockk<BoardLayerManager>(relaxed = true),
             ioDispatcher = UnconfinedTestDispatcher(testScheduler),
+            onWallDark = { darkWalls++ },
         )
         return Run(ble, state, advertiser, controller, scope)
     }
@@ -184,6 +187,7 @@ class WallClimbSendTest {
         advanceUntilIdle()
         coVerify(exactly = 1) { run.ble.clearBoardWrite(expectedBrand = BoardBrand.KILTER, onWall = listOf(a)) }
         verify(exactly = 1) { run.advertiser.clearClimb() }
+        assertEquals("the saved last climb is no longer visible", 1, darkWalls)
         run.scope.cancel()
     }
 

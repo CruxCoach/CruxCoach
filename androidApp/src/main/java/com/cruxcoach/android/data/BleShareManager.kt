@@ -69,6 +69,9 @@ class BleShareManager @Inject constructor(
         }
     }
 
+    /** The climber turned the wall off: the saved "last climb, still visible" ends with it. */
+    suspend fun forgetLastClimb() = boardStateManager.clearLastClimb()
+
     private val _uiState = MutableStateFlow(BleShareUiState())
     val uiState: StateFlow<BleShareUiState> = _uiState.asStateFlow()
 
