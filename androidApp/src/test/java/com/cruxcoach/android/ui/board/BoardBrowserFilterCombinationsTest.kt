@@ -43,6 +43,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -274,6 +275,35 @@ class BoardBrowserFilterCombinationsTest {
         wallChoice.value = WallChoice()
         viewModel.awaitClimbs("lit", "fits", "shares a hold")
         assertEquals("the chip goes with the plus", null, viewModel.state.value.wallFit)
+    }
+
+    @Test
+    fun `with the plus on the list reads past pages without a climb that fits`() {
+        // Sorted by name, the first 120 share a hold with the lit climb: two pages and more.
+        val shares = (100 until 220).map { climb("shares $it", "A $it", "p${1100 + it}r12p1011r14") }
+        fake.addClimbs(*(shares + climb("fits", "Z", "p1020r12p1021r14")).toTypedArray())
+        val viewModel = viewModel()
+        await("the first page") { viewModel.state.value.climbs.size == 50 }
+        lit.value = listOf(litClimb("lit", 1010, 1011))
+        wallChoice.value = WallChoice(plus = true)
+        viewModel.awaitClimbs("fits")
+        assertFalse("nothing is left to load", viewModel.state.value.canLoadMore)
+    }
+
+    @Test
+    fun `the plus sets the list to the angle of the wall`() {
+        fake.addClimbs(climb("fits", "B", "p1020r12p1021r14"))
+        val viewModel = viewModel()
+        viewModel.awaitClimbs("fits")
+        lit.value = listOf(litClimb("lit", 1010, 1011).copy(angle = 45))
+        settle()
+        assertEquals("one lit climb changes nothing", 40, viewModel.state.value.filter.angle)
+        wallChoice.value = WallChoice(plus = true)
+        await("the wall's angle") { viewModel.state.value.filter.angle == 45 }
+        viewModel.setAngleExact(40)
+        lit.value = lit.value + litClimb("second", 1050, 1051).copy(angle = 45)
+        settle()
+        assertEquals("a pick of the climber stays", 40, viewModel.state.value.filter.angle)
     }
 
     private val lit = MutableStateFlow<List<WallClimb>>(emptyList())
