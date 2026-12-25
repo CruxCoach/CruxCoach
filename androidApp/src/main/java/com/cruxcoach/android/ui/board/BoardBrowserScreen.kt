@@ -896,49 +896,59 @@ fun BoardBrowserScreen(
     }
         // Floating action stack: Search (bottom) + Create-climb (top).
         if (state.hasBoardData) {
-            androidx.compose.foundation.layout.Column(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                horizontalAlignment = Alignment.End,
-            ) {
-                // Climb authoring is supported for every interactive board:
-                // Kilter (also mirrors to the user's own Kilter account),
-                // MoonBoard, and the Aurora family (Tension / Grasshopper /
-                // Decoy / So iLL / Touchstone) — the latter all publish to the
-                // CruxCoach community only. The editor resolves the brand from
-                // the active board and threads it into the draft-insert +
-                // publish paths, so each climb stays on its own board. Only the
-                // info-layer brands (aurora, 12climb, map-only) lack authoring,
-                // and they never reach the browser, so no extra gate is needed.
-                FloatingActionButton(
-                    onClick = onNavigateToClimbCreator,
-                    containerColor = OrangeAccent,
-                    contentColor = CruxCoachDesign.colors.onBrandAccent,
-                    modifier = Modifier.testTag("board_create_fab")
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = stringResource(R.string.climb_creator_open))
-                }
-                FloatingActionButton(
-                    onClick = {
-                        // Closing is labelled "clear search": a hidden field must not keep filtering.
-                        if (searchVisible && state.filter.searchQuery.isNotEmpty()) viewModel.updateSearchQuery("")
-                        searchVisible = !searchVisible
-                    },
-                    containerColor = OrangeAccent,
-                    contentColor = CruxCoachDesign.colors.onBrandAccent,
-                    modifier = Modifier.testTag("board_search_fab")
-                ) {
-                    Icon(
-                        if (searchVisible) Icons.Default.Clear else Icons.Default.Search,
-                        contentDescription = stringResource(
-                            if (searchVisible) R.string.cd_clear_search else R.string.board_browser_search_hint
-                        )
-                    )
-                }
-            }
+            BrowserButtons(
+                searchVisible = searchVisible,
+                onCreate = onNavigateToClimbCreator,
+                onSearch = {
+                    // Closing is labelled "clear search": a hidden field must not keep filtering.
+                    if (searchVisible && state.filter.searchQuery.isNotEmpty()) viewModel.updateSearchQuery("")
+                    searchVisible = !searchVisible
+                },
+                modifier = Modifier.align(Alignment.BottomEnd),
+            )
         }
     }
     } // TourHost
+}
+
+/** The two round buttons over the list. Gone while the keyboard is open: they lay on what a search had found. */
+@Composable
+internal fun BrowserButtons(searchVisible: Boolean, onCreate: () -> Unit, onSearch: () -> Unit, modifier: Modifier = Modifier) {
+    if (com.cruxcoach.android.ui.common.keyboardOpen()) return
+    androidx.compose.foundation.layout.Column(
+        modifier = modifier.padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalAlignment = Alignment.End,
+    ) {
+        // Climb authoring is supported for every interactive board:
+        // Kilter (also mirrors to the user's own Kilter account),
+        // MoonBoard, and the Aurora family (Tension / Grasshopper /
+        // Decoy / So iLL / Touchstone) — the latter all publish to the
+        // CruxCoach community only. The editor resolves the brand from
+        // the active board and threads it into the draft-insert +
+        // publish paths, so each climb stays on its own board. Only the
+        // info-layer brands (aurora, 12climb, map-only) lack authoring,
+        // and they never reach the browser, so no extra gate is needed.
+        FloatingActionButton(
+            onClick = onCreate,
+            containerColor = OrangeAccent,
+            contentColor = CruxCoachDesign.colors.onBrandAccent,
+            modifier = Modifier.testTag("board_create_fab")
+        ) {
+            Icon(Icons.Default.Add, contentDescription = stringResource(R.string.climb_creator_open))
+        }
+        FloatingActionButton(
+            onClick = onSearch,
+            containerColor = OrangeAccent,
+            contentColor = CruxCoachDesign.colors.onBrandAccent,
+            modifier = Modifier.testTag("board_search_fab")
+        ) {
+            Icon(
+                if (searchVisible) Icons.Default.Clear else Icons.Default.Search,
+                contentDescription = stringResource(
+                    if (searchVisible) R.string.cd_clear_search else R.string.board_browser_search_hint
+                )
+            )
+        }
+    }
 }
