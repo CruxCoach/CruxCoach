@@ -384,7 +384,7 @@ class BoardClimbDetailViewModel @Inject constructor(
     private val cruxRelayManager: com.cruxcoach.android.data.CruxRelayManager,
     private val bleShareManager: BleShareManager,
     private val kilterSyncEngine: com.cruxcoach.android.data.kilter.KilterSyncEngine,
-    private val nostrSigner: com.cruxcoach.android.nostr.NostrSigner,
+    private val nostrSigner: com.cruxcoach.android.nostr.NostrIdentity,
     private val nostrProfileManager: com.cruxcoach.android.payment.NostrProfileManager,
     private val communityClimbDeleter: com.cruxcoach.android.community.CommunityClimbDeleter,
     private val ownClimbPublisher: com.cruxcoach.android.community.OwnKilterClimbPublisher,
