@@ -136,7 +136,7 @@ class InjuredSideTest {
         val s = suggest(listOf(hurt(InjuryRegion.ELBOW, 5))) { it.copy(wish = null, routines = listOf(own), profile = it.profile.copy(weekPlan = mapOf(1 to own.id))) }
         assertEquals(listOf(pinch.slug, "push.push_up"), slugs(s))
         // A comeback plan far enough along gives them back.
-        fun comeback(stage: Int) = hurt(InjuryRegion.ELBOW, 2).copy(plan = ComebackPlan(stage = stage, acknowledgedOn = monday.toString()))
+        fun comeback(stage: Int) = hurt(InjuryRegion.ELBOW, 2).copy(plan = ComebackPlan(stage = stage, acknowledgedOn = monday.toString(), startedOn = monday.toString()))
         assertTrue(InjuryAdvisor.coachLeavesOut(pullUp, listOf(comeback(1))))
         assertFalse(InjuryAdvisor.coachLeavesOut(pullUp, listOf(comeback(InjuryAdvisor.REGION_OPEN_STAGE))))
     }

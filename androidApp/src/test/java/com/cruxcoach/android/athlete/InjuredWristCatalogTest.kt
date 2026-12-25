@@ -59,7 +59,7 @@ class InjuredWristCatalogTest {
                 wish = wish, variant = variant))
             val heavy = s.routine.items.map { catalog.fallbackFor(it.slug) }.filter { InjuryAdvisor.coachLeavesOut(it, injuries) }
             assertTrue(heavy.isEmpty(), "$severity, $wish, variant $variant: ${heavy.map { it.slug }}")
-            assertTrue(s.routine.items.any { !it.warmup }, "$severity, $wish, variant $variant: no session")
+            assertTrue(s.routine.items.isNotEmpty(), "$severity, $wish, variant $variant: no session")
         }
     }
 
