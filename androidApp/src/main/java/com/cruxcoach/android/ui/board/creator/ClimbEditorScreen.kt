@@ -854,7 +854,12 @@ private fun BrushChip(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun EditorButtons(enabled: Boolean, onSaveDraft: (() -> Unit)?, onPublish: () -> Unit) {
-    FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+        // Publishing asks nothing first: a tap meant for the draft above must not land on it.
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         if (onSaveDraft != null) {
             OutlinedButton(onClick = onSaveDraft, enabled = enabled, modifier = Modifier.weight(1f)) {
                 Text(stringResource(R.string.climb_creator_save_draft))

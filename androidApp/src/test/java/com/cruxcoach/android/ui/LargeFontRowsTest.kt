@@ -223,6 +223,17 @@ class LargeFontRowsTest {
         }
     }
 
+    @Test fun `climb editor - Publish keeps a gap below Save as draft at the largest font`() {
+        show {
+            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                EditorButtons(enabled = true, onSaveDraft = {}, onPublish = {})
+            }
+        }
+        val draft = compose.onNodeWithText("Als Entwurf speichern").getBoundsInRoot()
+        val publish = compose.onNodeWithText("Veröffentlichen").getBoundsInRoot()
+        assertTrue("Draft $draft, Publish $publish", publish.top - draft.bottom >= 7.5.dp)
+    }
+
     @Test fun `support - the unread badge grows with its number`() {
         show {
             Column(Modifier.fillMaxWidth().padding(32.dp)) {
