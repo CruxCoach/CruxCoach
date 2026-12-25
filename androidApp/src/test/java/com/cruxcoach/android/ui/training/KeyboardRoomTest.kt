@@ -11,6 +11,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTextReplacement
@@ -19,6 +20,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.cruxcoach.android.ui.training.exercises.ExerciseCatalogScreen
 import com.cruxcoach.android.ui.training.exercises.ExerciseCatalogViewModel
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -51,14 +53,20 @@ class KeyboardRoomTest : AthleteScreenTest() {
         node.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("exercise_row_") == true
     }
 
-    /** Results that lie whole between the search field and the keyboard. */
+    /** Results that lie whole between the search field and the keyboard, or the tab bar if one stands above it. */
     private fun resultsInSight(): Int {
         val top = compose.onNodeWithTag("exercise_search").fetchSemanticsNode().boundsInRoot.bottom
+        val bar = compose.onAllNodesWithTag("training_tab_today").fetchSemanticsNodes().firstOrNull()?.positionInRoot?.y
+        val bottom = minOf((SCREEN - KEYBOARD).toFloat(), bar ?: Float.MAX_VALUE)
         return compose.onAllNodes(resultRow, useUnmergedTree = true).fetchSemanticsNodes().count { node ->
             val y = node.positionInRoot.y
-            y >= top && y + node.size.height <= SCREEN - KEYBOARD
+            y >= top && y + node.size.height <= bottom
         }
     }
+
+    /** Whether any part of the filters is to be seen; what the list scrolled out has no height left. */
+    private fun filtersInSight() =
+        compose.onAllNodesWithTag("exercise_filter_mine").fetchSemanticsNodes().any { it.boundsInRoot.height > 0f }
 
     private fun showCatalogue() {
         val vm = loaded(ExerciseCatalogViewModel(service))
@@ -92,6 +100,8 @@ class KeyboardRoomTest : AthleteScreenTest() {
         compose.onNodeWithTag("exercise_search").performTextReplacement("hang")
         compose.waitUntil(WAIT_MS) { resultsInSight() > 0 }
         assertTrue(resultsInSight() > 0)
+        // The filters gave their room to the results.
+        assertFalse(filtersInSight())
         // An empty field brings the filters back.
         compose.onNodeWithTag("exercise_search").performTextReplacement("")
         waitForTag("exercise_filter_mine")
