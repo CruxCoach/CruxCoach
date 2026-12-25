@@ -12,8 +12,7 @@ import kotlin.test.assertFalse
 /**
  * The logbook refresh after a catalogue import reads the catalogue outside the
  * SecureDB transaction, because every logbook read waits for that database's only
- * connection, and the misses of a batch share one normalized scan instead of a
- * scan of the whole catalogue each.
+ * connection.
  */
 class LogbookDenormalizedRefreshTest {
 
