@@ -52,7 +52,8 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
 class SprayUnsavedWorkTest {
-    private val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
+    /** Robolectric loads the SQLite driver a second time, and the first connection does not find that one by itself. */
+    private val driver = Class.forName("org.sqlite.JDBC").let { JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY) }
     private lateinit var repository: SprayWallRepository
     private val photo = SprayWallPhotoStore.StoredPhoto("0b1c2d3e-photo.jpg", 3000, 2000)
     private val photos = mockk<SprayWallPhotoStore>(relaxed = true) { coEvery { load(any(), any()) } returns null }
