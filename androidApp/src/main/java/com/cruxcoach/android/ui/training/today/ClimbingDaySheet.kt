@@ -26,6 +26,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.cruxcoach.android.R
 import com.cruxcoach.android.athlete.AthleteService
+import com.cruxcoach.android.ui.common.DatePickerDialog
 import com.cruxcoach.android.ui.training.EmptyHint
 import com.cruxcoach.android.ui.training.TrainingScaffold
 import com.cruxcoach.android.ui.training.body.shortLabel
