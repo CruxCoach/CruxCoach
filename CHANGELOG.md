@@ -520,6 +520,7 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
   The progress page, the exercise list, the climbing profile and the strength values page show one number.
 - The app uses far less battery while nothing happens, on screen and in the background.
 - Climb editor: "Finish" can be picked at a large font too; without it no climb could be completed.
+  "Publish" keeps its distance from "Save as draft" there.
 - Climb editor: a new climb no longer comes back with its last hold after you removed them all.
 - A logbook from a file or a restored backup gets its missing grades, holds and routes at once from the
   catalogues on the phone; updates of every board fill them in too, not only those of Kilter.
