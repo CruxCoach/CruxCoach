@@ -154,6 +154,18 @@ class TrainingDisplayFixesTest : AthleteScreenTest() {
     }
 
     @Test
+    fun `the tile of the strength values counts exercises, not entries`() {
+        fun value(id: String, slug: String, kg: Double, side: Side? = null) = service.saveBenchmark(Benchmark(id, slug, side, loadKg = kg,
+            durationS = 10.0, edgeMm = 20.0, bodyweightKg = 70.0, source = BenchmarkSource.MANUAL, measuredAt = System.currentTimeMillis()))
+        value("h1", "finger.max_hang", 15.0)
+        value("h2", "finger.max_hang", 20.0)
+        assertEquals(1, loaded(StatsHubViewModel(service)).state.value.benchmarkCount)
+        value("l", "finger.one_arm_pickup", 25.0, Side.LEFT)
+        value("r", "finger.one_arm_pickup", 26.0, Side.RIGHT)
+        assertEquals(2, loaded(StatsHubViewModel(service)).state.value.benchmarkCount)
+    }
+
+    @Test
     fun `an easy hang leaves one finger strength on the hub, the profile and the strength values`() {
         // Device check of 0.2.6: 134 % entered, one set at the same weight with "3+" in reserve, and three places said 126 %.
         val entered = Benchmark("b", "finger.max_hang", loadKg = 15.0, durationS = 10.0, edgeMm = 18.0, bodyweightKg = 70.0,
