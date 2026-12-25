@@ -97,6 +97,21 @@ class KeyboardRoomTest : AthleteScreenTest() {
         compose.onNodeWithTag("exercise_filter_mine").assertIsDisplayed()
     }
 
+    @Test
+    fun `the board browser's round buttons make room for what its search finds`() {
+        render {
+            view = LocalView.current
+            com.cruxcoach.android.ui.board.BrowserButtons(searchVisible = true, onCreate = {}, onSearch = {})
+        }
+        compose.onNodeWithTag("board_search_fab").assertIsDisplayed()
+        keyboard(open = true)
+        compose.onNodeWithTag("board_create_fab").assertDoesNotExist()
+        compose.onNodeWithTag("board_search_fab").assertDoesNotExist()
+        keyboard(open = false)
+        compose.onNodeWithTag("board_create_fab").assertIsDisplayed()
+        compose.onNodeWithTag("board_search_fab").assertIsDisplayed()
+    }
+
     private companion object {
         const val SCREEN = 1920
         /** Its height on the phone of the device check, in pixels. */
