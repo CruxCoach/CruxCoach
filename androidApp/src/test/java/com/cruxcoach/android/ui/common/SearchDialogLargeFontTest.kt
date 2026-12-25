@@ -16,7 +16,7 @@ import com.cruxcoach.android.ui.spraywall.SprayGymPickerDialog
 import com.cruxcoach.android.ui.training.fuel.ChooseFoodDialog
 import com.cruxcoach.android.ui.training.fuel.FoodPhotoViewModel
 import com.cruxcoach.athlete.logic.BlsFood
-import com.cruxcoach.athlete.logic.UnitSystem
+import com.cruxcoach.athlete.model.UnitSystem
 import com.cruxcoach.data.repository.AccessType
 import com.cruxcoach.data.repository.Adjustability
 import com.cruxcoach.data.repository.BoardLocation
