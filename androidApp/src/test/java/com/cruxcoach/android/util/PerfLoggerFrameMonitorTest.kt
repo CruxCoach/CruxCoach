@@ -33,8 +33,9 @@ class PerfLoggerFrameMonitorTest {
     @After
     fun off() {
         ShadowLog.setLoggable(PerfLogger.TAG, Log.INFO)
-        // The monitor is one for the process: it ends with the next frame.
-        while (asked.isNotEmpty()) drawFrame()
+        // The monitor is one for the process: it ends with the next frame. One that never ends must fail its test, not
+        // keep the whole run busy here.
+        repeat(3) { if (asked.isNotEmpty()) drawFrame() }
     }
 
     @Test
