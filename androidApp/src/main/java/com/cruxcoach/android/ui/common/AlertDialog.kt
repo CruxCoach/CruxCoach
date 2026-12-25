@@ -14,6 +14,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -25,6 +26,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.compose.material3.AlertDialog as MaterialAlertDialog
 
 /**
@@ -113,11 +116,38 @@ private fun ScrollingColumn(content: @Composable () -> Unit) {
     ) { content() }
 }
 
-/** Ends the window of the dialog this runs in above the keyboard. Compose itself only ever passes "unspecified". */
+/**
+ * Ends the window of the dialog this runs in above the keyboard. Compose itself only ever passes "unspecified".
+ *
+ * The mode alone is not enough. Android works out where a dialog stands when it lays its windows out, and a keyboard
+ * that has just come up is often only announced after that. A dialog as high as its content does nothing with the
+ * announcement, so it stayed where it was, its buttons behind the keyboard. It therefore asks for its place again
+ * whenever the keyboard comes, goes or covers more or less of it.
+ */
 @Composable
-private fun MakeRoomForKeyboard() {
+internal fun MakeRoomForKeyboard() {
     val view = LocalView.current
     SideEffect { (view.parent as? DialogWindowProvider)?.window?.resizeForKeyboard() }
+    DisposableEffect(view) {
+        val window = (view.parent as? DialogWindowProvider)?.window
+        window?.askForPlaceWithKeyboard()
+        onDispose { window?.let { ViewCompat.setOnApplyWindowInsetsListener(it.decorView, null) } }
+    }
+}
+
+/** On the decor view, because that keeps the keyboard's insets to itself and the content never sees them. */
+private fun Window.askForPlaceWithKeyboard() {
+    var last = false to 0
+    ViewCompat.setOnApplyWindowInsetsListener(decorView) { decor, insets ->
+        val keyboard = WindowInsetsCompat.Type.ime()
+        val now = insets.isVisible(keyboard) to insets.getInsets(keyboard).bottom
+        // Only on a change: the new place brings new insets, and with them this again.
+        if (now != last) {
+            last = now
+            setLayout(attributes.width, attributes.height)
+        }
+        ViewCompat.onApplyWindowInsets(decor, insets)
+    }
 }
 
 @Suppress("DEPRECATION") // ADJUST_RESIZE: how a window that fits the system bars still makes room for the keyboard.

@@ -1,15 +1,20 @@
 package com.cruxcoach.android.ui.common
 
 import android.app.Application
+import android.view.Window
 import android.view.WindowManager
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DisplayMode
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -23,9 +28,13 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.cruxcoach.android.ui.theme.CruxCoachTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -76,6 +85,56 @@ class AlertDialogTest {
         name = "taken"
         compose.waitForIdle()
         assertEquals(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE, softInputAdjust)
+    }
+
+    /**
+     * Tells the open dialog that the keyboard covers its lowest [covered] pixels, as Android does, and counts how often
+     * the dialog then asks for its place. Where Android puts it only a phone can show.
+     */
+    private fun asksForPlace(covered: Int, visible: Boolean = true): Int {
+        val window = ShadowDialog.getLatestDialog().window!!
+        val callback = window.callback
+        var asked = 0
+        window.callback = object : Window.Callback by callback {
+            override fun onWindowAttributesChanged(attrs: WindowManager.LayoutParams) {
+                asked++
+                callback.onWindowAttributesChanged(attrs)
+            }
+        }
+        val keyboard = WindowInsetsCompat.Type.ime()
+        ViewCompat.dispatchApplyWindowInsets(
+            window.decorView,
+            WindowInsetsCompat.Builder().setInsets(keyboard, Insets.of(0, 0, 0, covered)).setVisible(keyboard, visible).build(),
+        )
+        window.callback = callback
+        return asked
+    }
+
+    /** Android may only announce the keyboard; a dialog that waits to be moved then stays behind it. */
+    private fun assertFollowsTheKeyboard() {
+        assertTrue("the keyboard comes", asksForPlace(covered = 200) > 0)
+        assertEquals("nothing new", 0, asksForPlace(covered = 200))
+        assertTrue("it grows", asksForPlace(covered = 240) > 0)
+        assertTrue("the dialog now ends above it", asksForPlace(covered = 0) > 0)
+        assertEquals("and stays there", 0, asksForPlace(covered = 0))
+        assertTrue("the keyboard goes", asksForPlace(covered = 0, visible = false) > 0)
+    }
+
+    @Test
+    fun `the window asks for its place again when the keyboard comes, changes and goes`() {
+        show { AlertDialog({}, { Buttons("save") }, title = { Text("New list") }, text = { OutlinedTextField("", {}) }) }
+        assertFollowsTheKeyboard()
+    }
+
+    @OptIn(ExperimentalMaterial3Api::class)
+    @Test
+    @Suppress("DEPRECATION")
+    fun `so does the dialog a date is typed into`() {
+        show {
+            DatePickerDialog({}, { Buttons("save") }) { DatePicker(rememberDatePickerState(initialDisplayMode = DisplayMode.Input)) }
+        }
+        assertEquals(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE, softInputAdjust)
+        assertFollowsTheKeyboard()
     }
 
     @Test
@@ -172,5 +231,9 @@ class AlertDialogTest {
                 ("import com.cruxcoach.android.ui.common.AlertDialog" !in source && "package com.cruxcoach.android.ui.common\n" !in source)
         }
         assertEquals("dialogs of Material's own", emptyList<String>(), others.map { it.name })
+        val dates = sources.filter { it.name != "DatePickerDialog.kt" && Regex("""(?<!\w)DatePickerDialog\(""").containsMatchIn(it.readText()) }
+        assertEquals("the date dialogs were found", true, dates.isNotEmpty())
+        val otherDates = dates.filter { "import com.cruxcoach.android.ui.common.DatePickerDialog" !in it.readText() }
+        assertEquals("date dialogs of Material's own", emptyList<String>(), otherDates.map { it.name })
     }
 }
