@@ -69,6 +69,16 @@ object ClimbingLoad {
     const val SPIKE_RATIO = 1.5
     const val LOW_RATIO = 0.6
 
+    /**
+     * A board session without a logged send or attempt counts as climbing from this many minutes on: whoever climbs
+     * without logging is counted, a short look at a playlist is not (maintainer's decision 2026-12-25).
+     */
+    const val MIN_MINUTES_WITHOUT_LOG = 15
+
+    /** Whether a finished board session makes its day a climbing day; [logged] = a send or an attempt belongs to it. */
+    fun sessionCounts(activeSeconds: Long, logged: Boolean): Boolean =
+        logged || activeSeconds >= MIN_MINUTES_WITHOUT_LOG * 60L
+
     /** A class needs this many attempts, and this share of the day's attempts, to define the day. */
     private const val MEANINGFUL_TRIES = 3
     private const val MEANINGFUL_SHARE = 0.15

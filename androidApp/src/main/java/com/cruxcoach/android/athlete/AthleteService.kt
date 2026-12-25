@@ -101,17 +101,36 @@ class ClimbingDaysReader @Inject constructor(private val secureDb: SecureDatabas
     fun since(fromDay: String): Map<String, ClimbingDay> {
         val q = secureDb.trainingDaysQueries
         // SQLite SUM() comes back as REAL for expressions; normalise to whole units.
-        val minutes = q.boardSessionMinutesSince(fromDay).executeAsList()
-            .associate { row -> row.day to ((row.active_seconds ?: 0.0) / 60.0).toInt() }
         // Tries per logged climb, at least one: a flash is one try, a send after three tries three – not four (audit W18).
         val sent = q.ascentCountsSince(fromDay).executeAsList()
             .associate { row -> row.day to (row.tries ?: 0.0).toInt() }
         val tries = q.bidCountsSince(fromDay).executeAsList()
             .associate { row -> row.day to (row.tries ?: 0.0).toInt() }
+        val minutes = countedSessions(fromDay, sent.keys + tries.keys).groupBy { it.started_at.take(10) }
+            .mapValues { (_, sessions) -> (sessions.sumOf { activeSeconds(it.total_duration_seconds, it.pause_duration_seconds) } / 60).toInt() }
         return (minutes.keys + sent.keys + tries.keys).filter { it.length == 10 }.associateWith { day ->
             ClimbingDay(day, minutes[day] ?: 0, (sent[day] ?: 0) + (tries[day] ?: 0))
         }
     }
+
+    /** When the board sessions since [fromDay] that count as climbing ended. */
+    fun sessionEnds(fromDay: String): List<String> {
+        val q = secureDb.trainingDaysQueries
+        val loggedDays = q.ascentCountsSince(fromDay).executeAsList().map { it.day } + q.bidCountsSince(fromDay).executeAsList().map { it.day }
+        return countedSessions(fromDay, loggedDays.toSet()).mapNotNull { it.ended_at }
+    }
+
+    /**
+     * The finished sessions that count as climbing ([ClimbingLoad.sessionCounts]). A climb logged elsewhere (another
+     * board app, by hand) is in the logbook but not in the session's own counters, so a logged climb of that day counts too.
+     */
+    private fun countedSessions(fromDay: String, loggedDays: Set<String>) =
+        secureDb.trainingDaysQueries.endedBoardSessionsSince(fromDay).executeAsList().filter { s ->
+            ClimbingLoad.sessionCounts(activeSeconds(s.total_duration_seconds, s.pause_duration_seconds),
+                logged = s.ascent_count + s.bid_count > 0 || s.started_at.take(10) in loggedDays)
+        }
+
+    private fun activeSeconds(total: Long, paused: Long): Long = (total - paused).coerceAtLeast(0)
 
     /** Start and end of every board session since [fromDay] (an open one has no end yet). */
     fun sessionTimes(fromDay: String): List<BoardOverlap.SessionTimes> =
@@ -350,8 +369,8 @@ class AthleteService @Inject constructor(
     fun lastTrainingEndedAt(): Long? {
         val workouts = repo.recentWorkouts(5).mapNotNull { it.endedAt }
         val zone = zone
-        val boards = runCatching { climbingDays.sessionTimes(today().minus(DatePeriod(days = 1)).toString()) }.getOrDefault(emptyList())
-            .mapNotNull { s -> s.endedAt?.takeIf { it.isNotBlank() }?.let { BoardOverlap.epochMillis(it, zone) } }
+        val boards = runCatching { climbingDays.sessionEnds(today().minus(DatePeriod(days = 1)).toString()) }.getOrDefault(emptyList())
+            .mapNotNull { BoardOverlap.epochMillis(it, zone) }
         return (workouts + boards).maxOrNull()
     }
 
