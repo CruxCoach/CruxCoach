@@ -68,6 +68,9 @@ makers' apps count them.
   data from Power Company Climbing and Lattice Training, for men and women separately. Instead of one
   "typical" grade the app shows the range of grades where a value is common, and how much strength
   explains: finger strength about half of the differences in grade, pull-up strength about a third.
+- **Beta videos as links.** The list under a climb shows name, provider and angle without preview
+  pictures, most of which no longer loaded. The app no longer asks picture servers for them. About 4,000
+  new links for Kilter climbs come with the catalogue.
 
 ## Fixes
 - **Shiny Wall routes light in the right colours.** 0.2.5 sent the wrong role codes, so a real
@@ -96,17 +99,55 @@ makers' apps count them.
   apps".
 - The nearby banner shows the grade of every climb it names, for the angle on the board, also when you or
   another board app sent it.
+- More than half of the Kilter routes opened without holds and without play buttons. They now show their holds
+  and play.
+- A mirrored climb stays mirrored when you pick another angle.
 - Text search and hold search in the board browser work together with every other filter.
 - The coach suggests an open project per angle: a send at an easier angle no longer hides it.
 - Dates and times follow the app language everywhere.
 - Connecting to a board that is switched off or out of reach ends with "Connection failed" instead of
   stopping without a word.
-- Saving a draft while catalogues load says that it waits, and no longer fails afterwards.
-- After a CSV or Excel export the message counts only what is in the file. Training, body and nutrition
-  data are in the JSON backup only.
+- A draft you save or a climb you publish while catalogues load waits for them, also after you leave the
+  editor, and is no longer lost.
+- After an export the message says how many entries the file holds. Training, body and nutrition data are
+  in the JSON backup only.
+- A climb counts as sent only once the board has answered. After a failed connection the next search
+  starts at once.
+- The climb list and the logbook keep their place, and your own and community climbs show the same grade
+  in the list and on their page.
+- The coach plans no hangs with an injured wrist or elbow and no pull-ups with an injured elbow, and says
+  so first when you chose finger training. An injury no longer brings one-arm exercises above your level.
+- Finger strength reads the same on every training page, and after a hard day the nutrients add up to the
+  energy target.
+- "Share offline" works with many catalogues also on a phone with little memory, where it could end the
+  app. The file is about half as large. Gyms and walls you receive no longer replace your own newer
+  details.
+- After you restore an online backup, the next one replaces the old file on the servers. The update page
+  says why an update was refused.
+- At a large font words no longer break without a hyphen, and many labels and buttons are no longer cut
+  off. The keyboard no longer covers the buttons of a dialog.
+- Shared images of the year in review name no day when "Show exact dates" is off.
+- The hold check of the board size lights your climb again afterwards. The editor uses the colours of your
+  board.
+- Search, sorting, filter counts and hold search in the board browser are much faster on large catalogues,
+  above all on older phones.
+- Every grade has one colour in the list, on the climb page and in the logbook. A deleted draft leaves "My
+  climbs" at once.
+- A board session without a logged climb counts as a climbing day only from 15 minutes on.
+- In a playlist the same climb at two angles counts as two problems, and a send at one angle keeps the
+  other.
+- The climb editor asks before unsaved changes go, and your own draft can be saved as a draft again.
+- Unsaved work in the climb editor is still there when Android ends the app in the background.
+- A climb you move to another angle is no longer listed at the old one.
+- The app uses far less battery while nothing happens, on screen and in the background.
+- Logs from a file or a restored backup get their missing grades at once from the catalogues on the
+  phone.
+- With the keyboard open, searches show their results, also at a large font.
+- An easy set no longer lowers a strength value; every page shows the same number.
+- Timed board sessions are part of the file export and import.
 
 ## Compatibility
 CruxCoach 0.2.6 requires Android 9 or newer, like 0.2.5, and works without Google services. It
 updates 0.2.5 in place, and backups from 0.2.5 restore in 0.2.6. The community asks for no new
 permission. With Amber, or with a key brought from the Buzz app, the community account reaches
-another phone only through "Back up community account".
+another phone only through "Back up community account"; with Amber the app reminds you of it.

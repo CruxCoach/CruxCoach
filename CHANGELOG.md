@@ -6,7 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-Built, but switched off since 0.2.5: spray walls and the wall games (Knot among them) come with 0.2.7.
+Built, but switched off: spray walls and the wall games (Knot among them). They come in a later version,
+once they are good enough.
 
 ### Added
 - Spray walls, from the main menu. Photograph your own wall (camera or photo
@@ -89,6 +90,18 @@ Built, but switched off since 0.2.5: spray walls and the wall games (Knot among 
   field as it lit. A colour's only foot hold within a climber's reach never
   gets both feet, a drawn field never lights more holds than the board takes,
   and the number of players stays adjustable when no field fits.
+- Knot: an Out that ends the round can be undone from the result, and every call is said to its end, also
+  at the highest level.
+- Wall games no longer leave the last climb named as the one on the board.
+- Spray walls: if the photo server of a public wall no longer exists, "Withdraw anyway" and "Delete
+  anyway" go on without it. Holds corrected while the wall is being published reach the others, and what
+  did not get out offline is sent when the connection is back.
+- Spray walls: the wall details ask before unsaved changes are dropped, the photo keeps more room while
+  you mark holds, grades have the same colour as in the board browser, and a deleted wall leaves the list
+  on the map.
+- Spray walls: holds you marked, a climb you are setting and changed wall details are still there when
+  Android ends the app in the background before you save.
+- Spray walls: with the keyboard open, the search for a climb and the one for a gym show their results.
 
 ## [0.2.6] - TBD
 
@@ -140,6 +153,13 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
   still open in the browser, where joining works too; "Join" in the app needs no link.
 - Settings → Delete local data: "Delete personal logbook data" also forgets the remembered boards of the
   chosen manufacturers and their names.
+- The page with setters under "Lists" is called "Discover setters", so "Community" means one place.
+- One spelling and one style for titles in the English app. The German app uses one word each: "Top" for a
+  climb you log, "Begehungen" for how many, "Geschafft" for the badge.
+- Beta videos are a list of links with name, provider and angle, without preview pictures; most of those
+  pictures no longer loaded. The app no longer asks picture servers for them and deletes the ones it had
+  kept (up to 64 MB). About 4,000 new links for Kilter climbs come with the catalogue, also in older
+  versions.
 
 ### Added
 - Several climbs lit at once on Kilter, Tension, Grasshopper, Decoy, So iLL, Touchstone, MoonBoard and
@@ -208,6 +228,8 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
   later. A server that takes the connection but never answers counts as offline after 20 seconds. The
   connection line with "Retry" is in rooms, threads and at the bottom of the room list, where it does
   not move the list.
+- Community: with Amber, a card reminds you to back up your community account; without a backup it is gone
+  with the phone.
 - Community: direct messages show their newest message and its time under the name, and the one
   written in last is on top.
 - Community: the room list opens with its rooms instead of a spinner once the app has been open for
@@ -241,7 +263,8 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
   shows the route in one colour because a second route is lit.
 - The board browser shows what you logged on each climb (#120): a filled check "Sent" or a dot "Tried" for
   the angle you set, and a weaker outlined check with the angles where you sent it only at other angles
-  (up to two, then "+n"). On a climb's page the angle picker marks the angles you sent or tried it at, and
+  (up to two, then "+n"), or an outlined dot with the angles where you only tried it.
+  On a climb's page the angle picker marks the angles you sent or tried it at, and
   a short line under the name lists the other angles, for example "Sent at 40°, 45° · tried at 30°". The
   status filter is unchanged. MoonBoard shows only the angle you set, because its angle is part of the
   problem.
@@ -368,16 +391,148 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
 - Connecting to a board that is switched off or out of reach no longer stops halfway without a word. The app
   finishes its tries, which takes a little over 20 seconds for a remembered board, and then says that the
   connection failed.
-- Climb editor: saving a draft while catalogues load says that it waits, no longer fails afterwards and
-  saves the climb only once.
+- Climb editor: a draft you save or a climb you publish while catalogues load waits for them, no longer
+  fails afterwards and is saved only once. You can leave the editor meanwhile; before, that lost the
+  climb. Editing a published climb no longer drops another unfinished one.
 - The colours of the grade tiles stay yours when Android ended the app in the background and brings it back
   on a climb's page.
-- After a CSV or Excel export the message counts only the categories that are in the file. Training, body
-  and nutrition data are in the JSON backup only.
+- After an export the message says how many entries the file holds and, for CSV and Excel, counts only the
+  categories that are in it. Training, body and nutrition data are in the JSON backup only. The file
+  records its time with the time zone.
 - A mirrored climb stays mirrored when you pick another angle. The button said so, but the picture and the
   wall showed the original side.
 - More than half of the Kilter routes opened without holds and without the play buttons, and the app said
   that they do not fit your board. They now show their holds and play.
+- A climb counts as sent only once the board has answered. Before, the app could say "connected" and
+  "sent" although the board was gone, for example after a phone stopped sharing it.
+- After a connection that failed or was cancelled the next search starts at once. It took about six
+  seconds and said "No boards found" meanwhile.
+- After the hold check of the board size the climb that was lit before is lit again.
+- PaintBox, the editor, the LED show and the hold check no longer leave the last climb named as the one on
+  the board, and other LED colours no longer bring it back over a picture.
+- "Share with board apps": a climb another app sends is named, with grade and angle, also when it is your
+  own draft or a community climb, and also during a playlist or session. The next step of a playlist
+  follows your setting for boards with several phones instead of taking the wall from the others.
+- The queue follows a change of the grade scale at once, the banner of your playlist shows the grade, and
+  the red line about app sharing goes when you change the board.
+- Climbs and sessions nearby: the search runs in the background only with a connected board, and no longer
+  finds nothing after several searches in a row. Phones nearby still see your climb or session after you
+  answered "No" to somebody who asks for the board, and after Bluetooth was off.
+- Coming back from a MoonBoard climb keeps your place in the list and your hold filter.
+- Your own and community climbs show the same grade in the list and on their page, with its angle if it is
+  not the one you chose.
+- Logbook: the statistics and filter icons are there from the start, the entries no longer jump while it
+  loads, a flash reads "Flash" right away, and the hold heatmap says when it has nothing to show (#103).
+- The climb editor shows and lights Decoy, Tension, Grasshopper, Touchstone and So iLL boards in their own
+  colours, like the climb's page.
+- MoonBoard Masters 2019: the picture shows the right holds at E2, J2 and E3 (#74). The picture of the
+  Kilter Original 16x12 is no longer pale.
+- Setters without a name are shown by a real short npub instead of "npub:" and a piece of the key, and one
+  climb is no longer "1 Climbs".
+- Coach: with an injured wrist or elbow it plans no hangs, on two hands or one, and with an elbow no
+  pull-ups, lock-offs or campus moves either. An injury no longer brings one-arm hangs, lock-offs or
+  pull-ups above your level. What you add yourself follows the advice shown on the exercise.
+- Coach: when the hangs leave a session, the finger warm-up on the hangboard leaves with them and a
+  general warm-up takes its place. Balance exercises are swapped for work on the same joint.
+- Coach: "Why?" says which area already has most of its sets this week. When there is no finger training,
+  it names your injury or the break you come back from, not a missing hangboard.
+- Exercises by text: the preview shows when an injury rules an exercise out, before you add it.
+- Coach: if you climb only in the gym or on rock, it speaks of climbing instead of the board. The comeback
+  plan says more clearly how often to train, what the pain rules are and which signs are a warning.
+- Training: finger strength reads the same in the tile, the chart, the exercise list and the climbing
+  profile. "Starting value learned" names the value that is stored, and with pound plates planned loads
+  are ones you can put on the bar.
+- Training: effort, pain and note from the end of a training are in its summary, also when you open it
+  from the history. Your check-in answers stay visible after saving, each exercise of a circuit shows what
+  one round is, and the weekly review counts only days off as paused.
+- Training: switches also toggle from their text, and number fields say which values they take.
+- Titles the app gave your trainings follow the app's language; titles you typed stay.
+- Nutrition: after a hard day protein, fat and carbohydrates add up to the energy target; the
+  carbohydrates give way. Water glasses count right after a change between millilitres and cups.
+- Nutrition: foods from the built-in table are named in the app's language after you change it, and the
+  search finds them. All values are rounded the same way, and US units show amounts per 3.5 oz.
+- The energy calculation offers the same choices for sex as the settings.
+- The barcode scanner says when the camera shows no picture, and after a refused permission its button
+  leads to the app settings.
+- A single weighing is one dot in the weight chart instead of two, and the exercise filters show a tick
+  when selected.
+- "Share offline" with many board catalogues no longer ends the app on a phone with little memory (seen
+  with eight catalogues and 3 GB). The file to send is about half as large, and if storage is short, the
+  app says how much is missing.
+- Gyms and walls received from another phone no longer replace your newer details; only missing ones are
+  added.
+- Online backup: after a restore the next backup replaces the old file on the servers instead of leaving
+  it there. A restore that was running when the app was closed is shown again during setup.
+- The update page says why an update was refused.
+- Year in review: shared images name no day when "Show exact dates" is off.
+- Messages to the developers: a tap or Back ends a text selection, a waiting reply says "Sending…", and a
+  crash report that could not be sent is offered again.
+- On Android 9 to 12, notifications use the language chosen in the app.
+- In dialogs with a text field the keyboard no longer covers the buttons, also the first time it opens and
+  in date dialogs. Long content scrolls and the buttons stay in sight, also at a large font.
+- At a large font words no longer break in the middle without a hyphen, and labels, numbers and buttons
+  are no longer cut off on many pages: settings, climb page, history, logbook overview, map, PaintBox,
+  training and more. How long the history is kept follows the app's language; it was always German.
+- The guided tour no longer swallows a tap that was on its way when it appeared. A tap on its hint goes to
+  the next step where nothing has to be done first.
+- Board browser: search, sorting, the number of climbs on the filter page and the hold search are much
+  faster on large catalogues, above all on older phones, where they took 3 to 27 seconds. Sorting by name
+  no longer puts capital letters first, "%" and "_" are searched as typed, and the random order shows
+  every climb of a narrow filter once, also on Android 13 and older.
+- Nutrition: when the app was ended while it unpacked the product database, the unfinished file (up to 64
+  MB) counts under "Delete local data" and can be removed.
+- Map and exercise page: at a large font the number of places and long exercise names can be read in full.
+- Every grade has one colour, in the list, on the climb page, in the logbook, the statistics and the
+  session recap. Two climbs of 6a could be green and orange, and one log could turn a grade red. The
+  colours still follow what you climb, now up to the day before.
+- A draft deleted on its page leaves "My climbs" at once.
+- Coach: when an injury rules out the finger training you chose, the card says so first, also in a lighter
+  week. The reasons no longer say "filled to your time" next to a session that is shorter than you chose.
+- A board session without a logged climb counts as a climbing day from 15 minutes on. Looking at a
+  playlist for two minutes counted in the week strip, the week goal and for the coach. Past days follow
+  the same rule.
+- Board size check: all buttons fit on a 1080x1920 phone with a button bar; "Close" was cut in half. The
+  picture takes the room that is left.
+- Playlists: the same climb at two angles counts as two problems. It was shown as "attempt 1 of 2", and a
+  send at one angle removed the other from the queue.
+- Share offline without its permission names the permission as Android shows it and opens the app
+  settings, instead of a technical name and a bug report button.
+- The year in review card shows the right title at once after the start, not the one of a finished year.
+- The logbook no longer slides down when the year card appears above it after a fresh start.
+- The climb editor asks before unsaved changes go: when you leave an edited climb, open another draft or
+  start a remix. Your own draft opened with "Edit climb" can be saved as a draft again.
+- Connecting a board of another brand asks before it closes an edited climb with unsaved changes. A save
+  that ends after the board changed goes to the board the climb was made for.
+- The climb editor keeps unsaved work when Android ends the app in the background, also the changes to an
+  edited climb and which draft it was. If the climb changed in the meantime, the work goes on as a new
+  climb and the editor says so.
+- A climb you move to another angle opens with that angle and is no longer listed at the old one. An angle
+  with logged ascents stays.
+- Another order on the filter page no longer counts the climbs again; the number stays on the button.
+- Timed board sessions are part of the file export and import, together with the logbook. A CSV archive
+  with sessions needs this version or a newer one to be read.
+- What an interrupted catalogue import left in the cache is cleared at the next start; it stayed for good,
+  90 MB on one phone.
+- Exercise search: with the keyboard open the results are in sight. The tab bar and the round buttons make
+  room until it closes, also on the other training pages and in the board browser.
+- The other searches show what they find above the keyboard too, also at a large font: foods, gyms, boards
+  and the community.
+- An easy set no longer lowers a strength value: a set done with reserve only says "at least this much".
+  The progress page, the exercise list, the climbing profile and the strength values page show one number.
+- The app uses far less battery while nothing happens, on screen and in the background.
+- Climb editor: "Finish" can be picked at a large font too; without it no climb could be completed.
+  "Publish" keeps its distance from "Save as draft" there.
+- Climb editor: a new climb no longer comes back with its last hold after you removed them all.
+- A logbook from a file or a restored backup gets its missing grades, holds and routes at once from the
+  catalogues on the phone; updates of every board fill them in too, not only those of Kilter.
+- Saving or deleting a climb of your own no longer takes seconds with many catalogues, and a Kilter export
+  is read much faster.
+- The board picker opens on the board that is set now and announces no download for a catalogue that is
+  there.
+- Your own workout and the running training also say when an injury asks for care with an exercise.
+- The climbing profile writes grades in lower case, and "Strength values" counts exercises instead of
+  entries.
+- Body page: a value that is out of range names the range.
 
 ## [0.2.5] - 2026-11-27
 
