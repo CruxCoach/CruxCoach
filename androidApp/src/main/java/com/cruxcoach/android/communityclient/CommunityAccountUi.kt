@@ -97,7 +97,11 @@ internal fun AccountSection(mode: CommunityAccountMode, hasOwnKey: Boolean, notB
     var exporting by remember { mutableStateOf(false) }
     var switchTo by remember { mutableStateOf<CommunityAccountMode?>(null) }
     if (hasOwnKey) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
             OutlinedButton(onClick = { exporting = true }, modifier = Modifier.testTag("community_account_export")) {
                 Text(stringResource(R.string.community_account_export))
             }
