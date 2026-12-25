@@ -112,7 +112,7 @@ class WarmupAndWristTest {
             assertEquals(InjuryVerdict.CAUTION, InjuryAdvisor.assess(maxHang, listOf(wrist(severity))).verdict, "max hang, $severity")
             assertEquals(InjuryVerdict.CAUTION, InjuryAdvisor.assess(ramp, listOf(wrist(severity))).verdict, "ramp, $severity")
         }
-        // What bends the wrist itself stays ruled out, one hand stays on the healthy side, an elbow changes nothing.
+        // What bends the wrist itself stays ruled out, one hand stays on the healthy side.
         assertEquals(InjuryVerdict.AVOID, InjuryAdvisor.assess(sloperHang, listOf(wrist(5))).verdict)
         assertEquals(InjuryVerdict.ONE_SIDE_ONLY, InjuryAdvisor.assess(pickup, listOf(wrist(5))).verdict)
         val healed = wrist(5).copy(resolvedOn = monday.toString())

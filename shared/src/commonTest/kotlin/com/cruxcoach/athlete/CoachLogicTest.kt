@@ -76,6 +76,13 @@ class CoachLogicTest {
         assertTrue(PLAN_BOARD !in plan.values, "$plan")
         assertTrue("builtin:" + BuiltinRoutines.INJURY_ONE_ARM in plan.values, "$plan")
         assertTrue("builtin:" + BuiltinRoutines.FINGER_BASICS !in plan.values)
+        // The finger day is hangs with both hands: none with a sore elbow or wrist either, also while the climbing goes on.
+        val coach = CoachProfile(trainingDaysPerWeek = 5, experience = ExperienceBand.OVER_5)
+        assertTrue(fingerDay in WeekPlanSuggester.suggest(coach, logbook, emptyList(), home, emptyList()).values, "healthy")
+        for (region in listOf(InjuryRegion.ELBOW, InjuryRegion.WRIST)) {
+            val arm = Injury("a", region, InjurySide.RIGHT, severity = 3, climbingPaused = false, startedOn = "2026-09-01")
+            assertTrue(fingerDay !in WeekPlanSuggester.suggest(coach, logbook, emptyList(), home, listOf(arm)).values, "$region")
+        }
     }
 
     @Test
