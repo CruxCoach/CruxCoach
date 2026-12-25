@@ -78,5 +78,6 @@ internal fun storedSetup(prefs: SharedPreferences, accounts: CommunityAccounts):
         hasOwnKey = runCatching { accounts.own() != null }.getOrDefault(false),
         canConnect = mode == CommunityAccountMode.APP_IDENTITY ||
             runCatching { accounts.ownIsMember() || accounts.ownIsDerived() }.getOrDefault(false),
+        backup = runCatching { accounts.backup() }.getOrDefault(CommunityKeyBackup.NOT_NEEDED),
     )
 }

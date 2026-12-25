@@ -34,7 +34,14 @@ fun CommunityHomeScreen(
     val member = state.enabled && state.joined && !state.notMember
     val showList = member && !state.askName
     var accountOpen by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(showList) { if (!showList) accountOpen = false }
+    // Not in the reminder: that goes as soon as the key is shown, its dialog when the user is done.
+    var backingUp by remember { mutableStateOf(false) }
+    LaunchedEffect(showList) {
+        if (!showList) {
+            accountOpen = false
+            backingUp = false
+        }
+    }
     // The account replaces the list in place; the timing marks see that as a move of its own.
     val closeAccount = {
         CommunityPerf.nav.inPlace(CommunityView.ACCOUNT, CommunityView.LIST)
@@ -66,7 +73,13 @@ fun CommunityHomeScreen(
                 ),
                 onNavigateBack = onNavigateBack,
                 listState = listState,
+                reminder = if (state.askBackup) { { BackupCard(onBackUp = { backingUp = true }, onClose = viewModel::closeBackupHint) } } else null,
             )
+            if (backingUp) {
+                val accountViewModel: CommunityAccountViewModel = hiltViewModel()
+                val account by accountViewModel.state.collectAsStateWithLifecycle()
+                ExportAccountDialog(account.account, remember(accountViewModel) { keyActions(accountViewModel) }, onDismiss = { backingUp = false })
+            }
         }
         member -> CommunityNameScreen(state.name, onSave = viewModel::saveName, onSkip = viewModel::skipName, onBack = onNavigateBack)
         else -> CommunityStartScreen(state, rememberStartActions(viewModel, onNavigateBack))
@@ -103,6 +116,9 @@ private fun accountActions(viewModel: CommunityAccountViewModel, onBack: () -> U
         onRemove = viewModel::removeFromDevice,
         onLeave = viewModel::leave,
         onShowPerson = viewModel::showPerson,
-        keys = AccountKeyActions(viewModel::exportAccount, viewModel::showNsec, viewModel::closeExport, viewModel::setUseAppIdentity),
+        keys = keyActions(viewModel),
         notify = notify,
     )
+
+private fun keyActions(viewModel: CommunityAccountViewModel) =
+    AccountKeyActions(viewModel::exportAccount, viewModel::showNsec, viewModel::closeExport, viewModel::setUseAppIdentity, viewModel::backupMade)

@@ -129,6 +129,9 @@
     <string name="community_account_export_hint">In CruxCoach mit dem Passwort wieder einlesen.</string>
     <string name="community_account_export_plain_hint">In der Buzz-App: „Import a Nostr key“.</string>
     <string name="community_account_export_qr">QR-Code des Schlüssels</string>
+    <string name="community_backup_hint">Sichere dein Community-Konto. Sonst ist es mit dem Handy weg.</string>
+    <string name="community_backup_start">Sichern</string>
+    <string name="community_backup_missing">Nicht gesichert</string>
     <string name="community_account_copied">Kopiert. Wird in %1$d s gelöscht.</string>
     <string name="community_account_use_identity">Meine CruxCoach-Identität verwenden</string>
     <string name="community_account_use_identity_title">CruxCoach-Identität verwenden?</string>

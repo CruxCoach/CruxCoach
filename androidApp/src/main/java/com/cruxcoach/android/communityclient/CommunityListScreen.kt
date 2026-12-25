@@ -155,7 +155,7 @@ internal fun rememberListActions(
  * button with the legend of its marks (the title shortens first at 320 dp and twice the font
  * size); pulling the list down loads the rooms again (for switch and keyboard users, the list's
  * "Reload" action does). [listState] is where the list is scrolled to: the home screen keeps it
- * while the account shows in place of the list.
+ * while the account shows in place of the list. [reminder] scrolls with the rooms, above the filters.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -164,6 +164,7 @@ fun CommunityListScreen(
     actions: CommunityListActions,
     onNavigateBack: () -> Unit,
     listState: LazyListState = rememberLazyListState(),
+    reminder: (@Composable () -> Unit)? = null,
 ) {
     Scaffold(
         topBar = {
@@ -186,7 +187,7 @@ fun CommunityListScreen(
             onRefresh = actions.onRefresh,
             modifier = Modifier.fillMaxSize().padding(padding),
         ) {
-            CommunityListPane(state, actions, Modifier.fillMaxSize(), listState)
+            CommunityListPane(state, actions, Modifier.fillMaxSize(), listState, reminder)
         }
     }
 }
@@ -203,11 +204,12 @@ fun CommunityListPane(
     actions: CommunityListActions,
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState(),
+    reminder: (@Composable () -> Unit)? = null,
 ) {
     Column(modifier) {
         StatusLines(state, actions)
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            RoomList(state, actions, Modifier.fillMaxSize(), listState)
+            RoomList(state, actions, Modifier.fillMaxSize(), listState, reminder)
             state.connection?.let { problem ->
                 // Opaque, and taps on it do not reach the rows under it; read before the list.
                 Column(
@@ -252,7 +254,13 @@ private fun StatusLines(state: CommunityListState, actions: CommunityListActions
 private val CONNECTION_LINE_ROOM = 57.dp
 
 @Composable
-private fun RoomList(state: CommunityListState, actions: CommunityListActions, modifier: Modifier, listState: LazyListState) {
+private fun RoomList(
+    state: CommunityListState,
+    actions: CommunityListActions,
+    modifier: Modifier,
+    listState: LazyListState,
+    reminder: (@Composable () -> Unit)?,
+) {
     val reload = stringResource(R.string.community_list_reload)
     LazyColumn(
         modifier
@@ -263,7 +271,13 @@ private fun RoomList(state: CommunityListState, actions: CommunityListActions, m
         // Below the last row, room for the connection line: its coming and going moves nothing.
         contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp + CONNECTION_LINE_ROOM),
     ) {
-        item(key = "filters") { FilterLine(state.filter, state.anyUnread, actions) }
+        // One item: a reminder that comes later is on screen too, not scrolled off above the filters.
+        item(key = "filters") {
+            Column {
+                reminder?.invoke()
+                FilterLine(state.filter, state.anyUnread, actions)
+            }
+        }
         when {
             state.loading && state.isEmpty -> item(key = "loading") {
                 Box(Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }

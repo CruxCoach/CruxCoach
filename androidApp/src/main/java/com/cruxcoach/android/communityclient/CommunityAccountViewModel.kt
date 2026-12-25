@@ -40,6 +40,8 @@ data class CommunityAccountState(
     val keyComesBack: Boolean = true,
     /** An own key exists, whatever the mode: it can be backed up. */
     val hasOwnKey: Boolean = false,
+    /** Nothing but a backup brings the key in use back, and there is none yet. */
+    val notBackedUp: Boolean = false,
     val account: AccountEdit = AccountEdit(),
     /** People hidden on this device, with the profiles loaded for their names. */
     val hidden: List<String> = emptyList(),
@@ -83,6 +85,7 @@ class CommunityAccountViewModel internal constructor(private val port: Community
             usesAmber = port.usesAmber,
             keyComesBack = port.keyComesBack(),
             hasOwnKey = setup.hasOwnKey,
+            notBackedUp = setup.backup != CommunityKeyBackup.NOT_NEEDED,
         )
         member?.requestProfiles(listOf(member.me))
         val hidden = if (member == null) flowOf(emptyList()) else port.hidden.onEach { member.requestProfiles(it) }
@@ -188,6 +191,8 @@ class CommunityAccountViewModel internal constructor(private val port: Community
     fun closeExport() {
         account.update { it.copy(exporting = false, exported = null, exportedNsec = null) }
     }
+
+    fun backupMade() = port.backupMade()
 
     /** Uses the CruxCoach identity instead of the own community account, or back. */
     fun setUseAppIdentity(use: Boolean) = port.setAccountMode(if (use) CommunityAccountMode.APP_IDENTITY else CommunityAccountMode.OWN)

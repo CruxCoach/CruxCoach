@@ -86,6 +86,8 @@ internal fun CommunityAccountScreen(
     var advanced by rememberSaveable { mutableStateOf(startAdvanced) }
     var confirm by rememberSaveable { mutableStateOf(startConfirm) }
     LaunchedEffect(Unit) { actions.onShown() }
+    // "Not backed up" sits next to the backup button, under "Advanced": folded, nobody would see it.
+    LaunchedEffect(state.notBackedUp) { if (state.notBackedUp) advanced = true }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -138,7 +140,7 @@ internal fun CommunityAccountScreen(
             if (advanced) {
                 Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     IdentityRow(state)
-                    AccountSection(state.mode, hasOwnKey = state.hasOwnKey, edit = state.account, actions = actions.keys)
+                    AccountSection(state.mode, state.hasOwnKey, state.notBackedUp, edit = state.account, actions = actions.keys)
                     HiddenPeopleRow(state.hidden, state.profiles, actions.onShowPerson)
                 }
             }
