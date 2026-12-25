@@ -578,7 +578,6 @@ class ClimbEditorViewModel @Inject constructor(
                 val allowed = CreatorAnglePicker.optionsFor(
                     brand = BoardBrand.MOONBOARD,
                     layoutId = layoutIdLong,
-                    productSizeId = sizeId,
                     supportedAngles = emptyList(),
                 )
                 val candidate = it.editor.angle ?: defaultAngle
