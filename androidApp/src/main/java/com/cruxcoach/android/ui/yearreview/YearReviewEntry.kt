@@ -67,6 +67,16 @@ fun YearReviewEntryCard(onOpen: (Int) -> Unit, modifier: Modifier = Modifier, vi
     YearReviewCard(year, soFar = state.cardSoFar, onOpen = { onOpen(year) }, onHide = { viewModel.hideCard(year) }, modifier = modifier)
 }
 
+/**
+ * Whether [YearReviewEntryCard] on the same screen knows if it shows. A list below the card waits for this, a few
+ * milliseconds, so that its rows are never pushed down by a card that comes after them.
+ */
+@Composable
+internal fun yearReviewCardKnown(viewModel: YearReviewEntryViewModel): Boolean {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    return state.cardKnown
+}
+
 /** The card itself: "your year so far" in December, the finished year in January. */
 @Composable
 internal fun YearReviewCard(year: Int, soFar: Boolean, onOpen: () -> Unit, onHide: () -> Unit, modifier: Modifier = Modifier) {
