@@ -56,6 +56,13 @@ class UnsavedChangesDialogTest {
         button("discard").assertIsEnabled()
     }
 
+    @Test fun `for another board it says that the editor closes`() {
+        ask(EditorQuestion.ChangeBoard, savesDraft = true)
+        compose.onNodeWithText(app.getString(R.string.climb_creator_unsaved_board_text)).assertIsDisplayed()
+        button("save").assertIsEnabled()
+        button("keep").assertTextEquals(app.getString(R.string.action_cancel))
+    }
+
     @Test fun `a published climb is not offered as a draft`() {
         issues.value = listOf(ClimbValidation.Issue.NameMissing)
         ask(EditorQuestion.Leave, savesDraft = false)

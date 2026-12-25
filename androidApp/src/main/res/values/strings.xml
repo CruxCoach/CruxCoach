@@ -38,6 +38,7 @@
     <string name="climb_creator_unsaved_leave_title">Save changes?</string>
     <string name="climb_creator_unsaved_discard_title">Discard changes?</string>
     <string name="climb_creator_unsaved_leave_text">Your changes are not saved yet.</string>
+    <string name="climb_creator_unsaved_board_text">Changing the board closes the editor, and your changes are not saved yet.</string>
     <string name="climb_creator_unsaved_replace_title">Save the climb in the editor?</string>
     <string name="climb_creator_unsaved_replace_text">It is not saved yet and would be replaced.</string>
     <string name="climb_creator_unsaved_not_yet">It can\'t be saved yet:</string>

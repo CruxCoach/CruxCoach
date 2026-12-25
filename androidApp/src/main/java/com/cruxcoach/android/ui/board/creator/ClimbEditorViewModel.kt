@@ -48,6 +48,9 @@ data class ClimbEditorUiState(
      *  the brand split (`editor.boardBrand`) and the MoonBoard renderer's
      *  variant lookup (`rememberMoonBoardAsset(layoutId)`). */
     val layoutId: Long = 1L,
+    /** With [layoutId] and the editor's brand: the wall this editor opened on. Saving and publishing use these,
+     *  never the active board, which can be another one by then. */
+    val productSizeId: Int? = null,
     /** Selectable publish angles for the active board, resolved data-driven in
      *  [loadBoardData]: MoonBoard → the variant's fixed configs; every other
      *  brand → the board's real angle set (DISTINCT climb_stats.angle, incl.
@@ -160,11 +163,17 @@ data class ClimbEditorUiState(
         get() = if (original == null) editor.selectedHolds.isNotEmpty() else !editor.sameClimbAs(original)
 
     val asksBeforeLeaving: Boolean get() = !autosaved && unsaved
+
+    /** Changing the board closes the editor: not before the edited climb is saved or given up. */
+    val holdsBoard: Boolean get() = !autosaved && (unsaved || isSavingDraft || isPublishing)
 }
 
 /** What the user wants to do while the editor holds unsaved changes. */
 sealed interface EditorQuestion {
     data object Leave : EditorQuestion
+
+    /** Another board was connected and could become the active one, see [ClimbEditorUiState.holdsBoard]. */
+    data object ChangeBoard : EditorQuestion
 
     /** Another climb takes the editor: a draft from the list, or a remix of [climb]. */
     data class Open(val climb: CommunityClimbRow, val remix: Boolean) : EditorQuestion
@@ -569,6 +578,7 @@ class ClimbEditorViewModel @Inject constructor(
                 val allowed = CreatorAnglePicker.optionsFor(
                     brand = BoardBrand.MOONBOARD,
                     layoutId = layoutIdLong,
+                    productSizeId = sizeId,
                     supportedAngles = emptyList(),
                 )
                 val candidate = it.editor.angle ?: defaultAngle
@@ -576,6 +586,7 @@ class ClimbEditorViewModel @Inject constructor(
                 it.copy(
                     isLoading = false,
                     layoutId = layoutIdLong,
+                    productSizeId = sizeId,
                     angleOptions = allowed,
                     editor = it.editor.copy(
                         angle = seedAngle,
@@ -610,6 +621,7 @@ class ClimbEditorViewModel @Inject constructor(
             it.copy(
                 isLoading = false,
                 layoutId = layoutIdLong,
+                productSizeId = sizeId,
                 angleOptions = options,
                 boardSize = size,
                 placements = placements,
@@ -742,12 +754,13 @@ class ClimbEditorViewModel @Inject constructor(
         }
         val session = climbSession
         val existing = _state.value.loadedDraftUuid
+        val layoutId = _state.value.layoutId
         // From here on the save runs to its end, also without the editor.
         val before = _state.value.original
         _state.update { it.copy(original = current) }
         viewModelScope.launch {
             try {
-                val uuid = saves.saveDraft(current, existing, writeKey)
+                val uuid = saves.saveDraft(current, layoutId, existing, writeKey)
                 // Edits made while the save was waiting are not in the draft; their autosave stays.
                 if (_state.value.autosaved && _state.value.editor == current) dropAutosave()
                 // Refresh the drafts list so the drawer shows the new
@@ -756,7 +769,7 @@ class ClimbEditorViewModel @Inject constructor(
                 // pin loadedDraftUuid so a follow-up "Save" updates this
                 // row in place instead of creating a duplicate.
                 val pubkey = runCatching { nostrSigner.getPublicKeyHex() }.getOrNull()
-                val brand = userPreferences.boardBrand.first()
+                val brand = _state.value.editor.boardBrand
                 val drafts = withContext(Dispatchers.IO) {
                     boardRepository.getDraftClimbs(pubkey, brand)
                 }
@@ -794,6 +807,11 @@ class ClimbEditorViewModel @Inject constructor(
     /** Back, by key, gesture or arrow, while [ClimbEditorUiState.asksBeforeLeaving]. */
     fun askToLeave() = _state.update { it.copy(question = EditorQuestion.Leave) }
 
+    /** The board picker waits for the answer. */
+    fun askToChangeBoard() {
+        if (_state.value.asksBeforeLeaving) _state.update { it.copy(question = EditorQuestion.ChangeBoard) }
+    }
+
     private suspend fun open(target: EditorQuestion.Open) {
         if (_state.value.unsaved) _state.update { it.copy(question = target, draftsSheetOpen = false) } else goOn(target)
     }
@@ -826,6 +844,12 @@ class ClimbEditorViewModel @Inject constructor(
     private suspend fun goOn(question: EditorQuestion) {
         when (question) {
             EditorQuestion.Leave -> _state.update { it.copy(leave = true) }
+            // Saved, or back to what is stored: the editor no longer holds the board.
+            EditorQuestion.ChangeBoard -> if (_state.value.unsaved) {
+                val s = _state.value
+                val stored = s.original ?: s.editor.copy(selectedHolds = emptyMap(), name = "", description = "")
+                replaceEditor(stored, uuid = s.loadedDraftUuid, published = s.isEditingExisting)
+            }
             is EditorQuestion.Open -> {
                 if (_state.value.autosaved) {
                     // Stored or given up: it must not come back. Only while its save still waits for a catalogue,
@@ -889,7 +913,7 @@ class ClimbEditorViewModel @Inject constructor(
             // recover by killing the app. Catch + release the claim +
             // surface the existing localized publish-failed Snackbar.
             try {
-                val dup = withContext(Dispatchers.IO) { repository.findDuplicate(current) }
+                val dup = withContext(Dispatchers.IO) { repository.findDuplicate(current, _state.value.layoutId) }
                 // Skip the dialog if the duplicate IS the draft we're updating.
                 val ownLoaded = _state.value.loadedDraftUuid
                 val isSelfReplace = dup != null && dup.uuid == ownLoaded
@@ -1038,6 +1062,8 @@ class ClimbEditorViewModel @Inject constructor(
         }
         val current = _state.value.editor
         val existingUuid = _state.value.loadedDraftUuid
+        val layoutId = _state.value.layoutId
+        val productSizeId = _state.value.productSizeId
         // It is stored before it is sent, and sent again later when no relay takes it now.
         val session = climbSession
         val before = _state.value.original
@@ -1051,7 +1077,7 @@ class ClimbEditorViewModel @Inject constructor(
         } else null
         viewModelScope.launch {
             val outcome = try {
-                saves.publish(current, sizeLabel, existingUuid, noteSpec, writeKey)
+                saves.publish(current, layoutId, productSizeId, sizeLabel, existingUuid, noteSpec, writeKey)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e // The editor was closed; the publish goes on without it.
             } catch (e: Exception) {
@@ -1156,7 +1182,7 @@ class ClimbEditorViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 val pubkey = runCatching { nostrSigner.getPublicKeyHex() }.getOrNull()
-                val brand = userPreferences.boardBrand.first()
+                val brand = _state.value.editor.boardBrand
                 val drafts = withContext(Dispatchers.IO) { boardRepository.getDraftClimbs(pubkey, brand) }
                 _state.update { it.copy(drafts = drafts, draftsSheetOpen = true) }
             } catch (e: Exception) {
@@ -1238,7 +1264,7 @@ class ClimbEditorViewModel @Inject constructor(
                 if (wasLoaded && _state.value.autosaved) dropAutosave()
                 // Refresh the drawer's list.
                 val pubkey = runCatching { nostrSigner.getPublicKeyHex() }.getOrNull()
-                val brand = userPreferences.boardBrand.first()
+                val brand = _state.value.editor.boardBrand
                 val drafts = boardRepository.getDraftClimbs(pubkey, brand)
                 _state.update { s ->
                     s.copy(drafts = drafts, loadedDraftUuid = if (wasLoaded) null else s.loadedDraftUuid)
@@ -1277,7 +1303,7 @@ class ClimbEditorViewModel @Inject constructor(
             kotlinx.coroutines.delay(HEATMAP_DEBOUNCE_MS)
             val angle = _state.value.editor.angle ?: return@launch
             try {
-                val layoutId = userPreferences.boardLayoutId.first().toLong()
+                val layoutId = _state.value.layoutId
                 val seed = _state.value.editor.selectedHolds.keys
                 // Brush-aware: when the user has a brush picked, the heatmap
                 // suggests popular placements *for that role* among matching
@@ -1309,7 +1335,7 @@ class ClimbEditorViewModel @Inject constructor(
 
     fun checkForDuplicate() {
         viewModelScope.launch {
-            val dup = withContext(Dispatchers.IO) { repository.findDuplicate(_state.value.editor) }
+            val dup = withContext(Dispatchers.IO) { repository.findDuplicate(_state.value.editor, _state.value.layoutId) }
             _state.update { it.copy(duplicateOf = dup) }
         }
     }

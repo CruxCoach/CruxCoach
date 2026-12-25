@@ -109,6 +109,9 @@ fun BleConnectionSheet(
     /** A mismatch picker changes which catalogue is meaningful. Hosts outside
      * the browser use this to discard a now-invalid detail/editor surface. */
     onBoardMismatchExit: () -> Unit = {},
+    /** The host has work that goes away with the active board: no picker while this is true, the host asks first. */
+    holdsBoard: Boolean = false,
+    onBoardChangeHeld: () -> Unit = {},
     neutralDiscovery: Boolean = false,
     /** Ask to go back to the layout last used on the connected board. Only where
      * nothing is being edited or played. "Switch" leaves through
@@ -363,7 +366,8 @@ fun BleConnectionSheet(
         connectionMismatch != null &&
         !state.connectionMismatchPromptDismissed
     ) {
-        BoardPickerDialog(
+        if (holdsBoard) LaunchedEffect(Unit) { onBoardChangeHeld() }
+        else BoardPickerDialog(
             prefill = connectionMismatch.prefill,
             mismatch = connectionMismatch,
             onSelected = {
