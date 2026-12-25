@@ -252,6 +252,42 @@ class ClimbEditorUnsavedTest {
         assertFalse(vm.state.value.asksBeforeLeaving)
     }
 
+    @Test fun `a new climb emptied hold by hold does not come back`() {
+        val first = editor()
+        first.toggleHold(7)
+        first.settled()
+        assertEquals(setOf(7), slot()?.selectedHolds?.keys)
+
+        first.toggleHold(7)
+        // Still the emptied climb: another angle right after it must not call the clearing off.
+        first.setAngle(25)
+        first.settled()
+        assertNull("nothing set, nothing to bring back", slot())
+        assertTrue(editor().state.value.editor.selectedHolds.isEmpty())
+
+        first.undo(); first.undo()
+        first.settled()
+        assertEquals("undone, it is kept again", setOf(7), slot()?.selectedHolds?.keys)
+    }
+
+    @Test fun `a new climb without holds keeps its name`() {
+        val first = editor()
+        first.toggleHold(7)
+        first.setName("Named")
+        first.toggleHold(7)
+        first.settled()
+        assertEquals("Named", editor().state.value.editor.name)
+    }
+
+    @Test fun `an editor that never held a climb leaves the stored one alone`() {
+        val vm = editor()
+        // As if the slot could not be read, or not yet.
+        keepUnfinished()
+        vm.setAngle(25)
+        vm.settled()
+        assertTrue(slot()!!.sameClimbAs(unfinished))
+    }
+
     @Test fun `a draft from the list does not replace a started climb unasked`() {
         val draft = row("d1", "Draft").also { rows["d1"] = it }
         val vm = startedEditor()
