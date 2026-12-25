@@ -69,7 +69,8 @@ object PlannedTraining {
     fun summaryOf(s: SessionSuggestion?, day: LocalDate): Summary {
         val none = Summary(day.toString())
         if (s == null || s.focus == SuggestionFocus.REST) return none
-        val planned = (s.plannedEntry != null && s.plannedEntry != PLAN_REST) || s.reasons.any { it in PLAN_REASONS }
+        val planned = (s.plannedEntry != null && s.plannedEntry != PLAN_REST) || s.reasons.any { it in PLAN_REASONS } ||
+            s.basedOn.any { it is Evidence.TimeToday }
         if (!planned) return none
         // A planned climbing day: the climbing is what the day's targets follow, not the short block after it.
         DayPlans.climbOf(s.plannedEntry)?.let { return climbSummary(day, it) }
