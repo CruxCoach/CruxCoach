@@ -38,6 +38,8 @@ import com.cruxcoach.android.ui.common.DatePickerDialog
 import com.cruxcoach.android.ui.common.InfoButton
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
 import com.cruxcoach.android.ui.training.*
+import com.cruxcoach.android.ui.training.common.PLAUSIBLE_HEIGHT_CM
+import com.cruxcoach.android.ui.training.common.PLAUSIBLE_WEIGHT_KG
 import com.cruxcoach.android.ui.training.common.WaistlineImportHost
 import com.cruxcoach.android.ui.training.common.rememberWaistlineImport
 import com.cruxcoach.athlete.logic.Units
@@ -403,13 +405,24 @@ private fun StrengthSection(state: BodyState, onOpenBenchmarks: () -> Unit = {})
 
 // ── Entry dialog ─────────────────────────────────────────────────────
 
-private fun plausible(metricKey: String, canonical: Double): Boolean = when (BodyMetric.fromKey(metricKey)) {
-    BodyMetric.WEIGHT -> canonical in 20.0..300.0
-    BodyMetric.BODY_FAT -> canonical in 2.0..70.0
-    BodyMetric.HEIGHT -> canonical in 100.0..250.0
-    BodyMetric.ARM_SPAN -> canonical in 100.0..270.0
-    null -> canonical > 0 && canonical < 10_000
-    else -> canonical in 5.0..200.0
+/** What the app takes for a measurement, in its stored unit; null for one of an import that the app does not know. */
+private fun rangeOf(metricKey: String): ClosedFloatingPointRange<Double>? = when (BodyMetric.fromKey(metricKey)) {
+    BodyMetric.WEIGHT -> PLAUSIBLE_WEIGHT_KG
+    BodyMetric.BODY_FAT -> 2.0..70.0
+    BodyMetric.HEIGHT -> PLAUSIBLE_HEIGHT_CM
+    BodyMetric.ARM_SPAN -> 100.0..270.0
+    null -> null
+    else -> 5.0..200.0
+}
+
+private fun plausible(metricKey: String, canonical: Double): Boolean =
+    rangeOf(metricKey)?.contains(canonical) ?: (canonical > 0 && canonical < 10_000)
+
+/** "Between 20 kg and 300 kg" under a number the app does not take; the general text for no number or no range. */
+@Composable
+private fun refusedText(text: String, metricKey: String, unit: String, units: UnitSystem): String {
+    val range = rangeOf(metricKey)?.takeIf { parseDecimal(text) != null } ?: return stringResource(R.string.trb_value_invalid)
+    return stringResource(R.string.tr_value_range, formatValue(range.start, unit, units), formatValue(range.endInclusive, unit, units))
 }
 
 private fun toCanonical(value: Double, unit: String, units: UnitSystem): Double = when (unit) {
@@ -485,7 +498,7 @@ internal fun MeasurementDialog(
                     label = { Text(stringResource(R.string.trb_field_value, displayUnit(unit, units))) },
                     singleLine = true,
                     isError = text.isNotBlank() && !valid,
-                    supportingText = { if (text.isNotBlank() && !valid) Text(stringResource(R.string.trb_value_invalid)) },
+                    supportingText = { if (text.isNotBlank() && !valid) Text(refusedText(text, metricKey, unit, units)) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth().testTag("body_entry_value"),
                 )
@@ -581,7 +594,7 @@ private fun RoundCard(onOpen: () -> Unit) {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MeasurementRoundSheet(
+internal fun MeasurementRoundSheet(
     units: UnitSystem,
     hideNumbers: Boolean,
     latest: Map<String, BodyMeasurement>,
@@ -626,7 +639,7 @@ private fun MeasurementRoundSheet(
                     isError = error,
                     // The last value is shown all the time, not only while the field has focus.
                     supportingText = when {
-                        error -> { { Text(stringResource(R.string.trb_value_invalid)) } }
+                        error -> { { Text(refusedText(text, m.key, m.unit, units)) } }
                         lastText != null -> { { Text(lastText) } }
                         else -> null
                     },
