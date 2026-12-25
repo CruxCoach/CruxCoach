@@ -1486,6 +1486,7 @@ class BoardRepositoryImpl(
                 display_difficulty = setterGradeId?.toDouble(),
                 difficulty_average = setterGradeId?.toDouble(),
             )
+            q.deleteFormerSetterAngles(climb_uuid = draft.uuid, angle = angle)
         }
     }
 
@@ -1509,6 +1510,8 @@ class BoardRepositoryImpl(
         boardBrand: String,
     ) {
         q.transaction {
+            // Before the row says 'cruxcoach' in any case: a catalogue climb keeps its angles.
+            q.deleteFormerSetterAngles(climb_uuid = uuid, angle = angle)
             q.upsertCommunityClimb(
                 uuid = uuid,
                 layout_id = layoutId,
