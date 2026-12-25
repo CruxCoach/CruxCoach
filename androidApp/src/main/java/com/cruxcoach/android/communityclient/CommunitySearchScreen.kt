@@ -1,5 +1,6 @@
 package com.cruxcoach.android.communityclient
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -73,6 +75,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cruxcoach.android.R
+import com.cruxcoach.android.ui.common.searchIsCramped
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
 import com.cruxcoach.communityclient.ChannelType
 import com.cruxcoach.communityclient.SearchScope
@@ -289,8 +292,13 @@ private fun ScopeChips(state: SearchScreenState, actions: SearchActions) {
         selectedLabelColor = CruxCoachDesign.colors.onBrandAccentContainer,
         selectedLeadingIconColor = CruxCoachDesign.colors.onBrandAccentContainer,
     )
+    // At a large font the chips fill up to three lines. While one types they stand in one that scrolls sideways, so a
+    // result has room above the keyboard.
+    val cramped = searchIsCramped(state.input)
+    val sideways = rememberScrollState(if (state.scope == SearchScope.PEOPLE) Int.MAX_VALUE else 0)
     FlowRow(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).selectableGroup(),
+        Modifier.fillMaxWidth().then(if (cramped) Modifier.horizontalScroll(sideways) else Modifier)
+            .padding(horizontal = 16.dp, vertical = 4.dp).selectableGroup().testTag("community_search_chips"),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {

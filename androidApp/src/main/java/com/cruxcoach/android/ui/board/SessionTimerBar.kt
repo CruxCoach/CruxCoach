@@ -30,6 +30,8 @@ internal fun SessionTimerBar(
     onRandomClimb: () -> Unit = {},
     onReshuffle: () -> Unit = {},
 ) {
+    // Makes room for what the search of the list finds.
+    if (com.cruxcoach.android.ui.common.keyboardOpen()) return
     Row(
         modifier = Modifier
             .fillMaxWidth()
