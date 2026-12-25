@@ -1,7 +1,6 @@
 package com.cruxcoach.android.ui.bodystat
 
-import android.app.Application
-import android.net.Uri
+import android.content.Context
 import androidx.lifecycle.viewModelScope
 import com.cruxcoach.android.data.BoardSyncManager
 import com.cruxcoach.android.data.BoardSyncState
@@ -12,6 +11,7 @@ import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.unmockkObject
 import io.mockk.verify
+import java.io.ByteArrayInputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
@@ -23,24 +23,19 @@ import org.junit.After
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
-import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.TemporaryFolder
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.RuntimeEnvironment
-import org.robolectric.annotation.Config
 
 /** A logbook read from a file takes what the file lacks from the catalogues, also when they were here first. */
 @OptIn(ExperimentalCoroutinesApi::class)
-@RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class)
 class DataExchangeImportLinksTest {
-    @get:Rule val folder = TemporaryFolder()
-
     private val pending = mockk<PendingImports>(relaxed = true)
     private val sync = mockk<BoardSyncManager>(relaxed = true) {
         every { state } returns MutableStateFlow(BoardSyncState())
+    }
+
+    /** Hands out the picked file; its content is up to [CruxCoachBackup], which is replaced here. */
+    private val context = mockk<Context>(relaxed = true) {
+        every { contentResolver.openInputStream(any()) } answers { ByteArrayInputStream("""{"app":"CruxCoach"}""".toByteArray()) }
     }
 
     @Before fun setUp() {
@@ -77,10 +72,9 @@ class DataExchangeImportLinksTest {
         val viewModel = DataExchangeViewModel(
             mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true),
             mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true),
-            mockk(relaxed = true), sync, pending, mockk(relaxed = true), RuntimeEnvironment.getApplication(),
+            mockk(relaxed = true), sync, pending, mockk(relaxed = true), context,
         )
-        val file = folder.newFile("backup.json").apply { writeText("""{"app":"CruxCoach"}""") }
-        viewModel.loadImportPreview(Uri.fromFile(file))
+        viewModel.loadImportPreview(mockk())
         await("the preview") { viewModel.state.value.importPreview != null || viewModel.state.value.error != null }
         assertNull(viewModel.state.value.error)
         viewModel.confirmImport()
