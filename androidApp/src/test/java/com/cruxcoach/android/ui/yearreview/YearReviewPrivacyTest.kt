@@ -71,13 +71,32 @@ class YearReviewPrivacyTest {
         assertEquals(shown.getValue(pulldown).first.detail, shown.getValue(pulldown).second.detail)
     }
 
+    @Test
+    fun anImageWithoutExactDatesNamesNoDay() {
+        val review = reviewWith(benchmark("pull.pull_up", reps = 12), today = LocalDate(2026, 12, 24))
+        lateinit var hidden: List<ReviewPage>
+        lateinit var open: List<ReviewPage>
+        compose.setContent {
+            val training = TrainingContext(null, null, null)
+            hidden = reviewPages(review, GradeScale.FRENCH, training, SharePrivacy(exactDates = false))
+            open = reviewPages(review, GradeScale.FRENCH, training, SharePrivacy())
+        }
+        compose.waitForIdle()
+
+        // The note behind the info symbol is not part of an image.
+        fun drawn(pages: List<ReviewPage>) = pages.map { it.copy(howCalculated = null).toString() }
+        assertTrue(drawn(open).any { "Dec 24" in it })
+        drawn(hidden).forEach { page -> assertFalse(page, Regex("(Mar|Jun|Dec)[a-z]* \\d").containsMatchIn(page.replace('\u00A0', ' '))) }
+        assertEquals("Your 2026 so far", hidden.first { it.kind == ReviewPageKind.VOLUME }.eyebrow)
+    }
+
     private fun benchmark(slug: String, edgeMm: Double? = null, loadKg: Double? = null, reps: Int? = null, durationS: Double? = null, sets: Int? = null) =
         Benchmark(
             id = slug, exerciseSlug = slug, edgeMm = edgeMm, loadKg = loadKg, reps = reps, durationS = durationS, sets = sets, bodyweightKg = 70.0,
             measuredAt = LocalDate(2026, 6, 1).atStartOfDayIn(TimeZone.UTC).toEpochMilliseconds(),
         )
 
-    private fun reviewWith(best: Benchmark) = YearReviewComputer.compute(
+    private fun reviewWith(best: Benchmark, today: LocalDate = LocalDate(2027, 1, 10)) = YearReviewComputer.compute(
         YearReviewComputer.Input(
             entries = (1..10).map { i ->
                 AscentWithClimb(
@@ -88,7 +107,7 @@ class YearReviewPrivacyTest {
             },
             benchmarks = listOf(best),
         ),
-        2026, LocalDate(2027, 1, 10), TimeZone.UTC,
+        2026, today, TimeZone.UTC,
     )
 
     private fun bestValue(pages: List<ReviewPage>): ReviewRow =

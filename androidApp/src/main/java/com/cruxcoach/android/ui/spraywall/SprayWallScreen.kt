@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -51,8 +52,10 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -74,6 +77,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.cruxcoach.android.R
 import com.cruxcoach.android.data.GradeScale
+import com.cruxcoach.android.data.IntensityZoneManager
 import com.cruxcoach.android.data.UserPreferences
 import com.cruxcoach.android.payment.NostrProfileManager
 import com.cruxcoach.android.spraywall.SprayWallFetcher
@@ -82,6 +86,7 @@ import com.cruxcoach.android.spraywall.SprayWallPublisher
 import com.cruxcoach.android.spraywall.SprayWallRepository
 import com.cruxcoach.android.spraywall.SprayWithdrawal
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
+import com.cruxcoach.domain.board.IntensityZones
 import com.cruxcoach.domain.spraywall.SprayClimb
 import com.cruxcoach.domain.spraywall.SprayClimbFilter
 import com.cruxcoach.domain.spraywall.SprayClimbList
@@ -115,6 +120,7 @@ data class SprayWallUiState(
     val sort: SprayClimbSort = SprayClimbSort.NEWEST,
     val query: String = "",
     val gradeScale: GradeScale = GradeScale.FRENCH,
+    val zones: IntensityZones? = null,
     /** Why a public wall of mine is not on Nostr yet (null = nothing pending or no attempt). */
     val publishProblem: PublishProblem? = null,
     val publishing: Boolean = false,
@@ -150,6 +156,7 @@ class SprayWallViewModel @Inject constructor(
     private val publisher: SprayWallPublisher,
     private val fetcher: SprayWallFetcher,
     private val profiles: NostrProfileManager,
+    private val intensityZones: IntensityZoneManager,
 ) : ViewModel() {
     private val wallId: String = savedState[SprayWallRoutes.ARG_WALL] ?: ""
     private var ownerAsked: String? = null
@@ -160,6 +167,7 @@ class SprayWallViewModel @Inject constructor(
     init {
         viewModelScope.launch { repository.changes.collect { reload() } }
         viewModelScope.launch { preferences.gradeScale.collect { scale -> _state.update { it.copy(gradeScale = scale) } } }
+        viewModelScope.launch { intensityZones.zones.collect { zones -> _state.update { it.copy(zones = zones) } } }
         viewModelScope.launch {
             publisher.last.collect { outcome ->
                 val problem = when (outcome) {
@@ -190,11 +198,16 @@ class SprayWallViewModel @Inject constructor(
     }
 
     /** A withdrawal the relays took part of: tries the rest again; done, the wall turns private. */
-    fun withdrawAgain() {
+    fun withdrawAgain() = withdraw(leavePhotos = false)
+
+    /** After a photo could not be deleted, with the warning read: the wall turns private although it can stay there. */
+    fun withdrawAnyway() = withdraw(leavePhotos = true)
+
+    private fun withdraw(leavePhotos: Boolean) {
         if (_state.value.withdrawing || wallId in publisher.withdrawing.value) return
         _state.update { it.copy(withdrawing = true, withdrawFailed = null) }
         viewModelScope.launch {
-            val result = publisher.withdrawWall(wallId)
+            val result = publisher.withdrawWall(wallId, leavePhotos = leavePhotos)
             _state.update { it.copy(withdrawFailed = result.takeIf { r -> r != SprayWithdrawal.DONE }) }
         }
     }
@@ -281,6 +294,7 @@ fun SprayWallScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     var menuOpen by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf(false) }
+    var confirmAnyway by remember { mutableStateOf(false) }
     val wall = state.wall
     val hasHolds = state.holdsOnWall.isNotEmpty()
     Scaffold(
@@ -339,7 +353,7 @@ fun SprayWallScreen(
             )
         },
         floatingActionButton = {
-            if (hasHolds) {
+            if (hasHolds && !com.cruxcoach.android.ui.common.keyboardOpen()) {
                 ExtendedFloatingActionButton(
                     onClick = onNewClimb,
                     icon = { Icon(Icons.Default.Add, contentDescription = null) },
@@ -358,7 +372,14 @@ fun SprayWallScreen(
             }
             return@Scaffold
         }
-        LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(bottom = 96.dp)) {
+        // The search stands below the photo, so the keyboard covered all it found: it goes to the top while one types.
+        val listState = rememberLazyListState()
+        val typing = com.cruxcoach.android.ui.common.keyboardOpen()
+        LaunchedEffect(typing, state.query) {
+            if (!typing || state.query.isEmpty()) return@LaunchedEffect
+            listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == CONTROLS }?.let { listState.scrollToItem(it.index) }
+        }
+        LazyColumn(Modifier.fillMaxSize().padding(padding), state = listState, contentPadding = PaddingValues(bottom = 96.dp)) {
             item {
                 SprayWallCanvas(
                     photo = state.photo,
@@ -381,6 +402,11 @@ fun SprayWallScreen(
                         WithdrawUnfinishedCard(withdrawing = state.withdrawing, deleting = state.deleting, enabled = true, onRetry = viewModel::withdrawAgain)
                         state.withdrawFailed?.let {
                             Text(withdrawFailureReason(it, started = true), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (state.withdrawFailed == SprayWithdrawal.PHOTOS_LEFT && !state.withdrawing) {
+                            TextButton(onClick = { confirmAnyway = true }, modifier = Modifier.testTag("spray_withdraw_anyway")) {
+                                Text(stringResource(R.string.spray_withdraw_anyway))
+                            }
                         }
                     }
                 }
@@ -420,7 +446,7 @@ fun SprayWallScreen(
             }
             if (state.climbs.isEmpty() && !hasHolds) return@LazyColumn
             // Search, filters and sorting only once there is something to search, filter and sort.
-            if (state.climbs.isNotEmpty()) item { ListControls(state, viewModel) }
+            if (state.climbs.isNotEmpty()) item(key = CONTROLS) { ListControls(state, viewModel) }
             val rows = state.rows
             if (rows.isEmpty()) {
                 val empty = when {
@@ -438,9 +464,18 @@ fun SprayWallScreen(
                 }
             }
             items(rows, key = { it.climb.uuid }) { row ->
-                ClimbRow(row, state.gradeScale) { onOpenClimb(row.climb.uuid) }
+                ClimbRow(row, state.gradeScale, state.zones) { onOpenClimb(row.climb.uuid) }
             }
         }
+    }
+    if (confirmAnyway) {
+        SprayConfirmDialog(
+            title = stringResource(R.string.spray_withdraw_unfinished_title),
+            text = stringResource(R.string.spray_withdraw_anyway_text),
+            confirmLabel = stringResource(R.string.spray_withdraw_anyway),
+            onConfirm = { confirmAnyway = false; viewModel.withdrawAnyway() },
+            onDismiss = { confirmAnyway = false },
+        )
     }
     if (confirmRemove) {
         SprayConfirmDialog(
@@ -559,8 +594,10 @@ private fun ListControls(state: SprayWallUiState, viewModel: SprayWallViewModel)
                 modifier = Modifier.fillMaxWidth().testTag("spray_search"),
             )
         }
-        // Chips wrap instead of scrolling sideways; the sort is one chip with its choices in a menu.
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Chips wrap instead of scrolling sideways; the sort is one chip with its choices in a menu. A set filter stays
+        // in sight while one types: it says why a climb is missing.
+        val cramped = com.cruxcoach.android.ui.common.searchIsCramped(state.query)
+        if (!cramped || state.filter != SprayClimbFilter.ALL) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             // The holds filters only matter once a climb lost a hold, "earlier" once the wall was reset.
             val filters = state.filters
             if (filters.size > 1) {
@@ -617,7 +654,7 @@ private fun SortChip(sort: SprayClimbSort, onSort: (SprayClimbSort) -> Unit) {
 /** A climb in the board browser's card style: grade badge, name, then sends and what is special about it. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ClimbRow(row: SprayClimbRow, scale: GradeScale, onClick: () -> Unit) {
+private fun ClimbRow(row: SprayClimbRow, scale: GradeScale, zones: IntensityZones?, onClick: () -> Unit) {
     Card(
         onClick = onClick,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)),
@@ -625,7 +662,7 @@ private fun ClimbRow(row: SprayClimbRow, scale: GradeScale, onClick: () -> Unit)
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).testTag("spray_climb_row"),
     ) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            SprayGradeBadge(row.climb.difficulty, scale)
+            SprayGradeBadge(row.climb.difficulty, scale, zones)
             Column(Modifier.padding(start = 12.dp).weight(1f)) {
                 Text(row.climb.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -654,3 +691,6 @@ private fun ClimbRow(row: SprayClimbRow, scale: GradeScale, onClick: () -> Unit)
 }
 
 private const val SEARCH_FROM = 8
+
+/** The key of search, filters and sorting in the list. */
+private const val CONTROLS = "controls"

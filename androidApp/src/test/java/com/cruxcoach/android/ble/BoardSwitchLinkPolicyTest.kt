@@ -55,6 +55,18 @@ class BoardSwitchLinkPolicyTest {
     }
 
     @Test
+    fun `a layout used on the connected board before and accepted again keeps the link`() {
+        val policy = BoardSwitchLinkPolicy()
+        policy.onLinkUp(kilter12x12, BoardBrand.KILTER, onboarded = true)
+        assertFalse(policy.onSelectionChanged(homewall, BoardBrand.KILTER, onboarded = true, setupAcceptedForBoard = homewall))
+        // Bound to it: any other selection is a switch again.
+        assertTrue(policy.onSelectionChanged(kilter16x12, BoardBrand.KILTER, onboarded = true, setupAcceptedForBoard = homewall))
+        // Never for a board of another brand than the connected one.
+        policy.onLinkUp(kilter12x12, BoardBrand.KILTER, onboarded = true)
+        assertTrue(policy.onSelectionChanged(tension, BoardBrand.KILTER, onboarded = true, setupAcceptedForBoard = tension))
+    }
+
+    @Test
     fun `an unchanged selection keeps the link`() {
         val policy = BoardSwitchLinkPolicy()
         policy.onLinkUp(kilter16x12, BoardBrand.KILTER, onboarded = true)

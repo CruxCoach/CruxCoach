@@ -114,11 +114,7 @@ class UpdateNotifier(private val context: Context) {
     }
 
     fun showDownloadError(info: UpdateInfo, reason: DownloadError) {
-        val body = when (reason) {
-            DownloadError.NO_SPACE -> context.getString(R.string.updater_notif_error_no_space)
-            DownloadError.CORRUPT -> context.getString(R.string.updater_notif_error_corrupt)
-            DownloadError.GENERIC -> context.getString(R.string.updater_notif_error_generic)
-        }
+        val body = context.getString(reason.text)
         val builder = base(info)
             .setContentTitle(context.getString(R.string.updater_notif_error_title, info.versionName))
             .setContentText(body)
@@ -255,7 +251,11 @@ class UpdateNotifier(private val context: Context) {
         return "%.1f MB".format(mb)
     }
 
-    enum class DownloadError { NO_SPACE, CORRUPT, GENERIC }
+    enum class DownloadError(@androidx.annotation.StringRes val text: Int) {
+        NO_SPACE(R.string.updater_notif_error_no_space),
+        CORRUPT(R.string.updater_notif_error_corrupt),
+        GENERIC(R.string.updater_notif_error_generic),
+    }
 
     enum class Action(val intentAction: String, val requestCode: Int) {
         DOWNLOAD("com.cruxcoach.android.updater.ACTION_DOWNLOAD", 101),

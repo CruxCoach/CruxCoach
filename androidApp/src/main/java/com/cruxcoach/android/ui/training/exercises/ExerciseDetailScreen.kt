@@ -21,10 +21,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
@@ -32,6 +36,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.cruxcoach.android.R
 import com.cruxcoach.android.athlete.AthleteService
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.common.InfoButton
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
 import com.cruxcoach.android.ui.training.*
@@ -215,6 +220,7 @@ fun ExerciseDetailScreen(
     val anywayText = stringResource(R.string.trwo_add_anyway)
     val def = state.definition
     val title = def?.name(language).orEmpty()
+    var titleCut by remember { mutableStateOf(false) }
     // The snackbar runs in its own scope: consuming the event restarts the effect below, which would cancel it.
     val snackbarScope = rememberCoroutineScope()
 
@@ -234,6 +240,7 @@ fun ExerciseDetailScreen(
     TrainingScaffold(
         title = def?.name(language) ?: stringResource(R.string.tr_nav_exercises),
         onBack = onBack,
+        onTitleCut = { titleCut = it },
         snackbarHost = { TrainingSnackbarHost(snackbar) },
         actions = {
             if (def != null) {
@@ -291,13 +298,15 @@ fun ExerciseDetailScreen(
                     Modifier.weight(1f).fillMaxWidth().testTag("exercise_detail_list"),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 ) {
-                    item { Header(def, language) }
+                    item { Header(def, language, showName = titleCut) }
                     item { VisualHeader(def) }
                     if (state.excluded) item {
                         AssistChip(onClick = viewModel::toggleExcluded, label = { Text(stringResource(R.string.tre_excluded_info)) },
                             leadingIcon = { Icon(Icons.Default.Block, null) }, modifier = Modifier.testTag("exercise_detail_excluded"))
                     }
-                    if (state.advice.verdict != InjuryVerdict.OK) item { InjuryBanner(state.advice) }
+                    if (state.advice.verdict != InjuryVerdict.OK) item {
+                        InjuryBanner(state.advice, Modifier.padding(top = 12.dp).testTag("exercise_detail_injury"))
+                    }
                     item { TextSections(def, language) }
                     item { Facts(def) }
                     if (state.chain.size > 1) item { ChainStepper(state.chain, def.slug, language, onOpenExercise) }
@@ -310,10 +319,17 @@ fun ExerciseDetailScreen(
                     item { History(def, state.sessions, state.profile) }
                     item { Spacer(Modifier.height(16.dp)) }
                 }
-                Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Side by side, above each other at a large font: there the main button's label broke into letters.
+                val large = LocalDensity.current.fontScale >= 1.3f
+                FlowRow(
+                    Modifier.fillMaxWidth().padding(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    maxItemsInEachRow = if (large) 1 else 2,
+                ) {
                     OutlinedButton(
                         onClick = { addSheet = true },
-                        modifier = Modifier.heightIn(min = 48.dp).testTag("exercise_detail_add_workout"),
+                        modifier = (if (large) Modifier.fillMaxWidth() else Modifier).heightIn(min = 48.dp).testTag("exercise_detail_add_workout"),
                     ) {
                         Icon(Icons.Default.PlaylistAdd, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
@@ -326,7 +342,7 @@ fun ExerciseDetailScreen(
                     ) {
                         Icon(if (state.openWorkout != null) Icons.Default.Add else Icons.Default.PlayArrow, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text(stringResource(if (state.openWorkout != null) R.string.trx_add_to_running else R.string.trx_start_with), maxLines = 1)
+                        Text(stringResource(if (state.openWorkout != null) R.string.trx_add_to_running else R.string.trx_start_with), textAlign = TextAlign.Center)
                     }
                 }
                 if (addSheet) {
@@ -343,9 +359,14 @@ fun ExerciseDetailScreen(
 }
 
 @Composable
-private fun Header(def: ExerciseDefinition, language: String) {
+private fun Header(def: ExerciseDefinition, language: String, showName: Boolean) {
     val text = def.text(language)
     Column(Modifier.fillMaxWidth()) {
+        // Only where the bar had to cut it off: a long name at a large font stood nowhere on the page.
+        if (showName) {
+            Text(def.name(language), style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(bottom = 4.dp).semantics { heading() }.testTag("exercise_detail_name"))
+        }
         if (text.aliases.isNotEmpty()) {
             Text(text.aliases.joinToString(" · "), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -419,8 +440,9 @@ private fun LegendSwatch(color: androidx.compose.ui.graphics.Color) {
     Box(Modifier.size(12.dp).background(color, androidx.compose.foundation.shape.CircleShape))
 }
 
+/** What an open injury asks of an exercise; [name] says which one where several stand together. Nothing for OK. */
 @Composable
-private fun InjuryBanner(advice: InjuryAdvice) {
+internal fun InjuryBanner(advice: InjuryAdvice, modifier: Modifier = Modifier, name: String? = null) {
     val injury = advice.injury
     val where = injury?.let { injuryPlaceLabel(it.region, it.side) } ?: ""
     val message = when (advice.verdict) {
@@ -436,9 +458,9 @@ private fun InjuryBanner(advice: InjuryAdvice) {
             containerColor = if (avoid) MaterialTheme.colorScheme.errorContainer else CruxCoachDesign.colors.cautionContainer,
             contentColor = if (avoid) MaterialTheme.colorScheme.onErrorContainer else CruxCoachDesign.colors.onCautionContainer,
         ),
-        modifier = Modifier.fillMaxWidth().padding(top = 12.dp).testTag("exercise_detail_injury"),
+        modifier = modifier.fillMaxWidth(),
     ) {
-        Text(message, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(12.dp))
+        Text(listOfNotNull(name, message).joinToString(": "), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(12.dp))
     }
 }
 

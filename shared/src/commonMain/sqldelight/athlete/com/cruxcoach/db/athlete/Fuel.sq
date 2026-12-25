@@ -67,6 +67,9 @@ UPDATE food_item SET use_count = use_count + 1, last_used_at = ? WHERE id = ?;
 setFoodItemFavorite:
 UPDATE food_item SET favorite = ?, updated_at = ? WHERE id = ?;
 
+renameFoodItem:
+UPDATE food_item SET name = :newName WHERE id = :id AND name = :oldName;
+
 deleteFoodItem:
 DELETE FROM food_item WHERE id = ?;
 
@@ -82,6 +85,12 @@ SELECT * FROM food_log WHERE day >= ? AND day <= ? ORDER BY day, logged_at;
 
 getRecentFoodLog:
 SELECT * FROM food_log ORDER BY logged_at DESC LIMIT ?;
+
+getFoodLogNames:
+SELECT DISTINCT food_item_id, name FROM food_log WHERE food_item_id LIKE :idPattern;
+
+renameFoodLogEntries:
+UPDATE food_log SET name = :newName WHERE food_item_id = :foodItemId AND name = :oldName;
 
 deleteFoodLog:
 DELETE FROM food_log WHERE id = ?;

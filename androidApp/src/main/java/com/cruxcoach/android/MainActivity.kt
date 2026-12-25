@@ -61,6 +61,7 @@ import kotlinx.coroutines.withContext
 import java.util.UUID
 import com.cruxcoach.android.nostr.NostrKeyStore
 import com.cruxcoach.android.nostr.NostrSigner
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.util.PerfLogger
 import javax.inject.Inject
 
@@ -92,6 +93,9 @@ class MainActivity : AppCompatActivity() {
 
     @Inject
     lateinit var updaterRepository: dagger.Lazy<com.cruxcoach.android.updater.UpdaterRepository>
+
+    @Inject
+    lateinit var communityAhead: dagger.Lazy<com.cruxcoach.android.communityclient.CommunityAhead>
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -152,6 +156,7 @@ class MainActivity : AppCompatActivity() {
                 ?: extractBoardDbDeepLink(intent)
                 ?: extractClimbAppLink(intent)
                 ?: extractPlaylistAppLink(intent)
+                ?: extractCommunityInvite(intent)
             handleUpdaterExtras(intent)
         }
         // userPreferences injected via Hilt
@@ -266,7 +271,7 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 if (showIdentityResetDialog) {
-                    androidx.compose.material3.AlertDialog(
+                    AlertDialog(
                         onDismissRequest = { showIdentityResetDialog = false },
                         title = { androidx.compose.material3.Text(stringResource(R.string.keys_identity_reset_title)) },
                         text = {
@@ -284,23 +289,18 @@ class MainActivity : AppCompatActivity() {
                 if (showDialog && currentCrashReport != null) {
                     CrashReportDialog(
                         reportText = currentCrashReport,
-                        onSend = {
-                            sendCrashReport(currentCrashReport)
-                            true // Always "success" since we either sent or queued
-                        },
+                        onSend = { sendCrashReport(currentCrashReport) },
                         onDismiss = {
                             CruxCoachCrashHandler.deleteCrashReport(this@MainActivity)
                             showDialog = false
                         },
                         onSendResult = { success ->
-                            if (success) {
-                                Toast.makeText(
-                                    this@MainActivity,
-                                    getString(R.string.crash_send_success),
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                                showDialog = false
-                            }
+                            Toast.makeText(
+                                this@MainActivity,
+                                getString(if (success) R.string.crash_send_success else R.string.crash_send_failure),
+                                Toast.LENGTH_LONG
+                            ).show()
+                            showDialog = false
                         },
                         onRememberChoice = { optIn ->
                             scope.launch { userPreferences.setCrashReportOptIn(optIn) }
@@ -334,16 +334,21 @@ class MainActivity : AppCompatActivity() {
             ?: extractBoardDbDeepLink(intent)
             ?: extractClimbAppLink(intent)
             ?: extractPlaylistAppLink(intent)
+            ?: extractCommunityInvite(intent)
         handleUpdaterExtras(intent)
     }
 
     override fun onStart() {
         super.onStart()
         nostrSigner.get().registerAmberForegroundLauncher(amberForegroundCallback)
+        // A joined community's cache file opens in the background, so its rooms show at once.
+        communityAhead.get().onScreen()
     }
 
     override fun onStop() {
         nostrSigner.get().unregisterAmberForegroundLauncher(amberForegroundCallback)
+        // Off screen (not only turned): a community cache file opened ahead and not taken closes.
+        if (!isChangingConfigurations) communityAhead.get().offScreen()
         super.onStop()
     }
 
@@ -383,6 +388,9 @@ class MainActivity : AppCompatActivity() {
             raw.startsWith("message_thread/") &&
                 raw.removePrefix("message_thread/")
                     .matches(Regex("^[0-9a-fA-F]{1,128}$")) -> raw
+            // A community notification: Community, or one room or thread by its ids. Opens a
+            // screen; sends nothing by itself.
+            com.cruxcoach.android.communityclient.isCommunityNavigateTo(raw) -> raw
             else -> {
                 android.util.Log.w(
                     "MainActivity",
@@ -391,6 +399,24 @@ class MainActivity : AppCompatActivity() {
                 null
             }
         }
+    }
+
+    /**
+     * A community invite link (`https://community.cruxcoach.org/invite/<code>`) opens
+     * Community, where "Join" uses it; nothing is sent before the user taps "Join". The code
+     * goes to the screen in memory, never into the navigation route, which Android keeps in
+     * saved state. Only the debug manifest declares the link: release builds open it in the
+     * browser until community.cruxcoach.org serves assetlinks.json and the filter can move to
+     * the main manifest with autoVerify. An app that sends such a link here explicitly gets
+     * the same handling in every build.
+     */
+    private fun extractCommunityInvite(intent: Intent?): String? {
+        if (intent?.action != Intent.ACTION_VIEW) return null
+        val link = intent.data?.toString() ?: return null
+        return com.cruxcoach.android.communityclient.communityInviteRoute(
+            link,
+            com.cruxcoach.android.communityclient.CommunityClientHolder.DEFAULT_COMMUNITY,
+        )
     }
 
     /**
@@ -522,7 +548,8 @@ class MainActivity : AppCompatActivity() {
         return com.cruxcoach.android.util.LocalShareProtocol.isPrivateIpv4(uri.host)
     }
 
-    private suspend fun sendCrashReport(savedText: String) {
+    /** True once the report is queued for delivery; false if it could not be built, then its file stays. */
+    private suspend fun sendCrashReport(savedText: String): Boolean {
         val now = System.currentTimeMillis()
         val sender = nostrMessageSender.get()
         // A report saved by an older version can be too big for one message.
@@ -534,7 +561,7 @@ class MainActivity : AppCompatActivity() {
         // replies to this report. A failed build stores nothing; the crash
         // file stays for the next launch.
         val buildResult = sender.buildMessage(crashText, MessageType.CRASH)
-        when (buildResult) {
+        return when (buildResult) {
             is SendResult.Queued -> {
                 val eventId = buildResult.selfWrapId ?: UUID.randomUUID().toString()
                 withContext(Dispatchers.IO) {
@@ -563,11 +590,13 @@ class MainActivity : AppCompatActivity() {
                 // App-scoped delivery: a quick app exit inside the random
                 // send delay must not strand the report until next launch.
                 deliveryCoordinator.get().deliver(eventId, buildResult.eventJsons)
+                true
             }
             is SendResult.Failed -> {
                 android.util.Log.w("MainActivity", "Crash report build failed, keeping file for retry: ${buildResult.error}")
+                false
             }
-            is SendResult.Sent -> {}
+            is SendResult.Sent -> true // buildMessage never returns it.
         }
     }
 }

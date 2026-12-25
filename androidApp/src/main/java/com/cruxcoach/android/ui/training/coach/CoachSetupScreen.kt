@@ -29,6 +29,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.cruxcoach.android.R
 import com.cruxcoach.android.athlete.AthleteService
+import com.cruxcoach.android.ui.common.AlertDialog
+import com.cruxcoach.android.ui.common.DatePickerDialog
 import com.cruxcoach.android.ui.training.*
 import com.cruxcoach.android.ui.training.workouts.planEntryLabel
 import com.cruxcoach.android.ui.training.workouts.weekdayName
@@ -39,6 +41,7 @@ import com.cruxcoach.athlete.logic.LogbookSummaries
 import com.cruxcoach.athlete.logic.LogbookSummary
 import com.cruxcoach.athlete.logic.WeekPlanSuggester
 import com.cruxcoach.athlete.model.*
+import com.cruxcoach.data.repository.AscentWithClimb
 import com.cruxcoach.data.repository.PersonalBoardRepository
 import com.cruxcoach.data.repository.UserRepository
 import com.cruxcoach.util.DateTimeUtil
@@ -53,6 +56,26 @@ import kotlin.math.roundToInt
 
 /** A climb from the logbook the athlete may pick as their project. */
 data class CoachProject(val climbUuid: String, val name: String, val angle: Int, val grade: String?, val tries: Int)
+
+/**
+ * Open projects of the logbook: attempted at least three times and not sent yet, newest first. A project is a climb at
+ * one angle, as everywhere in the logbook. A send closes it at that angle and at every less steep one: sent at 25°, it
+ * is still open at 40°, but not the other way round.
+ */
+internal fun openProjects(rows: List<AscentWithClimb>): List<CoachProject> {
+    val steepestSend = rows.filter { it.isSend }.groupBy { it.climbUuid }.mapValues { (_, sends) -> sends.maxOf { it.angle } }
+    return rows.filter { row -> !row.isSend && steepestSend[row.climbUuid].let { it == null || row.angle > it } }
+        .groupBy { it.climbUuid to it.angle }
+        .filter { (_, tries) -> tries.sumOf { it.bidCount } >= 3 }
+        .map { (climb, tries) ->
+            val last = tries.maxBy { it.climbedAt }
+            CoachProject(climb.first, last.climbName.ifBlank { climb.first.take(8) }, climb.second.toInt(),
+                last.difficultyAverage?.let(LogbookSummaries::fontOf), tries.sumOf { it.bidCount }.toInt()) to last.climbedAt
+        }
+        .sortedByDescending { it.second }
+        .take(6)
+        .map { it.first }
+}
 
 /** Which answers were prefilled, and from where — shown as "aus deinem Logbuch". */
 enum class PrefillField { TRAINING_DAYS, CLIMBING_DAYS, EXPERIENCE, AGE, GRADE, FLASH_GRADE }
@@ -372,22 +395,8 @@ class CoachSetupViewModel @Inject constructor(
         }
     }
 
-    /** Open projects first (attempted, never sent, tried at least three times), newest first. */
-    private fun projects(brand: String?): List<CoachProject> {
-        val rows = boardLogbook.getUserLogbookAllLight().filter { brand == null || it.boardBrand == brand }
-        val sent = rows.filter { it.isSend }.map { it.climbUuid }.toSet()
-        return rows.filter { !it.isSend && it.climbUuid !in sent }
-            .groupBy { it.climbUuid }
-            .filter { (_, tries) -> tries.sumOf { it.bidCount } >= 3 }
-            .map { (uuid, tries) ->
-                val last = tries.maxBy { it.climbedAt }
-                CoachProject(uuid, last.climbName.ifBlank { uuid.take(8) }, last.angle.toInt(),
-                    last.difficultyAverage?.let(LogbookSummaries::fontOf), tries.sumOf { it.bidCount }.toInt()) to last.climbedAt
-            }
-            .sortedByDescending { it.second }
-            .take(6)
-            .map { it.first }
-    }
+    private fun projects(brand: String?): List<CoachProject> =
+        openProjects(boardLogbook.getUserLogbookAllLight().filter { brand == null || it.boardBrand == brand })
 
     private fun io(block: suspend () -> Unit) { viewModelScope.launch(Dispatchers.IO) { service.ensureReady(); block() } }
 
@@ -628,7 +637,7 @@ private fun GoalCard(state: CoachSetupState, update: ((CoachProfile) -> CoachPro
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             state.projects.forEach { p ->
-                val selected = d.targetClimbUuid == p.climbUuid
+                val selected = d.targetClimbUuid == p.climbUuid && d.targetClimbAngle == p.angle
                 FilterChip(
                     selected = selected,
                     onClick = {
@@ -639,7 +648,7 @@ private fun GoalCard(state: CoachSetupState, update: ((CoachProfile) -> CoachPro
                         }
                     },
                     label = { Text(stringResource(R.string.trc_project_chip, p.name, p.grade ?: "?", p.angle)) },
-                    modifier = Modifier.testTag("coach_project_${p.climbUuid}"),
+                    modifier = Modifier.testTag("coach_project_${p.climbUuid}_${p.angle}"),
                 )
             }
         }
@@ -1099,6 +1108,7 @@ internal fun GradeStepper(value: String?, startFrom: Double?, tag: String, onCha
         AlertDialog(
             onDismissRequest = { picking = false },
             title = { Text(stringResource(R.string.trc_grade_pick)) },
+            textScrolls = false,
             text = {
                 androidx.compose.foundation.lazy.LazyColumn(state = listState, modifier = Modifier.endsOnHalfRow(GRADE_ROW, maxRows = 7).testTag("${tag}_list")) {
                     items(scale.size) { i ->

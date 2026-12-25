@@ -1,8 +1,10 @@
 package com.cruxcoach.android.ui.community
 
 import app.cash.turbine.test
+import com.cruxcoach.android.ui.board.endViewModels
 import com.cruxcoach.android.community.OwnKilterClimbPublisher
 import com.cruxcoach.android.ui.board.OwnPublishFeedback
+import com.cruxcoach.android.ui.navigation.ClimbNavigationState
 import com.cruxcoach.data.repository.BoardRepository
 import com.cruxcoach.data.repository.CommunityClimbRow
 import io.mockk.coEvery
@@ -36,9 +38,13 @@ class MyKilterClimbsViewModelTest {
 
     private val ownClimbPublisher = mockk<OwnKilterClimbPublisher>(relaxed = true)
     private val boardRepository = mockk<BoardRepository>(relaxed = true)
+    private val climbNavState = ClimbNavigationState()
 
     private val unpublishedUuid = "11111111-aaaa-bbbb-cccc-000000000001"
     private val publishedUuid = "22222222-aaaa-bbbb-cccc-000000000002"
+
+    /** Ended before Main goes away ([endViewModels]). */
+    private val built = mutableListOf<androidx.lifecycle.ViewModel>()
 
     @Before
     fun setUp() {
@@ -53,9 +59,7 @@ class MyKilterClimbsViewModelTest {
 
     @After
     fun tearDown() {
-        // Let IO-tail resumptions land while Main is still installed (see
-        // BoardClimbDetailOwnPublishTest.tearDown for the rationale).
-        Thread.sleep(200)
+        endViewModels(built)
         Dispatchers.resetMain()
     }
 
@@ -81,7 +85,8 @@ class MyKilterClimbsViewModelTest {
     private fun buildViewModel() = MyKilterClimbsViewModel(
         ownClimbPublisher = ownClimbPublisher,
         boardRepository = boardRepository,
-    )
+        climbNavState = climbNavState,
+    ).also { built += it }
 
     @Test
     fun list_showsOwnAuthoredClimbs_withPublishState() = runTest {
@@ -114,6 +119,27 @@ class MyKilterClimbsViewModelTest {
             while (s.isLoading) s = awaitItem()
             assertTrue(s.climbs.isEmpty())
             assertTrue(s.hasKilterConnection)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    /** Back from the climb's page the deleted draft was still there: nothing told the list to read again. */
+    @Test
+    fun deletedDraft_leavesTheList_withoutTheScreenAsking() = runTest {
+        val draft = row("33333333-aaaa-bbbb-cccc-000000000003", published = false)
+            .copy(source = "local", syncStatus = "draft", createdByPubkey = "me")
+        every { ownClimbPublisher.getMyCruxCoachClimbs() } returns listOf(draft)
+        val vm = buildViewModel()
+        vm.state.test {
+            var s = awaitItem()
+            while (s.isLoading) s = awaitItem()
+            assertEquals(MyClimbStatus.DRAFT, s.climbs.single { it.uuid == draft.uuid }.status)
+
+            every { ownClimbPublisher.getMyCruxCoachClimbs() } returns emptyList()
+            climbNavState.creatorDataChanged = true
+
+            while (s.climbs.any { it.uuid == draft.uuid }) s = awaitItem()
+            assertEquals(2, s.climbs.size)
             cancelAndIgnoreRemainingEvents()
         }
     }

@@ -28,19 +28,30 @@ class DataExchangeCategoriesTest {
     }
 
     @Test
-    fun `manual board logbook selection includes private climb notes on the wire`() {
-        assertEquals(
-            setOf(Category.BOARD_LOGBOOK, Category.CLIMB_NOTES),
-            setOf(Category.BOARD_LOGBOOK).withBundledClimbNotes(),
-        )
-        assertFalse(Category.CLIMB_NOTES in setOf(Category.CLIMB_LISTS).withBundledClimbNotes())
+    fun `an export counts only what its format can write`() {
+        val all = DataExchangeState()
+        assertEquals(6, all.writtenCategories.size)
+        listOf(DataExchangeFormat.CSV_ZIP, DataExchangeFormat.EXCEL).forEach { format ->
+            assertEquals(
+                setOf(Category.BOARD_LOGBOOK, Category.CLIMB_LISTS, Category.OWN_CLIMBS),
+                all.copy(exportFormat = format).writtenCategories,
+            )
+        }
     }
 
     @Test
-    fun `wire-format climb notes appear as board logbook in manual import`() {
+    fun `manual board logbook selection includes private climb notes and timed sessions on the wire`() {
         assertEquals(
-            setOf(Category.BOARD_LOGBOOK),
-            setOf(Category.CLIMB_NOTES).toManualCategories(),
+            setOf(Category.BOARD_LOGBOOK, Category.CLIMB_NOTES, Category.BOARD_SESSIONS),
+            setOf(Category.BOARD_LOGBOOK).withLogbookParts(),
         )
+        assertEquals(setOf(Category.CLIMB_LISTS), setOf(Category.CLIMB_LISTS).withLogbookParts())
+    }
+
+    @Test
+    fun `wire-format climb notes and sessions appear as board logbook in manual import`() {
+        listOf(Category.CLIMB_NOTES, Category.BOARD_SESSIONS).forEach {
+            assertEquals(setOf(Category.BOARD_LOGBOOK), setOf(it).toManualCategories())
+        }
     }
 }

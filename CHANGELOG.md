@@ -90,9 +90,10 @@ Built, but switched off since 0.2.5: spray walls and the wall games (Knot among 
   gets both feet, a drawn field never lights more holds than the board takes,
   and the number of players stays adjustable when no field fits.
 
-## [0.2.6] - 2026-12-01
+## [0.2.6] - TBD
 
-A fix release for 0.2.5. It also changes how logs at different angles count.
+The CruxCoach community comes into the app, and a Quantum wall shows several routes at once, told
+apart by colour. It is also a fix release for 0.2.5 and changes how logs at different angles count.
 
 ### Changed
 - Logs count per climb and angle, as in the board makers' apps. A climb you sent at 40° no longer
@@ -109,23 +110,133 @@ A fix release for 0.2.5. It also changes how logs at different angles count.
   grade, together with the usual range in % of body weight, and how much it explains: finger strength
   about half of the differences in grade, pull-up strength only about a third. This applies to the
   benchmarks, the bottleneck view and the starting load for hangs too.
-
 - Quantum: one climber, one route. The lamp on a climb's page lights the climb and, once it is lit,
   turns it off again; it then has the colour the route has on the wall. Lighting another climb
   replaces your lit one instead of adding a second route, and swiping to the next climb, or Next in
   a playlist, takes the lit route along. A swipe never lights a dark wall.
-- Quantum: the page no longer shows the rack with its four layers. Another route on the wall is named
-  by a small chip in the page's title row and drawn fainter than the climb on the page. A tap on it, or
-  "Routes on the wall" in the menu, opens the list of what is lit: an off switch for each of your
-  routes, "Light as well" for a second route of your own, "All mine off", and "Clear wall", which
-  also turns off other climbers' routes after a question. Planning the four layers by hand is under
-  "Plan layers" there.
+- Quantum: colour instead of layers. The page no longer shows the rack with its four layers. Every
+  route on the wall is a dot in its wall colour in the page's title row: yours first, then other
+  climbers', marked with a person, and "?" for a route the app does not know. The lamp shows the
+  colour your climb will get before you press it. Once a route of yours is lit, a plus appears
+  beside the lamp: with it, the next lamp takes the next free colour and lights the climb next to
+  the others instead of replacing your route. A wall shows up to four routes. A climb somebody else
+  has lit says "Lit" and has no lamp. The app cannot see the holds of a route it does not know: your
+  climb is sent next to it and waits if the wall refuses it. Like all Quantum support this is
+  experimental and not yet tried on a real board.
+- Quantum: a tap on the dots, or "Routes on the wall" in the menu, opens the wall overview: every
+  route with its colour and the time it stays lit. A row of another climber's route opens that
+  climb. A row of your own route offers another colour, the full play time again and off. "Clear
+  wall" also turns off other climbers' routes and asks a second time. Lighting a second route starts
+  the play time of the first one anew on the wall, and the app shows that.
+- Quantum: while the app is connected to the wall, a colour in the board picture means "lit". A
+  climb that is not lit is drawn light and colourless, with smaller rings for foot holds; routes
+  other than the climb on the page are drawn fainter, and a hold of your climb that another lit
+  route holds gets a second ring in that route's colour.
 - Quantum: "Disconnect" turns your lit route off first, so its holds are free for the next climber.
 - The lamp without a board: "Connect" on a climb's page lights the climb as soon as the board is
   connected, on every board.
+- Settings → Community opens the community itself, and so does the hint after a bug report or
+  feature request. In 0.2.5 both pointed to the browser, to join with the Buzz app. Invite links
+  still open in the browser, where joining works too; "Join" in the app needs no link.
+- Settings → Delete local data: "Delete personal logbook data" also forgets the remembered boards of the
+  chosen manufacturers and their names.
 
 ### Added
+- Several climbs lit at once on Kilter, Tension, Grasshopper, Decoy, So iLL, Touchstone, MoonBoard and
+  Shiny Wall. With the plus next to the lamp on, the next climb joins the one on the wall if they share
+  no hold, and the list shows only climbs that fit. From two on each climb has one colour, on the wall
+  and in the app, and the picture names start and top. Up to two, three or four by the width of the wall;
+  two on MoonBoards and older Aurora boxes. A climb alone lights as before; its lamp now turns it off, except
+  on boards that take several phones at once, where it sends the climb again as before.
+  Tried with a simulated board, not yet on a real wall. Idea and first version by floriprg (#229).
+- The CruxCoach community in the app (Settings → Community), without a second app. After the update,
+  "New in 0.2.6" opens it with one tap. "Join" leads through the community rules and a nickname to
+  the rooms. The community gets an account of its own with a separate key, so its members and its
+  server do not see your public CruxCoach profile, zaps or shared climbs; using your CruxCoach
+  identity instead is an explicit switch that cannot be undone. "Already a member?" takes the key
+  you exported from the Buzz app, and "Back up community account" exports your community key with a
+  password. "Leave community" and "Remove from device" each say what stays on the server.
+- Community: rooms, forums and threads. The room list shows unread counts and mentions, and you can
+  mark favourites. Reply in threads, react, mention people, edit and delete what you wrote, report a
+  message, hide a person and load older messages. What you have read counts as read in the Buzz apps
+  too. Favourites, mutes and hidden people stay on this phone.
+- Community: direct messages with up to eight others. A direct message can be hidden but not left,
+  and each one shows "Server can read".
+- Community: pictures, videos, voice notes and files open in the app. Send pictures and files from
+  the photo picker, the camera or the file picker, without a storage permission; a picture is sent
+  without its metadata. Videos and voice notes cannot be sent yet, and a running upload cannot be
+  stopped.
+- Community: search, from the magnifier in the room list and in a room. One screen finds messages,
+  rooms and people; opened from a room or a direct message it starts limited to it. A hit opens the
+  message in its room, direct message or thread; a hit further back than a room's newest page opens
+  the room, not yet the message. Messages and people are searched on the community server, which
+  learns the words, the room a search is limited to, who searched and when; rooms are searched on
+  the phone, and the search screen says where a search runs. Offline, the phone searches the
+  messages it has stored and the people it knows; nothing is sent until the connection is back, when
+  a term still in the search field is searched on the server. The server searches a message's
+  original text only: words that came in with an edit are not found, and accents are not folded.
+- Community: notifications without Google services, for mentions, replies in your threads, comments
+  on your forum topics and direct messages. One switch, on by default. In the background the app
+  asks the community server about every 15 minutes, and Android may delay that further, so a
+  notification can be late. No notifications when you sign with Amber.
+- Community: a notification level for every room: all messages, mentions and replies (the default)
+  or muted. Choose it with a long press on the room in the list or with the bell under the room's
+  title. The bell at the top of a thread or forum topic follows it, so its replies notify and count
+  as unread, or keeps it quiet, so nothing from it notifies. Threads you wrote in are followed as
+  before. These choices are stored on this phone only and are not shared with the Buzz apps.
+- Community: the room list and the recent messages of a room are kept in an encrypted file on the
+  phone and show without a connection too. Right after the app starts, opening that file can take a
+  few seconds. A message written offline goes out by itself once the connection is back.
+- Community: what the server sees. Nothing in the community is end-to-end encrypted. The operator of
+  the community server can read everything, private rooms and direct messages included. Any member
+  who has the link to a picture or file can open it. Deleting hides a message for everyone, but it
+  stays on the server.
+- Community: rooms keep their place. A room, direct message, thread or forum topic opens again where
+  you left it, or at the "New" line if someone wrote since. The room list keeps its place when you
+  come back from the account page. Places last until Android ends the app, and a place far up in a
+  long room is not kept: the room then opens at its newest messages.
+- Community: unsent text stays. What you wrote in a room, direct message, thread or forum topic and
+  did not send is there when you come back, also after Android ended the app, for 30 days. A pen in
+  the room list marks a room or direct message with a draft. Attachments you picked are not kept,
+  and neither is a new forum topic you had begun.
+- Community: sending without waiting. A message you send is on screen at once, with a clock while it
+  is on its way and one tick at your last message once the server has stored it. The tick says
+  nothing about who received or read it. A reaction shows at once; if the server refuses it or does
+  not answer, it is taken back and a short note says why.
+- Community: back online sooner. When the phone loses its network, the community says "Offline" at
+  once; when the network is back, it signs in again within moments instead of 20 to 60 seconds
+  later. A server that takes the connection but never answers counts as offline after 20 seconds. The
+  connection line with "Retry" is in rooms, threads and at the bottom of the room list, where it does
+  not move the list.
+- Community: direct messages show their newest message and its time under the name, and the one
+  written in last is on top.
+- Community: the room list opens with its rooms instead of a spinner once the app has been open for
+  a few seconds, and Back after a tap on a community notification leads to the room list instead of
+  out of the community. Its screens change with a short fade.
+- Community: notifications while CruxCoach is open. A mention, a reply or a direct message in
+  another room than the one on screen notifies within about two seconds. After you leave the app,
+  three extra checks at about 1, 3 and 8 minutes bring a reply sooner; then the check every 15
+  minutes takes over. For this, with notifications on, the app signs in to the community server
+  whenever CruxCoach comes to the screen, also when you do not open the community. Still no
+  notifications with Amber.
+- Quantum: the lamp no longer refuses. When another route holds a hold your climb needs, or the wall
+  already has four routes, the lamp shows a clock and, where the times are known, how long it will
+  take. A press lets the climb wait: it keeps the colour the lamp showed and lights by itself once
+  the holds are free, also after you went back to the list or opened another climb. One climb waits
+  at a time. The wait ends when you press the lamp again, when you disconnect, when a session takes
+  the wall over, when you open the PaintBox editor, and after 30 minutes. Away from the climb pages
+  nothing shows that a climb waits.
+- Give a board your own name: the pencil in the connection sheet. That helps when two boards show the same
+  Bluetooth name, such as a Tension Mirror and a Tension Spray. The name stays on this phone; other phones
+  and other apps see the Bluetooth name.
+- The app remembers up to ten boards per manufacturer instead of one, each with the layout and size you last
+  used on it. If a board connects while the app is set to something else, the sheet asks "Switch" or "Keep"
+  and changes nothing until you tap. A board you no longer need can be forgotten.
 - Sort the board browser by grade or by name. A newly chosen name or grade starts ascending.
+- Sort the board browser by "Not climbed for long": the climbs you never logged at the angle come first,
+  the most popular leading, then the ones you climbed longest ago. Sends and attempts both count. The
+  direction turns it round to "Last climbed". With the status set to Sent or Tried, the list shows just
+  those, the longest ago first.
 - Quantum: the board picture writes START and TOP at the start and finish holds, also when the wall
   shows the route in one colour because a second route is lit.
 - The board browser shows what you logged on each climb (#120): a filled check "Sent" or a dot "Tried" for
@@ -145,14 +256,14 @@ A fix release for 0.2.5. It also changes how logs at different angles count.
   chart, by month, filtered by weight, composition or circumferences. Tap a reading to correct it, or
   delete it with undo.
 - Quantum: start holds light white and finish holds red on the board when only your climb is lit,
-  as the board's own app (eWalls 2.6.5) marks them. eWalls lights starts green; CruxCoach uses
-  white, because its first layer is green by default and the climb picture shows starts white.
-  Before a second climb joins, yours or another app's, your climb is lit again in its own colour.
-  Like all Quantum support this is experimental: the frames follow a capture of eWalls, but they
-  are not yet tried on a real board.
+  as the board's own app marks them. That app lights starts green; CruxCoach uses white, because
+  green is also the colour of a route and the climb picture shows starts white. Before a second
+  climb joins, yours or another app's, your climb is lit again in its own colour. Like all Quantum
+  support this is experimental: the frames follow what that app sends, but they are not yet tried on
+  a real board.
 - Quantum: while the board shows your climb with a white start and a red top, the board picture
   on the climb's page and in the playlist player draws them the same way. Next to a second
-  route the picture is in the layer colour again, like the wall.
+  route the picture is in the route's colour again, like the wall.
 - Quantum: the app still knows after a restart that its lit climb shows a white start and a red
   top, so it lights it in its own colour before a second climb joins. The board keeps a climb
   lit for its play time while Android may stop the app in your pocket.
@@ -169,29 +280,26 @@ A fix release for 0.2.5. It also changes how logs at different angles count.
   feet as starts too (other boards keep two).
 - Shiny Wall: a wall that keeps advertising while connected (so another phone can take it over)
   no longer counts as shared by several apps. Climbs light automatically again when opened or
-  swiped, and "Automatisch trennen" works, instead of waiting for the Light button.
-- Quantum: lighting the next climb replaces your own previous climb when the two share holds,
-  like Play in the board's own app, instead of refusing until you removed it by hand. A conflict
-  the app detects itself no longer claims that the board reported it.
-- Quantum: the board picture in a climb's detail also shows other apps' lit routes whose holds are
-  known, in their layer colour, not only CruxCoach's own layers.
-- Quantum playlists: the lamp replaces your own previous climb the same way, and when the board's
-  layers cannot take a climb the player says why instead of doing nothing; it also draws other apps' known
-  routes on the board picture.
+  swiped, and "Disconnect automatically" works, instead of waiting for the Light button.
+- Quantum: the next climb no longer has to wait until you removed your own previous one by hand, on a
+  climb's page and in the playlist player. A conflict the app detects itself no longer claims that the
+  board reported it.
+- Quantum: the board picture on a climb's page and in the playlist player also shows other apps' lit
+  routes whose holds are known, in their colour on the wall, not only CruxCoach's own.
 - Quantum: when the connected model differs from the climb's, the board question no longer adds that an
   unknown model still needs choosing; the model read from the board is already preselected.
-- Quantum: the board picture draws a climb's roles in colours no layer uses: start white, hand blue,
-  top red (as the board's own app lights a top) and foot orange. Before, start magenta and top green
-  looked like layers 3 and 1. The board itself still lights each climb in its layer colour.
+- Quantum: the board picture draws a climb's roles in colours no route on the wall uses: start white,
+  hand blue, top red (as the board's own app lights a top) and foot orange. Before, start magenta and
+  top green looked like the colours of two other routes.
 - Quantum: the editor and the hold search took the nearest hold of any Quantum model, not only of
   the model you are on. A boulder made on a Quantum M could contain holds of the S Fitness or the
   Belay Board; it could not be lit ("no LED data") and would have been published with wrong holds.
   Each model now offers only its own holds. Boulders already saved with foreign holds stay as they
   are; make them again.
 - Quantum: a boulder you made in the app is recognised as your own route once it is lit. Its id
-  has no hyphens, the board reports it with hyphens, and compared as text the two never matched:
-  the layer rack showed "replacement planned, previous climb still on the board" and the start
-  and top were not marked. Catalogue boulders were not affected.
+  has no hyphens, the board reports it with hyphens, and compared as text the two never matched, so
+  the app took it for another route and did not mark its start and top. Catalogue boulders were not
+  affected.
 - Quantum editor: roles are drawn in the same colours as on a climb's page (start white, hand blue,
   top red, foot orange). Since the new picture colours, red meant the top on the page and the foot
   in the editor.
@@ -201,18 +309,22 @@ A fix release for 0.2.5. It also changes how logs at different angles count.
 - Quantum: when the app is set to another board and connects to a Quantum board, the board question
   no longer adds that an unknown model still needs choosing; the model read from the board is
   preselected (the same correction as for a differing model).
-- Quantum: when a climb shares holds with a route another app has lit, the refusal says so and no
-  longer advises removing a layer in the rack, which only works for your own layers.
 - Quantum: once the board turns your route off by itself (after its play time, 31 minutes unless
-  the gym changed it), the climb's page no longer says "Sent to board". The layer was already shown
-  as free.
+  the gym changed it), the climb's page no longer says "Sent to board".
 - Board picture: every hold ring has a thin dark edge, so light rings (such as Quantum's white start)
   stay visible on light board pictures like the Quantum S Fitness and Belay Board.
 - After switching to another board, the "on the board" banner in the browser and on a climb's page
-  no longer names the climb you lit on the previous board (a Shiny Wall climb showed as "Noch
-  sichtbar" on a Quantum M, or "Dein Climb" while still connected). The last climb now remembers its
+  no longer names the climb you lit on the previous board (a Shiny Wall climb showed as "Still
+  visible" on a Quantum M, or "Your climb" while still connected). The last climb now remembers its
   board (brand, and model or layout where known) and shows again when you switch back. A last climb
   saved by an older version has no board and is shown as before.
+- The nearby banner and the connection sheet show the grade of every climb they name, in your grade scale
+  and for the angle on the board. It was missing for a climb you sent yourself, for one shown again after a
+  restart and for one another app sent through "Share with board apps", and after tilting the board it could
+  still be the grade of the old angle. A climb without a grade at that angle shows "?". A long name is
+  shortened; grade and angle are never cut.
+- "Share with board apps": a climb another app sends again after you changed the angle is shown with the new
+  angle, not with that of its first send.
 - Settings: screen readers call the auto-disconnect buttons by their purpose, not "rest duration".
 - Editor: the hints for a missing start or top hold no longer name a colour, which did not match
   the colours on screen for most boards.
@@ -237,6 +349,35 @@ A fix release for 0.2.5. It also changes how logs at different angles count.
   Waistline bug); the import says so and points to the database backup.
 - Board picker: Shiny Wall says that its catalogue will be downloaded. The download question no longer
   claims you deselected a board you never chose. The catalogue is downloaded once instead of twice.
+- Notifications on Android 15: the background check (announcements, replies from the developer, the
+  community) could run while Android held the app's network back; it then found nothing and no
+  notification came. The check now waits until it has a network, and starting the app no longer
+  cancels the check that started it.
+- Board browser: text search and hold search work together with every other filter of the list (My climbs,
+  CruxCoach, BoardSesh, Quantum, Sent, Tried), and the random climb respects the benchmark filter. A climb
+  you tried under an older ID and sent under the current one is no longer listed as tried only.
+- Board browser: the status filter follows entries you delete in the logbook or in the settings, and imported
+  ones, without a restart.
+- After "Share with board apps" had been used once, climb pages and many lists could take half a minute to
+  load, Tension climbs most of all. They load as fast as before the first sharing.
+- Coach: open projects are suggested per climb and angle. A send at an easier angle no longer hides the
+  project at the steeper one; it closes the climb at its own angle and at every less steep one.
+- Dates and times in messages, reports, statistics and the last backup follow the app language. Some texts
+  were cut off or wrong, and PaintBox names the Kilter board like the rest of the app.
+- Your own relay list stays when no relay answers.
+- Connecting to a board that is switched off or out of reach no longer stops halfway without a word. The app
+  finishes its tries, which takes a little over 20 seconds for a remembered board, and then says that the
+  connection failed.
+- Climb editor: saving a draft while catalogues load says that it waits, no longer fails afterwards and
+  saves the climb only once.
+- The colours of the grade tiles stay yours when Android ended the app in the background and brings it back
+  on a climb's page.
+- After a CSV or Excel export the message counts only the categories that are in the file. Training, body
+  and nutrition data are in the JSON backup only.
+- A mirrored climb stays mirrored when you pick another angle. The button said so, but the picture and the
+  wall showed the original side.
+- More than half of the Kilter routes opened without holds and without the play buttons, and the app said
+  that they do not fit your board. They now show their holds and play.
 
 ## [0.2.5] - 2026-11-27
 
@@ -836,6 +977,10 @@ A fix release for 0.2.5. It also changes how logs at different angles count.
   other sorts have their direction. Asked for in the developer chat.
 
 ### Fixed
+- The app no longer crashes when a relay sends one more event after a one-shot query
+  has finished (the notification check, the backup lookup and loading a profile). The
+  late event is dropped (crash report from 0.2.4; fixed in #57, missing from this list
+  until after the release).
 - An exercise's record "estimated max" counts the reps you had in reserve, as
   your strength value does: the same set no longer reads "2 × 3.1 kg" in one
   place and "2 × 3 kg" in the other.

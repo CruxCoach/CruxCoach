@@ -1,6 +1,5 @@
 package com.cruxcoach.android.ui.training.workout
 
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -10,6 +9,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import com.cruxcoach.android.R
 import com.cruxcoach.android.athlete.AthleteService
+import com.cruxcoach.android.ui.common.AlertDialog
 
 /** A start that waits for "continue the open training or end it" ([AthleteService.openConflict]). */
 class PendingStart(

@@ -13,7 +13,7 @@ package installations.
 - The upstream GitHub release workflow (`.github/workflows/release.yml`) injects
   `https://stats.cruxcoach.org/v1/app-event` only when the repository context is
   exactly `CruxCoach/CruxCoach`.
-- In an endpoint-enabled build, **Settings → Updates** discloses the counter and
+- In an endpoint-enabled build, **Settings → App updates** discloses the counter and
   provides a persistent toggle. It is enabled by default and can be disabled at
   any time. While disabled, no counter request is attempted.
 - A fork can configure only an HTTPS endpoint it operates or trusts. Doing so

@@ -424,11 +424,7 @@ class BackupRepository @Inject constructor(
         if (servers.isEmpty()) {
             throw BackupException(BackupErrorReason.PointerListsNoUsableServers)
         }
-        val ciphertext = uploader.download(
-            sha256Hex = pointer.sha256,
-            servers = servers,
-            maxBytes = pointer.size + DOWNLOAD_SLACK_BYTES,
-        )
+        val ciphertext = downloadBlob(pointer, servers)
         Log.d(
             TAG,
             "event=restore_download_ok sha256Prefix=${pointer.sha256.take(8)} bytes=${ciphertext.size} durationMs=${System.currentTimeMillis() - started}",
@@ -470,7 +466,7 @@ class BackupRepository @Inject constructor(
                     personalBoardRepo = personalBoardRepo,
                     boardRepository = boardRepository,
                     transactionRunner = transactionRunner,
-                    expectedNostrPubkey = nostrSigner.getPublicKeyHex(),
+                    expectedNostrPubkey = ownPubkey(),
                     restoreOwnClimbsNow = false,
                     athleteRestore = athleteService?.let { athlete -> { snapshot, withProfile -> athlete.get().restoreBackup(snapshot, withProfile) } },
                     athleteLegacyBodyStats = athleteService?.let { athlete -> { rows -> athlete.get().importBackupBodyStats(rows) } },
@@ -479,7 +475,9 @@ class BackupRepository @Inject constructor(
         }
         // The logbook is in; own climbs are written now or after the catalogue import.
         val own = withContext(Dispatchers.IO) {
-            pendingImports.restoreOrStageOwnClimbs(json, adoptLocalDraftsForPubkey = null)
+            pendingImports.restoreOrStageOwnClimbs(json, adoptLocalDraftsForPubkey = null).also {
+                if (logbookResult.boardAscents + logbookResult.boardBids > 0) pendingImports.linkImportedLogs()
+            }
         }
         val importResult = logbookResult.copy(
             ownClimbs = own.restored,
@@ -490,6 +488,10 @@ class BackupRepository @Inject constructor(
         // 4 — cache dataKey for future backups (self-encrypt via NIP-44)
         val wrappedFresh = nip44EncryptToSelf(dataKeyHex)
         preferences.setWrappedDataKey(wrappedFresh)
+        // This file is now the account's current backup on this phone too: the next backup replaces
+        // it and "delete remote backups" removes it. Without this it stayed on the servers for good,
+        // one encrypted file per change of phone.
+        preferences.setPreviousBlobSha256(pointer.sha256)
 
         val rowsImported = with(importResult) {
             assessments + bodyStats + workoutLogs + climbLogs + trainingPlans +
@@ -1117,13 +1119,23 @@ class BackupRepository @Inject constructor(
 
     // ------------------------------------------------------------- crypto ops
 
-    private suspend fun nip44EncryptToSelf(plaintext: String): String {
-        val selfPubkey = nostrSigner.getPublicKeyHex()
+    // Internal, like publishKeyEvent: the unit tests run on Java 17 and cannot load the signer's classes.
+
+    internal fun ownPubkey(): String = nostrSigner.getPublicKeyHex()
+
+    internal suspend fun downloadBlob(pointer: BackupPointer, servers: List<String>): ByteArray = uploader.download(
+        sha256Hex = pointer.sha256,
+        servers = servers,
+        maxBytes = pointer.size + DOWNLOAD_SLACK_BYTES,
+    )
+
+    internal suspend fun nip44EncryptToSelf(plaintext: String): String {
+        val selfPubkey = ownPubkey()
         return nostrSigner.signer.nip44Encrypt(plaintext, selfPubkey)
     }
 
-    private suspend fun nip44DecryptToSelf(ciphertext: String): String {
-        val selfPubkey = nostrSigner.getPublicKeyHex()
+    internal suspend fun nip44DecryptToSelf(ciphertext: String): String {
+        val selfPubkey = ownPubkey()
         return nostrSigner.signer.nip44Decrypt(ciphertext, selfPubkey)
     }
 

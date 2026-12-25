@@ -38,8 +38,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import com.cruxcoach.android.R
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.common.InfoHeading
 import com.cruxcoach.android.ui.theme.*
+import com.cruxcoach.android.ui.yearreview.YearReviewEntryViewModel
+import com.cruxcoach.android.ui.yearreview.yearReviewCardKnown
 import com.cruxcoach.domain.board.BoardBrand
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
@@ -190,7 +193,7 @@ fun BoardLogbookScreen(
     }
 
     state.sessionRecap?.let { recap ->
-        SessionRecapSheet(recap = recap, onDismiss = { viewModel.closeSessionRecap() })
+        SessionRecapSheet(recap = recap, zones = state.zones, onDismiss = { viewModel.closeSessionRecap() })
     }
 
     if (showFilters) {
@@ -206,7 +209,8 @@ fun BoardLogbookScreen(
 
     TourHost(tourTargets, if (tourStep == TourStep.ENTRY) TourTarget.EDIT else null,
         R.string.tour_spotlight_entry, { tour.move(TourStep.DONE) },
-        visible = !state.showEditDialog && state.showDeleteConfirm == null) {
+        visible = !state.showEditDialog && state.showDeleteConfirm == null,
+        onNext = tour.stepAfterHint(tourStep)?.let { next -> { tour.move(next) } }) {
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
@@ -224,7 +228,7 @@ fun BoardLogbookScreen(
                         }
                     },
                     actions = {
-                        if (state.hasData) {
+                        if (state.offersFiltersAndStats) {
                             IconButton(onClick = { showFilters = true }) {
                                 Icon(
                                     Icons.Default.FilterList,
@@ -282,148 +286,136 @@ fun BoardLogbookScreen(
             }
         }
     ) { padding ->
-        when {
-            state.isLoading -> {
-                Box(
-                    modifier = Modifier.fillMaxSize().padding(padding),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator(color = OrangeAccent)
+        LogbookBody(state.isLoading, state.hasData, Modifier.padding(padding)) {
+            val listState = rememberLazyListState()
+
+            val shouldLoadMore by remember {
+                derivedStateOf {
+                    val lastVisibleItem = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                    val totalItems = state.ascents.size + 5 // account for header items
+                    lastVisibleItem >= totalItems - 5 && state.canLoadMore && !state.isLoadingMore
                 }
             }
-            !state.hasData -> {
-                Box(modifier = Modifier.fillMaxSize().padding(padding)) {
-                    EmptyLogbookMessage()
+            LaunchedEffect(shouldLoadMore) {
+                if (shouldLoadMore) viewModel.loadMore()
+            }
+
+            val grouped = remember(state.ascents) {
+                state.ascents.groupBy { it.climbedAt.take(10) }
+            }
+            // One layout for every entry of the list (the cards span the width less the list's padding).
+            val entryLayout = logbookEntryLayout(
+                state.ascents, state.flashUuids, LocalConfiguration.current.screenWidthDp.dp - 32.dp,
+            )
+
+            LaunchedEffect(tourStep, grouped) {
+                if (tourStep == TourStep.ENTRY) {
+                    var index = 1 // the overview
+                    for (entries in grouped.values) {
+                        index++ // date heading
+                        val entryIndex = entries.indexOfFirst { it.uuid == tourEntry }
+                        if (entryIndex >= 0) { listState.scrollToItem(index + entryIndex); break }
+                        index += entries.size
+                    }
                 }
             }
-            else -> {
-                val listState = rememberLazyListState()
-
-                val shouldLoadMore by remember {
-                    derivedStateOf {
-                        val lastVisibleItem = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-                        val totalItems = state.ascents.size + 5 // account for header items
-                        lastVisibleItem >= totalItems - 5 && state.canLoadMore && !state.isLoadingMore
+            LazyColumn(
+                state = listState,
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxSize().padding(padding)
+            ) {
+                // Records, the last 30 days and the milestones; tapping
+                // it opens the statistics. Not tied to the list filters.
+                item(key = "overview") {
+                    // The overview is computed after the list loads. Until then its outline holds its
+                    // place, so that the entries do not move under a finger; a small rest grows in.
+                    Column(Modifier.fillMaxWidth().animateContentSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        // The year in review's invitation in December and January (#64).
+                        com.cruxcoach.android.ui.yearreview.YearReviewEntryCard(onOpen = onOpenYearReview)
+                        val outline = state.overviewOutline
+                        LogbookOverviewCard(
+                            glance = outline ?: state.atAGlance,
+                            milestones = state.milestones,
+                            boards = if (outline == null) state.availableBoardBrands else state.ascents.map { it.boardBrand }.distinct(),
+                            zones = state.zones,
+                            onOpenStats = { viewModel.toggleStatsSheet() },
+                            outline = outline != null,
+                        )
                     }
                 }
-                LaunchedEffect(shouldLoadMore) {
-                    if (shouldLoadMore) viewModel.loadMore()
-                }
 
-                val grouped = remember(state.ascents) {
-                    state.ascents.groupBy { it.climbedAt.take(10) }
-                }
-                // One layout for every entry of the list (the cards span the width less the list's padding).
-                val entryLayout = logbookEntryLayout(
-                    state.ascents, state.flashUuids, LocalConfiguration.current.screenWidthDp.dp - 32.dp,
-                )
-
-                LaunchedEffect(tourStep, grouped) {
-                    if (tourStep == TourStep.ENTRY) {
-                        var index = 1 // the overview
-                        for (entries in grouped.values) {
-                            index++ // date heading
-                            val entryIndex = entries.indexOfFirst { it.uuid == tourEntry }
-                            if (entryIndex >= 0) { listState.scrollToItem(index + entryIndex); break }
-                            index += entries.size
-                        }
+                if (state.ascents.isEmpty()) {
+                    item(key = "no_filter_matches") {
+                        Text(
+                            stringResource(R.string.board_logbook_no_filter_matches),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                        )
                     }
                 }
-                LazyColumn(
-                    state = listState,
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxSize().padding(padding)
-                ) {
-                    // Records, the last 30 days and the milestones; tapping
-                    // it opens the statistics. Not tied to the list filters.
-                    item(key = "overview") {
-                        // The overview is computed after the list loads; let it grow in
-                        // instead of pushing the entries down in one jump.
-                        Column(Modifier.fillMaxWidth().animateContentSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            // The year in review's invitation in December and January (#64).
-                            com.cruxcoach.android.ui.yearreview.YearReviewEntryCard(onOpen = onOpenYearReview)
-                            LogbookOverviewCard(
-                                glance = state.atAGlance,
-                                milestones = state.milestones,
-                                boards = state.availableBoardBrands,
-                                onOpenStats = { viewModel.toggleStatsSheet() },
-                            )
-                        }
-                    }
 
-                    if (state.ascents.isEmpty()) {
-                        item(key = "no_filter_matches") {
-                            Text(
-                                stringResource(R.string.board_logbook_no_filter_matches),
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
-                            )
-                        }
+                // Ascent cards grouped by day
+                grouped.forEach { (dateKey, dayAscents) ->
+                    item(key = "day_$dateKey") {
+                        DayHeader(dateKey, dayAscents.size, onRecap = { viewModel.openSessionRecap(dateKey) })
                     }
-
-                    // Ascent cards grouped by day
-                    grouped.forEach { (dateKey, dayAscents) ->
-                        item(key = "day_$dateKey") {
-                            DayHeader(dateKey, dayAscents.size, onRecap = { viewModel.openSessionRecap(dateKey) })
-                        }
-                        items(dayAscents, key = { it.uuid }) { ascent ->
-                            val isSelected = ascent.uuid in state.selectedUuids
-                            AscentCard(
-                                ascent = ascent,
-                                gradeScale = state.gradeScale,
-                                zones = state.zones,
-                                isTrueFlash = ascent.uuid in state.flashUuids,
-                                isSelected = isSelected,
-                                showDate = false,
-                                layout = entryLayout,
-                                onClick = {
-                                    viewModel.climbNavState.setClimbsWithAngles(
-                                        entries = state.ascents.map { it.climbUuid to it.angle.toInt() },
-                                        openedUuid = ascent.climbUuid,
-                                        openedAngle = ascent.angle.toInt(),
-                                    )
-                                    viewModel.climbNavState.source = com.cruxcoach.android.ui.navigation.ClimbNavigationSource.LOGBOOK
-                                    onNavigateToClimb(ascent.climbUuid, ascent.angle.toInt())
-                                },
-                                onToggleSelect = { viewModel.toggleSelection(ascent.uuid) },
-                                highlightEdit = tourStep == TourStep.ENTRY && ascent.uuid == tourEntry,
-                                onEdit = {
-                                    viewModel.editAscent(ascent)
-                                    if (tourStep == TourStep.ENTRY && ascent.uuid == tourEntry) tour.move(TourStep.DONE)
-                                }
-                            )
-                            // Own-Kilter-climb publish action, authorship-gated:
-                            // shown ONLY for entries whose climb the connected
-                            // Kilter account authored (and that isn't community-
-                            // published yet). Logged-but-foreign climbs never
-                            // get this row. Sits under the card so the WIP
-                            // AscentCard composable stays untouched.
-                            val normalizedUuid =
-                                com.cruxcoach.android.community.normalizeClimbUuid(ascent.climbUuid)
-                            if (normalizedUuid in state.ownPublishableClimbUuids) {
-                                OwnClimbPublishRow(
-                                    enabled = state.ownPublishInProgressUuid == null,
-                                    inProgress = state.ownPublishInProgressUuid == ascent.climbUuid,
-                                    onPublish = { viewModel.publishOwnClimb(ascent.climbUuid) },
+                    items(dayAscents, key = { it.uuid }) { ascent ->
+                        val isSelected = ascent.uuid in state.selectedUuids
+                        AscentCard(
+                            ascent = ascent,
+                            gradeScale = state.gradeScale,
+                            zones = state.zones,
+                            isTrueFlash = ascent.uuid in state.flashUuids,
+                            isSelected = isSelected,
+                            showDate = false,
+                            layout = entryLayout,
+                            onClick = {
+                                viewModel.climbNavState.setClimbsWithAngles(
+                                    entries = state.ascents.map { it.climbUuid to it.angle.toInt() },
+                                    openedUuid = ascent.climbUuid,
+                                    openedAngle = ascent.angle.toInt(),
                                 )
+                                viewModel.climbNavState.source = com.cruxcoach.android.ui.navigation.ClimbNavigationSource.LOGBOOK
+                                onNavigateToClimb(ascent.climbUuid, ascent.angle.toInt())
+                            },
+                            onToggleSelect = { viewModel.toggleSelection(ascent.uuid) },
+                            highlightEdit = tourStep == TourStep.ENTRY && ascent.uuid == tourEntry,
+                            onEdit = {
+                                viewModel.editAscent(ascent)
+                                if (tourStep == TourStep.ENTRY && ascent.uuid == tourEntry) tour.move(TourStep.DONE)
                             }
+                        )
+                        // Own-Kilter-climb publish action, authorship-gated:
+                        // shown ONLY for entries whose climb the connected
+                        // Kilter account authored (and that isn't community-
+                        // published yet). Logged-but-foreign climbs never
+                        // get this row. Sits under the card so the WIP
+                        // AscentCard composable stays untouched.
+                        val normalizedUuid =
+                            com.cruxcoach.android.community.normalizeClimbUuid(ascent.climbUuid)
+                        if (normalizedUuid in state.ownPublishableClimbUuids) {
+                            OwnClimbPublishRow(
+                                enabled = state.ownPublishInProgressUuid == null,
+                                inProgress = state.ownPublishInProgressUuid == ascent.climbUuid,
+                                onPublish = { viewModel.publishOwnClimb(ascent.climbUuid) },
+                            )
                         }
                     }
+                }
 
-                    if (state.isLoadingMore) {
-                        item {
-                            Box(
-                                modifier = Modifier.fillMaxWidth().padding(16.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                CircularProgressIndicator(
-                                    color = OrangeAccent,
-                                    modifier = Modifier.size(24.dp),
-                                    strokeWidth = 2.dp
-                                )
-                            }
+                if (state.isLoadingMore) {
+                    item {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().padding(16.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(
+                                color = OrangeAccent,
+                                modifier = Modifier.size(24.dp),
+                                strokeWidth = 2.dp
+                            )
                         }
                     }
                 }
@@ -431,6 +423,29 @@ fun BoardLogbookScreen(
         }
     }
     } // TourHost
+}
+
+/**
+ * The logbook below its bars: [entries] once they are loaded and it is known whether the year in review's card
+ * stands above them. That is read from the settings beside the entries, so it adds no wait of its own.
+ */
+@Composable
+internal fun LogbookBody(
+    isLoading: Boolean,
+    hasData: Boolean,
+    modifier: Modifier = Modifier,
+    yearCard: YearReviewEntryViewModel = hiltViewModel(),
+    entries: @Composable () -> Unit,
+) {
+    // Asked for while the entries still load, not only after them.
+    val yearCardKnown = yearReviewCardKnown(yearCard)
+    when {
+        isLoading || !yearCardKnown -> Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(color = OrangeAccent)
+        }
+        !hasData -> Box(modifier.fillMaxSize()) { EmptyLogbookMessage() }
+        else -> entries()
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)

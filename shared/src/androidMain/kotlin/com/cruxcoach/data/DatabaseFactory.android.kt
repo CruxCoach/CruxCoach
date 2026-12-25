@@ -6,6 +6,9 @@ import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.db.SqlDriver
 import app.cash.sqldelight.driver.android.AndroidSqliteDriver
 import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteOpenHelper
+import com.cruxcoach.data.repository.RelayLookupIndex
+import com.cruxcoach.db.community.CommunityDatabase
 import com.cruxcoach.db.board.BoardDatabase
 import com.cruxcoach.db.secure.SecureDatabase
 
@@ -45,7 +48,8 @@ actual class BoardDriverFactory(private val context: Context) {
                     db.pragma("PRAGMA cache_size = -8000")
                     db.pragma("PRAGMA temp_store = MEMORY")
                     ensureHotPathIndexes(db)
-                    vacuumIfNeeded(db)
+                    addMissingRelayIndexStatistics(db)
+                    giveBackFreePages(db)
                 }
             }
         )
@@ -72,7 +76,23 @@ actual class BoardDriverFactory(private val context: Context) {
         }
     }
 
+    /** A phone that shared a board before 0.2.6 may have [RelayLookupIndex] without statistics, and every
+     *  list and climb page slow with it. Reads that one index, once. */
+    private fun addMissingRelayIndexStatistics(db: SupportSQLiteDatabase) {
+        try {
+            RelayLookupIndex.addMissingStatistics(
+                isTrue = { sql -> db.query(sql).use { it.moveToFirst() && it.getLong(0) == 1L } },
+                execute = db::execSQL,
+            )
+        } catch (e: Exception) {
+            Log.w("DatabaseFactory", "Relay index statistics not added", e)
+        }
+    }
+
     companion object {
+        /** 8 MB, about half a second on an old phone. */
+        private const val PAGES_FREED_PER_OPEN = 2_000
+
         /**
          * Hot-path index DDLs — must stay byte-identical to the index list
          * rebuilt in [com.cruxcoach.android.data.BoardDatabaseImporter]'s
@@ -108,9 +128,9 @@ actual class BoardDriverFactory(private val context: Context) {
         )
     }
 
-    private fun vacuumIfNeeded(db: SupportSQLiteDatabase) {
+    private fun giveBackFreePages(db: SupportSQLiteDatabase) {
         try {
-            // Skip VACUUM when a post-migration forced full board re-sync
+            // Not while a post-migration forced full board re-sync
             // is pending. The schema migration leaves a *_force_resync
             // marker; BoardSyncManager then re-downloads + re-imports the
             // whole board DB (BoardDatabaseImporter drops indexes, bulk-
@@ -137,7 +157,7 @@ actual class BoardDriverFactory(private val context: Context) {
             if (resyncPending) {
                 Log.i(
                     "DatabaseFactory",
-                    "Skipping VACUUM: post-migration force-resync pending (re-import rewrites the DB)"
+                    "Free pages stay: post-migration force-resync pending (re-import rewrites the DB)"
                 )
                 return
             }
@@ -147,18 +167,14 @@ actual class BoardDriverFactory(private val context: Context) {
             cursor.close()
             if (freePages < 1000) return
 
-            val dbFile = context.getDatabasePath("cruxcoach.db")
-            val freeSpace = dbFile.parentFile?.usableSpace ?: 0L
-            val dbSize = dbFile.length()
-            if (freeSpace > dbSize * 2) {
-                db.query("PRAGMA auto_vacuum = INCREMENTAL").close()
-                db.query("VACUUM").close()
-                Log.i("DatabaseFactory", "VACUUM completed, freed $freePages pages")
-            } else {
-                Log.w("DatabaseFactory", "Skipping VACUUM: insufficient space (need ${dbSize * 2}, have $freeSpace)")
-            }
+            // Shrinks the file in place, a little at each start and without a copy. No VACUUM for a file in
+            // another mode: Android's SQLite builds the new file in memory, with several catalogues more than
+            // a phone gives one app. The next import uses the free pages again.
+            val incremental = db.query("PRAGMA auto_vacuum").use { it.moveToFirst() && it.getInt(0) == 2 }
+            if (!incremental) return
+            db.query("PRAGMA incremental_vacuum($PAGES_FREED_PER_OPEN)").use { while (it.moveToNext()) Unit }
         } catch (e: Exception) {
-            Log.e("DatabaseFactory", "VACUUM failed", e)
+            Log.e("DatabaseFactory", "Free pages not given back", e)
         }
     }
 }
@@ -186,6 +202,70 @@ actual class SecureDriverFactory(
         driver.pragma("PRAGMA cipher_memory_security = OFF")
         driver.pragma("PRAGMA busy_timeout = 5000")
         return driver
+    }
+}
+
+/**
+ * The driver for one community cache file (#73), encrypted with a key of its own. A cache: a file of
+ * another schema version is emptied and made again instead of migrated, and a file that does not
+ * open at all is the caller's to delete; it never touches the other databases. The file opens here,
+ * so call it off the main thread.
+ */
+class CommunityDriverFactory private constructor(
+    private val context: Context,
+    private val factory: SupportSQLiteOpenHelper.Factory?,
+) {
+    /**
+     * Millis the last [createDriver]'s first statement took, -1 before one ran: the file opens
+     * there, and SQLCipher derives the page key from the passphrase there.
+     */
+    var firstStatementMs: Long = -1
+        private set
+
+    /** [dbKey] is the SQLCipher key of this file; the caller wipes it after [createDriver]. */
+    constructor(context: Context, dbKey: ByteArray) : this(
+        context,
+        net.zetetic.database.sqlcipher.SupportOpenHelperFactory(dbKey.also { require(it.isNotEmpty()) { "Encryption key required" } }),
+    )
+
+    fun createDriver(dbName: String): SqlDriver {
+        val schema = CommunityDatabase.Schema
+        val callback = object : AndroidSqliteDriver.Callback(schema) {
+            override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = recreate(db)
+            override fun onDowngrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = recreate(db)
+
+            /** Whatever tables an older or newer app made go, then this schema is made. */
+            private fun recreate(db: SupportSQLiteDatabase) {
+                val tables = db.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name != 'android_metadata'")
+                    .use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+                tables.forEach { db.execSQL("DROP TABLE IF EXISTS \"$it\"") }
+                onCreate(db)
+            }
+        }
+        val driver = if (factory == null) {
+            AndroidSqliteDriver(schema = schema, context = context, name = dbName, callback = callback)
+        } else {
+            AndroidSqliteDriver(schema = schema, context = context, name = dbName, factory = factory, callback = callback)
+        }
+        try {
+            fun pragma(stmt: String) {
+                driver.executeQuery(null, stmt, { cursor -> cursor.next(); QueryResult.Value(Unit) }, 0)
+            }
+            val began = System.nanoTime()
+            pragma("PRAGMA journal_mode = WAL")
+            firstStatementMs = (System.nanoTime() - began) / 1_000_000
+            if (factory != null) pragma("PRAGMA cipher_memory_security = OFF")
+            pragma("PRAGMA busy_timeout = 5000")
+        } catch (e: Exception) {
+            runCatching { driver.close() }
+            throw e
+        }
+        return driver
+    }
+
+    companion object {
+        /** Plain SQLite, for JVM tests only: Robolectric has no SQLCipher library. Never in the app. */
+        fun unencryptedForTests(context: Context) = CommunityDriverFactory(context, null)
     }
 }
 

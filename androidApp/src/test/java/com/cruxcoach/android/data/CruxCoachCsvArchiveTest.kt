@@ -104,6 +104,27 @@ class CruxCoachCsvArchiveTest {
     }
 
     @Test
+    fun `sessions get a file of their own, but only when there are any`() {
+        val categories = setOf(Category.BOARD_LOGBOOK, Category.BOARD_SESSIONS)
+        fun source(sessions: String) =
+            """{"version":3,"app":"CruxCoach","exportedAt":"2026-12-25T10:00:00Z","boardSessions":[$sessions]}"""
+        val one = """{"startedAt":"2026-12-20T18:00:00","endedAt":"2026-12-20T19:30:00","totalDurationSeconds":5400,
+            "pauseDurationSeconds":600,"ascentCount":7,"bidCount":12}"""
+
+        val files = unzip(CruxCoachCsvArchive.fromJson(source(one), categories))
+        assertEquals(setOf("manifest.json", "board_logbook.csv", "climb_notes.csv", "board_sessions.csv"), files.keys)
+        assertTrue(files.getValue("board_sessions.csv").contains("totalDurationSeconds"))
+        val sheets = CruxCoachCsvArchive.tablesFromJson(source(one), categories).map { it.sheetName }
+        assertTrue("in Excel: $sheets", "Board sessions" in sheets)
+
+        // An archive without sessions stays readable for versions that do not know the file.
+        assertEquals(
+            setOf("manifest.json", "board_logbook.csv", "climb_notes.csv"),
+            unzip(CruxCoachCsvArchive.fromJson(source(""), categories)).keys,
+        )
+    }
+
+    @Test
     fun `import rejects unexpected archive paths`() {
         val output = ByteArrayOutputStream()
         ZipOutputStream(output).use { zip ->

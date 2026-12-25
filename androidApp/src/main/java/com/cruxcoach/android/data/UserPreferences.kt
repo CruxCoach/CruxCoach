@@ -17,10 +17,12 @@ import com.cruxcoach.android.nostr.SignerMode
 import com.cruxcoach.domain.board.BoardBrand
 import com.cruxcoach.domain.board.HoldRole
 import com.cruxcoach.domain.board.MoonBoardHoldSets
+import com.cruxcoach.android.ble.ActiveBoardSelection
 import com.cruxcoach.domain.board.MoonBoardLedMode
 import com.cruxcoach.domain.board.MoonBoardVariant
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
@@ -334,7 +336,19 @@ data class RememberedBoardController(
      * report a verified connection capacity without running a scan.
      */
     val advertisesWhileConnected: Boolean? = null,
-)
+    /** The climber's own name for this board. For display on this phone only:
+     *  [displayName] stays the Bluetooth name that logic and protocol read. */
+    val customName: String? = null,
+    /** Layout and size last used on this board, see [setup]. */
+    val layoutId: Int? = null,
+    val productSizeId: Int? = null,
+    /** Another layout or size was chosen while this board was connected, see [RememberedBoards.used]. */
+    val setupChanged: Boolean = false,
+) {
+    /** Without the own name, so it cannot reach a log line by accident. */
+    override fun toString(): String =
+        "RememberedBoardController($displayName, $boardBrand, $address, layout=$layoutId, size=$productSizeId)"
+}
 
 /** Shared preference keys — device-level settings, same across all Nostr identities. */
 object PreferenceKeys {
@@ -352,6 +366,7 @@ object PreferenceKeys {
     val SHINY_VARIANT_HINT_ANSWERED = stringSetPreferencesKey("shiny_variant_hint_answered")
     /** Years whose year-in-review card the user closed (#64); the review itself stays in the statistics. */
     val YEAR_REVIEW_HIDDEN_YEARS = stringSetPreferencesKey("year_review_hidden_years")
+    val YEAR_REVIEW_CARD_YEAR = intPreferencesKey("year_review_card_year")
     val BOARD_BRAND = stringPreferencesKey("board_brand")
     val SYNC_INTERVAL = stringPreferencesKey("sync_interval")
     val CLIMB_HISTORY_RETENTION_DAYS = intPreferencesKey("climb_history_retention_days")
@@ -403,6 +418,10 @@ object PreferenceKeys {
     val MOONBOARD_LEDS_ABOVE_HOLDS = booleanPreferencesKey("moonboard_leds_above_holds")
     /** MoonBoard LED placement. Absent preserves the historic mode below holds. */
     val MOONBOARD_LED_MODE = stringPreferencesKey("moonboard_led_mode")
+    /** Every remembered physical board as JSON, last used first (0.2.6). */
+    val REMEMBERED_BOARDS = stringPreferencesKey("remembered_boards")
+    // Until 0.2.5 one board per family, spread over the five `last_used_board_*`
+    // keys below. Read once more when REMEMBERED_BOARDS is still absent.
     fun lastUsedBoardAddress(brand: BoardBrand) =
         stringPreferencesKey("last_used_board_address_${brand.wireValue}")
     fun lastUsedBoardDisplayName(brand: BoardBrand) =
@@ -657,6 +676,15 @@ class UserPreferences(
     /** Years whose year-in-review card was closed. */
     val yearReviewHiddenYears: Flow<Set<Int>> = dataStore.data.map { prefs ->
         prefs[PreferenceKeys.YEAR_REVIEW_HIDDEN_YEARS].orEmpty().mapNotNull { it.toIntOrNull() }.toSet()
+    }
+
+    /** The year the year-in-review card invited to when it was last worked out, null when to none. */
+    val yearReviewCardYear: Flow<Int?> = dataStore.data.map { it[PreferenceKeys.YEAR_REVIEW_CARD_YEAR] }
+
+    suspend fun setYearReviewCardYear(year: Int?) {
+        dataStore.edit { prefs ->
+            if (year == null) prefs.remove(PreferenceKeys.YEAR_REVIEW_CARD_YEAR) else prefs[PreferenceKeys.YEAR_REVIEW_CARD_YEAR] = year
+        }
     }
 
     suspend fun hideYearReviewCard(year: Int) {
@@ -1349,14 +1377,16 @@ class UserPreferences(
 
     /** Physical controller most recently connected successfully, per board family. */
     val lastUsedBoardAddresses: Flow<Map<BoardBrand, String>> = dataStore.data.map { prefs ->
+        val remembered = prefs.rememberedBoardList()
         BoardBrand.entries
             .asSequence()
             .filter { it.isInteractive }
             .mapNotNull { brand ->
-                prefs[PreferenceKeys.lastUsedBoardAddress(brand)]?.let { brand to it }
+                (remembered.firstOrNull { it.boardBrand == brand }?.address
+                    ?: prefs[PreferenceKeys.lastUsedBoardAddress(brand)])?.let { brand to it }
             }
             .toMap()
-    }
+    }.distinctUntilChanged()
 
     suspend fun setLastUsedBoardAddress(brand: BoardBrand, address: String) {
         dataStore.edit { prefs ->
@@ -1365,65 +1395,119 @@ class UserPreferences(
     }
 
     /**
-     * Last successfully connected physical controller, per board family. A
+     * Every physical board the climber connected to, last used first. A
      * complete descriptor lets Android reconnect by address without a BLE scan,
      * so legacy Android does not need location permission or location services.
      */
-    val rememberedBoardControllers: Flow<Map<BoardBrand, RememberedBoardController>> =
-        dataStore.data.map { prefs ->
-            BoardBrand.entries
-                .asSequence()
-                .filter { it.isInteractive }
-                .mapNotNull { brand ->
-                    val address = prefs[PreferenceKeys.lastUsedBoardAddress(brand)]
-                        ?.takeIf(String::isNotBlank)
-                        ?: return@mapNotNull null
-                    val displayName = prefs[PreferenceKeys.lastUsedBoardDisplayName(brand)]
-                        ?.takeIf(String::isNotBlank)
-                        ?: return@mapNotNull null
-                    val apiLevel = prefs[PreferenceKeys.lastUsedBoardApiLevel(brand)]
-                        ?.takeIf { it >= 0 }
-                        ?: return@mapNotNull null
-                    brand to RememberedBoardController(
-                        displayName = displayName,
-                        serial = prefs[PreferenceKeys.lastUsedBoardSerial(brand)].orEmpty(),
-                        apiLevel = apiLevel,
-                        address = address,
-                        boardBrand = brand,
-                        advertisesWhileConnected =
-                            prefs[PreferenceKeys.lastUsedBoardAdvertisesWhileConnected(brand)],
-                    )
-                }
-                .toMap()
-        }
+    val rememberedBoards: Flow<List<RememberedBoardController>> =
+        dataStore.data.map { it.rememberedBoardList() }.distinctUntilChanged()
 
-    suspend fun setRememberedBoardController(controller: RememberedBoardController) {
+    /** The board used last, per board family. */
+    val rememberedBoardControllers: Flow<Map<BoardBrand, RememberedBoardController>> =
+        rememberedBoards.map { boards -> boards.asReversed().associateBy { it.boardBrand } }
+
+    private fun Preferences.rememberedBoardList(): List<RememberedBoardController> =
+        this[PreferenceKeys.REMEMBERED_BOARDS]?.let(RememberedBoards::decode)
+            ?: BoardBrand.entries.filter { it.isInteractive }.mapNotNull { legacyRememberedBoard(it) }
+
+    /** The one board per family that versions up to 0.2.5 stored. */
+    private fun Preferences.legacyRememberedBoard(brand: BoardBrand): RememberedBoardController? {
+        return RememberedBoardController(
+            displayName = this[PreferenceKeys.lastUsedBoardDisplayName(brand)]
+                ?.takeIf(String::isNotBlank) ?: return null,
+            serial = this[PreferenceKeys.lastUsedBoardSerial(brand)].orEmpty(),
+            apiLevel = this[PreferenceKeys.lastUsedBoardApiLevel(brand)]
+                ?.takeIf { it >= 0 } ?: return null,
+            address = this[PreferenceKeys.lastUsedBoardAddress(brand)]
+                ?.takeIf(String::isNotBlank) ?: return null,
+            boardBrand = brand,
+            advertisesWhileConnected =
+                this[PreferenceKeys.lastUsedBoardAdvertisesWhileConnected(brand)],
+        )
+    }
+
+    private suspend fun editRememberedBoards(
+        change: (List<RememberedBoardController>, Preferences) -> List<RememberedBoardController>,
+    ) {
         dataStore.edit { prefs ->
-            val brand = controller.boardBrand
-            val previousAddress = prefs[PreferenceKeys.lastUsedBoardAddress(brand)]
-            if (previousAddress?.equals(controller.address, ignoreCase = true) != true) {
-                // Capacity belongs to a physical controller, not to a brand.
-                // Never carry an observation from one Kilter/Moon/etc. board
-                // over to a different controller that happens to share it.
+            val before = prefs.rememberedBoardList()
+            val after = change(before, prefs)
+            if (after == before) return@edit
+            prefs[PreferenceKeys.REMEMBERED_BOARDS] = RememberedBoards.encode(after)
+            // The list has taken these over; a forgotten board must not stay behind in them.
+            // An address without a descriptor is not in the list and only marks "last used".
+            (before + after).mapTo(mutableSetOf()) { it.boardBrand }.forEach { brand ->
+                prefs.remove(PreferenceKeys.lastUsedBoardAddress(brand))
+                prefs.remove(PreferenceKeys.lastUsedBoardDisplayName(brand))
+                prefs.remove(PreferenceKeys.lastUsedBoardSerial(brand))
+                prefs.remove(PreferenceKeys.lastUsedBoardApiLevel(brand))
                 prefs.remove(PreferenceKeys.lastUsedBoardAdvertisesWhileConnected(brand))
-            }
-            prefs[PreferenceKeys.lastUsedBoardAddress(brand)] = controller.address
-            prefs[PreferenceKeys.lastUsedBoardDisplayName(brand)] = controller.displayName
-            prefs[PreferenceKeys.lastUsedBoardSerial(brand)] = controller.serial
-            prefs[PreferenceKeys.lastUsedBoardApiLevel(brand)] = controller.apiLevel
-            // Deliberately never writes false or removes the key: this record is
-            // rewritten on every successful connect, and a connect without scan
-            // permission carries no observation. Clobbering here would discard a
-            // capacity that was verified in an earlier, scan-capable session.
-            if (controller.advertisesWhileConnected == true) {
-                prefs[PreferenceKeys.lastUsedBoardAdvertisesWhileConnected(brand)] = true
             }
         }
     }
 
     /**
-     * Records a controller-capacity observation for the exact [address] of the
-     * remembered [brand] — positive by default, negative when the probe
+     * Layout and size of the active board; null until the climber chose one.
+     * Read from one snapshot, so brand, layout and size always belong together.
+     */
+    val activeBoardSetup: Flow<BoardSetup?> =
+        dataStore.data.map { it.activeSetup() }.distinctUntilChanged()
+
+    private fun Preferences.activeSetup(): BoardSetup? {
+        val brand = BoardBrand.fromWireOrNull(this[PreferenceKeys.BOARD_BRAND] ?: "kilter") ?: return null
+        val layoutId = this[PreferenceKeys.BOARD_LAYOUT_ID] ?: return null
+        return BoardSetup(
+            brand = brand,
+            layoutId = layoutId,
+            productSizeId = this[PreferenceKeys.BOARD_PRODUCT_SIZE_ID].takeIf { brand != BoardBrand.MOONBOARD },
+        )
+    }
+
+    /**
+     * What a send builds its LED map from. One snapshot: brand, layout and size
+     * written together never show up half changed, as three combined flows would.
+     */
+    internal val activeBoardSelection: Flow<ActiveBoardSelection> = dataStore.data.map { prefs ->
+        ActiveBoardSelection(
+            brand = BoardBrand.fromWire(prefs[PreferenceKeys.BOARD_BRAND] ?: "kilter"),
+            layoutId = prefs[PreferenceKeys.BOARD_LAYOUT_ID] ?: BoardConstants.KILTER_ORIGINAL_LAYOUT,
+            productSizeId = prefs[PreferenceKeys.BOARD_PRODUCT_SIZE_ID] ?: BoardConstants.KILTER_DEFAULT_SIZE,
+        )
+    }.distinctUntilChanged()
+
+    /** Makes [setup] the active board, as confirming it in the board picker does. */
+    suspend fun applyBoardSetup(setup: BoardSetup) {
+        if (setup.brand == BoardBrand.MOONBOARD) setMoonBoardSelection(setup.layoutId)
+        else setBoardSelection(setup.brand.wireValue, setup.layoutId, setup.productSizeId)
+    }
+
+    /**
+     * Stores [controller] as the board used last. A board already known keeps
+     * its name and layout; a new one starts with the active layout.
+     */
+    suspend fun setRememberedBoardController(controller: RememberedBoardController) =
+        editRememberedBoards { boards, prefs -> RememberedBoards.used(boards, controller, prefs.activeSetup()) }
+
+    /** Gives [board] the climber's own name; blank = the Bluetooth name again. */
+    suspend fun renameRememberedBoard(board: RememberedBoardController, name: String?) =
+        editRememberedBoards { boards, _ -> RememberedBoards.withName(boards, board, name) }
+
+    suspend fun forgetRememberedBoard(board: RememberedBoardController) =
+        editRememberedBoards { boards, _ -> RememberedBoards.without(boards, board) }
+
+    suspend fun forgetRememberedBoards(brands: Set<BoardBrand>) =
+        editRememberedBoards { boards, _ -> boards.filterNot { it.boardBrand in brands } }
+
+    suspend fun setRememberedBoardSetup(board: RememberedBoardController, setup: BoardSetup) =
+        editRememberedBoards { boards, _ -> RememberedBoards.withSetup(boards, board, setup) }
+
+    /** See [RememberedBoards.withSetupChanged]. */
+    suspend fun noteRememberedBoardSetupChanged(board: RememberedBoardController) =
+        editRememberedBoards { boards, _ -> RememberedBoards.withSetupChanged(boards, board) }
+
+    /**
+     * Records a controller-capacity observation for the exact [address] of a
+     * remembered [brand] board — positive by default, negative when the probe
      * completed a scan and saw nothing.
      *
      * Both directions are stored. Writing only the positive made "accepts
@@ -1438,13 +1522,11 @@ class UserPreferences(
         brand: BoardBrand,
         address: String,
         observed: Boolean = true,
-    ) {
-        dataStore.edit { prefs ->
-            if (prefs[PreferenceKeys.lastUsedBoardAddress(brand)]
-                    ?.equals(address, ignoreCase = true) == true
-            ) {
-                prefs[PreferenceKeys.lastUsedBoardAdvertisesWhileConnected(brand)] = observed
-            }
+    ) = editRememberedBoards { boards, _ ->
+        boards.map {
+            if (it.boardBrand == brand && it.address.equals(address, ignoreCase = true)) {
+                it.copy(advertisesWhileConnected = observed)
+            } else it
         }
     }
 
@@ -1456,13 +1538,8 @@ class UserPreferences(
      * controller, or a board simulator moved between modes, otherwise keeps the
      * old answer for good.
      */
-    suspend fun clearBoardCapacityObservations() {
-        dataStore.edit { prefs ->
-            BoardBrand.entries.forEach {
-                prefs.remove(PreferenceKeys.lastUsedBoardAdvertisesWhileConnected(it))
-            }
-        }
-    }
+    suspend fun clearBoardCapacityObservations() =
+        editRememberedBoards { boards, _ -> boards.map { it.copy(advertisesWhileConnected = null) } }
 
     suspend fun resetLedColors() {
         dataStore.edit { prefs ->

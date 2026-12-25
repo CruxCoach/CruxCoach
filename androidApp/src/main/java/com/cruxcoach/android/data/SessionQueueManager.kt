@@ -13,6 +13,8 @@ import com.cruxcoach.android.ble.BoardLayerRouteDetails
 import com.cruxcoach.android.ble.BoardLayerStatus
 import com.cruxcoach.android.ble.BoardProjectionPolicy
 import com.cruxcoach.android.ble.PhysicalBoardIdentity
+import com.cruxcoach.android.ble.WallChoice
+import com.cruxcoach.android.ble.WallClimb
 import com.cruxcoach.android.ble.reservedLayerColors
 import com.cruxcoach.android.ble.hasCompleteQuantumLedMapping
 import com.cruxcoach.android.ble.hasConfirmableQuantumDiodeCount
@@ -24,7 +26,9 @@ import com.cruxcoach.android.R
 import com.cruxcoach.android.ui.board.BoardSendModePolicy
 import com.cruxcoach.android.ui.board.QueueDeliveryPolicy
 import com.cruxcoach.android.ui.board.QuantumLayerUiPolicy
+import com.cruxcoach.android.ui.board.isOnePicture
 import com.cruxcoach.android.ui.board.sharedHoldMessage
+import com.cruxcoach.android.ui.board.toWallClimb
 import com.cruxcoach.android.ui.settings.BoardConfigurationMismatch
 import com.cruxcoach.android.ui.settings.BoardSendIdentity
 import com.cruxcoach.android.ui.settings.boardSizeMismatch
@@ -118,6 +122,8 @@ data class SessionQueueState(
      *  frame to the local catalogue. Kept outside [queue]: an external app
      *  must never silently mutate the host's playlist. */
     val externalBoardClimb: QueueItem? = null,
+    /** False: [externalBoardClimb] stays on this phone, sharing with phones nearby is off. */
+    val externalBoardClimbShared: Boolean = true,
     /** Recoverable board identity/configuration failure from playlist delivery. */
     val boardMismatch: BoardConfigurationMismatch? = null,
     /** The last climb the board refused for more LEDs than it lights at once; the wall kept what it showed. */
@@ -143,6 +149,9 @@ data class SessionQueueState(
     /** What is physically projected, including an identified external write. */
     val projectedClimb: QueueItem?
         get() = if (externalBoardOverride) externalBoardClimb else currentClimb
+    /** [projectedClimb] as far as phones nearby may know it. */
+    val advertisedClimb: QueueItem?
+        get() = projectedClimb.takeUnless { externalBoardOverride && !externalBoardClimbShared }
 }
 
 /**
@@ -172,6 +181,8 @@ class SessionQueueManager(
     /** Private playlists are not session-advertised, so successful physical
      * projections use the normal nearby-climb channel instead. */
     private val climbAdvertiser: ClimbBleAdvertiser? = null,
+    /** Phones that light the wall through this one right now (CruxRelay). */
+    private val relayGuests: () -> Int = { 0 },
 ) {
     companion object {
         private const val TAG = "SessionQueueManager"
@@ -275,18 +286,18 @@ class SessionQueueManager(
     init {
         // Auto-resolve climb info whenever the current climb changes
         scope.launch {
-            var lastUuid: String? = null
+            var last: ClimbAtAngle? = null
             state.collect { s ->
-                val uuid = s.currentClimb?.climbUuid
-                if (uuid == lastUuid) return@collect
-                lastUuid = uuid
-                if (uuid == null) {
+                val climb = s.currentClimb?.let { ClimbAtAngle(it.climbUuid, it.angle) }
+                if (climb == last) return@collect
+                last = climb
+                if (climb == null) {
                     _currentClimbName.value = null
                     _currentClimbInfo.value = null
                     return@collect
                 }
                 val info = withContext(Dispatchers.IO) {
-                    climbNameResolver.resolveInfo(uuid, s.currentClimb!!.angle)
+                    climbNameResolver.resolveInfo(climb.uuid, climb.angle)
                 }
                 _currentClimbName.value = info?.name
                 _currentClimbInfo.value = info
@@ -651,13 +662,14 @@ class SessionQueueManager(
     }
 
     /** Marks a successful raw relay write without adding it to the host queue. */
-    fun markExternalBoardWrite(climbUuid: String? = null, angle: Int = 0) {
+    fun markExternalBoardWrite(climbUuid: String? = null, angle: Int = 0, shared: Boolean = true) {
         if (_state.value.role != SessionRole.HOST) return
         lastSentClimbKey = null
         _state.update {
             it.copy(
                 externalBoardOverride = true,
                 externalBoardClimb = climbUuid?.let { uuid -> QueueItem(uuid, angle) },
+                externalBoardClimbShared = shared,
             )
         }
         onCurrentClimbChanged?.invoke()
@@ -960,8 +972,13 @@ class SessionQueueManager(
                         Log.w(TAG, "sendCurrentClimbToBoard: MoonBoard climb ${item.climbUuid.take(8)} too big for one frame")
                         return@withLock
                     }
-                    val sent = bleConnection.sendMoonBoardClimb(climb.frames, variant, ledMode)
+                    val leds = com.cruxcoach.domain.board.MoonBoardFrameEncoder.ledsByHold(climb.frames, variant, ledMode)
+                    val sent = bleConnection.sendMoonBoardClimb(
+                        climb.frames, variant, ledMode,
+                        shows = aloneOnWall(climb, item, emptyList(), null, leds.values.flatten().toSet()),
+                    )
                     if (sent) {
+                        bleConnection.chooseOnWall(WallChoice())
                         lastSentOnLayerBoard = false
                         advertisePrivatePlaylistProjection(climb, item)
                         markCurrentClimbProjected(key)
@@ -978,7 +995,10 @@ class SessionQueueManager(
                     // layout is skipped rather than sent to a guessed variant.
                     val variant = com.cruxcoach.domain.board.ShinyWallVariant.fromLayoutId(climb.layoutId)
                         ?: return@withLock
-                    bleConnection.sendShinyWallClimb(holds, variant)
+                    bleConnection.sendShinyWallClimb(
+                        holds, variant,
+                        shows = aloneOnWall(climb, item, holds, null, holds.mapTo(mutableSetOf()) { it.placementId }),
+                    )
                 } else {
                     val productSizeId = userPreferences.boardProductSizeId.first()
                     // Brand-scope the LED map + colours, keyed off the CLIMB's own
@@ -1002,9 +1022,13 @@ class SessionQueueManager(
                         roleColors,
                         climbUuid = climb.uuid,
                         expectedBrand = climb.brand,
+                        shows = aloneOnWall(
+                            climb, item, holds, productSizeId.toLong(), holds.mapNotNullTo(mutableSetOf()) { ledMap[it.placementId] },
+                        ),
                     )
                 }
                 if (sent) {
+                    bleConnection.chooseOnWall(WallChoice())
                     lastSentOnLayerBoard = climb.brand.supportsIndependentClimbLayers
                     advertisePrivatePlaylistProjection(climb, item)
                     markCurrentClimbProjected(key)
@@ -1016,6 +1040,20 @@ class SessionQueueManager(
             }
         }
     }
+
+    /**
+     * The queue's climb as the one that is lit from now on: it still is when the climber leaves the queue
+     * on a climb page. None on another phone's relay and for a route, as when a page sends them.
+     */
+    private fun aloneOnWall(
+        climb: com.cruxcoach.data.repository.ClimbWithStats,
+        item: QueueItem,
+        holds: List<com.cruxcoach.domain.board.BoardHold>,
+        productSizeId: Long?,
+        leds: Set<Int>,
+    ): List<WallClimb> =
+        if (bleConnection.connectedBoard?.isCruxRelay == true || !isOnePicture(climb.brand, climb.frames)) emptyList()
+        else listOfNotNull(climb.toWallClimb(item.angle, holds, productSizeId, leds))
 
     /** Keep the Nearby screen aligned with a private playlist's actual wall.
      * A saved playlist never opens the joinable session advertiser, so without
@@ -1183,7 +1221,11 @@ class SessionQueueManager(
             quantumHoldTypes = layers.state.value.quantumHoldTypesAllowed(slot),
         )
         if (sent) {
-            layers.confirmProjection(expectedPlan, bleConnection.quantumUnlistedUntil(routeUuid, layer.userUuid, color))
+            layers.confirmProjection(
+                expectedPlan,
+                bleConnection.quantumUnlistedUntil(routeUuid, layer.userUuid, color),
+                bleConnection.quantumLitUntil(),
+            )
             _state.update { it.copy(quantumRefusal = null) }
         } else {
             layers.failProjection(expectedPlan)
@@ -1211,7 +1253,7 @@ class SessionQueueManager(
         if (bleConnection.connectedQuantumModel.value != model ||
             !layers.isBoundTo(expectedBoard)
         ) return false
-        layers.reconcile(controller.players)
+        layers.reconcile(controller.players, repaintedUntil = bleConnection::quantumRepaintedUntil)
         val details = withContext(Dispatchers.IO) {
             val ledMap = boardRepository.getPlacementLedMap(
                 productSizeId.toInt(), BoardBrand.QUANTUM.wireValue,
@@ -1290,7 +1332,9 @@ class SessionQueueManager(
         // A playlist is driven by its host. Participants do not turn a
         // physically single-connect controller into the generic relay case:
         // the host's preference for the actual controller capacity decides.
-        hostingForOthers = false,
+        // Guests of the shared board do, as on the climb page: the next step
+        // of the playlist would take the wall from them.
+        hostingForOthers = relayGuests() > 0,
     )
 
     private fun markCurrentClimbProjected(key: String) {

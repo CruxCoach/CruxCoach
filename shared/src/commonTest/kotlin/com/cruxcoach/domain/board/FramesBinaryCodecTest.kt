@@ -128,4 +128,69 @@ class FramesBinaryCodecTest {
         assertEquals(0xFF.toByte(), encoded[0]) // magic byte
         assertEquals(2.toByte(), encoded[1]) // frame count
     }
+
+    // Rows as the Kilter catalogue has them: a quote in front of later frames, never a closing one.
+    private val quotedRoute =
+        "p1090r15p1141r12p1143r13p1195r13p1461r15,\"p1133r13p1141r13p1147r13p1163r13p1455r15p1458r15p1459r15,\"x1090x1141x1143p1183r13p1456r15"
+    private val quotedPauses =
+        "p1110r15p1145r15p1165r15p1198r12p1200r12p1235r13p1286r13p1287r13p1302r13p1387r14,\",\",\",\""
+
+    @Test
+    fun strayQuotesOfARouteAreRemoved() {
+        val text = FramesBinaryCodec.decode(quotedRoute.encodeToByteArray())
+
+        assertEquals(quotedRoute.replace("\"", ""), text)
+        val frames = BoardClimbParser.parseMultiFrames(text)
+        assertEquals(3, frames.size)
+        assertEquals(listOf(1090, 1141, 1143, 1195, 1461), frames[0].map { it.placementId })
+        assertEquals(listOf(15, 12, 13, 13, 15), frames[0].map { it.roleId })
+        // The second frame changes the role of 1141 and adds six holds, the third takes three away.
+        assertEquals(11, frames[1].size)
+        assertEquals(13, frames[1].single { it.placementId == 1141 }.roleId)
+        assertEquals(10, frames[2].size)
+        assertTrue(frames[2].none { it.placementId in listOf(1090, 1141, 1143) })
+    }
+
+    @Test
+    fun strayQuotesAreRemovedBeforeTheNulOfASqliteText() {
+        assertEquals(
+            quotedPauses.replace("\"", ""),
+            FramesBinaryCodec.decode(quotedPauses.encodeToByteArray() + byteArrayOf(0)),
+        )
+    }
+
+    @Test
+    fun quotedRouteWithAnEmptyFrameKeepsItsOtherFrames() {
+        val text = FramesBinaryCodec.decode(
+            "p1156r12p1157r12,\",\"x1156p1207r13,p1220r13,\"p1254r13".encodeToByteArray(),
+        )
+
+        assertEquals("p1156r12p1157r12,,x1156p1207r13,p1220r13,p1254r13", text)
+        assertEquals(listOf(2, 2, 3, 4), BoardClimbParser.parseMultiFrames(text).map { it.size })
+    }
+
+    @Test
+    fun aRouteWrittenWithQuotesIsReadWithoutThem() {
+        assertEquals(quotedRoute.replace("\"", ""), FramesBinaryCodec.decode(FramesBinaryCodec.encode(quotedRoute)))
+    }
+
+    @Test
+    fun binaryBlobWithTheByteOfAQuoteStaysBinary() {
+        // 0x22 as low byte, high byte and role
+        roundtrip("p34r12p290r13p1058r14")
+        roundtrip("p8704r12p8738r34p1091r34")
+        roundtrip("p34r34,x34p290r34")
+        // Every byte is one that text may have, a comma's in front of a quote's among them,
+        // but the whole is not the shape of a route.
+        roundtrip("p12334r44p8754r48")
+        roundtrip("p8748r44p8748r44")
+        roundtrip("p12400r44p8754r114p12337r48")
+    }
+
+    @Test
+    fun aQuoteAnywhereElseIsNotText() {
+        for (text in listOf("\"p1r12p2r13,p3r14", "p1r12\",p3r14", "p1r12p\"2r13", "p1r12,\"\"p3r14", "p1r12\"")) {
+            assertTrue(FramesBinaryCodec.decode(text.encodeToByteArray()) != text.replace("\"", ""), text)
+        }
+    }
 }

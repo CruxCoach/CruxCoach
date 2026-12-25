@@ -37,8 +37,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.cruxcoach.android.R
 import com.cruxcoach.android.athlete.AthleteService
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
 import com.cruxcoach.android.ui.training.*
+import com.cruxcoach.android.ui.training.exercises.InjuryBanner
 import com.cruxcoach.athlete.catalog.CatalogFilter
 import com.cruxcoach.athlete.catalog.ExerciseCatalog
 import com.cruxcoach.athlete.catalog.ExerciseCategoryV2
@@ -46,6 +48,9 @@ import com.cruxcoach.athlete.catalog.ExerciseDefinition
 import com.cruxcoach.athlete.catalog.ExerciseKind
 import com.cruxcoach.athlete.catalog.LoadMode
 import com.cruxcoach.athlete.logic.BuiltinRoutines
+import com.cruxcoach.athlete.logic.InjuryAdvice
+import com.cruxcoach.athlete.logic.InjuryAdvisor
+import com.cruxcoach.athlete.logic.InjuryVerdict
 import com.cruxcoach.athlete.logic.WorkoutPlanner
 import com.cruxcoach.athlete.model.Routine
 import com.cruxcoach.athlete.model.RoutineItem
@@ -75,6 +80,7 @@ data class RoutineEditorState(
     val incrementKg: Double = 1.0,
     /** This week's volume per area, for the hint what this workout adds (comparison review #13). */
     val weekly: List<com.cruxcoach.athlete.logic.AreaProgress> = emptyList(),
+    val injuries: List<com.cruxcoach.athlete.model.Injury> = emptyList(),
 )
 
 @HiltViewModel
@@ -122,6 +128,7 @@ class RoutineEditorViewModel @Inject constructor(private val service: AthleteSer
                 units = repo.profile().units,
                 incrementKg = repo.profile().smallestIncrementKg,
                 weekly = runCatching { service.weeklyProgress() }.getOrDefault(emptyList()),
+                injuries = repo.activeInjuries(),
             )
             repo.observeFavorites().collect { fav -> _state.update { it.copy(favorites = fav) } }
         }
@@ -321,6 +328,7 @@ fun RoutineEditorScreen(
                     lang = lang,
                     units = state.units,
                     incrementKg = state.incrementKg,
+                    advice = InjuryAdvisor.assess(def, state.injuries),
                     isFirst = index == 0,
                     isLast = index == state.items.lastIndex,
                     onChange = { t -> viewModel.updateItem(row.key, t) },
@@ -368,6 +376,7 @@ fun RoutineEditorScreen(
         WorkoutTextSheet(
             catalog = state.catalog,
             units = state.units,
+            injuries = state.injuries,
             onDismiss = { typing = false },
             onApply = { result ->
                 typing = false
@@ -420,6 +429,7 @@ private fun ItemCard(
     lang: String,
     units: com.cruxcoach.athlete.model.UnitSystem,
     incrementKg: Double,
+    advice: InjuryAdvice,
     isFirst: Boolean,
     isLast: Boolean,
     onChange: ((RoutineItem) -> RoutineItem) -> Unit,
@@ -454,6 +464,9 @@ private fun ItemCard(
                 IconButton(onClick = onRemove, modifier = Modifier.testTag("routine_item_remove_${row.key}")) {
                     Icon(Icons.Default.Close, contentDescription = stringResource(R.string.trwo_remove))
                 }
+            }
+            if (advice.verdict == InjuryVerdict.CAUTION) {
+                InjuryBanner(advice, Modifier.padding(end = 12.dp, bottom = 4.dp).testTag("routine_item_injury_${def.slug}"))
             }
             // 4 dp between the 48 dp steppers, so the "−" of one row is not right under the next.
             Column(Modifier.padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -524,10 +537,8 @@ private fun ItemCard(
                         }
                     }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                    Text(stringResource(R.string.trwo_field_warmup), modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                    Switch(checked = item.warmup, onCheckedChange = { w -> onChange { it.copy(warmup = w) } },
-                        modifier = Modifier.testTag("warmup_${row.key}"))
+                com.cruxcoach.android.ui.training.ToggleRow(item.warmup, { w -> onChange { it.copy(warmup = w) } }, Modifier.testTag("warmup_${row.key}")) {
+                    Text(stringResource(R.string.trwo_field_warmup), style = MaterialTheme.typography.bodyMedium)
                 }
                 // Join with the next exercise into a circuit – or split it here (two taps make A–B–C a circuit).
                 when {
@@ -615,13 +626,16 @@ private fun LoadField(
     }
     if (editing) {
         var text by remember { mutableStateOf(loadKg?.let { formatNumber(com.cruxcoach.athlete.logic.Units.massToDisplay(it, units), 2) } ?: "") }
-        val parsed = parseDecimal(text)?.takeIf { mode == LoadMode.BODYWEIGHT_PLUS || it >= 0 }
+        val range = if (mode == LoadMode.BODYWEIGHT_PLUS) com.cruxcoach.android.ui.training.ADDED_LOAD_RANGE_KG else com.cruxcoach.android.ui.training.LOAD_RANGE_KG
+        val invalid = com.cruxcoach.android.ui.training.massInvalid(text, units, range)
+        val parsed = parseDecimal(text)?.takeIf { !invalid }
         AlertDialog(
             onDismissRequest = { editing = false },
             title = { Text(weightInputTitle(def, units)) },
             text = {
                 Column {
                     OutlinedTextField(value = text, onValueChange = { text = it.take(8) }, singleLine = true,
+                        isError = invalid, supportingText = com.cruxcoach.android.ui.training.massHint(text, units, range),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.testTag("${tag}_input"))
                     Text(stringResource(if (mode == LoadMode.BODYWEIGHT_PLUS) R.string.trwo_load_hint_added else R.string.trwo_load_hint),
@@ -714,14 +728,20 @@ internal fun ExercisePickerSheet(
     }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         modifier = Modifier.testTag("routine_picker")) {
+        // At a large font the title, the categories and the button left no exercise in sight above the keyboard.
+        val cramped = com.cruxcoach.android.ui.common.searchIsCramped(query)
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-            Text(stringResource(R.string.trwo_editor_add), style = MaterialTheme.typography.titleLarge)
+            if (!cramped) Text(stringResource(R.string.trwo_editor_add), style = MaterialTheme.typography.titleLarge)
             OutlinedTextField(
                 value = query, onValueChange = { query = it }, singleLine = true,
                 label = { Text(stringResource(R.string.trwo_picker_search)) },
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("routine_picker_search"),
             )
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            // A chosen category stays in sight: it says why an exercise is missing.
+            if (!cramped || category != null) Row(
+                Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 8.dp).testTag("routine_picker_categories"),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 FilterChip(selected = category == null, onClick = { category = null }, label = { Text(stringResource(R.string.trwo_picker_all)) })
                 ExerciseCategoryV2.entries.forEach { c ->
                     FilterChip(selected = category == c, onClick = { category = if (category == c) null else c }, label = { Text(categoryLabel(c)) })
@@ -745,7 +765,7 @@ internal fun ExercisePickerSheet(
                 PickerRow(def, lang, def.slug in selected, def.slug in favorites, onToggleFavorite) { toggle(selected, def.slug) }
             }
         }
-        Button(
+        if (!cramped || selected.isNotEmpty()) Button(
             onClick = { onConfirm(selected.toList()) },
             enabled = selected.isNotEmpty(),
             modifier = Modifier.fillMaxWidth().padding(16.dp).heightIn(min = 52.dp).testTag("routine_picker_confirm"),

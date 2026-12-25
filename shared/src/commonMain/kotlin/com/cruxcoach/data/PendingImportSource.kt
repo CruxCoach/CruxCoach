@@ -10,4 +10,7 @@ object PendingImportSource {
 
     /** The Kilter backfill of the user's own climbs, waiting for the Kilter catalogue. */
     const val KILTER_BACKFILL = "kilter-backfill"
+
+    /** Imported logs that still take their grade, holds and board from the catalogues; without a payload. */
+    const val LOGBOOK_LINKS = "logbook-links"
 }

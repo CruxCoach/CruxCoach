@@ -23,7 +23,7 @@ object FramesBinaryCodec {
 
     private const val MULTI_FRAME_MAGIC: Byte = 0xFF.toByte()
     private const val REMOVAL_MARKER: Byte = 0xFE.toByte()
-    private const val BYTES_PER_ENTRY = 3
+    internal const val BYTES_PER_ENTRY = 3
 
     // Three disjoint entry shapes in delta- and range-format frame strings:
     //   p{id}r{role}  — delta-format hold
@@ -34,6 +34,8 @@ object FramesBinaryCodec {
     // as a single `type=x,id=100,role=300` and drops `r43`). Alternation
     // forces each branch to consume exactly its own shape.
     private val ENTRY_REGEX = Regex("p(\\d+)r(\\d+)|x(\\d+)|h(\\d+)p(\\d+)")
+
+    private val FRAME_REGEX = Regex("(?:p\\d+r\\d+|x\\d+)*")
 
     fun encode(framesText: String): ByteArray {
         if (framesText.isEmpty()) return ByteArray(0)
@@ -71,7 +73,9 @@ object FramesBinaryCodec {
         // exactly that representation. Strip terminal NUL bytes at this codec
         // boundary; internal NULs and every other foreign byte remain invalid.
         textPayloadLength(blob)?.let { textLength ->
-            return blob.decodeToString(0, textLength)
+            val text = blob.decodeToString(0, textLength)
+            if ('"' !in text) return text
+            withoutStrayQuotes(text)?.let { return it }
         }
         return decodeSingleFrame(blob)
     }
@@ -98,6 +102,19 @@ object FramesBinaryCodec {
         return pos == blob.size
     }
 
+    /**
+     * Many Kilter routes carry one stray quote in front of a later frame, never a closing one:
+     * `p1r12p2r13,"x1p3r13,",p4r14`. Frames may be empty. Returns null when the text has any other
+     * shape, so that a binary BLOB that happens to contain the byte of a quote stays binary.
+     */
+    private fun withoutStrayQuotes(text: String): String? {
+        val frames = text.split(",").mapIndexed { index, frame ->
+            if (index == 0) frame else frame.removePrefix("\"")
+        }
+        if (frames.size < 2 || frames[0].isEmpty() || !frames.all { FRAME_REGEX.matches(it) }) return null
+        return frames.joinToString(",")
+    }
+
     private fun textPayloadLength(blob: ByteArray): Int? {
         var end = blob.size
         while (end > 0 && blob[end - 1] == 0.toByte()) end--
@@ -105,7 +122,8 @@ object FramesBinaryCodec {
         for (i in 0 until end) {
             val b = blob[i].toInt() and 0xFF
             // Valid text chars: p, x, r, comma, digits (delta) + h (range climbConcat)
-            if (b != 0x70 && b != 0x78 && b != 0x72 && b != 0x68 && b != 0x2C &&
+            // + the quote of some routes, see [withoutStrayQuotes]
+            if (b != 0x70 && b != 0x78 && b != 0x72 && b != 0x68 && b != 0x2C && b != 0x22 &&
                 !(b in 0x30..0x39)
             ) return null
         }

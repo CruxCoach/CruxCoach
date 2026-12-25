@@ -47,6 +47,8 @@ class UpdaterPreferences(private val store: DataStore<Preferences>) {
         lastCheckResult = this[Keys.LAST_CHECK_RESULT]?.let { runCatching { CheckResult.valueOf(it) }.getOrNull() }
             ?: CheckResult.NO_UPDATE,
         lastErrorAtEpochMs = this[Keys.LAST_ERROR_AT_MS],
+        lastDownloadError = this[Keys.LAST_DOWNLOAD_ERROR]
+            ?.let { runCatching { UpdateNotifier.DownloadError.valueOf(it) }.getOrNull() },
         pendingDownloadId = this[Keys.PENDING_DOWNLOAD_ID]?.takeIf { it > 0 },
         pendingTagName = this[Keys.PENDING_TAG_NAME],
         pendingVersionName = this[Keys.PENDING_VERSION_NAME],
@@ -125,6 +127,7 @@ class UpdaterPreferences(private val store: DataStore<Preferences>) {
         remove(Keys.LAST_CHECK_ETAG)
         set(Keys.LAST_CHECK_RESULT, s.lastCheckResult.name)
         s.lastErrorAtEpochMs?.let { set(Keys.LAST_ERROR_AT_MS, it) } ?: remove(Keys.LAST_ERROR_AT_MS)
+        s.lastDownloadError?.let { set(Keys.LAST_DOWNLOAD_ERROR, it.name) } ?: remove(Keys.LAST_DOWNLOAD_ERROR)
         s.pendingDownloadId?.let { set(Keys.PENDING_DOWNLOAD_ID, it) } ?: remove(Keys.PENDING_DOWNLOAD_ID)
         s.pendingTagName?.let { set(Keys.PENDING_TAG_NAME, it) } ?: remove(Keys.PENDING_TAG_NAME)
         s.pendingVersionName?.let { set(Keys.PENDING_VERSION_NAME, it) } ?: remove(Keys.PENDING_VERSION_NAME)
@@ -170,6 +173,7 @@ class UpdaterPreferences(private val store: DataStore<Preferences>) {
         val LAST_CHECK_ETAGS = stringPreferencesKey("updater_last_check_etags")
         val LAST_CHECK_RESULT = stringPreferencesKey("updater_last_check_result")
         val LAST_ERROR_AT_MS = longPreferencesKey("updater_last_error_at_ms")
+        val LAST_DOWNLOAD_ERROR = stringPreferencesKey("updater_last_download_error")
         val PENDING_DOWNLOAD_ID = longPreferencesKey("updater_pending_download_id")
         val PENDING_TAG_NAME = stringPreferencesKey("updater_pending_tag")
         val PENDING_VERSION_NAME = stringPreferencesKey("updater_pending_version")
@@ -216,6 +220,8 @@ data class UpdaterState(
     val lastCheckEtags: Map<String, String> = emptyMap(),
     val lastCheckResult: CheckResult = CheckResult.NO_UPDATE,
     val lastErrorAtEpochMs: Long? = null,
+    /** Why the pending update's last download did not end in an install; null once a new one starts. */
+    val lastDownloadError: UpdateNotifier.DownloadError? = null,
     val pendingDownloadId: Long? = null,
     val pendingTagName: String? = null,
     val pendingVersionName: String? = null,
@@ -258,6 +264,7 @@ data class UpdaterState(
      * DownloadManager job nobody owns any more.
      */
     fun withoutPendingUpdate(): UpdaterState = copy(
+        lastDownloadError = null,
         pendingDownloadId = null,
         pendingTagName = null,
         pendingVersionName = null,

@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.dp
 import com.cruxcoach.android.data.GradeScale
 import androidx.compose.ui.res.stringResource
 import com.cruxcoach.android.R
+import com.cruxcoach.android.ui.common.DatePickerDialog
 import com.cruxcoach.android.ui.common.InfoHeading
 import com.cruxcoach.android.ui.theme.*
 import com.cruxcoach.domain.board.BoardBrand
@@ -122,6 +123,19 @@ internal fun BoardStatsSheet(onDismiss: () -> Unit, content: @Composable (Modifi
     }
 }
 
+private const val STATS_CARDS = 7
+
+/** How many cards of the sheet to show. An older phone needs over a second to lay out all of them, and the sheet
+ *  opened only after that. One more each frame, from the top, and it opens at once and fills from there. */
+@Composable
+private fun cardsShown(waiting: Boolean): Int {
+    var shown by remember { mutableIntStateOf(0) }
+    LaunchedEffect(waiting) {
+        while (!waiting && shown < STATS_CARDS) withFrameNanos { shown++ }
+    }
+    return shown
+}
+
 /** Everything in the statistics sheet, top to bottom. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -187,8 +201,9 @@ internal fun BoardStatsSheetContent(
             )
         }
 
+        val cards = cardsShown(waiting = loading)
         // Until the first numbers are in, the sheet only shows that they are coming.
-        if (loading) {
+        if (loading || cards == 0) {
             Box(Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
                 CircularProgressIndicator(color = OrangeAccent)
             }
@@ -205,6 +220,7 @@ internal fun BoardStatsSheetContent(
         }
         // Below the numbers, so a card that arrives later moves nothing above them.
         yearReview()
+        if (cards < 2) return@Column
 
         // How the boards feel against each other, when there is enough
         // data. Spans every board whatever the board filter is.
@@ -224,6 +240,7 @@ internal fun BoardStatsSheetContent(
             )
         }
 
+        if (cards < 3) return@Column
         // Which grades: every problem once (flashed, sent later or open),
         // or every send with its repeats in the intensity-zone colours.
         GradesCard(
@@ -234,6 +251,7 @@ internal fun BoardStatsSheetContent(
             onSelect = onGradesViewSelect,
         )
 
+        if (cards < 4) return@Column
         // How many tries: until the send, per grade, per month (#44).
         if (crossBoard.boards.isNotEmpty()) {
             CrossBoardSection(
@@ -244,6 +262,7 @@ internal fun BoardStatsSheetContent(
             )
         }
 
+        if (cards < 5) return@Column
         // When: the days as a calendar, or all entries or the sends over time.
         ActivityCard(
             view = activityView,
@@ -257,6 +276,7 @@ internal fun BoardStatsSheetContent(
             averageDaysPerWeek = stats.personalRecords.daysPerWeek,
         )
 
+        if (cards < 6) return@Column
         // At which angles.
         if (stats.angleDistribution.isNotEmpty()) {
             ChartSection(stringResource(R.string.board_stats_angle_distribution)) {
@@ -276,6 +296,7 @@ internal fun BoardStatsSheetContent(
             )
         }
 
+        if (cards < STATS_CARDS) return@Column
         // Heatmap section — full mode picker (Meine Sends / Global /
         // Start / Hand / Foot / Finish) plus the FEAT-039 board selector.
         // Sits at the very bottom of the sheet because the board rendering
@@ -383,7 +404,8 @@ internal fun BoardStatsSheetContent(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                        } else if (heatmapData.isEmpty()) {
+                        } else if (heatmapData.isEmpty() || heatmapData.keys.none { it in placements }) {
+                            // Also when every send is on another layout or size of this board: none of its holds is drawn.
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
                                 stringResource(R.string.board_stats_heatmap_empty),

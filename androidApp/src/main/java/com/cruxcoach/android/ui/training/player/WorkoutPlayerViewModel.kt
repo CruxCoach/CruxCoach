@@ -149,6 +149,8 @@ data class PlayerState(
     val lastTime: Map<String, List<ExerciseSet>> = emptyMap(),
     /** What the next training plans for an exercise whose work sets are all done ([progressKey]): "next time 3 × 7". */
     val nextTime: Map<String, com.cruxcoach.athlete.logic.NextTargets.Next> = emptyMap(),
+    /** Open injuries: the page says when an exercise asks for care. */
+    val injuries: List<com.cruxcoach.athlete.model.Injury> = emptyList(),
 ) {
     val page: PlayerPage? get() = pages.getOrNull(pageIndex)
     fun def(slug: String): ExerciseDefinition? = defs[slug]
@@ -243,6 +245,10 @@ class WorkoutPlayerViewModel @Inject constructor(private val service: AthleteSer
                 .combine(repo.observeProfile()) { pair, profile -> Triple(pair.first, pair.second, profile) }
                 .collect { (workout, sets, profile) -> onData(workout, sets, profile, bodyweight) }
         }
+        viewModelScope.launch(Dispatchers.IO) {
+            service.ensureReady()
+            service.repo.observeActiveInjuries().collect { open -> _state.update { it.copy(injuries = open) } }
+        }
         // Rest end: the shared timer finished (or was ended elsewhere) → on with the active set.
         viewModelScope.launch {
             service.restTimer.collect { timer -> onRestTimer(timer) }
@@ -251,6 +257,9 @@ class WorkoutPlayerViewModel @Inject constructor(private val service: AthleteSer
 
     /** The catalogue with the athlete's own exercises, for typed lines. */
     fun catalog(): ExerciseCatalog = service.catalog
+
+    /** Open injuries, as adding an exercise to the training checks them. */
+    suspend fun injuries(): List<com.cruxcoach.athlete.model.Injury> = withContext(Dispatchers.IO) { service.repo.activeInjuries() }
 
     private fun def(slug: String): ExerciseDefinition = service.catalog.fallbackFor(slug)
 
@@ -701,7 +710,13 @@ class WorkoutPlayerViewModel @Inject constructor(private val service: AthleteSer
         replaceLocal(updated)
         pend(updated)
         enqueue {
-            service.updateSet(updated)
+            // "Starting value learned" names what is stored after the answer, not what the set alone had given (#153).
+            service.updateSet(updated)?.let { value ->
+                _state.update { s ->
+                    if (s.lastDone?.set?.id != updated.id || s.feedback?.raisedCapacity == null) s
+                    else s.copy(feedback = s.feedback.copy(raisedCapacity = value))
+                }
+            }
             written(updated)
             // The athlete set the next load by hand: that wins over the answer. Older sessions' sets never move anything.
             if (updated.id in manualAfter || !applied.containsKey(updated.id)) return@enqueue

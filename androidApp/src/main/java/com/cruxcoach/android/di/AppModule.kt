@@ -3,6 +3,7 @@ package com.cruxcoach.android.di
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.lifecycle.ProcessLifecycleOwner
 import com.cruxcoach.android.data.UserPreferences
 import com.cruxcoach.android.data.dataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
@@ -27,6 +28,10 @@ import com.cruxcoach.android.data.NostrMessageRepository
 import com.cruxcoach.android.notification.NotificationHelper
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import javax.inject.Named
 import com.cruxcoach.android.data.SqlCipherKeyManager
 import com.cruxcoach.android.data.ApkDownloader
@@ -61,6 +66,7 @@ import com.cruxcoach.android.data.SessionQueueManager
 import com.cruxcoach.android.data.SharingConfig
 import com.cruxcoach.android.notification.AppNotificationService
 import com.cruxcoach.android.data.IntensityZoneManager
+import com.cruxcoach.android.ble.BleScanBudget
 import com.cruxcoach.android.ble.BoardBleConnection
 import com.cruxcoach.android.ble.BoardBleScanner
 import com.cruxcoach.android.ble.ClimbBleAdvertiser
@@ -406,8 +412,12 @@ object AppModule {
 
     @Provides
     @Singleton
-    fun provideBoardBleScanner(@ApplicationContext context: Context): BoardBleScanner {
-        return PerfLogger.trace("DI: BoardBleScanner") { BoardBleScanner(context) }
+    fun provideBleScanBudget(): BleScanBudget = BleScanBudget()
+
+    @Provides
+    @Singleton
+    fun provideBoardBleScanner(@ApplicationContext context: Context, budget: BleScanBudget): BoardBleScanner {
+        return PerfLogger.trace("DI: BoardBleScanner") { BoardBleScanner(context, budget) }
     }
 
     @Provides
@@ -455,9 +465,25 @@ object AppModule {
     @Singleton
     fun provideNearbyPresenceManager(
         nearbyClimbScanner: NearbyClimbScanner,
-        climbNameResolver: ClimbNameResolver
+        climbNameResolver: ClimbNameResolver,
+        boardStateManager: BoardStateManager,
+        sessionQueueManager: SessionQueueManager,
+        boardRepository: BoardRepository,
+        // Lazy: the sync manager is not needed for the first frame.
+        catalogueRevisionSource: dagger.Lazy<CatalogueRevisionSource>,
+        bleConnection: BoardBleConnection,
     ): NearbyPresenceManager {
-        return NearbyPresenceManager(nearbyClimbScanner, climbNameResolver)
+        return NearbyPresenceManager(
+            nearbyClimbScanner,
+            climbNameResolver,
+            boardStateManager,
+            sessionQueueManager,
+            catalogueRevision = flow { emitAll(catalogueRevisionSource.get().catalogueRevision) }
+                .flowOn(Dispatchers.IO),
+            climbChanges = boardRepository.climbChanges(),
+            appState = ProcessLifecycleOwner.get().lifecycle.currentStateFlow,
+            boardLink = bleConnection.connectionState,
+        )
     }
 
     @Provides
@@ -480,12 +506,13 @@ object AppModule {
         boardSessionManager: BoardSessionManager,
         userPreferences: UserPreferences,
         boardLayerManager: com.cruxcoach.android.ble.BoardLayerManager,
+        bleConnection: BoardBleConnection,
     ): BleShareManager {
         return PerfLogger.trace("DI: BleShareManager") {
             BleShareManager(
                 boardStateManager, nearbyPresenceManager, nearbyClimbScanner,
                 sharingConfig, climbBleAdvertiser, sessionQueueManager, boardSessionManager,
-                userPreferences, boardLayerManager,
+                userPreferences, boardLayerManager, bleConnection.wallContent,
             )
         }
     }
@@ -516,8 +543,8 @@ object AppModule {
 
     @Provides
     @Singleton
-    fun provideNearbyClimbScanner(@ApplicationContext context: Context): NearbyClimbScanner {
-        return NearbyClimbScanner(context)
+    fun provideNearbyClimbScanner(@ApplicationContext context: Context, budget: BleScanBudget): NearbyClimbScanner {
+        return NearbyClimbScanner(context, budget)
     }
 
     @Provides
@@ -594,6 +621,7 @@ object AppModule {
         userPreferences: UserPreferences,
         boardLayerManager: com.cruxcoach.android.ble.BoardLayerManager,
         climbAdvertiser: ClimbBleAdvertiser,
+        relayServer: RelayGattServer,
     ): SessionQueueManager {
         return SessionQueueManager(
             bleConnection = bleConnection,
@@ -602,6 +630,7 @@ object AppModule {
             userPreferences = userPreferences,
             boardLayerManager = boardLayerManager,
             climbAdvertiser = climbAdvertiser,
+            relayGuests = relayServer::getConnectedCount,
         )
     }
 

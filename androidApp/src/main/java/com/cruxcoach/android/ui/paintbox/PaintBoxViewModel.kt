@@ -200,7 +200,8 @@ class PaintBoxViewModel @Inject constructor(
         val detail = when (brand) {
             BoardBrand.MOONBOARD -> MoonBoardVariant.fromLayoutId(board.layoutId.toLong())?.displayName
             BoardBrand.QUANTUM -> QuantumBoardModel.fromLayoutId(board.layoutId.toLong())?.displayName
-            BoardBrand.KILTER -> geometry.first?.name
+            // The app's own size name, as in the board picker; the catalogue's reads "12 x 12 with kickboard".
+            BoardBrand.KILTER -> geometry.first?.let { BoardConstants.sizeLabel(it.id, it.name) }
             else -> listOfNotNull(BoardConstants.auroraVariant(brand, board.layoutId)?.displayName,
                 geometry.first?.name).distinct().joinToString(" · ")
         }

@@ -6,6 +6,8 @@ import androidx.lifecycle.viewModelScope
 import com.cruxcoach.android.R
 import com.cruxcoach.android.ble.BoardBleConnection
 import com.cruxcoach.android.data.CruxRelayManager
+import com.cruxcoach.android.data.UserPreferences
+import com.cruxcoach.android.data.shownNameOf
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.LocalDate
 import javax.inject.Inject
@@ -13,7 +15,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -24,9 +29,13 @@ class BoardCleaningViewModel @Inject constructor(
     private val connection: BoardBleConnection,
     private val relay: CruxRelayManager,
     private val log: BoardCleaningLog,
+    userPreferences: UserPreferences,
 ) : ViewModel() {
     val state = connection.cleaningState
     val board = connection.connectedBoardDescriptor
+    val boardName = combine(board, userPreferences.rememberedBoards) { connected, remembered ->
+        connected?.let(remembered::shownNameOf)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), board.value?.displayName)
     val connectionState = connection.connectionState
     val relayState = relay.state
     private val mutableError = MutableStateFlow<Int?>(null)

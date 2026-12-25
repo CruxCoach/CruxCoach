@@ -78,8 +78,8 @@ object WhatsNewItems {
      *  Registered with versionCode 11 in the release preparation. */
     val RELEASE_025 = WhatsNewItem(id = "release-0.2.5", sinceVersionCode = 11)
 
-    /** 0.2.6: a hotfix for 0.2.5 that changes what users see: logs per climb and angle, the Waistline food
-     *  diary, all body readings, strength comparisons from published data. Registered with versionCode 12. */
+    /** 0.2.6: the community in the app, several routes on a Quantum wall, logs per climb and angle, Shiny
+     *  Wall's colours; the Waistline food diary, all body readings and the rest in the hint line. */
     val RELEASE_026 = WhatsNewItem(id = "release-0.2.6", sinceVersionCode = 12)
 
     /** FEAT-015 — Board Locations Map (0.2.0). Headline feature; users
@@ -200,6 +200,7 @@ fun WhatsNewHost(
     onNavigateToBoardMap: () -> Unit = {},
     onNavigateToSettings: () -> Unit = {},
     onNavigateToMoonBoardImport: () -> Unit = {},
+    onNavigateToCommunity: () -> Unit = {},
     vm: WhatsNewViewModel = hiltViewModel(),
 ) {
     val pending by vm.pending.collectAsState()
@@ -218,7 +219,10 @@ fun WhatsNewHost(
         WhatsNewItems.RELEASE_025.id ->
             Release025WhatsNewDialog(onDismiss = { vm.dismissCurrent() })
         WhatsNewItems.RELEASE_026.id ->
-            Release026WhatsNewDialog(onDismiss = { vm.dismissCurrent() })
+            Release026WhatsNewDialog(
+                onDismiss = { vm.dismissCurrent() },
+                onNavigateToCommunity = onNavigateToCommunity,
+            )
         WhatsNewItems.RELEASE_022.id ->
             Release022WhatsNewDialog(
                 onDismiss = { vm.dismissCurrent() },

@@ -1,19 +1,30 @@
 package com.cruxcoach.data.repository
 
+import app.cash.sqldelight.Query
 import app.cash.sqldelight.db.QueryResult
+import app.cash.sqldelight.db.SqlCursor
 import com.cruxcoach.db.board.BoardDatabase
 import com.cruxcoach.domain.board.BoardBrand
 import com.cruxcoach.domain.board.ClimbUuid
 import com.cruxcoach.domain.board.QuantumBoardModel
 import com.cruxcoach.domain.board.SupportedBoard
+import com.cruxcoach.domain.relay.RelayClimbMatcher
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.emptyFlow
+import kotlin.math.abs
 
 class BoardRepositoryImpl(
     private val database: BoardDatabase,
-    /** Only needed for [ensureRelayLookupIndex]; absent in tests. */
+    /** Needed for the lists and counts ([BrowseLists]), [ensureRelayLookupIndex] and [climbChanges]. */
     private val driver: app.cash.sqldelight.db.SqlDriver? = null,
 ) : BoardRepository {
 
     private val q = database.boardQueries
+
+    private val lists by lazy { BrowseLists(requireNotNull(driver) { "The board lists need the database driver" }) }
 
     // ── Row Mappers ────────────────────────────────────────────
 
@@ -74,27 +85,38 @@ class BoardRepositoryImpl(
         method = it.method,
     )
 
-    override fun searchClimbsByName(query: String, angle: Int, layoutId: Int, boardBrand: String, sortField: ClimbSortField, sortDirection: SortDirection, limit: Int, offset: Int, climbType: ClimbTypeFilter, selProductSizeId: Int, hsmExcludedMask: Long): List<ClimbWithStats> {
-        val lay = layoutId.toLong()
-        val a = angle.toLong()
-        val mn = climbType.minFrames()
-        val mx = climbType.maxFrames()
-        val l = limit.toLong()
-        val o = offset.toLong()
-        val sel = selProductSizeId.toLong()
-        val hm = hsmExcludedMask
-        val desc = sortDirection == SortDirection.DESC
+    /** Maps a row of [BrowseLists], whose columns come in this order. */
+    private fun mapListed(row: SqlCursor) = mapClimb(
+        uuid = row.getString(0)!!, layoutId = row.getLong(1)!!, setterUsername = row.getString(2), name = row.getString(3)!!,
+        frames = "", framesCount = row.getLong(4)!!,
+        difficultyAverage = row.getDouble(5), qualityAverage = row.getDouble(6), ascensionistCount = row.getLong(7),
+        description = row.getString(8)!!, isNomatch = row.getLong(9)!!, framesPace = row.getLong(10)!!, hsm = row.getLong(11)!!,
+        benchmarkDifficulty = row.getDouble(12) ?: 0.0,
+        moveCount = row.getLong(13)!!,
+        origin = row.getString(14)!!,
+        kilterStatus = row.getString(15),
+        createdByPubkey = row.getString(16),
+        source = row.getString(17)!!,
+        syncStatus = row.getString(18),
+        nostrEventId = row.getString(19),
+        boardBrand = row.getString(20)!!,
+        createdAt = row.getString(21),
+        method = row.getString(22),
+    )
 
-        return when (sortField) {
-            ClimbSortField.QUALITY -> if (desc) q.searchByQualityDesc(lay, boardBrand, query, a, mn, mx, hm, sel, l, o) else q.searchByQualityAsc(lay, boardBrand, query, a, mn, mx, hm, sel, l, o)
-            ClimbSortField.DIFFICULTY -> if (desc) q.searchByDifficultyDesc(lay, boardBrand, query, a, mn, mx, hm, sel, l, o) else q.searchByDifficultyAsc(lay, boardBrand, query, a, mn, mx, hm, sel, l, o)
-            ClimbSortField.NAME -> if (desc) q.searchByNameDesc(lay, boardBrand, query, a, mn, mx, hm, sel, l, o) else q.searchByNameAsc(lay, boardBrand, query, a, mn, mx, hm, sel, l, o)
-            ClimbSortField.QUALITY_SENDS -> if (desc) q.searchByQualitySendsDesc(lay, boardBrand, query, a, mn, mx, hm, sel, l, o) else q.searchByQualitySendsAsc(lay, boardBrand, query, a, mn, mx, hm, sel, l, o)
-            ClimbSortField.HOLDS -> if (desc) q.searchByMovesDesc(lay, boardBrand, query, a, mn, mx, hm, sel, l, o) else q.searchByMovesAsc(lay, boardBrand, query, a, mn, mx, hm, sel, l, o)
-            ClimbSortField.NEWEST -> if (desc) q.searchByNewestDesc(lay, boardBrand, query, a, mn, mx, hm, sel, l, o) else q.searchByNewestAsc(lay, boardBrand, query, a, mn, mx, hm, sel, l, o)
-            ClimbSortField.RANDOM -> q.searchRandom(lay, boardBrand, query, a, mn, mx, hm, sel, l, o)
-            else -> if (desc) q.searchByAscensionistsDesc(lay, boardBrand, query, a, mn, mx, hm, sel, l, o) else q.searchByAscensionistsAsc(lay, boardBrand, query, a, mn, mx, hm, sel, l, o)
-        }.executeAsList().map { mapBrowse(it) }
+    override fun searchClimbsByName(query: String, angle: Int, layoutId: Int, boardBrand: String, sortField: ClimbSortField, sortDirection: SortDirection, limit: Int, offset: Int, climbType: ClimbTypeFilter, selProductSizeId: Int, hsmExcludedMask: Long): List<ClimbWithStats> {
+        val scope = searchScope(query, angle, layoutId, boardBrand, climbType, selProductSizeId, hsmExcludedMask) ?: return emptyList()
+        return if (sortField == ClimbSortField.RANDOM) lists.random(scope, limit, ::mapListed)
+        else lists.page(scope, sortField, sortDirection, limit, offset, ::mapListed)
+    }
+
+    override fun climbChanges(): Flow<Unit> {
+        val source = driver ?: return emptyFlow()
+        return callbackFlow {
+            val listener = Query.Listener { trySend(Unit) }
+            source.addListener("climbs", "climb_stats", listener = listener)
+            awaitClose { source.removeListener("climbs", "climb_stats", listener = listener) }
+        }.conflate()
     }
 
     override fun getClimbByUuid(uuid: String, angle: Int): ClimbWithStats? {
@@ -142,7 +164,6 @@ class BoardRepositoryImpl(
                 videoId = it.media_id,
                 foreignUsername = it.foreign_username,
                 angle = it.angle?.toInt(),
-                thumbnail = it.thumbnail,
                 createdAt = it.created_at,
             )
         }
@@ -202,110 +223,65 @@ class BoardRepositoryImpl(
         return climb
     }
 
-    override fun getClimbByUuidNormalized(uuid: String, angle: Int): ClimbWithStats? {
-        return q.getClimbByUuidNormalized(angle.toLong(), uuid).executeAsOneOrNull()?.let {
-            mapClimb(
-                it.uuid, it.layout_id, it.setter_username, it.name, it.frames, it.frames_count,
-                it.difficulty_average, it.quality_average, it.ascensionist_count, it.description,
-                it.is_nomatch, it.frames_pace, it.hsm,
-                benchmarkDifficulty = it.benchmark_difficulty ?: 0.0,
-                faUsername = it.fa_username, faAt = it.fa_at,
-                moveCount = it.move_count,
-                origin = it.origin,
-                kilterStatus = it.kilter_status,
-                createdByPubkey = it.created_by_pubkey,
-                source = it.source,
-                syncStatus = it.sync_status,
-                nostrEventId = it.nostr_event_id,
-                boardBrand = it.board_brand,
-                method = it.method,
-            )
-        }
-    }
-
-    override fun findClimbUuidsByNormKeys(normKeys: Collection<String>): List<String> =
-        if (normKeys.isEmpty()) emptyList() else q.findClimbUuidsByNormKeys(normKeys).executeAsList()
-
     override fun searchClimbsSorted(
         angle: Int, layoutId: Int, boardBrand: String, minDifficulty: Double, maxDifficulty: Double, minAscensionists: Int,
         sortField: ClimbSortField, sortDirection: SortDirection, limit: Int, offset: Int,
         climbType: ClimbTypeFilter, selProductSizeId: Int, hsmExcludedMask: Long, showUngraded: Boolean
     ): List<ClimbWithStats> {
-        val lay = layoutId.toLong()
-        val a = angle.toLong()
-        val mn = climbType.minFrames()
-        val mx = climbType.maxFrames()
-        val asc = minAscensionists.toLong()
-        val l = limit.toLong()
-        val o = offset.toLong()
-        val sel = selProductSizeId.toLong()
-        val hm = hsmExcludedMask
-        val su = if (showUngraded) 1L else 0L
-        val desc = sortDirection == SortDirection.DESC
+        val scope = browseScope(
+            angle, layoutId, boardBrand, minDifficulty, maxDifficulty, minAscensionists, climbType, selProductSizeId,
+            hsmExcludedMask, showUngraded,
+        ) ?: return emptyList()
+        return if (sortField == ClimbSortField.RANDOM) lists.random(scope, limit, ::mapListed)
+        else lists.page(scope, sortField, sortDirection, limit, offset, ::mapListed)
+    }
 
-        return when (sortField) {
-            ClimbSortField.QUALITY -> if (desc) q.browseByQualityDesc(lay, boardBrand, a, mn, mx, minDifficulty, maxDifficulty, su, asc, hm, sel, l, o) else q.browseByQualityAsc(lay, boardBrand, a, mn, mx, minDifficulty, maxDifficulty, su, asc, hm, sel, l, o)
-            ClimbSortField.DIFFICULTY -> if (desc) q.browseByDifficultyDesc(lay, boardBrand, a, mn, mx, minDifficulty, maxDifficulty, su, asc, hm, sel, l, o) else q.browseByDifficultyAsc(lay, boardBrand, a, mn, mx, minDifficulty, maxDifficulty, su, asc, hm, sel, l, o)
-            ClimbSortField.NAME -> if (desc) q.browseByNameDesc(lay, boardBrand, a, mn, mx, minDifficulty, maxDifficulty, su, asc, hm, sel, l, o) else q.browseByNameAsc(lay, boardBrand, a, mn, mx, minDifficulty, maxDifficulty, su, asc, hm, sel, l, o)
-            ClimbSortField.QUALITY_SENDS -> if (desc) q.browseByQualitySendsDesc(lay, boardBrand, a, mn, mx, minDifficulty, maxDifficulty, su, asc, hm, sel, l, o) else q.browseByQualitySendsAsc(lay, boardBrand, a, mn, mx, minDifficulty, maxDifficulty, su, asc, hm, sel, l, o)
-            ClimbSortField.HOLDS -> if (desc) q.browseByMovesDesc(lay, boardBrand, a, mn, mx, minDifficulty, maxDifficulty, su, asc, hm, sel, l, o) else q.browseByMovesAsc(lay, boardBrand, a, mn, mx, minDifficulty, maxDifficulty, su, asc, hm, sel, l, o)
-            ClimbSortField.NEWEST -> if (desc) q.browseByNewestDesc(lay, boardBrand, a, mn, mx, minDifficulty, maxDifficulty, su, asc, hm, sel, l, o) else q.browseByNewestAsc(lay, boardBrand, a, mn, mx, minDifficulty, maxDifficulty, su, asc, hm, sel, l, o)
-            ClimbSortField.RANDOM -> q.browseRandom(lay, boardBrand, a, mn, mx, minDifficulty, maxDifficulty, su, asc, hm, sel, l, o)
-            else -> if (desc) {
-                q.browseByAscensionistsDesc(
-                    layoutId = lay,
-                    angle = a,
-                    minAsc = asc,
-                    minDiff = minDifficulty,
-                    maxDiff = maxDifficulty,
-                    showUngraded = su,
-                    boardBrand = boardBrand,
-                    minFrames = mn,
-                    maxFrames = mx,
-                    hsmExcludedMask = hm,
-                    selProductSizeId = sel,
-                    limit = l,
-                    offset = o,
-                )
-            } else {
-                q.browseByAscensionistsAsc(
-                    layoutId = lay,
-                    angle = a,
-                    minAsc = asc,
-                    minDiff = minDifficulty,
-                    maxDiff = maxDifficulty,
-                    showUngraded = su,
-                    boardBrand = boardBrand,
-                    minFrames = mn,
-                    maxFrames = mx,
-                    hsmExcludedMask = hm,
-                    selProductSizeId = sel,
-                    limit = l,
-                    offset = o,
-                )
-            }
-        }.executeAsList().map { mapBrowse(it) }
+    /** Null when the selected size is not in the database, so nothing is known to fit on it. */
+    private fun browseScope(
+        angle: Int, layoutId: Int, boardBrand: String, minDifficulty: Double, maxDifficulty: Double, minAscensionists: Int,
+        climbType: ClimbTypeFilter, selProductSizeId: Int, hsmExcludedMask: Long, showUngraded: Boolean,
+        benchmarkOnly: Boolean = false,
+    ): BrowseScope? {
+        val size = if (selProductSizeId > 0) getProductSize(selProductSizeId, boardBrand) ?: return null else null
+        return BrowseScope(
+            angle, layoutId, boardBrand, climbType, hsmExcludedMask, size,
+            BrowseScope.Grades(minDifficulty, maxDifficulty, showUngraded), minAscensionists, benchmarkOnly,
+        )
+    }
+
+    /** A text search finds climbs of any grade, and those without one. */
+    private fun searchScope(
+        query: String, angle: Int, layoutId: Int, boardBrand: String, climbType: ClimbTypeFilter, selProductSizeId: Int,
+        hsmExcludedMask: Long, benchmarkOnly: Boolean = false,
+    ): BrowseScope? {
+        val size = if (selProductSizeId > 0) getProductSize(selProductSizeId, boardBrand) ?: return null else null
+        return BrowseScope(
+            angle, layoutId, boardBrand, climbType, hsmExcludedMask, size, grades = null, benchmarkOnly = benchmarkOnly, text = query,
+        )
     }
 
     override fun countFilteredClimbsFast(angle: Int, layoutId: Int, boardBrand: String, minDifficulty: Double, maxDifficulty: Double, minAscensionists: Int, selProductSizeId: Int, hsmExcludedMask: Long, showUngraded: Boolean): Long {
         return q.countFilteredClimbsFast(layoutId.toLong(), boardBrand, angle.toLong(), minDifficulty, maxDifficulty, if (showUngraded) 1L else 0L, minAscensionists.toLong(), hsmExcludedMask, selProductSizeId.toLong()).executeAsOne()
     }
 
-    override fun countFilteredClimbs(angle: Int, layoutId: Int, boardBrand: String, minDifficulty: Double, maxDifficulty: Double, minAscensionists: Int, climbType: ClimbTypeFilter, selProductSizeId: Int, hsmExcludedMask: Long, showUngraded: Boolean): Long {
-        return q.countFilteredClimbs(layoutId.toLong(), boardBrand, angle.toLong(), climbType.minFrames(), climbType.maxFrames(), minDifficulty, maxDifficulty, if (showUngraded) 1L else 0L, minAscensionists.toLong(), hsmExcludedMask, selProductSizeId.toLong()).executeAsOne()
-    }
+    override fun countFilteredClimbs(angle: Int, layoutId: Int, boardBrand: String, minDifficulty: Double, maxDifficulty: Double, minAscensionists: Int, climbType: ClimbTypeFilter, selProductSizeId: Int, hsmExcludedMask: Long, showUngraded: Boolean): Long =
+        browseScope(
+            angle, layoutId, boardBrand, minDifficulty, maxDifficulty, minAscensionists, climbType, selProductSizeId,
+            hsmExcludedMask, showUngraded,
+        )?.let(lists::count) ?: 0L
 
-    override fun countBenchmarkFilteredClimbs(angle: Int, layoutId: Int, boardBrand: String, minDifficulty: Double, maxDifficulty: Double, minAscensionists: Int, climbType: ClimbTypeFilter, selProductSizeId: Int, hsmExcludedMask: Long, showUngraded: Boolean): Long {
-        return q.countBenchmarkFilteredClimbs(layoutId.toLong(), boardBrand, angle.toLong(), climbType.minFrames(), climbType.maxFrames(), minDifficulty, maxDifficulty, if (showUngraded) 1L else 0L, minAscensionists.toLong(), hsmExcludedMask, selProductSizeId.toLong()).executeAsOne()
-    }
+    override fun countBenchmarkFilteredClimbs(angle: Int, layoutId: Int, boardBrand: String, minDifficulty: Double, maxDifficulty: Double, minAscensionists: Int, climbType: ClimbTypeFilter, selProductSizeId: Int, hsmExcludedMask: Long, showUngraded: Boolean): Long =
+        browseScope(
+            angle, layoutId, boardBrand, minDifficulty, maxDifficulty, minAscensionists, climbType, selProductSizeId,
+            hsmExcludedMask, showUngraded, benchmarkOnly = true,
+        )?.let(lists::count) ?: 0L
 
-    override fun countSearchClimbs(query: String, angle: Int, layoutId: Int, boardBrand: String, climbType: ClimbTypeFilter, selProductSizeId: Int, hsmExcludedMask: Long): Long {
-        return q.countSearchClimbs(layoutId.toLong(), boardBrand, query, query, angle.toLong(), climbType.minFrames(), climbType.maxFrames(), hsmExcludedMask, selProductSizeId.toLong()).executeAsOne()
-    }
+    override fun countSearchClimbs(query: String, angle: Int, layoutId: Int, boardBrand: String, climbType: ClimbTypeFilter, selProductSizeId: Int, hsmExcludedMask: Long): Long =
+        searchScope(query, angle, layoutId, boardBrand, climbType, selProductSizeId, hsmExcludedMask)?.let(lists::count) ?: 0L
 
-    override fun countBenchmarkSearchClimbs(query: String, angle: Int, layoutId: Int, boardBrand: String, climbType: ClimbTypeFilter, selProductSizeId: Int, hsmExcludedMask: Long): Long {
-        return q.countBenchmarkSearchClimbs(layoutId.toLong(), boardBrand, query, query, angle.toLong(), climbType.minFrames(), climbType.maxFrames(), hsmExcludedMask, selProductSizeId.toLong()).executeAsOne()
-    }
+    override fun countBenchmarkSearchClimbs(query: String, angle: Int, layoutId: Int, boardBrand: String, climbType: ClimbTypeFilter, selProductSizeId: Int, hsmExcludedMask: Long): Long =
+        searchScope(query, angle, layoutId, boardBrand, climbType, selProductSizeId, hsmExcludedMask, benchmarkOnly = true)
+            ?.let(lists::count) ?: 0L
 
     override fun getClimbCount(): Long {
         return q.countClimbs().executeAsOne()
@@ -387,18 +363,9 @@ class BoardRepositoryImpl(
         return q.climbExistsByUuid(uuid).executeAsOne() > 0
     }
 
-    override fun findClimbCanonicalUuid(uuid: String): String? {
-        // Indexed fast paths first — every spelling the catalogue is known
-        // to store ([ClimbUuid.spellings]), each a PK point-lookup. The
-        // legacy pair (uuid as given + nodash-UPPERCASE) left the
-        // nodash-lowercase and dashed-lowercase rows to the scan below.
-        for (spelling in ClimbUuid.spellings(uuid)) {
-            q.getClimbUuidExact(spelling).executeAsOneOrNull()?.let { return it }
-        }
-        // Last resort: format-blind normalized scan (covers any residual
-        // case/hyphenation mix).
-        return q.findClimbCanonicalUuidNormalized(uuid).executeAsOneOrNull()
-    }
+    override fun findClimbCanonicalUuid(uuid: String): String? =
+        // Every spelling a climb can be stored under, each a point lookup by primary key.
+        ClimbUuid.spellings(uuid).firstNotNullOfOrNull { q.getClimbUuidExact(it).executeAsOneOrNull() }
 
     override fun statExistsByUuid(uuid: String): Boolean {
         return q.statExistsByUuid(uuid).executeAsOne() > 0
@@ -423,7 +390,13 @@ class BoardRepositoryImpl(
     }
 
     override fun getSupportedAnglesForLayout(layoutId: Int, boardBrand: String): List<Int> {
-        return q.getSupportedAnglesForLayout(layoutId.toLong(), boardBrand).executeAsList().map { it.toInt() }
+        val manyClimbs = q.countClimbsOfBrandUpTo(boardBrand, MANY_CLIMBS + 1).executeAsOne() > MANY_CLIMBS
+        val angles = if (manyClimbs) {
+            q.getSupportedAnglesByLayoutStats(layoutId.toLong(), boardBrand).executeAsList().mapNotNull { it.angle }
+        } else {
+            q.getSupportedAnglesByBrandClimbs(boardBrand, layoutId.toLong()).executeAsList()
+        }
+        return angles.map { it.toInt() }
     }
 
     override fun countNomatchClimbs(): Long {
@@ -523,21 +496,54 @@ class BoardRepositoryImpl(
     override fun getAllSearchMatchingUuids(
         query: String, angle: Int, layoutId: Int, boardBrand: String,
         climbType: ClimbTypeFilter, selProductSizeId: Int, hsmExcludedMask: Long,
-    ): List<String> = q.searchAllMatchingUuids(
-        layoutId.toLong(), boardBrand, query, angle.toLong(),
-        climbType.minFrames(), climbType.maxFrames(), hsmExcludedMask, selProductSizeId.toLong(),
-    ).executeAsList()
+    ): List<String> =
+        searchScope(query, angle, layoutId, boardBrand, climbType, selProductSizeId, hsmExcludedMask)?.let(lists::uuids).orEmpty()
 
     override fun getAllBrowseMatchingUuids(
         angle: Int, layoutId: Int, boardBrand: String, minDifficulty: Double, maxDifficulty: Double,
         minAscensionists: Int, climbType: ClimbTypeFilter, selProductSizeId: Int, hsmExcludedMask: Long,
         showUngraded: Boolean
-    ): List<String> {
-        return q.browseAllMatchingUuids(
-            layoutId.toLong(), boardBrand, angle.toLong(), climbType.minFrames(), climbType.maxFrames(),
-            minDifficulty, maxDifficulty, if (showUngraded) 1L else 0L, minAscensionists.toLong(),
-            hsmExcludedMask, selProductSizeId.toLong()
-        ).executeAsList()
+    ): List<String> = browseScope(
+        angle, layoutId, boardBrand, minDifficulty, maxDifficulty, minAscensionists, climbType, selProductSizeId,
+        hsmExcludedMask, showUngraded,
+    )?.let(lists::uuids).orEmpty()
+
+    override fun getBrowseMatchesAmongUuids(
+        uuids: Collection<String>, angle: Int, layoutId: Int, boardBrand: String, minDifficulty: Double,
+        maxDifficulty: Double, minAscensionists: Int, climbType: ClimbTypeFilter, selProductSizeId: Int,
+        hsmExcludedMask: Long, showUngraded: Boolean,
+    ): List<ClimbWithStats> = uuids.distinct().chunked(500).flatMap { chunk ->
+        q.browseMatchesAmongUuids(
+            uuids = chunk,
+            layoutId = layoutId.toLong(),
+            boardBrand = boardBrand,
+            angle = angle.toLong(),
+            minFrames = climbType.minFrames(),
+            maxFrames = climbType.maxFrames(),
+            minDiff = minDifficulty,
+            maxDiff = maxDifficulty,
+            showUngraded = if (showUngraded) 1L else 0L,
+            minAsc = minAscensionists.toLong(),
+            hsmExcludedMask = hsmExcludedMask,
+            selProductSizeId = selProductSizeId.toLong(),
+        ).executeAsList().map { mapBrowse(it) }
+    }
+
+    override fun getSearchMatchesAmongUuids(
+        uuids: Collection<String>, query: String, angle: Int, layoutId: Int, boardBrand: String,
+        climbType: ClimbTypeFilter, selProductSizeId: Int, hsmExcludedMask: Long,
+    ): List<ClimbWithStats> = uuids.distinct().chunked(500).flatMap { chunk ->
+        q.searchMatchesAmongUuids(
+            uuids = chunk,
+            layoutId = layoutId.toLong(),
+            boardBrand = boardBrand,
+            pattern = BrowseLists.likePattern(query),
+            angle = angle.toLong(),
+            minFrames = climbType.minFrames(),
+            maxFrames = climbType.maxFrames(),
+            hsmExcludedMask = hsmExcludedMask,
+            selProductSizeId = selProductSizeId.toLong(),
+        ).executeAsList().map { mapBrowse(it) }
     }
 
     override fun searchClimbUuidsByHold(
@@ -569,11 +575,20 @@ class BoardRepositoryImpl(
     override fun getAllFramesForHeatmap(
         angle: Int, layoutId: Int, boardBrand: String, minDifficulty: Double, maxDifficulty: Double,
         minAscensionists: Int, climbType: ClimbTypeFilter, hsmExcludedMask: Long
-    ): List<ClimbFrameRow> {
-        return q.getAllFramesForFilter(
-            layoutId.toLong(), boardBrand, angle.toLong(), climbType.minFrames(), climbType.maxFrames(),
-            minDifficulty, maxDifficulty, minAscensionists.toLong(), hsmExcludedMask
-        ).executeAsList().map { ClimbFrameRow(it.uuid, it.frames) }
+    ): List<ClimbFrameRow> = buildList {
+        forEachFramesForHeatmap(
+            angle, layoutId, boardBrand, minDifficulty, maxDifficulty, minAscensionists, climbType, 0, hsmExcludedMask,
+        ) { uuid, frames -> add(ClimbFrameRow(uuid, frames)) }
+    }
+
+    override fun forEachFramesForHeatmap(
+        angle: Int, layoutId: Int, boardBrand: String, minDifficulty: Double, maxDifficulty: Double, minAscensionists: Int,
+        climbType: ClimbTypeFilter, selProductSizeId: Int, hsmExcludedMask: Long, onClimb: (uuid: String, frames: String) -> Unit,
+    ) {
+        browseScope(
+            angle, layoutId, boardBrand, minDifficulty, maxDifficulty, minAscensionists, climbType, selProductSizeId,
+            hsmExcludedMask, showUngraded = false,
+        )?.let { lists.forEachFrames(it, onClimb) }
     }
 
     override fun getClimbFramesByUuids(uuids: Collection<String>): Map<String, String> {
@@ -721,6 +736,19 @@ class BoardRepositoryImpl(
     override fun getDefaultProductSizeForBrand(boardBrand: String): Pair<Int, String>? =
         q.getDefaultProductSizeForBrand(boardBrand).executeAsOneOrNull()?.let { it.id.toInt() to it.name }
 
+    /** One row per climb: the graded one at or nearest to [angle]. The climb names the angle when it is another. */
+    private fun List<com.cruxcoach.db.board.Climb_browse>.onePerClimb(angle: Int): List<ClimbWithStats> =
+        groupBy { it.uuid }.values.map { rows ->
+            val row = rows.minWith(
+                compareBy<com.cruxcoach.db.board.Climb_browse>(
+                    { it.difficulty_average == null }, { abs(it.angle - angle) }, { it.angle },
+                ),
+            )
+            mapBrowse(row).copy(
+                statsAngle = row.angle.toInt().takeIf { it != angle && row.difficulty_average != null },
+            )
+        }
+
     override fun getCruxCoachClimbs(
         layoutId: Int, boardBrand: String, angle: Int, minDifficulty: Double, maxDifficulty: Double,
         minAscensionists: Int, climbType: ClimbTypeFilter, selProductSizeId: Int,
@@ -737,9 +765,7 @@ class BoardRepositoryImpl(
             minAscensionists.toLong(),
             hsmExcludedMask,
             selProductSizeId.toLong(),
-        ).executeAsList()
-            .groupBy { it.uuid }
-            .map { (_, rows) -> mapBrowse(rows.firstOrNull { it.angle == angle.toLong() } ?: rows.first()) }
+        ).executeAsList().onePerClimb(angle)
     }
 
     override fun getBoardSeshClimbs(
@@ -757,9 +783,7 @@ class BoardRepositoryImpl(
             minAscensionists.toLong(),
             hsmExcludedMask,
             selProductSizeId.toLong(),
-        ).executeAsList()
-            .groupBy { it.uuid }
-            .map { (_, rows) -> mapBrowse(rows.firstOrNull { it.angle == angle.toLong() } ?: rows.first()) }
+        ).executeAsList().onePerClimb(angle)
     }
 
     override fun getQuantumOfficialClimbs(
@@ -804,10 +828,38 @@ class BoardRepositoryImpl(
         RelayClimbCandidate(uuid = it.uuid, frames = it.frames, popularity = it.popularity)
     }
 
+    override fun findCompactClimbCandidates(
+        boardBrand: String,
+        layoutId: Int,
+        placements: Set<Int>,
+    ): List<RelayClimbCandidate> {
+        if (placements.isEmpty()) return emptyList()
+        return q.selectCompactClimbCandidates(
+            boardBrand = boardBrand,
+            layoutId = layoutId.toLong(),
+            length = RelayClimbMatcher.compactFrameLength(placements).toLong(),
+            anchor1 = RelayClimbMatcher.compactAnchorPattern(placements.min()),
+            anchor2 = RelayClimbMatcher.compactAnchorPattern(placements.max()),
+        ).executeAsList().map {
+            RelayClimbCandidate(uuid = it.uuid, frames = it.frames, popularity = it.popularity)
+        }
+    }
+
     override fun ensureRelayLookupIndex(): Boolean {
         val d = driver ?: return false
         return try {
-            d.execute(null, RELAY_LOOKUP_INDEX_SQL, 0).value
+            // One step: whoever sees the new index sees its statistics too.
+            database.transaction {
+                d.execute(null, RelayLookupIndex.CREATE_SQL, 0).value
+                RelayLookupIndex.addMissingStatistics(
+                    isTrue = { sql ->
+                        d.executeQuery(null, sql, { cursor ->
+                            QueryResult.Value(cursor.next().value && cursor.getLong(0) == 1L)
+                        }, 0).value
+                    },
+                    execute = { sql -> d.execute(null, sql, 0).value },
+                )
+            }
             true
         } catch (e: Exception) {
             false
@@ -910,14 +962,35 @@ class BoardRepositoryImpl(
     }
 
     override fun setClimbKilterAuthorUuid(uuid: String, authorUuid: String) {
-        q.setClimbKilterAuthorUuid(authorUuid = authorUuid, uuid = uuid)
+        q.transaction {
+            q.setClimbKilterAuthorUuid(authorUuid = authorUuid, uuid = uuid)
+            afterCommit { authorWrites++ }
+        }
     }
+
+    /** The ids of one Kilter author's climbs, as read after [writes] changes of authorship. */
+    private class AuthoredClimbs(val author: String, val writes: Int, val uuids: List<String>)
+
+    @Volatile
+    private var authoredClimbs: AuthoredClimbs? = null
+
+    /** Counts the writes to `kilter_author_uuid`; a catalogue import never sets it. */
+    @Volatile
+    private var authorWrites = 0
 
     override fun getClimbKilterAuthorUuid(uuid: String): String? =
         q.getClimbKilterAuthorUuid(uuid).executeAsOneOrNull()?.kilter_author_uuid
 
-    override fun getOwnAuthoredKilterClimbs(authorUuid: String): List<CommunityClimbRow> =
-        q.getOwnAuthoredKilterClimbs(authorUuid).executeAsList().map { it.toCommunityRow() }
+    override fun getOwnAuthoredKilterClimbs(authorUuid: String): List<CommunityClimbRow> {
+        val writes = authorWrites
+        val known = authoredClimbs?.takeIf { it.author == authorUuid && it.writes == writes }
+            ?: AuthoredClimbs(authorUuid, writes, q.getUuidsOfKilterAuthor(authorUuid).executeAsList())
+                .also { authoredClimbs = it }
+        return known.uuids.chunked(500)
+            .flatMap { q.getOwnAuthoredKilterClimbs(it, authorUuid).executeAsList() }
+            .sortedByDescending { it.created_at.orEmpty() }
+            .map { it.toCommunityRow() }
+    }
 
     override fun getOwnAuthoredClimbRow(uuid: String, authorUuid: String): CommunityClimbRow? =
         q.getOwnAuthoredClimbRow(uuid = uuid, authorUuid = authorUuid)
@@ -1314,11 +1387,10 @@ class BoardRepositoryImpl(
         private val EMPTY_INT_ARRAY = IntArray(0)
         private val EMPTY_PAIR: Pair<IntArray, IntArray> = EMPTY_INT_ARRAY to EMPTY_INT_ARRAY
 
-        /** FEAT-044: without this, the relay climb lookup scans every climb
-         *  (~5 s at 660k rows); with it, the length predicate is an index seek. */
-        const val RELAY_LOOKUP_INDEX_SQL =
-            "CREATE INDEX IF NOT EXISTS idx_climbs_relay_lookup " +
-                "ON climbs(board_brand, layout_id, length(frames))"
+        /** From this many climbs on, a brand's angles are read from its layout's stats rather than from its
+         *  climbs. The brands that share a layout id with Kilter have 1,500 to 22,000 climbs, the others
+         *  from 150,000 up (Quantum and Shiny Wall are small too, on layouts of their own). */
+        const val MANY_CLIMBS = 30_000L
     }
 
     /** `board_brand` wire value inferred from a layout — the FALLBACK used only
@@ -1402,6 +1474,7 @@ class BoardRepositoryImpl(
                 display_difficulty = setterGradeId?.toDouble(),
                 difficulty_average = setterGradeId?.toDouble(),
             )
+            q.deleteFormerSetterAngles(climb_uuid = draft.uuid, angle = angle)
         }
     }
 
@@ -1425,6 +1498,8 @@ class BoardRepositoryImpl(
         boardBrand: String,
     ) {
         q.transaction {
+            // Before the row says 'cruxcoach' in any case: a catalogue climb keeps its angles.
+            q.deleteFormerSetterAngles(climb_uuid = uuid, angle = angle)
             q.upsertCommunityClimb(
                 uuid = uuid,
                 layout_id = layoutId,
@@ -1631,12 +1706,7 @@ class BoardRepositoryImpl(
         // would surface under a DIFFERENT active board.
         val all = q.getClimbsByPubkey(pubkey).executeAsList()
             .filter { it.layout_id == layoutId.toLong() && it.board_brand == boardBrand }
-        val grouped = all.groupBy { it.uuid }
-        val target = preferredAngle.toLong()
-        return grouped.values.map { rows ->
-            val pick = rows.firstOrNull { it.angle == target } ?: rows.first()
-            mapBrowse(pick)
-        }
+        return all.onePerClimb(preferredAngle)
     }
 
     override fun getCommunitySetterStats(
@@ -1867,6 +1937,7 @@ class BoardRepositoryImpl(
 
     override fun restoreOwnClimb(row: OwnClimbBackupRow): Boolean =
         q.transactionWithResult {
+            if (row.kilterAuthorUuid != null) afterCommit { authorWrites++ }
             q.restoreOwnClimbInsert(
                 uuid = row.uuid,
                 layout_id = row.layoutId,

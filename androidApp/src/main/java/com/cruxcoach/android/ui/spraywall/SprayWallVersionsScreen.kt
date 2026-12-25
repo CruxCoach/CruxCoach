@@ -55,6 +55,9 @@ import com.cruxcoach.domain.spraywall.SprayVersionKind
 import com.cruxcoach.domain.spraywall.SprayWall
 import com.cruxcoach.domain.spraywall.SprayWallVersion
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -63,8 +66,6 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.text.DateFormat
-import java.util.Date
 import javax.inject.Inject
 
 data class SprayWallVersionsState(
@@ -224,7 +225,7 @@ fun SprayWallVersionsScreen(
 
 @Composable
 private fun VersionRow(version: SprayWallVersion, current: Boolean, selected: Boolean, climbs: Int, onClick: () -> Unit) {
-    val date = remember(version.createdAt) { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(version.createdAt)) }
+    val date = remember(version.createdAt) { sprayDateTime(LocalDateTime.ofInstant(Instant.ofEpochMilli(version.createdAt), ZoneId.systemDefault())) }
     val what = when (version.kind) {
         SprayVersionKind.CREATED -> stringResource(R.string.spray_version_created)
         SprayVersionKind.HOLDS -> stringResource(R.string.spray_version_holds)

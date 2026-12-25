@@ -25,9 +25,10 @@ object CruxCoachCsvArchive {
     private const val MANIFEST_FILE = "manifest.json"
     private const val LOGBOOK_FILE = "board_logbook.csv"
     private const val NOTES_FILE = "climb_notes.csv"
+    private const val SESSIONS_FILE = "board_sessions.csv"
     private const val LISTS_FILE = "climb_lists.csv"
     private const val CLIMBS_FILE = "own_climbs.csv"
-    private const val MAX_ENTRIES = 5
+    private const val MAX_ENTRIES = 6
     private const val MAX_ROWS_PER_FILE = 250_000
     private const val NULL_CELL = "\\N"
     private const val ROW_COLUMN = "_row"
@@ -44,6 +45,7 @@ object CruxCoachCsvArchive {
         MANIFEST_FILE,
         LOGBOOK_FILE,
         NOTES_FILE,
+        SESSIONS_FILE,
         LISTS_FILE,
         CLIMBS_FILE,
     )
@@ -84,6 +86,7 @@ object CruxCoachCsvArchive {
         result.putAll(manifest)
         result.putAll(files[LOGBOOK_FILE]?.let { splitLogbook(decodeArray(it)) } ?: emptyLogbook())
         result["climbNotes"] = files[NOTES_FILE]?.let(::decodeArray) ?: JsonArray(emptyList())
+        result["boardSessions"] = files[SESSIONS_FILE]?.let(::decodeArray) ?: JsonArray(emptyList())
         result["climbLists"] = files[LISTS_FILE]?.let { splitLists(decodeArray(it)) }
             ?: JsonArray(emptyList())
         result.putAll(files[CLIMBS_FILE]?.let { splitOwnClimbs(decodeArray(it)) } ?: emptyOwnClimbs())
@@ -108,6 +111,11 @@ object CruxCoachCsvArchive {
             if (Category.BOARD_LOGBOOK in categories || Category.CLIMB_NOTES in categories) {
                 val notes = root["climbNotes"] as? JsonArray ?: JsonArray(emptyList())
                 add(ExportTable(NOTES_FILE, "Climb notes", notes))
+            }
+            // Only when there are any: app versions before 0.2.6 refuse an archive with a file they do not know.
+            val sessions = root["boardSessions"] as? JsonArray ?: JsonArray(emptyList())
+            if (Category.BOARD_SESSIONS in categories && sessions.isNotEmpty()) {
+                add(ExportTable(SESSIONS_FILE, "Board sessions", sessions))
             }
             if (Category.CLIMB_LISTS in categories) {
                 add(ExportTable(LISTS_FILE, "Climb lists", combineLists(root)))

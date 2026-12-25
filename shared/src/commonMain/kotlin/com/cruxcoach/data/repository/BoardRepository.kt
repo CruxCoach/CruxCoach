@@ -3,6 +3,8 @@ package com.cruxcoach.data.repository
 import com.cruxcoach.domain.board.BoardBrand
 import com.cruxcoach.domain.board.ClimbUuid
 import com.cruxcoach.domain.board.BoardClimbParser
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 
 /**
  * Typed board family for rows that carry the persisted `board_brand` String.
@@ -29,6 +31,15 @@ enum class ClimbSortField {
      *  is independently random per page — scrolling yields more random results
      *  rather than a stable shuffled list. Adequate for browsing-for-discovery. */
     RANDOM,
+    /** The climber's own log at the browsed angle. Ascending, the climbs never
+     *  logged there lead, the most popular first, and the logged ones follow
+     *  from the longest ago to the latest; descending, the latest logged climb
+     *  leads and the never logged ones close the list. The dates live in the
+     *  encrypted logbook, not in the board DB, so no query orders by them: the
+     *  browser puts this order together itself (`lastClimbedBrowsePage`), and
+     *  a repository asked for it pages by sends, like any field it has no
+     *  query for. */
+    LAST_CLIMBED,
 }
 enum class SortDirection { ASC, DESC }
 
@@ -99,7 +110,13 @@ data class ClimbWithStats(
      *  rows ISO-8601. Lexicographic comparison is date-correct across both —
      *  backs the NEWEST sort. NULL = unknown (sorts last). */
     val createdAt: String? = null,
+    /** The angle grade and stats belong to, when it is not the angle asked for. Climbs with
+     *  [isListedAtEveryAngle] have them at one angle only, mostly the one their setter chose. */
+    val statsAngle: Int? = null,
 ) {
+    /** Own and community climbs are listed whatever the angle, catalogue climbs only where they have stats. */
+    val isListedAtEveryAngle: Boolean get() = origin == "cruxcoach" || origin == "boardsesh" || source == "local"
+
     /** True when this climb is a multi-frame route (not a boulder). */
     val isRoute: Boolean get() = framesCount > 1
 
@@ -151,7 +168,6 @@ data class ClimbBetaLink(
     val videoId: String? = null,
     val foreignUsername: String? = null,
     val angle: Int? = null,
-    val thumbnail: String? = null,
     val createdAt: String? = null,
 )
 
@@ -414,6 +430,13 @@ interface BoardClimbQueries {
     fun searchClimbsSorted(angle: Int, layoutId: Int, boardBrand: String, minDifficulty: Double, maxDifficulty: Double, minAscensionists: Int, sortField: ClimbSortField, sortDirection: SortDirection, limit: Int = 50, offset: Int = 0, climbType: ClimbTypeFilter = ClimbTypeFilter.BOULDER, selProductSizeId: Int = 0, hsmExcludedMask: Long = 0, showUngraded: Boolean = false): List<ClimbWithStats>
     fun getClimbByUuid(uuid: String, angle: Int): ClimbWithStats?
 
+    /**
+     * Emits after climbs or their grades were written through this repository: an edited draft,
+     * a community climb that arrived. A catalogue import writes past it and announces itself
+     * through the catalogue revision instead.
+     */
+    fun climbChanges(): Flow<Unit> = emptyFlow()
+
     /** Optional published beta videos, read only on the climb-detail path. */
     fun getClimbBetaLinks(boardBrand: String, climbUuid: String, angle: Int): List<ClimbBetaLink> = emptyList()
     /** Canonicalize exact, publisher-verified MoonBoard legacy aliases. */
@@ -434,22 +457,6 @@ interface BoardClimbQueries {
         model: String,
         allowDirectUuidFallback: Boolean = false,
     ): ClimbWithStats? = null
-    /** Defensive fallback for [getClimbByUuid]: resolves a stored row whose
-     *  uuid matches [uuid] only after normalization (strip hyphens +
-     *  lowercase on both sides). The board DB mixes uuid formats (legacy
-     *  nodash-UPPERCASE vs new-world dashed-lowercase), so a logbook-imported
-     *  uuid can fail the exact/case lookups yet still have a stored row under
-     *  a different format. This is a full scan — callers MUST try the indexed
-     *  [getClimbByUuid] first and only fall back here on a miss.
-     *
-     *  Default returns null (no normalized match); [BoardRepositoryImpl]
-     *  overrides with the SQL scan. The default keeps in-memory test fakes
-     *  that only model the exact-uuid path compiling unchanged. */
-    fun getClimbByUuidNormalized(uuid: String, angle: Int): ClimbWithStats? = null
-    /** The stored uuids whose normalized form (hyphens stripped, lowercased) is
-     *  in [normKeys], in one full scan for all of them: keep the list to the
-     *  misses of the indexed lookups. Default: none, like [getClimbByUuidNormalized]. */
-    fun findClimbUuidsByNormKeys(normKeys: Collection<String>): List<String> = emptyList()
     fun countFilteredClimbsFast(angle: Int, layoutId: Int, boardBrand: String, minDifficulty: Double, maxDifficulty: Double, minAscensionists: Int, selProductSizeId: Int = 0, hsmExcludedMask: Long = 0, showUngraded: Boolean = false): Long
     fun countFilteredClimbs(angle: Int, layoutId: Int, boardBrand: String, minDifficulty: Double, maxDifficulty: Double, minAscensionists: Int, climbType: ClimbTypeFilter = ClimbTypeFilter.BOULDER, selProductSizeId: Int = 0, hsmExcludedMask: Long = 0, showUngraded: Boolean = false): Long
     fun countBenchmarkFilteredClimbs(angle: Int, layoutId: Int, boardBrand: String, minDifficulty: Double, maxDifficulty: Double, minAscensionists: Int, climbType: ClimbTypeFilter = ClimbTypeFilter.BOULDER, selProductSizeId: Int = 0, hsmExcludedMask: Long = 0, showUngraded: Boolean = false): Long
@@ -573,6 +580,39 @@ interface BoardClimbQueries {
      *  VM's UUID-shuffle cache for RANDOM sort — load once per filter
      *  signature, shuffle in Kotlin, paginate over the cached list. */
     fun getAllBrowseMatchingUuids(angle: Int, layoutId: Int, boardBrand: String, minDifficulty: Double, maxDifficulty: Double, minAscensionists: Int, climbType: ClimbTypeFilter, selProductSizeId: Int = 0, hsmExcludedMask: Long = 0, showUngraded: Boolean = false): List<String>
+    /** The rows of the browse match set — the set [searchClimbsSorted] pages and
+     *  [getAllBrowseMatchingUuids] lists — that are among [uuids], in no
+     *  particular order. For a short uuid list such as the climber's own
+     *  logbook: listing the whole match set of a large catalogue takes seconds,
+     *  which is all this default does. */
+    fun getBrowseMatchesAmongUuids(
+        uuids: Collection<String>, angle: Int, layoutId: Int, boardBrand: String, minDifficulty: Double,
+        maxDifficulty: Double, minAscensionists: Int, climbType: ClimbTypeFilter, selProductSizeId: Int = 0,
+        hsmExcludedMask: Long = 0, showUngraded: Boolean = false,
+    ): List<ClimbWithStats> {
+        if (uuids.isEmpty()) return emptyList()
+        val matching = getAllBrowseMatchingUuids(
+            angle, layoutId, boardBrand, minDifficulty, maxDifficulty, minAscensionists, climbType,
+            selProductSizeId, hsmExcludedMask, showUngraded,
+        ).toHashSet()
+        val among = uuids.filter { it in matching }
+        return if (among.isEmpty()) emptyList() else getClimbsByUuids(among, angle)
+    }
+
+    /** [getBrowseMatchesAmongUuids] for a name search: the rows [searchClimbsByName]
+     *  pages and [getAllSearchMatchingUuids] lists that are among [uuids]. */
+    fun getSearchMatchesAmongUuids(
+        uuids: Collection<String>, query: String, angle: Int, layoutId: Int, boardBrand: String,
+        climbType: ClimbTypeFilter, selProductSizeId: Int = 0, hsmExcludedMask: Long = 0,
+    ): List<ClimbWithStats> {
+        if (uuids.isEmpty()) return emptyList()
+        val matching = getAllSearchMatchingUuids(
+            query, angle, layoutId, boardBrand, climbType, selProductSizeId, hsmExcludedMask,
+        ).toHashSet()
+        val among = uuids.filter { it in matching }
+        return if (among.isEmpty()) emptyList() else getClimbsByUuids(among, angle)
+    }
+
     /** Find climb UUIDs whose frames contain the given placement ID. Brand-scoped
      *  so a board only matches its own climbs (layout_id collides across boards). */
     fun searchClimbUuidsByHold(holdPattern: String, angle: Int, layoutId: Int, boardBrand: String, minDifficulty: Double, maxDifficulty: Double, minAscensionists: Int, climbType: ClimbTypeFilter): List<String>
@@ -580,6 +620,13 @@ interface BoardClimbQueries {
     fun searchClimbUuidsByAllHolds(holdPatterns: List<String>, angle: Int, layoutId: Int, boardBrand: String, minDifficulty: Double, maxDifficulty: Double, minAscensionists: Int, climbType: ClimbTypeFilter): Set<String>
     /** Get all frames for heatmap computation within current browse filters (brand-scoped). */
     fun getAllFramesForHeatmap(angle: Int, layoutId: Int, boardBrand: String, minDifficulty: Double, maxDifficulty: Double, minAscensionists: Int, climbType: ClimbTypeFilter, hsmExcludedMask: Long = 0): List<ClimbFrameRow>
+    /** [getAllFramesForHeatmap] climb by climb, for a caller that keeps less than the frames, and only what fits the size. */
+    fun forEachFramesForHeatmap(
+        angle: Int, layoutId: Int, boardBrand: String, minDifficulty: Double, maxDifficulty: Double, minAscensionists: Int,
+        climbType: ClimbTypeFilter, selProductSizeId: Int, hsmExcludedMask: Long, onClimb: (uuid: String, frames: String) -> Unit,
+    ) = getAllFramesForHeatmap(
+        angle, layoutId, boardBrand, minDifficulty, maxDifficulty, minAscensionists, climbType, hsmExcludedMask,
+    ).forEach { onClimb(it.uuid, it.frames) }
     /** Geometry hydration for lightweight browse rows, which omit frames. */
     fun getClimbFramesByUuids(uuids: Collection<String>): Map<String, String>
     /** Angle-agnostic frames for the logbook stats heatmap: one row per climb
@@ -734,6 +781,13 @@ interface BoardLayoutQueries {
         maxLength: Int,
         anchor1: String?,
         anchor2: String?,
+    ): List<RelayClimbCandidate>
+    /** FEAT-044: the same for climbs the app stored itself, own drafts and
+     *  community climbs, whose frames are in the compact form. */
+    fun findCompactClimbCandidates(
+        boardBrand: String,
+        layoutId: Int,
+        placements: Set<Int>,
     ): List<RelayClimbCandidate>
     /** FEAT-044: creates the expression index the candidate query needs, if it
      *  does not exist yet (~12 s over the full catalogue, once). Returns false
@@ -1633,10 +1687,10 @@ interface BoardRepository :
 
 /**
  * Spelling-blind climb lookup: every spelling the catalogue is known to store
- * ([ClimbUuid.spellings]) on the uuid index, then the normalized scan for
- * anything else. Call sites used to hand-roll a ladder of case and hyphenation
- * variants, each covering a different subset, so the same climb could open on
- * the detail screen and be missing from the session queue.
+ * ([ClimbUuid.spellings]) on the uuid index. Call sites used to hand-roll a
+ * ladder of case and hyphenation variants, each covering a different subset, so
+ * the same climb could open on the detail screen and be missing from the
+ * session queue.
  *
  * Deliberately an extension, not a member with a default body: mockk mocks
  * interface defaults too, so a member would return null in every test that
@@ -1644,30 +1698,13 @@ interface BoardRepository :
  */
 fun BoardRepository.getClimbByUuidAnySpelling(uuid: String, angle: Int): ClimbWithStats? =
     ClimbUuid.spellings(uuid).firstNotNullOfOrNull { getClimbByUuid(it, angle) }
-        ?: getClimbByUuidNormalized(uuid, angle)
 
 /**
- * [getClimbByUuidAnySpelling] for many (uuid, angle) keys: the indexed spellings
- * per key, then one normalized scan for all the misses together instead of a scan
- * per miss. A climb the catalogue lacks always misses, and a logbook can hold
- * hundreds of them (boards whose catalogue is not downloaded, deleted climbs).
- * Keys that resolve to nothing are absent from the result.
+ * [getClimbByUuidAnySpelling] for many (uuid, angle) keys. Keys that resolve to
+ * nothing are absent from the result.
  */
 fun BoardRepository.getClimbsByUuidAnySpelling(
     keys: Collection<Pair<String, Int>>,
-): Map<Pair<String, Int>, ClimbWithStats> {
-    val found = HashMap<Pair<String, Int>, ClimbWithStats>(keys.size)
-    val misses = ArrayList<Pair<String, Int>>()
-    for (key in keys) {
-        val hit = ClimbUuid.spellings(key.first).firstNotNullOfOrNull { getClimbByUuid(it, key.second) }
-        if (hit != null) found[key] = hit else misses += key
-    }
-    if (misses.isEmpty()) return found
-    val stored = findClimbUuidsByNormKeys(misses.mapTo(HashSet()) { ClimbUuid.normKey(it.first) })
-        .associateBy { ClimbUuid.normKey(it) }
-    for (key in misses) {
-        val uuid = stored[ClimbUuid.normKey(key.first)] ?: continue
-        getClimbByUuid(uuid, key.second)?.let { found[key] = it }
-    }
-    return found
+): Map<Pair<String, Int>, ClimbWithStats> = buildMap {
+    for (key in keys) getClimbByUuidAnySpelling(key.first, key.second)?.let { put(key, it) }
 }

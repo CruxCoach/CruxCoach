@@ -24,6 +24,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cruxcoach.android.R
 import com.cruxcoach.android.data.BoardConstants
 import com.cruxcoach.android.ui.board.ZoomableBoardPreview
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.common.LocateResult
 import com.cruxcoach.android.ui.common.distanceLabel
 import com.cruxcoach.android.ui.common.locateFailureText
@@ -153,6 +154,8 @@ internal fun GymBoardSearchSheet(
             title = {
                 Text(stringResource(R.string.feat007_gym_search_title), fontWeight = FontWeight.Bold)
             },
+            textScrolls = false,
+            searching = s.query.isNotEmpty(),
             text = {
                 // Single scroll container for the whole dialog body (search
                 // field scrolls with content) — same pattern as
@@ -163,27 +166,31 @@ internal fun GymBoardSearchSheet(
                         .heightIn(max = 460.dp)
                         .verticalScroll(rememberScrollState())
                 ) {
-                    NearbyButton(
-                        locating = locateMe.locating,
-                        onClick = {
-                            nearbyAsked = true
-                            locateFailure = null
-                            locateMe.locate()
-                        },
-                    )
-                    if (nearbyAsked && locateMe.slow) {
-                        StillLookingNote(onCancel = locateMe::cancel)
+                    // The other way to a gym, while nothing is typed: above the keyboard it left no room for what the
+                    // search finds. A lookup someone asked for stays in sight until it has an answer.
+                    if (s.query.isEmpty() || locateFailure != null || (nearbyAsked && locateMe.locating)) {
+                        NearbyButton(
+                            locating = locateMe.locating,
+                            onClick = {
+                                nearbyAsked = true
+                                locateFailure = null
+                                locateMe.locate()
+                            },
+                        )
+                        if (nearbyAsked && locateMe.slow) {
+                            StillLookingNote(onCancel = locateMe::cancel)
+                        }
+                        locateFailure?.let { failure ->
+                            LocateFailureNote(failure) { locateFailure = null; locateMe.openFix(failure) }
+                        }
+                        Spacer(Modifier.height(10.dp))
                     }
-                    locateFailure?.let { failure ->
-                        LocateFailureNote(failure) { locateFailure = null; locateMe.openFix(failure) }
-                    }
-                    Spacer(Modifier.height(10.dp))
                     OutlinedTextField(
                         value = s.query,
                         onValueChange = vm::onQueryChange,
                         label = { Text(stringResource(R.string.feat007_gym_search_field)) },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().testTag("gym_search_field"),
                     )
                     Spacer(Modifier.height(16.dp))
 

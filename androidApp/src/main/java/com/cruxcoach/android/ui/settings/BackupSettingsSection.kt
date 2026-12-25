@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -21,13 +20,25 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.cruxcoach.android.R
 import com.cruxcoach.android.data.SyncInterval
 import com.cruxcoach.android.nostr.backup.BackupInfo
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.common.BackupKeyWarningCard
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.Locale
+
+/** The last backup's time, short and in the language on screen: "16.11.26, 20:40", "11/16/26, 8:40 PM". */
+internal fun backupTimeLabel(epochSeconds: Long, locale: Locale, zone: ZoneId = ZoneId.systemDefault()): String =
+    Instant.ofEpochSecond(epochSeconds).atZone(zone)
+        .format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT).withLocale(locale))
 
 @Composable
 internal fun BackupSettingsSection(
@@ -55,16 +66,19 @@ internal fun BackupSettingsSection(
         // backupEnabled, so the user never has to infer state from
         // "the section went blank after I clicked delete". Covers
         // every combination of (hasKey × enabled × hasLastSync).
+        val lastBackup = state.lastBackupAt?.let {
+            backupTimeLabel(it, LocalConfiguration.current.locales[0])
+        }
         val statusText = when {
             !state.hasNostrKey -> stringResource(R.string.settings_backup_status_no_key)
-            !state.backupEnabled && state.lastBackupIso == null ->
+            !state.backupEnabled && lastBackup == null ->
                 stringResource(R.string.settings_backup_status_disabled_no_history)
-            !state.backupEnabled && state.lastBackupIso != null ->
-                stringResource(R.string.settings_backup_status_disabled_with_history, state.lastBackupIso!!)
-            state.backupEnabled && state.lastBackupIso == null ->
+            !state.backupEnabled && lastBackup != null ->
+                stringResource(R.string.settings_backup_status_disabled_with_history, lastBackup)
+            state.backupEnabled && lastBackup == null ->
                 stringResource(R.string.settings_backup_status_enabled_no_backup)
             else ->
-                stringResource(R.string.settings_backup_status_enabled_with_backup, state.lastBackupIso!!)
+                stringResource(R.string.settings_backup_status_enabled_with_backup, lastBackup.orEmpty())
         }
         Text(
             statusText,
@@ -220,6 +234,7 @@ internal fun DeleteRemoteBackupsDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.settings_backup_delete_remote_dialog_title)) },
+        textScrolls = false,
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(stringResource(R.string.settings_backup_delete_remote_dialog_body))
@@ -253,6 +268,7 @@ internal fun BackupRestoreDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.settings_backup_restore_dialog_title)) },
+        textScrolls = false,
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(

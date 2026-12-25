@@ -1,18 +1,22 @@
 package com.cruxcoach.android.ui.training.workout
 
 import android.content.res.Resources
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import com.cruxcoach.android.R
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.training.formatNumber
 import com.cruxcoach.android.ui.training.routineName
 import com.cruxcoach.android.ui.training.weightTextOfTotal
+import com.cruxcoach.athlete.catalog.ExerciseCatalog
 import com.cruxcoach.athlete.catalog.ExerciseDefinition
 import com.cruxcoach.athlete.catalog.LoadMode
 import com.cruxcoach.athlete.logic.BuiltinRoutines
@@ -42,13 +46,18 @@ internal fun NothingDoneDialog(onKeep: () -> Unit, onDiscard: () -> Unit) {
 
 // ── Text helpers shared with the summary and history ────────────────
 
-/** Built-in routines are stored by key; show their localized name. */
+/**
+ * Built-in routines are stored by key; show their localized name. A title the app gave itself is stored as text and
+ * shown in the app's language of today ([StoredTitles]); [catalog] finds the names of single exercises.
+ */
 @Composable
-internal fun workoutTitle(workout: Workout): String {
+internal fun workoutTitle(workout: Workout, catalog: ExerciseCatalog = ExerciseCatalog.EMPTY): String {
+    val context = LocalContext.current
+    val configuration = LocalConfiguration.current
     val builtin = workout.routineId?.takeIf { it.startsWith("builtin:") }?.removePrefix("builtin:")?.let { BuiltinRoutines.byKey(it) }
     return when {
         builtin != null -> routineName(builtin)
-        !workout.title.isNullOrBlank() -> workout.title!!
+        !workout.title.isNullOrBlank() -> remember(workout.title, configuration, catalog) { StoredTitles.inAppLanguage(context, workout.title!!, catalog) }
         else -> stringResource(R.string.trw_workout_default)
     }
 }

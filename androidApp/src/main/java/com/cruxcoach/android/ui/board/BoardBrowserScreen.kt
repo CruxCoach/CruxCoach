@@ -74,6 +74,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import com.cruxcoach.android.ui.onboarding.*
 import com.cruxcoach.android.R
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.util.PerfLogger
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -216,6 +217,7 @@ fun BoardBrowserScreen(
     if (showBleSheet) {
         BleConnectionSheet(
             onDismiss = { showBleSheet = false; if (tour.step() == TourStep.CONNECT) tour.move(TourStep.ANGLE) },
+            offerRememberedSetup = true,
             onNavigateToClimb = { uuid, angle ->
                 viewModel.climbNavState.climbUuids = listOf(uuid)
                 viewModel.climbNavState.angle = angle
@@ -404,7 +406,8 @@ fun BoardBrowserScreen(
         else -> R.string.tour_spotlight_catalogue
     }
     TourHost(tourTargets, tourTarget, tourMessage, { tour.move(TourStep.DONE) },
-        visible = browserFilled && !isMenuOpen && !showBleSheet && !showAngleSheet && !showBoardPicker && !showGymSearch) {
+        visible = browserFilled && !isMenuOpen && !showBleSheet && !showAngleSheet && !showBoardPicker && !showGymSearch,
+        onNext = tour.stepAfterHint(tourStep)?.let { next -> { tour.move(next) } }) {
     Box(modifier = Modifier.fillMaxSize()) {
     Column(modifier = Modifier.fillMaxSize()) {
         BoardBrowserHeader(
@@ -605,6 +608,17 @@ fun BoardBrowserScreen(
             }
 
 
+            // The plus of the climb page is on: only climbs that fit beside the lit ones.
+            state.wallFit?.let { fit ->
+                androidx.compose.material3.FilterChip(
+                    selected = fit.on,
+                    onClick = viewModel::toggleWallFit,
+                    label = { Text(stringResource(R.string.wall_fits_filter)) },
+                    leadingIcon = fit.color?.let { color -> { QuantumColourPip(color, 14.dp) } },
+                    modifier = Modifier.padding(horizontal = 16.dp).testTag("board_wall_fit_chip"),
+                )
+            }
+
             // Search bar + Holds button — hidden until user taps the FAB overlay
             if (searchVisible) {
                 Row(
@@ -714,6 +728,19 @@ fun BoardBrowserScreen(
                         ) {
                             Text(stringResource(R.string.board_browser_empty_change_board))
                         }
+                    } else if (state.wallFit?.on == true) {
+                        Text(
+                            text = stringResource(R.string.wall_fits_none),
+                            style = MaterialTheme.typography.titleMedium,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        OutlinedButton(
+                            onClick = viewModel::toggleWallFit,
+                            modifier = Modifier.testTag("board_empty_wall_fit_off")
+                        ) {
+                            Text(stringResource(R.string.wall_fits_show_all))
+                        }
                     } else {
                         Text(
                             text = stringResource(R.string.board_browser_empty_no_results),
@@ -808,6 +835,7 @@ fun BoardBrowserScreen(
                     )
                 }
 
+                Box {
                 LazyColumn(
                     state = listState,
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
@@ -855,54 +883,72 @@ fun BoardBrowserScreen(
                         }
                     }
                 }
+                // The list below is still that of the search before.
+                if (state.isUpdating) {
+                    LinearProgressIndicator(
+                        color = OrangeAccent,
+                        modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter).testTag("board_list_updating"),
+                    )
+                }
+                }
             }
         }
     }
         // Floating action stack: Search (bottom) + Create-climb (top).
         if (state.hasBoardData) {
-            androidx.compose.foundation.layout.Column(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                horizontalAlignment = Alignment.End,
-            ) {
-                // Climb authoring is supported for every interactive board:
-                // Kilter (also mirrors to the user's own Kilter account),
-                // MoonBoard, and the Aurora family (Tension / Grasshopper /
-                // Decoy / So iLL / Touchstone) — the latter all publish to the
-                // CruxCoach community only. The editor resolves the brand from
-                // the active board and threads it into the draft-insert +
-                // publish paths, so each climb stays on its own board. Only the
-                // info-layer brands (aurora, 12climb, map-only) lack authoring,
-                // and they never reach the browser, so no extra gate is needed.
-                FloatingActionButton(
-                    onClick = onNavigateToClimbCreator,
-                    containerColor = OrangeAccent,
-                    contentColor = CruxCoachDesign.colors.onBrandAccent,
-                    modifier = Modifier.testTag("board_create_fab")
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = stringResource(R.string.climb_creator_open))
-                }
-                FloatingActionButton(
-                    onClick = {
-                        // Closing is labelled "clear search": a hidden field must not keep filtering.
-                        if (searchVisible && state.filter.searchQuery.isNotEmpty()) viewModel.updateSearchQuery("")
-                        searchVisible = !searchVisible
-                    },
-                    containerColor = OrangeAccent,
-                    contentColor = CruxCoachDesign.colors.onBrandAccent,
-                    modifier = Modifier.testTag("board_search_fab")
-                ) {
-                    Icon(
-                        if (searchVisible) Icons.Default.Clear else Icons.Default.Search,
-                        contentDescription = stringResource(
-                            if (searchVisible) R.string.cd_clear_search else R.string.board_browser_search_hint
-                        )
-                    )
-                }
-            }
+            BrowserButtons(
+                searchVisible = searchVisible,
+                onCreate = onNavigateToClimbCreator,
+                onSearch = {
+                    // Closing is labelled "clear search": a hidden field must not keep filtering.
+                    if (searchVisible && state.filter.searchQuery.isNotEmpty()) viewModel.updateSearchQuery("")
+                    searchVisible = !searchVisible
+                },
+                modifier = Modifier.align(Alignment.BottomEnd),
+            )
         }
     }
     } // TourHost
+}
+
+/** The two round buttons over the list. Gone while the keyboard is open: they lay on what a search had found. */
+@Composable
+internal fun BrowserButtons(searchVisible: Boolean, onCreate: () -> Unit, onSearch: () -> Unit, modifier: Modifier = Modifier) {
+    if (com.cruxcoach.android.ui.common.keyboardOpen()) return
+    androidx.compose.foundation.layout.Column(
+        modifier = modifier.padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalAlignment = Alignment.End,
+    ) {
+        // Climb authoring is supported for every interactive board:
+        // Kilter (also mirrors to the user's own Kilter account),
+        // MoonBoard, and the Aurora family (Tension / Grasshopper /
+        // Decoy / So iLL / Touchstone) — the latter all publish to the
+        // CruxCoach community only. The editor resolves the brand from
+        // the active board and threads it into the draft-insert +
+        // publish paths, so each climb stays on its own board. Only the
+        // info-layer brands (aurora, 12climb, map-only) lack authoring,
+        // and they never reach the browser, so no extra gate is needed.
+        FloatingActionButton(
+            onClick = onCreate,
+            containerColor = OrangeAccent,
+            contentColor = CruxCoachDesign.colors.onBrandAccent,
+            modifier = Modifier.testTag("board_create_fab")
+        ) {
+            Icon(Icons.Default.Add, contentDescription = stringResource(R.string.climb_creator_open))
+        }
+        FloatingActionButton(
+            onClick = onSearch,
+            containerColor = OrangeAccent,
+            contentColor = CruxCoachDesign.colors.onBrandAccent,
+            modifier = Modifier.testTag("board_search_fab")
+        ) {
+            Icon(
+                if (searchVisible) Icons.Default.Clear else Icons.Default.Search,
+                contentDescription = stringResource(
+                    if (searchVisible) R.string.cd_clear_search else R.string.board_browser_search_hint
+                )
+            )
+        }
+    }
 }

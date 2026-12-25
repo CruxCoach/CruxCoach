@@ -58,7 +58,7 @@ class HsmHoldSetFilterTest {
         driver = JdbcSqliteDriver("jdbc:sqlite:${dbFile.absolutePath}")
         BoardDatabase.Schema.create(driver)
         db = BoardDatabase(driver, climbsAdapter = Climbs.Adapter(framesAdapter = framesAdapter))
-        repo = BoardRepositoryImpl(db)
+        repo = BoardRepositoryImpl(db, driver)
 
         // board_images fixture (set universe of layout 8 = {26, 27}).
         repo.upsertBoardImage(1L, sizeA.toLong(), layoutId.toLong(), 26L, "a-26.png")

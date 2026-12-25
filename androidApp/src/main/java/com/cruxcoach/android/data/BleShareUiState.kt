@@ -124,6 +124,7 @@ data class OwnSessionState(
 /** The climb actually projected on the wall while the queue expects another. */
 data class BoardMismatch(
     val climbUuid: String,
+    val angle: Int,
     val name: String?,
     val grade: String?,
 )

@@ -1,6 +1,12 @@
 package com.cruxcoach.android.ble
 
+import android.util.Log
+import com.cruxcoach.android.data.UserPreferences
+import com.cruxcoach.android.data.toRemembered
 import com.cruxcoach.domain.board.BoardBrand
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 /** The board the app sends to: brand plus the layout and size its LED map comes from. */
 internal data class ActiveBoardSelection(
@@ -31,6 +37,9 @@ internal data class ActiveBoardSelection(
  * stays and is bound to the corrected size. The board picker saves it only
  * after the check has closed, so the confirmation is kept with the link
  * ([BoardBleConnection.sizeConfirmedOnBoard]), not read from the open check.
+ * The same holds for a layout and size used on the connected board before and
+ * accepted again in the connection sheet
+ * ([BoardBleConnection.setupAcceptedForBoard]).
  */
 internal class BoardSwitchLinkPolicy {
     private var bound: ActiveBoardSelection? = null
@@ -50,6 +59,8 @@ internal class BoardSwitchLinkPolicy {
      * @param sizeConfirmedOnBoard the board, layout and size the board-size check confirmed on
      *   the connected board during this link. Only that very size keeps the link: one picked by
      *   hand was never lit, and its LED map may be wrong for the board.
+     * @param setupAcceptedForBoard what the climber used on the connected board before and just
+     *   accepted for it again. Unlike a confirmed size it may change the layout.
      * @return true when the link must be released because the user switched boards.
      */
     fun onSelectionChanged(
@@ -57,6 +68,7 @@ internal class BoardSwitchLinkPolicy {
         connectedBrand: BoardBrand?,
         onboarded: Boolean,
         sizeConfirmedOnBoard: ActiveBoardSelection? = null,
+        setupAcceptedForBoard: ActiveBoardSelection? = null,
     ): Boolean {
         val previous = bound ?: return false
         if (selection == previous) return false
@@ -65,8 +77,42 @@ internal class BoardSwitchLinkPolicy {
             bound = selection
             return false
         }
+        if (selection.brand == connectedBrand && selection == setupAcceptedForBoard) {
+            bound = selection
+            return false
+        }
         if (boundToLink) return true
         bound = selection
         return false
+    }
+}
+
+/** Runs [BoardSwitchLinkPolicy] on the app's one link. Call on Main: disconnect() drives the GATT. */
+internal suspend fun releaseLinkOnBoardSwitch(connection: BoardBleConnection, userPreferences: UserPreferences) {
+    val policy = BoardSwitchLinkPolicy()
+    var linkWasUp = false
+    val linkUp = connection.connectionState
+        .map { it == ConnectionState.CONNECTED || it == ConnectionState.SENDING }
+        .distinctUntilChanged()
+    combine(userPreferences.activeBoardSelection, linkUp) { board, up -> board to up }.collect { (board, up) ->
+        val connectedBrand = connection.connectedBoardBrand.value
+        when {
+            up && !linkWasUp ->
+                policy.onLinkUp(board, connectedBrand, userPreferences.isOnboardingCompleted())
+            !up && linkWasUp -> policy.onLinkDown()
+            up && policy.onSelectionChanged(
+                board, connectedBrand, userPreferences.isOnboardingCompleted(),
+                sizeConfirmedOnBoard = connection.sizeConfirmedOnBoard,
+                setupAcceptedForBoard = connection.setupAcceptedForBoard,
+            ) -> {
+                Log.i("BoardSwitchLinkPolicy", "Active board switched to $board while connected — releasing the link")
+                val released = connection.connectedBoardDescriptor.value
+                connection.disconnect()
+                if (released != null && !released.isCruxRelay && released.boardBrand == board.brand) {
+                    userPreferences.noteRememberedBoardSetupChanged(released.toRemembered())
+                }
+            }
+        }
+        linkWasUp = up
     }
 }

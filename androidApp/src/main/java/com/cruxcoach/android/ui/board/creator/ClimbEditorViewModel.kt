@@ -4,8 +4,11 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.cruxcoach.android.ble.BoardBleConnection
+import com.cruxcoach.android.ble.WallContent
 import com.cruxcoach.android.community.ClimbCreatorRepository
 import com.cruxcoach.android.community.EditorAutosave
+import com.cruxcoach.android.community.nothingSet
+import com.cruxcoach.android.community.sameClimbAs
 import com.cruxcoach.android.data.LedHoldColors
 import com.cruxcoach.android.data.UserPreferences
 import com.cruxcoach.data.repository.BoardImage
@@ -35,6 +38,9 @@ import javax.inject.Inject
 
 private const val TAG = "ClimbEditor"
 
+/** Under which [SavedEditor] is kept. */
+private const val SAVED_EDITOR = "unsaved_editor"
+
 /**
  * Pure UI state — board topology + editor draft + transient flags.
  * `boardSize` and `placements` are loaded once on init; `editor` is
@@ -46,6 +52,9 @@ data class ClimbEditorUiState(
      *  the brand split (`editor.boardBrand`) and the MoonBoard renderer's
      *  variant lookup (`rememberMoonBoardAsset(layoutId)`). */
     val layoutId: Long = 1L,
+    /** With [layoutId] and the editor's brand: the wall this editor opened on. Saving and publishing use these,
+     *  never the active board, which can be another one by then. */
+    val productSizeId: Int? = null,
     /** Selectable publish angles for the active board, resolved data-driven in
      *  [loadBoardData]: MoonBoard → the variant's fixed configs; every other
      *  brand → the board's real angle set (DISTINCT climb_stats.angle, incl.
@@ -59,6 +68,8 @@ data class ClimbEditorUiState(
     val placements: Map<Int, BoardPlacement> = emptyMap(),
     val boardImages: List<BoardImage> = emptyList(),
     val placementToLed: Map<Int, Int> = emptyMap(),
+    /** The board's own LED colours by role; empty when its catalogue brings none. */
+    val boardRoleColors: Map<Int, Int> = emptyMap(),
     val editor: ClimbEditorState = ClimbEditorState(),
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
@@ -67,6 +78,8 @@ data class ClimbEditorUiState(
     val duplicateIsOwn: Boolean = false,           // duplicateOf is the user's own climb → offer to update it
     val pendingPublishConfirm: Boolean = false,    // dup-warn dialog gate
     val isPublishing: Boolean = false,
+    /** A draft save is in flight. It can wait minutes for a catalogue import, so the buttons stay off until it is through. */
+    val isSavingDraft: Boolean = false,
     val publishedUuid: String? = null,             // success terminal — UI navigates back
     /** Set true after a successful publish that didn't reach Kilter
      *  because the user has no connection. The screen reads it once,
@@ -133,11 +146,42 @@ data class ClimbEditorUiState(
     /** True when the editor is editing an already-published climb (came
      *  in via `editUuid`). In that case "Save as draft" is hidden — a
      *  published climb is not a draft, and re-saving it as one would
-     *  create UX ambiguity ("did my edits go live?"). Fork mode stays
-     *  false because forking creates a fresh climb that *can* be
-     *  parked as a draft. */
+     *  create UX ambiguity ("did my edits go live?"). False for an own
+     *  draft opened the same way, and in fork mode, because forking
+     *  creates a fresh climb that *can* be parked as a draft. */
     val isEditingExisting: Boolean = false,
-)
+    /** What is set here also goes into the autosave, which brings it back the
+     *  next time. False for a climb opened with "Edit climb": the board's one
+     *  slot may hold another, unfinished climb. Leaving asks there instead. */
+    val autosaved: Boolean = true,
+    /** The climb as it is without this editor: the stored one (also while its
+     *  save still runs), or what a remix starts from. Null for a new climb. */
+    val original: ClimbEditorState? = null,
+    /** Asked before unsaved changes are dropped or replaced. */
+    val question: EditorQuestion? = null,
+    /** [EditorQuestion.Leave] is answered: the screen goes back. */
+    val leave: Boolean = false,
+) {
+    /** Something here is not stored. A new climb counts from its first hold. */
+    val unsaved: Boolean
+        get() = if (original == null) editor.selectedHolds.isNotEmpty() else !editor.sameClimbAs(original)
+
+    val asksBeforeLeaving: Boolean get() = !autosaved && unsaved
+
+    /** Changing the board closes the editor: not before the edited climb is saved or given up. */
+    val holdsBoard: Boolean get() = !autosaved && (unsaved || isSavingDraft || isPublishing)
+}
+
+/** What the user wants to do while the editor holds unsaved changes. */
+sealed interface EditorQuestion {
+    data object Leave : EditorQuestion
+
+    /** Another board was connected and could become the active one, see [ClimbEditorUiState.holdsBoard]. */
+    data object ChangeBoard : EditorQuestion
+
+    /** Another climb takes the editor: a draft from the list, or a remix of [climb]. */
+    data class Open(val climb: CommunityClimbRow, val remix: Boolean) : EditorQuestion
+}
 
 /** Pure, testable resolution of the creator's selectable publish angles
  *  (FEAT-033). The VM does the IO (the brand-scoped DISTINCT climb_stats.angle
@@ -179,8 +223,9 @@ class ClimbEditorViewModel @Inject constructor(
     private val userPreferences: UserPreferences,
     private val bleConnection: BoardBleConnection,
     private val autosave: EditorAutosave,
+    private val saves: com.cruxcoach.android.community.EditorSaves,
     private val savedStateHandle: androidx.lifecycle.SavedStateHandle,
-    private val nostrSigner: com.cruxcoach.android.nostr.NostrSigner,
+    private val nostrSigner: com.cruxcoach.android.nostr.NostrIdentity,
     private val nostrProfileManager: com.cruxcoach.android.payment.NostrProfileManager,
     private val climbNavState: com.cruxcoach.android.ui.navigation.ClimbNavigationState,
     /** Read-only access to surface a "publish waits for sync" snackbar
@@ -199,9 +244,25 @@ class ClimbEditorViewModel @Inject constructor(
 
     /** Debounced autosave job — restarted on every editor mutation. */
     private var autosaveJob: kotlinx.coroutines.Job? = null
+    /** Newer than the autosave; written in [onCleared] if the debounce did not get to it. */
+    private var autosavePending: ClimbEditorState? = null
+    /** Counts the climbs this editor held: a save that ends after "Clear" or after another draft was loaded
+     *  must not attach its draft to the new one, or the next save would replace the first climb. */
+    private var climbSession = 0
     /** Exact-board key (brand_layout_size) the autosave reads/writes/clears
      *  under, so each board keeps its own in-flight draft. Set in loadBoardData. */
     private var autosaveBoardKey: String = ""
+    /** Under which [saves] keeps track of a write: the slot this climb is autosaved in. An edited climb is in none,
+     *  and must not be taken for the unfinished one that is. */
+    private val writeKey: String get() = if (_state.value.autosaved) autosaveBoardKey else "${autosaveBoardKey}_edit"
+    /** The board's angle when the editor opened, before an autosaved climb brought its own. */
+    private var openingAngle: Int? = null
+    /** What this editor held when Android ended the app in the background; null once it is back on screen. */
+    private var resumable: SavedEditor? = SavedEditor.from(savedStateHandle[SAVED_EDITOR])
+    /** The save or publish under way: what is stored until it is done. */
+    private var write: Write? = null
+
+    private class Write(val session: Int, val before: ClimbEditorState?, val climb: ClimbEditorState)
     /** Session-scoped counter of consecutive autosave write failures.
      *  Drives a future user-visible "autosave is broken — save manually"
      *  Snackbar; for now it lives in the log line for triage. */
@@ -211,6 +272,7 @@ class ClimbEditorViewModel @Inject constructor(
     private var heatmapJob: kotlinx.coroutines.Job? = null
 
     init {
+        savedStateHandle.setSavedStateProvider(SAVED_EDITOR) { toSave()?.toBundle() ?: android.os.Bundle() }
         viewModelScope.launch {
             // Without try/catch here a SQLite/DataStore read failure would
             // leave isLoading=true forever and the screen would show an
@@ -220,6 +282,7 @@ class ClimbEditorViewModel @Inject constructor(
             try {
                 loadBoardData()
                 handleNavigationArgs()
+                resumable = null
             } catch (e: Exception) {
                 Log.w(TAG, "ClimbEditor init load failed", e)
                 _state.update {
@@ -270,6 +333,7 @@ class ClimbEditorViewModel @Inject constructor(
         val editUuid: String? = normalize(savedStateHandle["editUuid"])
         val forkUuid: String? = normalize(savedStateHandle["forkUuid"])
         Log.i(TAG, "handleNavigationArgs: editUuid=$editUuid forkUuid=$forkUuid")
+        openingAngle = _state.value.editor.angle
         // getMyClimbs filters on `created_by_pubkey = :pubkey`. Pre-fix
         // we passed the literal sentinel "__none__" — `getMyClimbs` then
         // matched zero rows and we silently fell through to
@@ -281,6 +345,8 @@ class ClimbEditorViewModel @Inject constructor(
         // active pubkey lazily; null only happens during a signer-init
         // race + then both queries no-op cleanly.
         val ownPubkey = runCatching { nostrSigner.getPublicKeyHex() }.getOrNull()
+        if (editUuid != null) _state.update { it.copy(autosaved = false) }
+        if (resume()) return
         if (editUuid != null) {
             // Kilter-immutability gate: a climb that was successfully
             // mirrored to Kilter ('synced') OR whose update Kilter
@@ -337,7 +403,11 @@ class ClimbEditorViewModel @Inject constructor(
                         )
                     }
             }
-            if (source != null) seedFromFork(source)
+            if (source != null) {
+                // The remix would take the place of an unfinished climb: show that one and ask.
+                restoreAutosave()
+                open(EditorQuestion.Open(source, remix = true))
+            }
         }
         // Auto-restore the last autosave — only when the editor opens
         // *fresh* (no fork/edit seed). Pre-fix the only guard was
@@ -350,27 +420,7 @@ class ClimbEditorViewModel @Inject constructor(
         // explicitly to edit/remix something, the autosave never wins.
         // The drafts-drawer load path uses [loadDraft] directly which
         // doesn't go through this method, so it's also unaffected.
-        if (editUuid == null && forkUuid == null) {
-            // The autosave slot is keyed to the EXACT active board
-            // (autosaveBoardKey, set in loadBoardData), so a loaded snapshot
-            // already belongs to this board — no brand guard needed. Merge only
-            // the draft CONTENT into the current editor; never replace it
-            // wholesale, or the brand/topology loadBoardData set would be
-            // clobbered (the snapshot carries no brand → would default to Kilter
-            // and pour the wrong hold-id space into a Tension/MoonBoard editor).
-            val snapshot = withContext(Dispatchers.IO) { autosave.load(autosaveBoardKey) }
-            if (snapshot != null && _state.value.editor.selectedHolds.isEmpty()) {
-                applyEditor(
-                    _state.value.editor.copy(
-                        selectedHolds = snapshot.state.selectedHolds,
-                        name = snapshot.state.name,
-                        description = snapshot.state.description,
-                        setterGradeId = snapshot.state.setterGradeId,
-                        angle = snapshot.state.angle ?: _state.value.editor.angle,
-                    )
-                )
-            }
-        }
+        if (editUuid == null && forkUuid == null) restoreAutosave()
         // Seed validationIssues against whatever final state we landed
         // on (empty editor, fork, edit, or restored autosave). Without
         // this, the publish-ready banner shows the "Valid" checkmark on
@@ -389,6 +439,124 @@ class ClimbEditorViewModel @Inject constructor(
         }
     }
 
+    private suspend fun restoreAutosave() {
+        // The autosave slot is keyed to the EXACT active board
+        // (autosaveBoardKey, set in loadBoardData), so a loaded snapshot
+        // already belongs to this board — no brand guard needed. Merge only
+        // the draft CONTENT into the current editor; never replace it
+        // wholesale, or the brand/topology loadBoardData set would be
+        // clobbered (the snapshot carries no brand → would default to Kilter
+        // and pour the wrong hold-id space into a Tension/MoonBoard editor).
+        val snapshot = withContext(Dispatchers.IO) { autosave.load(autosaveBoardKey) }
+        if (snapshot != null && _state.value.editor.selectedHolds.isEmpty()) {
+            applyEditor(
+                _state.value.editor.copy(
+                    selectedHolds = snapshot.state.selectedHolds,
+                    name = snapshot.state.name,
+                    description = snapshot.state.description,
+                    setterGradeId = snapshot.state.setterGradeId,
+                    angle = snapshot.state.angle ?: _state.value.editor.angle,
+                )
+            )
+            // Saved, then closed while the save still waits for a catalogue: go on with that same climb.
+            saves.uuidOfWaiting(snapshot.state, autosaveBoardKey)?.let { uuid ->
+                _state.update { it.copy(loadedDraftUuid = uuid, original = it.editor) }
+            }
+        }
+    }
+
+    // ── Ended in the background ─────────────────────────────────
+
+    /** Asked for whenever the app goes to the background. Null when nothing would be lost. */
+    private fun toSave(): SavedEditor? {
+        resumable?.let { return it } // Ended again before it was back on screen.
+        val s = _state.value
+        val running = write?.takeIf { it.session == climbSession }
+        // The autosave brings a new climb back, but not which draft it is.
+        val draftInSlot = s.autosaved && s.loadedDraftUuid != null
+        if (s.leave || s.publishedUuid != null || !(s.unsaved || running != null || draftInSlot)) return null
+        return SavedEditor(
+            climb = s.editor,
+            original = if (running != null) running.before else s.original,
+            writing = running?.climb,
+            uuid = s.loadedDraftUuid,
+            newUuid = running?.let { saves.uuidOfWaiting(it.climb, writeKey) },
+            published = s.isEditingExisting,
+            brand = s.editor.boardBrand,
+            layoutId = s.layoutId.toInt(),
+            sizeId = s.productSizeId ?: return null,
+        )
+    }
+
+    /** Goes on where Android ended the app. False when there is nothing left to go on with. */
+    private suspend fun resume(): Boolean {
+        val saved = resumable ?: return false
+        val brand = _state.value.editor.boardBrand
+        fun ClimbEditorState.onThisBoard() = copy(boardBrand = brand, activeBrush = defaultBrushFor(brand))
+        val climb = saved.climb.onThisBoard()
+        if (_state.value.autosaved) {
+            // The slot was written after this was kept. Empty, the climb was saved since; or it holds another one.
+            val slot = withContext(Dispatchers.IO) { autosave.load(autosaveBoardKey) }
+            if (slot?.state?.sameClimbAs(climb) != true) return false
+        }
+        // Only the screen was ended, not the app: the save still runs and gets to its end.
+        saves.uuidOfWaiting(climb, writeKey)?.let { uuid ->
+            replaceEditor(climb, uuid, saved.published)
+            return true
+        }
+        val stored = (saved.uuid ?: saved.newUuid)?.let { storedClimb(it) }
+        if (stored != null && stored.climb.sameClimbAs(climb)) {
+            // The save got through after all. An edited climb opens as it always does.
+            if (!_state.value.autosaved) return false
+            autosave.clear(autosaveBoardKey)
+            replaceEditor(stored.climb, stored.uuid, stored.published)
+            return true
+        }
+        if (stored == null && saved.uuid == null) {
+            replaceEditor(climb, uuid = null, original = saved.original?.onThisBoard()) // Never saved.
+        } else if (
+            stored != null && !stored.closed &&
+            listOfNotNull(saved.original, saved.writing).any { it.sameClimbAs(stored.climb) }
+        ) {
+            replaceEditor(climb, stored.uuid, stored.published, original = stored.climb)
+        } else {
+            // Changed, deleted or closed for edits meanwhile: that climb stays as it is, this one goes on as a new one.
+            replaceEditor(climb, uuid = null, original = null)
+            _state.update {
+                it.copy(infoMessage = appContext.getString(com.cruxcoach.android.R.string.climb_creator_resumed_as_new))
+            }
+        }
+        return true
+    }
+
+    /** A climb in the database. [closed]: its copy at Kilter takes no more changes, see [handleNavigationArgs]. */
+    private class Stored(val climb: ClimbEditorState, val uuid: String, val published: Boolean, val closed: Boolean)
+
+    /** The climb as it is in the database now, null when it is gone. */
+    private suspend fun storedClimb(uuid: String): Stored? = withContext(Dispatchers.IO) {
+        val row = boardRepository.getClimbByUuid(uuid, openingAngle ?: 0)?.takeIf { it.syncStatus != "deleted" }
+            ?: return@withContext null
+        val stats = boardRepository.getClimbStatsForUuid(uuid)
+        val brand = _state.value.editor.boardBrand
+        Stored(
+            climb = ClimbEditorState(
+                selectedHolds = parseHoldsForBrand(row.frames, brand),
+                boardBrand = brand,
+                activeBrush = defaultBrushFor(brand),
+                name = row.name,
+                description = row.description,
+                angle = stats?.first ?: openingAngle,
+                setterGradeId = stats?.second ?: com.cruxcoach.domain.board.KilterGradeMapper.DEFAULT_SETTER_GRADE_ID,
+            ),
+            uuid = row.uuid,
+            published = !isDraft(row.syncStatus, row.nostrEventId),
+            closed = boardRepository.getKilterPublishState(uuid)?.status.let { it == "synced" || it == "diverged" },
+        )
+    }
+
+    /** Only a climb that never went out, and is not waiting to be sent again, can be saved as a draft. */
+    private fun isDraft(syncStatus: String?, nostrEventId: String?) = syncStatus == "draft" && nostrEventId == null
+
     private fun seedFromFork(source: CommunityClimbRow) {
         // Brand is fixed by the active board (set in loadBoardData, which
         // runs before nav-arg handling). Remix/Edit entry points only
@@ -405,9 +573,46 @@ class ClimbEditorViewModel @Inject constructor(
             // building the state from scratch dropped it, so every Remix
             // opened with an "angle missing" validation error the user
             // had to re-resolve by hand.
-            angle = _state.value.editor.angle,
+            angle = openingAngle,
         )
-        applyEditor(seeded)
+        // Untouched, it is not autosaved: a look at a remix leaves nothing behind.
+        replaceEditor(seeded, uuid = null)
+    }
+
+    /** Puts another climb into the editor. Only what differs from [original] counts as unsaved: changes from here on,
+     *  unless something else is given. */
+    private fun replaceEditor(
+        climb: ClimbEditorState,
+        uuid: String?,
+        published: Boolean = false,
+        original: ClimbEditorState? = climb,
+    ) {
+        undoStack.clear(); redoStack.clear()
+        climbSession++
+        // Recompute validation against the loaded snapshot. Without
+        // this, the publish-ready banner (and Save / Publish enable
+        // gates) keep whatever issues the editor had BEFORE the
+        // load — e.g. "name missing" stays even though the loaded
+        // draft has a name, until the next user edit triggers
+        // applyEditor.
+        val issues = ClimbValidation.validate(
+            climb.selectedHolds, climb.name, climb.description, climb.angle,
+            climb.setterGradeId,
+            brand = BoardBrand.fromWire(climb.boardBrand),
+        )
+        _state.update {
+            it.copy(
+                editor = climb,
+                original = original,
+                loadedDraftUuid = uuid,
+                isEditingExisting = published,
+                draftsSheetOpen = false,
+                canUndo = false,
+                canRedo = false,
+                validationIssues = issues,
+            )
+        }
+        viewModelScope.launch { syncLeds() }
     }
 
     /** Parse frames into the editor's id→role map in the brand's editor
@@ -448,35 +653,20 @@ class ClimbEditorViewModel @Inject constructor(
             setterGradeId = stats?.second
                 ?: com.cruxcoach.domain.board.KilterGradeMapper.DEFAULT_SETTER_GRADE_ID,
         )
-        undoStack.clear(); redoStack.clear()
-        val issues = ClimbValidation.validate(
-            seeded.selectedHolds, seeded.name, seeded.description, seeded.angle,
-            seeded.setterGradeId,
-            brand = BoardBrand.fromWire(seeded.boardBrand),
-        )
-        _state.update {
-            it.copy(
-                editor = seeded,
-                loadedDraftUuid = source.uuid,
-                isEditingExisting = true,
-                canUndo = false,
-                canRedo = false,
-                validationIssues = issues,
-            )
-        }
-        viewModelScope.launch { syncLeds() }
+        replaceEditor(seeded, uuid = source.uuid, published = !isDraft(source.syncStatus, source.nostrEventId))
     }
 
     private suspend fun loadBoardData() {
-        val sizeId = userPreferences.boardProductSizeId.first()
-        val layoutId = userPreferences.boardLayoutId.first()
+        // A climb brought back goes on with the board it is set on, whichever is active by now.
+        val sizeId = resumable?.sizeId ?: userPreferences.boardProductSizeId.first()
+        val layoutId = resumable?.layoutId ?: userPreferences.boardLayoutId.first()
         val layoutIdLong = layoutId.toLong()
         val defaultAngle = userPreferences.boardAngle.first()
         // Derive the brand from the stored board_brand, NOT fromLayoutId:
         // Aurora boards share layout ids with Kilter (Tension is layout 9
         // etc.), so fromLayoutId mis-resolves every Aurora board to Kilter
         // and the editor would load Kilter geometry for a Tension board.
-        val brand = BoardBrand.fromWire(userPreferences.boardBrand.first())
+        val brand = BoardBrand.fromWire(resumable?.brand ?: userPreferences.boardBrand.first())
         // Per-exact-board autosave slot (brand_layout_size). Set here, before
         // handleNavigationArgs runs the restore (init calls loadBoardData first),
         // so an in-flight draft only ever restores onto the board it started on.
@@ -505,6 +695,7 @@ class ClimbEditorViewModel @Inject constructor(
                 it.copy(
                     isLoading = false,
                     layoutId = layoutIdLong,
+                    productSizeId = sizeId,
                     angleOptions = allowed,
                     editor = it.editor.copy(
                         angle = seedAngle,
@@ -517,7 +708,7 @@ class ClimbEditorViewModel @Inject constructor(
         }
 
         val brandWire = brand.wireValue
-        val (size, placements, images, ledMap, supportedAngles) = withContext(Dispatchers.IO) {
+        val (size, placements, images, ledMap, supportedAngles, roleColors) = withContext(Dispatchers.IO) {
             val size = boardRepository.getProductSize(sizeId, brandWire)
             // Filter to set_ids actually rendered for this (brand, layout) —
             // see BoardRepository.getPlacementsForLayout for the why. Without
@@ -531,7 +722,7 @@ class ClimbEditorViewModel @Inject constructor(
             // scoped, incl. negatives) — the same source the browse angle
             // chips read. Empty only for a brand-new board with no climbs yet.
             val angles = boardRepository.getSupportedAnglesForLayout(layoutId, brandWire)
-            BoardLoad(size, placements, images, led, angles)
+            BoardLoad(size, placements, images, led, angles, boardRepository.getRoleColorMapForBrand(brandWire))
         }
         _state.update {
             val options = CreatorAnglePicker.optionsFor(brand, layoutIdLong, supportedAngles)
@@ -539,11 +730,13 @@ class ClimbEditorViewModel @Inject constructor(
             it.copy(
                 isLoading = false,
                 layoutId = layoutIdLong,
+                productSizeId = sizeId,
                 angleOptions = options,
                 boardSize = size,
                 placements = placements,
                 boardImages = images,
                 placementToLed = ledMap,
+                boardRoleColors = roleColors,
                 editor = it.editor.copy(angle = seedAngle, boardBrand = brand.wireValue),
             )
         }
@@ -555,6 +748,7 @@ class ClimbEditorViewModel @Inject constructor(
         val images: List<BoardImage>,
         val ledMap: Map<Int, Int>,
         val supportedAngles: List<Int>,
+        val roleColors: Map<Int, Int>,
     )
 
     /**
@@ -641,8 +835,9 @@ class ClimbEditorViewModel @Inject constructor(
         viewModelScope.launch { syncLeds() }
     }
 
-    /** Save as draft — always succeeds locally, no Nostr roundtrip. */
-    fun saveAsDraft(onSaved: (String) -> Unit) {
+    /** Save as draft — always succeeds locally, no Nostr roundtrip.
+     *  False when no save was started: something is missing, or another one runs. */
+    fun saveAsDraft(onSaved: (String) -> Unit): Boolean {
         val current = _state.value.editor
         val issues = ClimbValidation.validate(
             current.selectedHolds, current.name, current.description, current.angle,
@@ -651,46 +846,131 @@ class ClimbEditorViewModel @Inject constructor(
         )
         if (issues.isNotEmpty()) {
             _state.update { it.copy(validationIssues = issues) }
-            return
+            return false
         }
+        // loadedDraftUuid is only set once the save is through, so a second tap
+        // while the first still waits would write the same climb twice.
+        if (!_state.claimDraftSave()) {
+            Log.d(TAG, "saveAsDraft ignored — a save or publish is in flight")
+            return false
+        }
+        if (boardSyncManager.state.value.isSyncing) {
+            _state.update {
+                it.copy(infoMessage = appContext.getString(
+                    com.cruxcoach.android.R.string.climb_creator_draft_waiting_for_sync
+                ))
+            }
+        }
+        val session = climbSession
+        val existing = _state.value.loadedDraftUuid
+        val layoutId = _state.value.layoutId
+        // From here on the save runs to its end, also without the editor.
+        val before = _state.value.original
+        val running = Write(session, before, current).also { write = it }
+        _state.update { it.copy(original = current) }
         viewModelScope.launch {
             try {
-                val uuid = withContext(Dispatchers.IO) {
-                    val existing = _state.value.loadedDraftUuid
-                    if (existing != null) {
-                        repository.updateDraft(existing, current)
-                        existing
-                    } else {
-                        repository.saveDraft(current)
-                    }
-                }
-                // Cancel pending debounce before clearing — see [clearEditor].
-                autosaveJob?.cancel()
-                autosave.clear(autosaveBoardKey)
+                val uuid = saves.saveDraft(current, layoutId, existing, writeKey)
+                // Edits made while the save was waiting are not in the draft; their autosave stays.
+                if (_state.value.autosaved && _state.value.editor == current) dropAutosave()
                 // Refresh the drafts list so the drawer shows the new
                 // entry immediately (was stale if the drawer was already
                 // open, and required close+reopen to repopulate). Plus
                 // pin loadedDraftUuid so a follow-up "Save" updates this
                 // row in place instead of creating a duplicate.
                 val pubkey = runCatching { nostrSigner.getPublicKeyHex() }.getOrNull()
-                val brand = userPreferences.boardBrand.first()
+                val brand = _state.value.editor.boardBrand
                 val drafts = withContext(Dispatchers.IO) {
                     boardRepository.getDraftClimbs(pubkey, brand)
                 }
                 _state.update { s ->
-                    s.copy(drafts = drafts, loadedDraftUuid = uuid)
+                    s.copy(drafts = drafts, loadedDraftUuid = if (session == climbSession) uuid else s.loadedDraftUuid)
                 }
-                // Tell the browser its cached page is stale. Without this,
-                // an in-place edit (e.g. rename) wouldn't show up on
-                // back-nav because refreshBoardData only re-runs the
-                // search on count changes. See ClimbNavigationState.
-                climbNavState.creatorDataChanged = true
                 onSaved(uuid)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e // The editor was closed; the save goes on without it.
             } catch (e: Exception) {
                 Log.w(TAG, "saveDraft failed", e)
                 _state.update {
-                    it.copy(errorMessage = appContext.getString(com.cruxcoach.android.R.string.climb_creator_save_failed))
+                    it.copy(
+                        original = if (session == climbSession) before else it.original,
+                        errorMessage = appContext.getString(com.cruxcoach.android.R.string.climb_creator_save_failed),
+                    )
                 }
+            } finally {
+                if (write === running) write = null
+                _state.update { it.copy(isSavingDraft = false) }
+            }
+        }
+        return true
+    }
+
+    /** For a climb that is stored now, or deleted. */
+    private suspend fun dropAutosave() {
+        // Cancel pending debounce before clearing — see [clearEditor].
+        autosaveJob?.cancel()
+        autosavePending = null
+        autosave.clear(autosaveBoardKey)
+    }
+
+    // ── Unsaved changes ─────────────────────────────────────────
+
+    /** Back, by key, gesture or arrow, while [ClimbEditorUiState.asksBeforeLeaving]. */
+    fun askToLeave() = _state.update { it.copy(question = EditorQuestion.Leave) }
+
+    /** The board picker waits for the answer. */
+    fun askToChangeBoard() {
+        if (_state.value.asksBeforeLeaving) _state.update { it.copy(question = EditorQuestion.ChangeBoard) }
+    }
+
+    private suspend fun open(target: EditorQuestion.Open) {
+        if (_state.value.unsaved) _state.update { it.copy(question = target, draftsSheetOpen = false) } else goOn(target)
+    }
+
+    fun cancelQuestion() = _state.update { it.copy(question = null) }
+
+    /** Answered with "Save as draft": first the save, then what was asked for. */
+    fun saveAndGoOn() {
+        val question = _state.value.question ?: return
+        val session = climbSession
+        val started = saveAsDraft {
+            // The save can wait minutes for a catalogue: what was changed meanwhile is not in it, and the user may
+            // have gone on to another climb.
+            if (session == climbSession && !_state.value.unsaved) {
+                if (question is EditorQuestion.Open) {
+                    _state.update { it.copy(infoMessage = appContext.getString(com.cruxcoach.android.R.string.climb_creator_draft_saved)) }
+                }
+                viewModelScope.launch { goOn(question) }
+            }
+        }
+        if (started) cancelQuestion()
+    }
+
+    fun discardAndGoOn() {
+        val question = _state.value.question ?: return
+        cancelQuestion()
+        viewModelScope.launch { goOn(question) }
+    }
+
+    private suspend fun goOn(question: EditorQuestion) {
+        when (question) {
+            EditorQuestion.Leave -> _state.update { it.copy(leave = true) }
+            // Saved, or back to what is stored: the editor no longer holds the board.
+            EditorQuestion.ChangeBoard -> if (_state.value.unsaved) {
+                val s = _state.value
+                val stored = s.original ?: s.editor.copy(selectedHolds = emptyMap(), name = "", description = "")
+                replaceEditor(stored, uuid = s.loadedDraftUuid, published = s.isEditingExisting)
+            }
+            is EditorQuestion.Open -> {
+                if (_state.value.autosaved) {
+                    // Stored or given up: it must not come back. Only while its save still waits for a catalogue,
+                    // the autosave is all that an app killed meanwhile would have of it.
+                    val waiting = saves.uuidOfWaiting(_state.value.editor, autosaveBoardKey) != null
+                    autosaveJob?.cancel()
+                    autosavePending = null
+                    if (!waiting) autosave.clear(autosaveBoardKey)
+                }
+                if (question.remix) seedFromFork(question.climb) else seedFromDraft(question.climb)
             }
         }
     }
@@ -722,7 +1002,7 @@ class ClimbEditorViewModel @Inject constructor(
         // and we bail; the first caller flips it before launching.
         var claimed = false
         _state.update { s ->
-            if (s.isPublishing) {
+            if (s.isPublishing || s.isSavingDraft) {
                 claimed = false; s
             } else {
                 claimed = true
@@ -730,7 +1010,7 @@ class ClimbEditorViewModel @Inject constructor(
             }
         }
         if (!claimed) {
-            Log.d(TAG, "publish ignored — already in flight")
+            Log.d(TAG, "publish ignored — a publish or draft save is in flight")
             return
         }
         viewModelScope.launch {
@@ -744,7 +1024,7 @@ class ClimbEditorViewModel @Inject constructor(
             // recover by killing the app. Catch + release the claim +
             // surface the existing localized publish-failed Snackbar.
             try {
-                val dup = withContext(Dispatchers.IO) { repository.findDuplicate(current) }
+                val dup = withContext(Dispatchers.IO) { repository.findDuplicate(current, _state.value.layoutId) }
                 // Skip the dialog if the duplicate IS the draft we're updating.
                 val ownLoaded = _state.value.loadedDraftUuid
                 val isSelfReplace = dup != null && dup.uuid == ownLoaded
@@ -893,6 +1173,13 @@ class ClimbEditorViewModel @Inject constructor(
         }
         val current = _state.value.editor
         val existingUuid = _state.value.loadedDraftUuid
+        val layoutId = _state.value.layoutId
+        val productSizeId = _state.value.productSizeId
+        // It is stored before it is sent, and sent again later when no relay takes it now.
+        val session = climbSession
+        val before = _state.value.original
+        val running = Write(session, before, current).also { write = it }
+        _state.update { it.copy(original = current) }
         // Resolve the auto-note spec once at the publish-edge so the
         // repository + publisher don't need to know about ViewModel
         // state. Empty/null template + disabled toggle both collapse to
@@ -902,32 +1189,28 @@ class ClimbEditorViewModel @Inject constructor(
         } else null
         viewModelScope.launch {
             val outcome = try {
-                withContext(Dispatchers.IO) {
-                    repository.saveAndPublish(current, sizeLabel, existingUuid = existingUuid, autoNote = noteSpec)
-                }
+                saves.publish(current, layoutId, productSizeId, sizeLabel, existingUuid, noteSpec, writeKey)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e // The editor was closed; the publish goes on without it.
             } catch (e: Exception) {
                 Log.w(TAG, "publish failed", e)
-                // The publisher's `accepted == 0` path persisted the
-                // climb as `sync_status='failed'` AND threw — so the
-                // climb's bytes are durable in the DB. Schedule a
-                // retry-now so the user's "I just tapped publish"
-                // intent gets the next attempt before the periodic
-                // 6h tick. Periodic schedule is wired in CruxCoachApp;
-                // this is the immediate-retry nudge.
-                runCatching {
-                    com.cruxcoach.android.community.CommunityPublishRetryWorker.runOnce(appContext)
-                }
+                val stored = e !is ClimbCreatorRepository.NotStoredException
                 _state.update {
                     it.copy(
                         isPublishing = false,
-                        errorMessage = appContext.getString(com.cruxcoach.android.R.string.climb_creator_publish_failed_will_retry),
+                        original = if (stored || session != climbSession) it.original else before,
+                        errorMessage = appContext.getString(
+                            if (stored) com.cruxcoach.android.R.string.climb_creator_publish_failed_will_retry
+                            else com.cruxcoach.android.R.string.climb_creator_save_failed
+                        ),
                     )
                 }
                 return@launch
+            } finally {
+                if (write === running) write = null
             }
-            // Cancel pending debounce before clearing — see [clearEditor].
-            autosaveJob?.cancel()
-            autosave.clear(autosaveBoardKey)
+            // An edited climb never wrote the slot; what is in there is another, unfinished one.
+            if (_state.value.autosaved) dropAutosave()
             _state.update {
                 it.copy(
                     isPublishing = false,
@@ -937,11 +1220,6 @@ class ClimbEditorViewModel @Inject constructor(
                     autoNotePublished = outcome.autoNotePublished,
                 )
             }
-            // Browser cache is stale: a publish may have transitioned
-            // the row from source='local' to source='nostr', dropped
-            // the draft badge, or changed the name/description. See
-            // ClimbNavigationState.creatorDataChanged.
-            climbNavState.creatorDataChanged = true
         }
     }
 
@@ -975,7 +1253,8 @@ class ClimbEditorViewModel @Inject constructor(
      * tapping each hold off. Also drops `loadedDraftUuid` (next save
      * creates a fresh draft instead of overwriting the previously-loaded
      * one) and clears the autosave slot (so the next editor open doesn't
-     * auto-restore the just-cleared state).
+     * auto-restore the just-cleared state). A draft opened with "Edit climb"
+     * stays that draft, and the slot stays another climb's.
      *
      * The undo stack is preserved so a single Undo brings the wiped
      * state back if the tap was a misclick — the cleared autosave slot
@@ -987,7 +1266,8 @@ class ClimbEditorViewModel @Inject constructor(
         // doesn't write the still-current state back to DataStore
         // right after we clear it.
         autosaveJob?.cancel()
-        viewModelScope.launch { autosave.clear(autosaveBoardKey) }
+        climbSession++
+        if (_state.value.autosaved) viewModelScope.launch { autosave.clear(autosaveBoardKey) }
         // Clear the climb, not the board it is set on. A bare ClimbEditorState()
         // is a Kilter one: on a MoonBoard the editor turned into a Kilter wall
         // with foot holds, Kilter colours and no angle.
@@ -1001,7 +1281,13 @@ class ClimbEditorViewModel @Inject constructor(
                 angle = current.angle,
             )
         )
-        _state.update { it.copy(loadedDraftUuid = null) }
+        _state.update {
+            when {
+                it.autosaved -> it.copy(loadedDraftUuid = null, original = null, isEditingExisting = false)
+                it.isEditingExisting -> it.copy(loadedDraftUuid = null)
+                else -> it
+            }
+        }
     }
 
     // ── Drafts drawer ───────────────────────────────────────────
@@ -1010,7 +1296,7 @@ class ClimbEditorViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 val pubkey = runCatching { nostrSigner.getPublicKeyHex() }.getOrNull()
-                val brand = userPreferences.boardBrand.first()
+                val brand = _state.value.editor.boardBrand
                 val drafts = withContext(Dispatchers.IO) { boardRepository.getDraftClimbs(pubkey, brand) }
                 _state.update { it.copy(drafts = drafts, draftsSheetOpen = true) }
             } catch (e: Exception) {
@@ -1030,6 +1316,7 @@ class ClimbEditorViewModel @Inject constructor(
      * Load a draft into the editor. The hold map + metadata replace the
      * current editor state; the loaded uuid is tracked so re-saving
      * updates the same row in place. Doesn't touch any other drafts.
+     * Asks first when the editor holds unsaved changes.
      *
      * `angle` and `setterGradeId` are pulled from `climb_stats` (a
      * separate row from `climbs`); without them the restored draft would
@@ -1038,60 +1325,41 @@ class ClimbEditorViewModel @Inject constructor(
      * IllegalArgumentException path with an English message.
      */
     fun loadDraft(draft: CommunityClimbRow) {
-        viewModelScope.launch {
-            try {
-                // Brand comes from the live editor (set by loadBoardData,
-                // same rule as seedFromEdit/seedFromFork): the drafts drawer
-                // only lists the active board's drafts. Omitting it here let
-                // the ClimbEditorState defaults reset a MoonBoard/Aurora
-                // draft to boardBrand='kilter' — re-filing the row onto the
-                // Kilter board on the next save and publishing it as a
-                // Kilter climb on the legacy namespace.
-                val brand = _state.value.editor.boardBrand
-                val holds = parseHoldsForBrand(draft.framesText, brand)
-                val stats = withContext(Dispatchers.IO) { boardRepository.getClimbStatsForUuid(draft.uuid) }
-                val currentAngle = _state.value.editor.angle
-                val seeded = ClimbEditorState(
-                    selectedHolds = holds,
-                    boardBrand = brand,
-                    activeBrush = defaultBrushFor(brand),
-                    name = draft.name,
-                    description = draft.description,
-                    angle = stats?.first ?: currentAngle,
-                    // Default-fallback for legacy drafts without a stats
-                    // row — see seedFromFork above for the same pattern.
-                    setterGradeId = stats?.second
-                        ?: com.cruxcoach.domain.board.KilterGradeMapper.DEFAULT_SETTER_GRADE_ID,
-                )
-                // Reset undo stacks — we're starting from a fresh draft snapshot.
-                undoStack.clear(); redoStack.clear()
-                // Recompute validation against the loaded snapshot. Without
-                // this, the publish-ready banner (and Save / Publish enable
-                // gates) keep whatever issues the editor had BEFORE the
-                // load — e.g. "name missing" stays even though the loaded
-                // draft has a name, until the next user edit triggers
-                // applyEditor.
-                val issues = ClimbValidation.validate(
-                    seeded.selectedHolds, seeded.name, seeded.description, seeded.angle,
-                    seeded.setterGradeId,
-                    brand = BoardBrand.fromWire(seeded.boardBrand),
-                )
-                _state.update {
-                    it.copy(
-                        editor = seeded,
-                        loadedDraftUuid = draft.uuid,
-                        draftsSheetOpen = false,
-                        canUndo = false,
-                        canRedo = false,
-                        validationIssues = issues,
-                    )
-                }
-                syncLeds()
-            } catch (e: Exception) {
-                Log.w(TAG, "loadDraft failed for uuid=${draft.uuid}", e)
-                _state.update {
-                    it.copy(errorMessage = appContext.getString(com.cruxcoach.android.R.string.climb_creator_drafts_load_failed))
-                }
+        viewModelScope.launch { open(EditorQuestion.Open(draft, remix = false)) }
+    }
+
+    private suspend fun seedFromDraft(picked: CommunityClimbRow) {
+        // Picked while it was open with changes: the row from the list is older than what was saved just now.
+        val draft = _state.value.drafts?.firstOrNull { it.uuid == picked.uuid } ?: picked
+        try {
+            // Brand comes from the live editor (set by loadBoardData,
+            // same rule as seedFromEdit/seedFromFork): the drafts drawer
+            // only lists the active board's drafts. Omitting it here let
+            // the ClimbEditorState defaults reset a MoonBoard/Aurora
+            // draft to boardBrand='kilter' — re-filing the row onto the
+            // Kilter board on the next save and publishing it as a
+            // Kilter climb on the legacy namespace.
+            val brand = _state.value.editor.boardBrand
+            val holds = parseHoldsForBrand(draft.framesText, brand)
+            val stats = withContext(Dispatchers.IO) { boardRepository.getClimbStatsForUuid(draft.uuid) }
+            val currentAngle = _state.value.editor.angle
+            val seeded = ClimbEditorState(
+                selectedHolds = holds,
+                boardBrand = brand,
+                activeBrush = defaultBrushFor(brand),
+                name = draft.name,
+                description = draft.description,
+                angle = stats?.first ?: currentAngle,
+                // Default-fallback for legacy drafts without a stats
+                // row — see seedFromFork above for the same pattern.
+                setterGradeId = stats?.second
+                    ?: com.cruxcoach.domain.board.KilterGradeMapper.DEFAULT_SETTER_GRADE_ID,
+            )
+            replaceEditor(seeded, uuid = draft.uuid)
+        } catch (e: Exception) {
+            Log.w(TAG, "loadDraft failed for uuid=${draft.uuid}", e)
+            _state.update {
+                it.copy(errorMessage = appContext.getString(com.cruxcoach.android.R.string.climb_creator_drafts_load_failed))
             }
         }
     }
@@ -1107,13 +1375,10 @@ class ClimbEditorViewModel @Inject constructor(
                 // the deleted draft (single-slot autosave isn't tied to
                 // any particular draft uuid), and accepting would
                 // re-materialise the row the user just discarded.
-                if (wasLoaded) {
-                    autosaveJob?.cancel()
-                    autosave.clear(autosaveBoardKey)
-                }
+                if (wasLoaded && _state.value.autosaved) dropAutosave()
                 // Refresh the drawer's list.
                 val pubkey = runCatching { nostrSigner.getPublicKeyHex() }.getOrNull()
-                val brand = userPreferences.boardBrand.first()
+                val brand = _state.value.editor.boardBrand
                 val drafts = boardRepository.getDraftClimbs(pubkey, brand)
                 _state.update { s ->
                     s.copy(drafts = drafts, loadedDraftUuid = if (wasLoaded) null else s.loadedDraftUuid)
@@ -1152,7 +1417,7 @@ class ClimbEditorViewModel @Inject constructor(
             kotlinx.coroutines.delay(HEATMAP_DEBOUNCE_MS)
             val angle = _state.value.editor.angle ?: return@launch
             try {
-                val layoutId = userPreferences.boardLayoutId.first().toLong()
+                val layoutId = _state.value.layoutId
                 val seed = _state.value.editor.selectedHolds.keys
                 // Brush-aware: when the user has a brush picked, the heatmap
                 // suggests popular placements *for that role* among matching
@@ -1184,12 +1449,16 @@ class ClimbEditorViewModel @Inject constructor(
 
     fun checkForDuplicate() {
         viewModelScope.launch {
-            val dup = withContext(Dispatchers.IO) { repository.findDuplicate(_state.value.editor) }
+            val dup = withContext(Dispatchers.IO) { repository.findDuplicate(_state.value.editor, _state.value.layoutId) }
             _state.update { it.copy(duplicateOf = dup) }
         }
     }
 
     fun dismissError() = _state.update { it.copy(errorMessage = null) }
+
+    override fun onCleared() {
+        autosavePending?.let { saves.autosaveOnClose(it, autosaveBoardKey) }
+    }
 
     /** Mutate the editor state via a copy lambda + push to undo stack. */
     private fun mutate(transform: ClimbEditorState.() -> ClimbEditorState) {
@@ -1206,7 +1475,7 @@ class ClimbEditorViewModel @Inject constructor(
     }
 
     private fun applyEditor(next: ClimbEditorState) {
-        val prevHolds = _state.value.editor.selectedHolds
+        val previous = _state.value.editor
         // Live validation — the publish-ready banner stays accurate as the
         // user types/taps instead of only updating on the publish click.
         val issues = ClimbValidation.validate(
@@ -1225,8 +1494,10 @@ class ClimbEditorViewModel @Inject constructor(
                 validationIssues = issues,
             )
         }
-        scheduleAutosave(next)
-        if (next.selectedHolds.keys != prevHolds.keys) recomputeHeatmap()
+        // Only an editor that held a climb may empty the slot. Another angle in an empty one says nothing about the
+        // climb in there, which may not even be read yet.
+        if (!next.nothingSet() || !previous.nothingSet()) scheduleAutosave(next)
+        if (next.selectedHolds.keys != previous.selectedHolds.keys) recomputeHeatmap()
     }
 
     /** Debounced write to DataStore; latest call wins.
@@ -1246,12 +1517,14 @@ class ClimbEditorViewModel @Inject constructor(
         // recovery for in-flight edits is redundant. Without this guard,
         // backing out of a partial edit leaks edit-mode holds into the
         // next "Neuer Climb" via autosave-restore.
-        if (_state.value.isEditingExisting) return
+        if (!_state.value.autosaved) return
         autosaveJob?.cancel()
+        autosavePending = next
         autosaveJob = viewModelScope.launch {
             kotlinx.coroutines.delay(AUTOSAVE_DEBOUNCE_MS)
             try {
                 withContext(Dispatchers.IO) { autosave.save(autosaveBoardKey, next) }
+                autosavePending = null
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1307,6 +1580,7 @@ class ClimbEditorViewModel @Inject constructor(
                     frames,
                     variant,
                     userPreferences.moonBoardLedMode.first(),
+                    content = WallContent.OTHER_PICTURE,
                 )
             }
             result.fold(
@@ -1336,20 +1610,16 @@ class ClimbEditorViewModel @Inject constructor(
         if (holds.isEmpty()) {
             Log.d(TAG, "syncLeds: no holds selected — sending empty frame to clear board")
         }
-        // Pass the user's customised hold-colour palette through. Without
-        // this, sendClimb falls back to BoardPacketEncoder.roleToColor's
-        // hardcoded defaults so a user who picked custom colours in
-        // Settings (red starts, etc.) saw their editor preview render
-        // those colours on screen but the BLE-mirrored board lit up in
-        // the unchanged factory palette. Same pattern as
-        // BoardSendController.kt:83.
-        val roleColors = cur.ledColors.toRoleColorMap()
+        // The colours the saved climb will light in. Without them sendClimb
+        // falls back to BoardPacketEncoder.roleToColor's Kilter defaults.
+        val roleColors = cur.wallColors()
         val result = runCatching {
             bleConnection.sendClimb(
                 holds,
                 ledMap,
                 roleColors,
                 expectedBrand = cur.editor.brand,
+                content = WallContent.OTHER_PICTURE,
             )
         }
         result.fold(
@@ -1384,12 +1654,19 @@ internal fun <T> MutableStateFlow<T>.consumePending(isPending: (T) -> Boolean, c
     return taken
 }
 
-/** Colours the editor draws: Shiny Wall and Quantum in the palette their climb detail
- *  uses, so a colour means the same role on both screens (red is the top on a
- *  Quantum climb's page, and was the foot here); every other board in the user's
- *  configured palette, as before. */
+/** Claims the one draft save that may run at a time; false while a save or a publish is in flight. */
+internal fun MutableStateFlow<ClimbEditorUiState>.claimDraftSave(): Boolean =
+    consumePending({ !it.isSavingDraft && !it.isPublishing }) { it.copy(isSavingDraft = true, errorMessage = null) }
+
+/** Colours the editor draws, the same as the climb's page: a colour means the same role on both screens.
+ *  Only Kilter has a palette of the user's own; every other board has its standard one. */
 internal fun ClimbEditorUiState.displayColors(): LedHoldColors =
     when (val brand = BoardBrand.fromWire(editor.boardBrand)) {
-        BoardBrand.SHINYWALL, BoardBrand.QUANTUM -> LedHoldColors.standardFor(brand)
-        else -> ledColors
+        BoardBrand.KILTER -> ledColors
+        else -> LedHoldColors.standardFor(brand)
     }
+
+/** Colours the live preview lights, by role, the same as sending the saved climb from its page. */
+internal fun ClimbEditorUiState.wallColors(): Map<Int, Int> =
+    if (BoardBrand.fromWire(editor.boardBrand) == BoardBrand.KILTER) ledColors.toRoleColorMap()
+    else boardRoleColors.ifEmpty { displayColors().toRoleColorMap() }

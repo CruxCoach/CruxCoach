@@ -1,5 +1,9 @@
 package com.cruxcoach.android.ui.board
 
+import kotlinx.coroutines.flow.collectLatest
+import com.cruxcoach.data.repository.brand
+import com.cruxcoach.domain.board.WallClimbPolicy
+import com.cruxcoach.android.ble.WallClimb
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.cruxcoach.android.ble.BoardBleConnection
@@ -10,7 +14,7 @@ import com.cruxcoach.android.led.AnimationPauseOwner
 import com.cruxcoach.android.led.LedAnimationEngine
 import android.util.Log
 import com.cruxcoach.android.ble.NearbySession
-import com.cruxcoach.android.nostr.NostrSigner
+import com.cruxcoach.android.nostr.NostrIdentity
 import com.cruxcoach.android.data.BleShareManager
 import com.cruxcoach.android.data.BleShareUiState
 import com.cruxcoach.android.data.BoardConstants
@@ -42,6 +46,7 @@ import com.cruxcoach.android.util.GradeDisplayHelper
 import com.cruxcoach.domain.board.BoardClimbParser
 import com.cruxcoach.domain.board.BoardZone
 import com.cruxcoach.domain.board.BoardZoneFilter
+import com.cruxcoach.domain.board.CatalogueHolds
 import com.cruxcoach.domain.board.HoldHeatmapComputer
 import com.cruxcoach.domain.board.HoldSetMask
 import com.cruxcoach.domain.board.HoldRole
@@ -72,6 +77,8 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.random.Random
 import javax.inject.Inject
@@ -186,6 +193,13 @@ internal object BrowserOriginFilter {
     }
 }
 
+/** The text search on a list that was loaded whole: climb name or setter, like the SQL search. */
+internal fun List<ClimbWithStats>.matchingBrowseText(query: String): List<ClimbWithStats> =
+    if (query.isBlank()) this else filter {
+        it.name.contains(query, ignoreCase = true) ||
+            it.setterUsername?.contains(query, ignoreCase = true) == true
+    }
+
 /** Keep one row per Compose/navigation identity, preserving the visible order.
  * OFFSET pages can overlap when catalogue rows change between requests. */
 internal fun mergeBrowseClimbs(
@@ -298,6 +312,9 @@ data class BrowserFilterState(
      *  the explicit opt-in). */
     val ungradedOnly: Boolean = false,
 ) {
+    /** What decides which climbs match: equal for two filters that differ only in the order of the list. */
+    fun withoutOrder() = copy(sortField = ClimbSortField.ASCENSIONISTS, sortDirection = SortDirection.DESC)
+
     companion object {
         /** Default (untouched) grade-slider range — single source of truth
          *  for the property defaults and the filter reset. */
@@ -415,6 +432,13 @@ internal class BrowseRequestGate {
     fun accepts(requestGeneration: Long): Boolean = requestGeneration == generation
 }
 
+/** The chip of the list while the plus is on. */
+data class BrowserWallFit(
+    val on: Boolean,
+    /** The colour the next climb gets. */
+    val color: Int?,
+)
+
 data class BrowserBleState(
     val connectionState: ConnectionState = ConnectionState.DISCONNECTED,
     val connectedBoardName: String? = null
@@ -428,6 +452,9 @@ data class HoldSearchState(
     val isSearching: Boolean = false,
     val holdFilterActive: Boolean = false,
     val holdFilterUuids: Set<String> = emptySet(),
+    /** What the active filter was applied with; [selectedHolds] and [zone] may already be edited further. */
+    val appliedHolds: Set<Int> = emptySet(),
+    val appliedZone: BoardZone? = null,
     val showSheet: Boolean = false,
     /** Drag mode: a one-finger drag on the board frames the zone rectangle. */
     val zoneSelectMode: Boolean = false,
@@ -438,6 +465,8 @@ data class HoldSearchState(
 data class BoardBrowserState(
     val isLoading: Boolean = true,
     val isLoadingMore: Boolean = false,
+    /** A search runs while the list still shows what the one before it found. */
+    val isUpdating: Boolean = false,
     val climbs: List<ClimbWithStats> = emptyList(),
     val climbCount: Long = 0,
     val filteredCount: Long = -1,
@@ -489,6 +518,8 @@ data class BoardBrowserState(
     val ble: BrowserBleState = BrowserBleState(),
     val holdSearch: HoldSearchState = HoldSearchState(),
     val quantumLayers: BrowserQuantumLayerState = BrowserQuantumLayerState(),
+    /** The plus of the climb page is on: the list can show only climbs that fit beside the lit ones. */
+    val wallFit: BrowserWallFit? = null,
     /** The climber's own log for the rows' badges (#120), published together with [climbs] so both describe the
      *  same angle. Loaded whether or not a status filter is set. */
     val logLookup: ClimbLogLookup = ClimbLogLookup.EMPTY,
@@ -626,7 +657,7 @@ class BoardBrowserViewModel @Inject constructor(
     private val gattBridge: SessionGattBridge,
     private val sessionQueueManager: SessionQueueManager,
     private val bleShareManager: BleShareManager,
-    private val nostrSigner: NostrSigner,
+    private val nostrSigner: NostrIdentity,
     private val playbackCoordinator:
         com.cruxcoach.android.data.PlaylistPlaybackCoordinator,
     val climbNavState: com.cruxcoach.android.ui.navigation.ClimbNavigationState,
@@ -650,6 +681,9 @@ class BoardBrowserViewModel @Inject constructor(
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.Eagerly, sessionManager.state.value.isActive)
 
+    /** Every angle each climb was sent at, and every angle it was tried at. */
+    private class LogAngles(val sent: Map<String, Set<Int>>, val tried: Map<String, Set<Int>>)
+
     /** The browser's status buckets at one wall [angle]. [attempted] excludes
      *  [sent] (the query's `EXCEPT`), so the buckets stay disjoint. */
     private class StatusSets(val angle: Int, val sent: Set<String>, val attempted: Set<String>) {
@@ -661,19 +695,43 @@ class BoardBrowserViewModel @Inject constructor(
         }
     }
 
+    /** When each climb was last logged at one wall [angle], by canonical uuid: see [ensureLastClimbedLoaded]. */
+    private class LastClimbed(val angle: Int, val byClimb: Map<String, String>)
+
+    /** The lit climbs and their board while the plus is on; see [observeWallFit]. */
+    private class WallFit(val lit: List<WallClimb>, val board: WallClimbBoard)
+
+    @Volatile
+    private var wallFit: WallFit? = null
+
+    private val wallBoards = WallClimbBoards(boardRepository, userPreferences, bleConnection, Dispatchers.IO)
+
     // Cached user climb status sets of ONE wall angle, reused for client-side
     // filtering. Status is per climb AND angle, like the board makers' apps:
     // browsing another angle loads that angle's sets, and refreshBoardData
     // drops them after a new log.
     @Volatile
     private var statusSets: StatusSets? = null
-    // Angles each climb was sent at, canonicalised (aliases merged), for the rows' "sent at another angle" badge
-    // (#120). Angle-independent; dropped together with statusSets after a new log.
+    // Angles each climb was sent and tried at, canonicalised (aliases merged), for the rows' badge of another
+    // angle (#120). Angle-independent; dropped together with statusSets after a new log.
     @Volatile
-    private var sentAnglesByClimb: Map<String, Set<Int>>? = null
+    private var logAnglesByClimb: LogAngles? = null
     // The rows' own-log lookup built from the two caches above; reused while its angle is browsed.
     @Volatile
     private var logLookup: ClimbLogLookup? = null
+    // Counts how often the three caches above were dropped. A read that began before the last drop may miss
+    // the new log: its result is used once, but not kept.
+    @Volatile
+    private var logsVersion = 0
+    // When each climb was last logged at ONE wall angle, for the "last climbed" order. Read only while that
+    // order is chosen.
+    @Volatile
+    private var lastClimbedCache: LastClimbed? = null
+    // Set where statusSets is dropped: a log may have changed the dates. They are read anew with the first
+    // page of the next list, not in the middle of one. The later pages of a list keep the dates it was
+    // begun with, or a climb whose log changed in between could show twice or not at all.
+    @Volatile
+    private var lastClimbedStale = false
     // Ignored climbs ("Quatsch" the user never wants suggested). Loaded once
     // like the status sets and applied as an always-on client-side filter to
     // every fetched page (the ignored UUIDs live in the encrypted SecureDB,
@@ -683,6 +741,8 @@ class BoardBrowserViewModel @Inject constructor(
     private var filtersLoaded = false
     private var searchJob: Job? = null
     private var countJob: Job? = null
+    /** What [countJob] counts or has counted, see [BrowserFilterState.withoutOrder]. Null: the climbs may have changed. */
+    private var countedFilter: BrowserFilterState? = null
     private val browseRequestGate = BrowseRequestGate()
     // Latest-wins guard for refreshBoardData. A board switch fans out from
     // several pref/sync collectors and the user can switch rapidly; without
@@ -694,6 +754,10 @@ class BoardBrowserViewModel @Inject constructor(
     private var refreshJob: Job? = null
     /** A board switch is on screen ([showPendingBoard]) but its catalogue angles are not read yet. */
     private var boardSwitchPending = false
+
+    /** The product size id whose rows were last looked up, found or not. */
+    @Volatile
+    private var boardSizeReadFor: Int? = null
     /** Board + catalogue revision the missing angle chips were last read for, so a board whose catalogue
      *  has no angles for its layout is not asked again on every refresh. */
     private var catalogueAnglesReadFor: String? = null
@@ -724,6 +788,8 @@ class BoardBrowserViewModel @Inject constructor(
         private const val TAG = "BoardBrowserVM"
         private const val PAGE_SIZE = 50
         private const val MAX_STATUS_SCAN_PAGES = 10
+        /** Climbs that fit beside the lit ones before the list shows them: more than a screen holds. */
+        private const val WALL_FIT_SCREENFUL = 20
         // Dice re-rolls to skip an ignored climb before giving up (see fetchRandomClimb).
         private const val RANDOM_PICK_MAX_ROLLS = 8
         private const val RANDOM_PICK_SAMPLE = 50
@@ -759,11 +825,18 @@ class BoardBrowserViewModel @Inject constructor(
         )
     }
 
+    /** Counts the changes to the climbs, so that a climb set or received since is part of the next search. */
+    private val climbChanges = MutableStateFlow(0)
+
     init {
         PerfLogger.milestone("BoardBrowserVM.init START")
         viewModelScope.safeLaunch(TAG) {
             boardLayerManager.state.collect { layers -> refreshQuantumLayers(layers) }
         }
+        viewModelScope.safeLaunch(TAG) {
+            boardRepository.climbChanges().collect { climbChanges.update { it + 1 } }
+        }
+        observeWallFit()
         // Reactive creator-change trigger. The browser's nav entry stays
         // RESUMED while the detail/editor sits on top, so the lifecycle
         // ON_RESUME never re-fired on return and an in-place edit (rename,
@@ -852,7 +925,7 @@ class BoardBrowserViewModel @Inject constructor(
                                 browseRequestGate.invalidate()
                                 searchJob?.cancel()
                                 countJob?.cancel()
-                                holdMatchCacheKey = null
+                                catalogueHolds = null
                                 boardSwitchPending = true
                                 _state.update { it.showPendingBoard(prefBrand, prefLayout, prefAngle) }
                             } else if (_state.value.filter.angle != prefAngle) {
@@ -1061,9 +1134,11 @@ class BoardBrowserViewModel @Inject constructor(
 
         // Invalidate caches so new ascents/bids + ignore-toggles are picked up
         // (the rows' own-log badges read the same logs: #120)
+        logsVersion++
         statusSets = null
-        sentAnglesByClimb = null
+        logAnglesByClimb = null
         logLookup = null
+        lastClimbedStale = true
         hiddenLoaded = false
         // Latest-wins: cancel any in-flight refresh so a rapid board switch
         // doesn't stack multiple full query sets on the single DB connection.
@@ -1101,7 +1176,10 @@ class BoardBrowserViewModel @Inject constructor(
                 // board_images rows — the Kilter-only lookups below would just
                 // return empty. Skip them entirely for a MoonBoard board.
                 val isMoonBoard = !BoardBrand.fromWire(prefBoardBrand).usesAuroraPlacements
-                val needsBoardReload = _state.value.boardSize == null || _state.value.boardSize!!.id.toInt() != prefSizeId
+                // A board can have no size to load (every MoonBoard). That is no reason to load it again on each
+                // return: only a catalogue change (force) can bring the missing row.
+                val sizeLoaded = boardSizeReadFor == prefSizeId && !(force && _state.value.boardSize == null)
+                val needsBoardReload = !sizeLoaded
                     || _state.value.filter.layoutId != prefLayoutId
                     || _state.value.filter.boardBrand != prefBoardBrand
                 if (needsBoardReload) {
@@ -1109,7 +1187,7 @@ class BoardBrowserViewModel @Inject constructor(
                     // plus a zone rect in the old board's coordinate space would
                     // produce an empty browse list under a stale filter banner.
                     _state.update { it.copy(holdSearch = HoldSearchState()) }
-                    holdMatchCacheKey = null
+                    catalogueHolds = null
                 }
                 // Load/reload board data (placements once, boardSize + layoutId on change)
                 if (count > 0) {
@@ -1174,6 +1252,7 @@ class BoardBrowserViewModel @Inject constructor(
                         _state.update { it.copy(placements = placements) }
                         PerfLogger.milestone("BoardBrowserVM placements loaded (${placements.size})")
                     }
+                    boardSizeReadFor = prefSizeId
                     if (needsBoardReload && !isMoonBoard) {
                         val boardSize = PerfLogger.traceQuery("getProductSize") {
                             boardRepository.getProductSize(prefSizeId, prefBoardBrand)
@@ -1229,6 +1308,7 @@ class BoardBrowserViewModel @Inject constructor(
                     searchClimbs(preserveDepth = sameQueryRefresh)
                 } else {
                     _state.update { it.copy(isLoading = false) }
+                    if (count > 0 && logsDifferFromList()) searchClimbs(preserveDepth = true)
                 }
                 countChanged
             }
@@ -1300,7 +1380,7 @@ class BoardBrowserViewModel @Inject constructor(
     fun reshuffle() {
         if (_state.value.filter.sortField != ClimbSortField.RANDOM) return
         invalidateRandomCache()
-        searchClimbs()
+        searchClimbs(orderOnly = true)
     }
 
     fun updateSortField(field: ClimbSortField) {
@@ -1320,7 +1400,7 @@ class BoardBrowserViewModel @Inject constructor(
             )
         }
         persistFilters()
-        searchClimbs()
+        searchClimbs(orderOnly = true)
     }
 
     fun toggleSortDirection() {
@@ -1329,7 +1409,7 @@ class BoardBrowserViewModel @Inject constructor(
             s.copy(filter = s.filter.copy(sortDirection = next))
         }
         persistFilters()
-        searchClimbs()
+        searchClimbs(orderOnly = true)
     }
 
     fun updateStatusFilter(statuses: Set<ClimbStatusFilter>) {
@@ -1484,32 +1564,40 @@ class BoardBrowserViewModel @Inject constructor(
      *  after a log dropped the cache. */
     private suspend fun ensureStatusLoaded(angle: Int): StatusSets {
         statusSets?.takeIf { it.angle == angle }?.let { return it }
+        val version = logsVersion
         val sent = PerfLogger.traceQuery("getUserSentClimbUuidsAtAngle") {
             boardRepository.canonicalizeClimbUuids(
                 personalBoardRepo.getUserSentClimbUuidsAtAngle(angle.toLong())
             )
         }
+        // The query keeps the two sets apart by logged uuid. A climb tried under one of its
+        // aliases and sent under another is only the same climb after the mapping: sent wins.
         val attempted = PerfLogger.traceQuery("getUserAttemptedClimbUuidsAtAngle") {
             boardRepository.canonicalizeClimbUuids(
                 personalBoardRepo.getUserAttemptedClimbUuidsAtAngle(angle.toLong())
             )
-        }
+        } - sent
         PerfLogger.milestone("Status UUIDs loaded (angle=$angle, sent=${sent.size}, attempted=${attempted.size})")
-        return StatusSets(angle, sent, attempted).also { statusSets = it }
+        return StatusSets(angle, sent, attempted).also { if (version == logsVersion) statusSets = it }
     }
 
     /** The rows' own-log lookup at [angle] (#120): the status sets of that angle, shared with the status filter,
-     *  plus the angles each climb was sent at. Cached like the sets and dropped with them after a log. */
+     *  plus the angles each climb was sent and tried at. Cached like the sets and dropped with them after a log. */
     private suspend fun ensureLogLookup(angle: Int): ClimbLogLookup {
         logLookup?.takeIf { it.angle == angle }?.let { return it }
+        val version = logsVersion
         val status = ensureStatusLoaded(angle)
-        val sentAngles = sentAnglesByClimb ?: PerfLogger.traceQuery("getUserSentClimbAngles") {
-            sentAnglesByCanonicalClimb(
-                personalBoardRepo.getUserSentClimbAngles(),
-                boardRepository::canonicalizeClimbUuids,
+        val angles = logAnglesByClimb ?: PerfLogger.traceQuery("getUserSentAndTriedClimbAngles") {
+            LogAngles(
+                sent = logAnglesByCanonicalClimb(
+                    personalBoardRepo.getUserSentClimbAngles(), boardRepository::canonicalizeClimbUuids,
+                ),
+                tried = logAnglesByCanonicalClimb(
+                    personalBoardRepo.getUserTriedClimbAngles(), boardRepository::canonicalizeClimbUuids,
+                ),
             )
-        }.also { sentAnglesByClimb = it }
-        return ClimbLogLookup(angle, status.sent, status.attempted, sentAngles).also { logLookup = it }
+        }.also { if (version == logsVersion) logAnglesByClimb = it }
+        return ClimbLogLookup(angle, status.sent, status.attempted, angles.sent, angles.tried).also { if (version == logsVersion) logLookup = it }
     }
 
     /** [ensureLogLookup], or null when the logbook cannot be read: a row badge must never cost the list. */
@@ -1520,6 +1608,44 @@ class BoardBrowserViewModel @Inject constructor(
     } catch (e: Exception) {
         Log.w(TAG, "Own log status unavailable at $angle°", e)
         null
+    }
+
+    /** When each climb was last logged at [angle] (a send or an attempt), by canonical uuid. Read anew for
+     *  another angle, and for the first page of a list once a log may have changed ([lastClimbedStale]);
+     *  the later pages of a list keep the dates its first page was put together with. */
+    private suspend fun ensureLastClimbedLoaded(angle: Int, firstPage: Boolean): Map<String, String> {
+        val cached = lastClimbedCache?.takeIf { it.angle == angle }
+        if (cached != null && !(firstPage && lastClimbedStale)) return cached.byClimb
+        // Cleared before the read: a log that lands while it runs marks the dates stale again.
+        lastClimbedStale = false
+        val byClimb = readLastClimbed(angle)
+        PerfLogger.milestone("Last-climbed dates loaded (angle=$angle, climbs=${byClimb.size})")
+        return byClimb.also { lastClimbedCache = LastClimbed(angle, it) }
+    }
+
+    private suspend fun readLastClimbed(angle: Int): Map<String, String> =
+        PerfLogger.traceQuery("getUserLastClimbedAtAngle") {
+            lastClimbedByCanonicalClimb(
+                personalBoardRepo.getUserLastClimbedAtAngle(angle.toLong()),
+                boardRepository::canonicalizeClimbUuids,
+            )
+        }
+
+    /** Whether the logbook now says something else than the list on screen was put together with. Logging on a
+     *  climb page announces itself (`statusDataChanged`). Deleting entries in the logbook or in the settings, and
+     *  importing a logbook, do not: the list kept their badges, its status filter and its "last climbed" order. */
+    private suspend fun logsDifferFromList(): Boolean {
+        // A list still being read shows its logs only once it is there.
+        searchJob?.join()
+        val shown = _state.value
+        val angle = shown.filter.angle
+        // The list of another angle is being replaced, and its search reads the logs itself.
+        if (shown.logLookup.angle != angle) return false
+        val logs = logLookupOrNull(angle) ?: return false
+        if (!logs.sameLogs(shown.logLookup)) return true
+        if (shown.filter.sortField != ClimbSortField.LAST_CLIMBED) return false
+        val sortedBy = lastClimbedCache?.takeIf { it.angle == angle } ?: return false
+        return readLastClimbed(angle) != sortedBy.byClimb
     }
 
     /** The status sets [f] filters by: those of its angle, read only when a
@@ -1597,10 +1723,81 @@ class BoardBrowserViewModel @Inject constructor(
         } else null
     }
 
+    private val wallFitActive: Boolean get() = wallFit != null && _state.value.wallFit?.on == true
+
+    private fun observeWallFit() {
+        viewModelScope.safeLaunch(TAG) {
+            // The angle is stored with the filters: not before the stored ones are here.
+            _state.first { filtersLoaded }
+            combine(
+                bleConnection.wallClimbs,
+                bleConnection.wallChoice.map { it.plus }.distinctUntilChanged(),
+                _state.map { it.filter.boardBrand to it.filter.layoutId }.distinctUntilChanged(),
+                // Which LEDs a climb takes hangs on both, so a change reads the wall again.
+                combine(userPreferences.boardProductSizeId, userPreferences.moonBoardLedMode, ::Pair),
+            ) { lit, plus, (brand, layoutId), wall ->
+                lit.takeIf {
+                    val first = it.firstOrNull()
+                    plus && first != null && first.brand.wireValue == brand && first.layoutId == layoutId.toLong() &&
+                        (first.productSizeId == null || first.productSizeId == wall.first.toLong())
+                } to wall
+            }.distinctUntilChanged().collectLatest { (lit, _) ->
+                val before = wallFitActive
+                val started = lit != null && wallFit == null
+                // The wall has one angle, and what is added is climbed at it. The list follows
+                // when the wall is tilted; a pick of the climber in the list stays until then.
+                val angle = lit?.first()?.angle?.takeIf {
+                    it != wallFit?.lit?.first()?.angle && it != _state.value.filter.angle
+                }
+                // The search that found the lit climb would leave the list empty.
+                val query = _state.value.filter.searchQuery.trim()
+                if (started && query.isNotEmpty() && lit.orEmpty().any { it.name.contains(query, ignoreCase = true) }) {
+                    _state.update { it.copy(filter = it.filter.copy(searchQuery = "")) }
+                }
+                wallFit = lit?.let { WallFit(it, wallBoards.board(it.first().brand)) }
+                _state.update {
+                    it.copy(
+                        wallFit = lit?.let { climbs ->
+                            BrowserWallFit(on = true, color = WallClimbPolicy.nextColor(climbs.first().brand, climbs.map { c -> c.color })?.argb)
+                        },
+                    )
+                }
+                if (angle != null) {
+                    setAngleExact(angle)
+                    commitFilterChange()
+                } else if (before || wallFitActive) searchClimbs()
+            }
+        }
+    }
+
+    fun toggleWallFit() {
+        _state.update { it.copy(wallFit = it.wallFit?.let { fit -> fit.copy(on = !fit.on) }) }
+        searchClimbs()
+    }
+
+    /** Only climbs the lamp would add to the lit ones, by the lamp's own rule. The plus sets the
+     *  list to the wall's angle; if the climber picks another one, the lamp says why nothing fits. */
+    private fun applyWallFit(climbs: List<ClimbWithStats>): List<ClimbWithStats> {
+        val fit = wallFit?.takeIf { _state.value.wallFit?.on == true } ?: return climbs
+        val limits = fit.board.limits(fit.lit.first().layoutId)
+        val angle = fit.lit.first().angle
+        val stored = boardRepository.getClimbFramesByUuids(climbs.filter { it.frames.isBlank() }.map { it.uuid })
+        return climbs.filter { climb ->
+            val frames = climb.frames.ifBlank { stored[climb.uuid].orEmpty() }
+            if (frames.isBlank() || fit.lit.any { it.uuid == climb.uuid }) return@filter false
+            val holds = wallHolds(climb.brand, frames)
+            val leds = fit.board.ledsByHold(holds, frames, climb.layoutId)
+            val candidate = ClimbDetailState(climb = climb.copy(frames = frames), holds = holds, angle = angle)
+                .toWallClimb(fit.board.productSizeId, leds.values.flatten().toSet()) ?: return@filter false
+            WallClimbPages.fits(fit.lit, WallCandidate(candidate, leds, isOnePicture(climb.brand, frames)), limits)
+        }
+    }
+
     private suspend fun applyQuantumOverlapFilter(
-        climbs: List<ClimbWithStats>,
+        all: List<ClimbWithStats>,
         f: BrowserFilterState,
     ): List<ClimbWithStats> {
+        val climbs = applyWallFit(all)
         val index = overlapIndex(f) ?: return climbs
         val missingFrames = climbs.asSequence()
             .filter { it.frames.isBlank() }
@@ -1638,11 +1835,15 @@ class BoardBrowserViewModel @Inject constructor(
      *  same-query refresh after returning from the climb detail / editor:
      *  the list is refilled to the depth the user had already scrolled to
      *  (instead of truncating back to one page), so the restored scroll
-     *  position survives while the status-dependent rows still update. */
-    fun searchClimbs(preserveDepth: Boolean = false, debounceMs: Long = 0L) {
+     *  position survives while the status-dependent rows still update.
+     *  [orderOnly]: the same climbs in another order, so their count stays or goes on. */
+    fun searchClimbs(preserveDepth: Boolean = false, debounceMs: Long = 0L, orderOnly: Boolean = false) {
         if (!_state.value.hasBoardData) return
 
-        countJob?.cancel()
+        if (!orderOnly || countedFilter != _state.value.filter.withoutOrder()) {
+            countJob?.cancel()
+            countedFilter = null
+        }
         val requestGeneration = browseRequestGate.invalidate()
         val targetSize = if (preserveDepth) _state.value.climbs.size else 0
         searchJob?.cancel()
@@ -1652,7 +1853,8 @@ class BoardBrowserViewModel @Inject constructor(
             _state.update { it.copy(
                 isLoading = !hasExisting,
                 isLoadingMore = hasExisting,
-                filteredCount = -1,
+                isUpdating = hasExisting,
+                filteredCount = if (countedFilter == null) -1 else it.filteredCount,
                 error = null
             ) }
             try {
@@ -1672,6 +1874,7 @@ class BoardBrowserViewModel @Inject constructor(
                 _state.update { it.copy(
                     isLoading = false,
                     isLoadingMore = false,
+                    isUpdating = false,
                     climbs = results,
                     dbOffset = newDbOffset,
                     canLoadMore = !dbExhausted,
@@ -1686,7 +1889,7 @@ class BoardBrowserViewModel @Inject constructor(
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                _state.update { it.copy(isLoading = false, isLoadingMore = false, error = e.message) }
+                _state.update { it.copy(isLoading = false, isLoadingMore = false, isUpdating = false, error = e.message) }
             }
         }
     }
@@ -1698,17 +1901,20 @@ class BoardBrowserViewModel @Inject constructor(
      * it while the user is adjusting filters.
      */
     fun requestFilteredCount() {
-        val requestGeneration = browseRequestGate.current()
-        val filter = _state.value.filter
+        val filter = _state.value.filter.withoutOrder()
         if (_state.value.filteredCount >= 0 || _state.value.isLoading || _state.value.isLoadingMore) return
+        if (countJob?.isActive == true && countedFilter == filter) return
         countJob?.cancel()
+        countedFilter = filter
         countJob = viewModelScope.safeLaunch(TAG) {
             delay(750)
             val snapshot = _state.value
+            // How many of a whole catalogue fit beside the lit climbs would take minutes to count.
+            if (wallFitActive && snapshot.canLoadMore) return@safeLaunch
             val count = if (!snapshot.canLoadMore) snapshot.climbs.size.toLong() else {
                 withContext(Dispatchers.IO) { resolveCount(filter) }
             }
-            if (browseRequestGate.accepts(requestGeneration) && _state.value.filter == filter) {
+            if (countedFilter == filter && _state.value.filter.withoutOrder() == filter) {
                 _state.update { it.copy(
                     filteredCount = count,
                     quantumLayers = if (filter.quantumOverlapFilter.active) {
@@ -1719,16 +1925,23 @@ class BoardBrowserViewModel @Inject constructor(
         }
     }
 
-    /** Use SQL's fast count only when it describes the entire displayed set.
-     * All client-side restrictions are counted through the browse pipeline. */
+    /** Counts in SQL where the list is what the query finds, less the climbs that are hidden or have
+     *  another status. Those are few and known by uuid: paging through a large catalogue to leave
+     *  them out took minutes. All other restrictions are counted through the browse pipeline. */
     private suspend fun resolveCount(filter: BrowserFilterState): Long {
         ensureHiddenLoaded()
-        if (filter.statusFilter.isNotEmpty()) ensureStatusLoaded(filter.angle)
-        val plain = filter.statusFilter.isEmpty() &&
+        val status = statusSetsFor(filter)
+        val fromQuery = !isDirectUuidStatus(filter.statusFilter) &&
             filter.originFilter == OriginFilter.ALL && !filter.myClimbsOnly &&
             !_state.value.holdSearch.holdFilterActive &&
-            !filter.quantumOverlapFilter.active && hiddenUuids.isEmpty()
-        if (plain) return fetchDbCount(filter)
+            !filter.quantumOverlapFilter.active
+        if (fromQuery) {
+            val found = applyBenchmarkFilter(
+                loggedBrowseMatches(filter, hiddenUuids + status.sent + status.attempted), filter.benchmarkOnly,
+            )
+            val shown = applyHiddenFilter(applyStatusFilter(found, filter.statusFilter, status))
+            return fetchDbCount(filter) - (found.size - shown.size)
+        }
 
         // Counting must not reroll or mutate the random browse cache.
         val ordered = filter.copy(sortField = ClimbSortField.NAME, sortDirection = SortDirection.ASC)
@@ -1772,6 +1985,10 @@ class BoardBrowserViewModel @Inject constructor(
     private suspend fun fetchFiltered(f: BrowserFilterState, dbOffset: Int, pageSize: Int = PAGE_SIZE): Triple<List<ClimbWithStats>, Int, Boolean> {
         // Status buckets of this filter's angle (status is per climb AND angle).
         val status = statusSetsFor(f)
+        // The climber's own log dates, which only the "last climbed" order sorts by.
+        val lastClimbed =
+            if (f.sortField == ClimbSortField.LAST_CLIMBED) ensureLastClimbedLoaded(f.angle, firstPage = dbOffset == 0)
+            else emptyMap()
         // MY-CLIMBS FILTER: short-circuit the paginated browse path. We pull
         // every climb authored by the local pubkey on this layout in one
         // call and apply remaining filters client-side. Drafts (source=
@@ -1783,14 +2000,13 @@ class BoardBrowserViewModel @Inject constructor(
             val pubkey = runCatching { nostrSigner.getPublicKeyHex() }.getOrNull()
             if (pubkey.isNullOrBlank()) return Triple(emptyList(), 0, true)
             val all = boardRepository.getOwnClimbsForBrowse(pubkey, f.layoutId, f.angle, f.boardBrand)
-            val nameFiltered = if (f.searchQuery.isBlank()) all
-                else all.filter { it.name.contains(f.searchQuery, ignoreCase = true) }
-            val statusFiltered = applyStatusFilter(nameFiltered, f.statusFilter, status)
+            val searched = applyHoldFilterByFrames(all.matchingBrowseText(f.searchQuery))
+            val statusFiltered = applyStatusFilter(searched, f.statusFilter, status)
             val benchFiltered = applyBenchmarkFilter(statusFiltered, f.benchmarkOnly)
             val originFiltered = applyQuantumRuleFilter(applyOriginFilter(benchFiltered, f.originFilter), f)
             val sorted = sortInKotlin(
                 applyQuantumOverlapFilter(applyHiddenFilter(originFiltered), f),
-                f.sortField, f.sortDirection,
+                f.sortField, f.sortDirection, lastClimbed,
             )
             return completeBrowseResults(sorted)
         }
@@ -1811,15 +2027,14 @@ class BoardBrowserViewModel @Inject constructor(
                 f.layoutId, f.boardBrand, f.angle, gb.minDiff, gb.maxDiff, f.minAscensionists, f.climbTypeFilter,
                 selProductSizeId = selSizeId(), hsmExcludedMask = hsmMask(), showUngraded = gb.showUngraded
             )
-            val nameFiltered = if (f.searchQuery.isBlank()) all
-                else all.filter { it.name.contains(f.searchQuery, ignoreCase = true) }
-            val statusFiltered = applyStatusFilter(nameFiltered, f.statusFilter, status)
+            val searched = applyHoldFilterByFrames(all.matchingBrowseText(f.searchQuery))
+            val statusFiltered = applyStatusFilter(searched, f.statusFilter, status)
             val benchFiltered = applyBenchmarkFilter(statusFiltered, f.benchmarkOnly)
             val sorted = sortInKotlin(
                 applyQuantumOverlapFilter(
                     applyHiddenFilter(applyQuantumRuleFilter(benchFiltered, f)), f,
                 ),
-                f.sortField, f.sortDirection,
+                f.sortField, f.sortDirection, lastClimbed,
             )
             return completeBrowseResults(sorted)
         }
@@ -1841,15 +2056,14 @@ class BoardBrowserViewModel @Inject constructor(
                 f.layoutId, f.boardBrand, f.angle, gb.minDiff, gb.maxDiff, f.minAscensionists, f.climbTypeFilter,
                 selProductSizeId = selSizeId(), hsmExcludedMask = hsmMask(), showUngraded = true
             )
-            val nameFiltered = if (f.searchQuery.isBlank()) all
-                else all.filter { it.name.contains(f.searchQuery, ignoreCase = true) }
-            val statusFiltered = applyStatusFilter(nameFiltered, f.statusFilter, status)
+            val searched = applyHoldFilterByFrames(all.matchingBrowseText(f.searchQuery))
+            val statusFiltered = applyStatusFilter(searched, f.statusFilter, status)
             val benchFiltered = applyBenchmarkFilter(statusFiltered, f.benchmarkOnly)
             val sorted = sortInKotlin(
                 applyQuantumOverlapFilter(
                     applyHiddenFilter(applyQuantumRuleFilter(benchFiltered, f)), f,
                 ),
-                f.sortField, f.sortDirection,
+                f.sortField, f.sortDirection, lastClimbed,
             )
             return completeBrowseResults(sorted)
         }
@@ -1866,10 +2080,7 @@ class BoardBrowserViewModel @Inject constructor(
                 f.layoutId, f.angle, gb.minDiff, gb.maxDiff, f.minAscensionists,
                 f.climbTypeFilter, hsmExcludedMask = hsmMask(), showUngraded = gb.showUngraded,
             )
-            val nameFiltered = if (f.searchQuery.isBlank()) all else all.filter {
-                it.name.contains(f.searchQuery, ignoreCase = true) ||
-                    it.setterUsername?.contains(f.searchQuery, ignoreCase = true) == true
-            }
+            val nameFiltered = all.matchingBrowseText(f.searchQuery)
             val hs = _state.value.holdSearch
             val holdFiltered = if (hs.holdFilterActive) {
                 nameFiltered.filter { it.uuid in hs.holdFilterUuids }
@@ -1877,7 +2088,7 @@ class BoardBrowserViewModel @Inject constructor(
             val statusFiltered = applyStatusFilter(holdFiltered, f.statusFilter, status)
             val sorted = sortInKotlin(
                 applyQuantumOverlapFilter(applyHiddenFilter(statusFiltered), f),
-                f.sortField, f.sortDirection,
+                f.sortField, f.sortDirection, lastClimbed,
             )
             // The query intentionally returned the complete official set; do
             // not truncate it and then advertise a continuation that cannot
@@ -1897,11 +2108,11 @@ class BoardBrowserViewModel @Inject constructor(
             val gb = gradeBounds(f)
             val all = boardRepository.getClimbsByUuids(
                 hs.holdFilterUuids, f.angle, f.layoutId, f.boardBrand, gb.minDiff, gb.maxDiff, f.minAscensionists, f.climbTypeFilter
-            )
+            ).matchingBrowseText(f.searchQuery)
             val filtered = applyQuantumRuleFilter(applyOriginFilter(applyBenchmarkFilter(applyStatusFilter(all, f.statusFilter, status), f.benchmarkOnly), f.originFilter), f)
             val sorted = sortInKotlin(
                 applyQuantumOverlapFilter(applyHiddenFilter(filtered), f),
-                f.sortField, f.sortDirection,
+                f.sortField, f.sortDirection, lastClimbed,
             )
             return completeBrowseResults(sorted)
         }
@@ -1917,27 +2128,65 @@ class BoardBrowserViewModel @Inject constructor(
             val gb = gradeBounds(f)
             val all = boardRepository.getClimbsByUuids(
                 uuids, f.angle, f.layoutId, f.boardBrand, gb.minDiff, gb.maxDiff, f.minAscensionists, f.climbTypeFilter
-            )
+            ).matchingBrowseText(f.searchQuery)
             val filtered = applyQuantumRuleFilter(applyOriginFilter(applyBenchmarkFilter(all, f.benchmarkOnly), f.originFilter), f)
             val sorted = sortInKotlin(
                 applyQuantumOverlapFilter(applyHiddenFilter(filtered), f),
-                f.sortField, f.sortDirection,
+                f.sortField, f.sortDirection, lastClimbed,
             )
             return completeBrowseResults(sorted)
         }
 
+        // LAST CLIMBED: the dates are in the logbook, not in the catalogue, so no query pages in this order.
+        // The list is the logged climbs of the match set (a short uuid query) and the never logged ones,
+        // paged by their sends. Reached with no status selected or with a selection that includes NEW;
+        // the whole-set branches above have sorted theirs already.
+        if (f.sortField == ClimbSortField.LAST_CLIMBED) {
+            val bySends = f.copy(sortField = ClimbSortField.ASCENSIONISTS, sortDirection = SortDirection.DESC)
+            return lastClimbedBrowsePage(
+                dbOffset = dbOffset,
+                pageSize = pageSize,
+                maxScanPages = MAX_STATUS_SCAN_PAGES,
+                // The rows this order drops from a scanned page are the logged climbs. Allowing that many
+                // rows more keeps a climber who logged the whole popular end of a filter from an empty step.
+                maxScanPagesWhileEmpty = MAX_STATUS_SCAN_PAGES + (lastClimbed.size + pageSize - 1) / pageSize,
+                direction = f.sortDirection,
+                logged = {
+                    val rows = loggedBrowseMatches(f, lastClimbed.keys)
+                    sortInKotlin(
+                        applyClientFilters(applyStatusFilter(rows, f.statusFilter, status), f),
+                        f.sortField, f.sortDirection, lastClimbed,
+                    )
+                },
+                scanPage = { offset -> fetchPage(bySends, offset, pageSize) },
+                keepNeverLogged = { page -> applyClientFilters(page.filterNot { it.uuid in lastClimbed }, f) },
+            )
+        }
+
         // ALLE (empty selection): no client-side status filtering (benchmark/origin only)
         if (f.statusFilter.isEmpty()) {
-            val rawPage = fetchPage(f, dbOffset, pageSize)
-            val filtered = applyQuantumOverlapFilter(
-                applyHiddenFilter(
-                    applyQuantumRuleFilter(
-                        applyOriginFilter(applyBenchmarkFilter(rawPage, f.benchmarkOnly), f.originFilter), f,
+            val collected = mutableListOf<ClimbWithStats>()
+            var offset = dbOffset
+            val fitting = wallFitActive
+            // Beside lit climbs a page can hold few that fit or none: read on, an empty list loads no
+            // more. One large page costs hardly more than a small one; random pages have a fixed size.
+            val dbPage = if (fitting && f.sortField != ClimbSortField.RANDOM) pageSize * 2 else pageSize
+            repeat(if (fitting) MAX_STATUS_SCAN_PAGES else 1) {
+                currentCoroutineContext().ensureActive()
+                val rawPage = fetchPage(f, offset, dbPage)
+                offset += rawPage.size
+                collected += applyQuantumOverlapFilter(
+                    applyHiddenFilter(
+                        applyQuantumRuleFilter(
+                            applyOriginFilter(applyBenchmarkFilter(rawPage, f.benchmarkOnly), f.originFilter), f,
+                        ),
                     ),
-                ),
-                f,
-            )
-            return Triple(filtered, dbOffset + rawPage.size, rawPage.size < pageSize)
+                    f,
+                )
+                if (rawPage.size < dbPage) return Triple(collected, offset, true)
+                if (collected.size >= WALL_FIT_SCREENFUL) return Triple(collected, offset, false)
+            }
+            return Triple(collected, offset, false)
         }
 
         // Selection includes NEW (the unbounded complement of the logged sets):
@@ -1980,9 +2229,49 @@ class BoardBrowserViewModel @Inject constructor(
         return Triple(collected, currentOffset, false)
     }
 
+    /** The client-side filters every paged row passes besides its status — benchmark, origin, Quantum
+     *  rules, ignored climbs, Quantum overlap — in the order the paged branches apply them. */
+    private suspend fun applyClientFilters(
+        climbs: List<ClimbWithStats>,
+        f: BrowserFilterState,
+    ): List<ClimbWithStats> =
+        applyQuantumOverlapFilter(
+            applyHiddenFilter(
+                applyQuantumRuleFilter(
+                    applyOriginFilter(applyBenchmarkFilter(climbs, f.benchmarkOnly), f.originFilter), f,
+                ),
+            ),
+            f,
+        )
+
+    /** The rows of [f]'s match set that are among [uuids] — the logged climbs — from the query the list
+     *  itself is paged with ([fetchPage]): the name search while a query is typed, the browse filter
+     *  otherwise. */
+    private fun loggedBrowseMatches(f: BrowserFilterState, uuids: Set<String>): List<ClimbWithStats> {
+        if (uuids.isEmpty()) return emptyList()
+        return if (f.searchQuery.isNotBlank()) {
+            PerfLogger.traceQuery("getSearchMatchesAmongUuids(${uuids.size})") {
+                boardRepository.getSearchMatchesAmongUuids(
+                    uuids, f.searchQuery, f.angle, f.layoutId, f.boardBrand, f.climbTypeFilter,
+                    selProductSizeId = selSizeId(), hsmExcludedMask = hsmMask(),
+                )
+            }
+        } else {
+            val gb = gradeBounds(f)
+            PerfLogger.traceQuery("getBrowseMatchesAmongUuids(${uuids.size})") {
+                boardRepository.getBrowseMatchesAmongUuids(
+                    uuids, f.angle, f.layoutId, f.boardBrand, gb.minDiff, gb.maxDiff, f.minAscensionists,
+                    f.climbTypeFilter, selProductSizeId = selSizeId(), hsmExcludedMask = hsmMask(),
+                    showUngraded = gb.showUngraded,
+                )
+            }
+        }
+    }
+
     private fun sortInKotlin(
-        climbs: List<ClimbWithStats>, field: ClimbSortField, dir: SortDirection
-    ): List<ClimbWithStats> = boardBrowserSortInKotlin(climbs, field, dir)
+        climbs: List<ClimbWithStats>, field: ClimbSortField, dir: SortDirection,
+        lastClimbed: Map<String, String> = emptyMap(),
+    ): List<ClimbWithStats> = boardBrowserSortInKotlin(climbs, field, dir, lastClimbed)
 
     // Selected board's product_size_id (0 = none configured → the
     // "fits my board" SQL predicate is inert). Same edge-box rule the
@@ -2049,7 +2338,7 @@ class BoardBrowserViewModel @Inject constructor(
         }
     }
 
-    // RANDOM browse mode. Page 1: a fast SQL random sample (browseRandom),
+    // RANDOM browse mode. Page 1: a fast SQL random sample,
     // served immediately so the list never blocks on the full enumeration.
     // Pages 2+: a single Kotlin shuffle of every *other* matching UUID,
     // built in the background (randomCacheJob) and awaited only when the
@@ -2183,8 +2472,10 @@ class BoardBrowserViewModel @Inject constructor(
         val plainMode = f.statusFilter.isEmpty() &&
             f.originFilter == OriginFilter.ALL &&
             !f.myClimbsOnly &&
+            !f.benchmarkOnly &&
             !f.quantumOverlapFilter.active &&
-            !(hs.holdFilterActive && hs.holdFilterUuids.isNotEmpty())
+            !wallFitActive &&
+            !hs.holdFilterActive
         if (plainMode) {
             viewModelScope.safeLaunch(TAG) {
                 val uuid = withContext(Dispatchers.IO) {
@@ -2212,7 +2503,7 @@ class BoardBrowserViewModel @Inject constructor(
             }
             return
         }
-        // Every other mode (Neu/Offen/Gesendet/Versucht/Herkunft/Eigene/Hold):
+        // Every other mode (Neu/Offen/Gesendet/Versucht/Herkunft/Eigene/Benchmark/Hold):
         // The offset query ignores client-side restrictions. Pick from the
         // already-loaded list, which is fully
         // filtered and has ignored climbs removed — no count gate, always
@@ -2247,6 +2538,10 @@ class BoardBrowserViewModel @Inject constructor(
 
     fun toggleHoldSearchSheet() {
         _state.update { it.copy(holdSearch = it.holdSearch.copy(showSheet = !it.holdSearch.showSheet)) }
+        // Loaded while the climber still looks for the first hold.
+        if (_state.value.holdSearch.showSheet) viewModelScope.safeLaunch(TAG) {
+            withContext(Dispatchers.IO) { loadCatalogueHolds() }
+        }
     }
 
     fun toggleHoldSelection(placementId: Int) {
@@ -2291,6 +2586,7 @@ class BoardBrowserViewModel @Inject constructor(
             s.copy(holdSearch = s.holdSearch.copy(
                 selectedHolds = emptySet(), matchCount = 0,
                 holdFilterActive = false, holdFilterUuids = emptySet(),
+                appliedHolds = emptySet(), appliedZone = null,
                 zone = null, zoneSelectMode = false
             ))
         }
@@ -2313,6 +2609,8 @@ class BoardBrowserViewModel @Inject constructor(
             _state.update { it.copy(holdSearch = it.holdSearch.copy(
                 holdFilterActive = true,
                 holdFilterUuids = uuids,
+                appliedHolds = selected,
+                appliedZone = zone,
                 isSearching = false,
                 showSheet = false
             )) }
@@ -2332,79 +2630,102 @@ class BoardBrowserViewModel @Inject constructor(
         }
     }
 
-    private fun countHoldMatches(): Int {
+    private suspend fun countHoldMatches(): Int {
         val hs = _state.value.holdSearch
         if (hs.selectedHolds.isEmpty() && hs.zone == null) return 0
         return findUuidsMatchingHoldFilter(hs.selectedHolds, hs.zone).size
     }
 
-    /** Full-catalogue frames scans are expensive — reuse the match set the
-     *  count pass just computed when "apply" runs on unchanged inputs. */
-    private var holdMatchCacheKey: Triple<Set<Int>, BoardZone?, BrowserFilterState>? = null
-    private var holdMatchCache: Set<String> = emptySet()
+    private class HoldsOf(val filter: List<Any?>, val holds: CatalogueHolds)
 
-    private fun findUuidsMatchingHoldFilter(selectedHolds: Set<Int>, zone: BoardZone?): Set<String> {
-        if (selectedHolds.isEmpty() && zone == null) return emptySet()
-        val start = System.currentTimeMillis()
+    /** The holds of the climbs the last hold search or heat map was about: a phone reads them for seconds. */
+    @Volatile
+    private var catalogueHolds: HoldsOf? = null
+    private val catalogueHoldsLoad = Mutex()
+
+    private suspend fun loadCatalogueHolds(): CatalogueHolds {
         val f = _state.value.filter
-        val cacheKey = Triple(selectedHolds, zone, f)
-        if (cacheKey == holdMatchCacheKey) return holdMatchCache
-        // Range-only predicate (no :showUngraded escape): in ungraded-only
-        // mode the impossible bounds match nothing — consistent with the
-        // browse list, whose ungraded rows a range query can never reach.
+        // Range-only predicate (no :showUngraded escape): in ungraded-only mode the impossible bounds match
+        // nothing, consistent with the browse list, whose ungraded rows a range query can never reach.
         val gb = gradeBounds(f)
-        val patterns = selectedHolds.map { HoldHeatmapComputer.holdLikePattern(it) }
-        // Single DB pass: load frames once, check hold patterns + zone per
-        // row. An empty pattern list (zone-only search) passes the holds leg
-        // and lets the zone predicate do the narrowing.
+        val size = selSizeId()
+        val mask = hsmMask()
+        val filter = listOf(
+            f.boardBrand, f.layoutId, f.angle, gb.minDiff, gb.maxDiff, f.minAscensionists, f.climbTypeFilter, size, mask,
+            syncManager.state.value.catalogueRevision, climbChanges.value,
+        )
+        // Hold after hold can be tapped while the first one still loads: one load serves them all.
+        return catalogueHoldsLoad.withLock {
+            catalogueHolds?.takeIf { it.filter == filter }?.holds ?: run {
+                catalogueHolds = null
+                val holds = PerfLogger.traceQuery("catalogueHolds") {
+                    val builder = CatalogueHolds.Builder()
+                    boardRepository.forEachFramesForHeatmap(
+                        f.angle, f.layoutId, f.boardBrand, gb.minDiff, gb.maxDiff, f.minAscensionists, f.climbTypeFilter,
+                        size, mask, builder::add,
+                    )
+                    builder.build()
+                }
+                holds.also { catalogueHolds = HoldsOf(filter, it) }
+            }
+        }
+    }
+
+    /** Whether a climb's frames use every hold in [holds] and stay inside [zone]. No holds
+     *  (a zone-only search) passes the holds leg and lets the zone do the narrowing. */
+    private fun holdFrameMatcher(holds: Set<Int>, zone: BoardZone?): (String) -> Boolean {
+        val patterns = holds.map { HoldHeatmapComputer.holdLikePattern(it) }
         val xyByPlacement = if (zone != null) {
             _state.value.placements.mapValues { it.value.x to it.value.y }
         } else emptyMap()
-        val result = boardRepository.getAllFramesForHeatmap(
-            f.angle, f.layoutId, f.boardBrand, gb.minDiff, gb.maxDiff, f.minAscensionists,
-            f.climbTypeFilter, hsmExcludedMask = hsmMask()
-        ).asSequence()
-            .filter { row -> patterns.all { pattern -> row.frames.contains(pattern) } }
-            .filter { row -> zone == null || BoardZoneFilter.climbInZone(row.frames, xyByPlacement, zone) }
-            .map { it.uuid }
-            .toSet()
-        holdMatchCacheKey = cacheKey
-        holdMatchCache = result
-        val elapsed = System.currentTimeMillis() - start
-        PerfLogger.log("🔍 holdSearch: ${patterns.size} patterns, zone=${zone != null}, ${result.size} matches in ${elapsed}ms")
-        return result
+        return { frames ->
+            patterns.all { pattern -> frames.contains(pattern) } &&
+                (zone == null || BoardZoneFilter.climbInZone(frames, xyByPlacement, zone))
+        }
     }
 
-    private fun computeHeatmap(mode: HeatmapMode): Map<Int, Float> {
-        val f = _state.value.filter
-        // Same range-only situation as the hold search above: ungraded-only
-        // mode yields an empty heatmap rather than one of climbs the list
-        // doesn't show.
-        val gb = gradeBounds(f)
-        val minDiff = gb.minDiff
-        val maxDiff = gb.maxDiff
-        val frameRows = when (mode) {
+    /**
+     * The active hold filter on a list that was loaded whole (own, CruxCoach and BoardSesh climbs).
+     * Those lists are not bound to the wall angle and hold climbs without a grade, which
+     * [HoldSearchState.holdFilterUuids] never contains, so each climb is matched by its own frames.
+     */
+    private fun applyHoldFilterByFrames(climbs: List<ClimbWithStats>): List<ClimbWithStats> {
+        val hs = _state.value.holdSearch
+        if (!hs.holdFilterActive || climbs.isEmpty()) return climbs
+        // The browse rows leave their frames empty.
+        val frames = boardRepository.getClimbFramesByUuids(climbs.map { it.uuid })
+        val matches = holdFrameMatcher(hs.appliedHolds, hs.appliedZone)
+        return climbs.filter { climb -> frames[climb.uuid]?.let(matches) == true }
+    }
+
+    private suspend fun findUuidsMatchingHoldFilter(selectedHolds: Set<Int>, zone: BoardZone?): Set<String> {
+        if (selectedHolds.isEmpty() && zone == null) return emptySet()
+        val placements = _state.value.placements
+        return loadCatalogueHolds().matching(
+            selectedHolds,
+            // A hold this board does not have lies outside.
+            inside = zone?.let { area -> { id: Int -> placements[id]?.let { area.contains(it.x, it.y) } == true } },
+        )
+    }
+
+    private suspend fun computeHeatmap(mode: HeatmapMode): Map<Int, Float> {
+        val rawHeatmap = when (mode) {
             HeatmapMode.PERSONAL -> {
                 // Scope "my sends" to the active board (brand + layout) like the
                 // other modes: an ascent logged on a different board must not
                 // tint this board's grid.
-                personalBoardRepo.getUserAscentsAll()
-                    .filter { it.boardBrand == f.boardBrand && it.layoutId == f.layoutId.toLong() }
-                    .map { it.climbFrames }
+                val f = _state.value.filter
+                HoldHeatmapComputer.computeGlobalHeatmap(
+                    personalBoardRepo.getUserAscentsAll()
+                        .filter { it.boardBrand == f.boardBrand && it.layoutId == f.layoutId.toLong() }
+                        .map { it.climbFrames }
+                )
             }
-            else -> {
-                boardRepository.getAllFramesForHeatmap(
-                    f.angle, f.layoutId, f.boardBrand, minDiff, maxDiff, f.minAscensionists,
-                    f.climbTypeFilter, hsmExcludedMask = hsmMask()
-                ).map { it.frames }
-            }
-        }
-        val rawHeatmap = when (mode) {
-            HeatmapMode.START -> HoldHeatmapComputer.computeHeatmapByRole(frameRows, HoldRole.START)
-            HeatmapMode.HAND -> HoldHeatmapComputer.computeHeatmapByRole(frameRows, HoldRole.HAND)
-            HeatmapMode.FOOT -> HoldHeatmapComputer.computeHeatmapByRole(frameRows, HoldRole.FOOT)
-            HeatmapMode.FINISH -> HoldHeatmapComputer.computeHeatmapByRole(frameRows, HoldRole.FINISH)
-            else -> HoldHeatmapComputer.computeGlobalHeatmap(frameRows)
+            HeatmapMode.START -> loadCatalogueHolds().usage(HoldRole.START)
+            HeatmapMode.HAND -> loadCatalogueHolds().usage(HoldRole.HAND)
+            HeatmapMode.FOOT -> loadCatalogueHolds().usage(HoldRole.FOOT)
+            HeatmapMode.FINISH -> loadCatalogueHolds().usage(HoldRole.FINISH)
+            else -> loadCatalogueHolds().usage()
         }
         return HoldHeatmapComputer.normalizeHeatmap(rawHeatmap)
     }

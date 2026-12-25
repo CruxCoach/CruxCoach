@@ -42,12 +42,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.cruxcoach.android.R
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
 import com.cruxcoach.android.ui.training.*
+import com.cruxcoach.android.ui.training.exercises.InjuryBanner
 import com.cruxcoach.android.ui.training.workout.recordValueText
 import com.cruxcoach.athlete.catalog.ExerciseDefinition
 import com.cruxcoach.athlete.catalog.ExerciseKind
 import com.cruxcoach.athlete.catalog.LoadMode
+import com.cruxcoach.athlete.logic.InjuryAdvisor
+import com.cruxcoach.athlete.logic.InjuryVerdict
 import com.cruxcoach.athlete.logic.SetOutcomes
 import com.cruxcoach.athlete.logic.TargetOutcome
 import com.cruxcoach.athlete.model.ExerciseSet
@@ -272,6 +276,7 @@ private fun PageIntro(
         }
         val set = active ?: first
         val def = state.def(set.exerciseSlug) ?: return
+        if (page.open) CautionLines(page, state, language)
         state.dayForm?.let { m -> DayFormLine(page, state, m, onAsPlanned) }
         // The first time an exercise new to the athlete comes up, its steps are open (issue #68).
         page.blockIndexes.mapNotNull { b -> page.sets.firstOrNull { it.blockIndex == b }?.exerciseSlug }.distinct()
@@ -290,6 +295,22 @@ private fun PageIntro(
                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 4.dp).testTag("player_target_detail"))
         }
     }
+}
+
+/**
+ * What an open injury asks of an exercise the athlete kept in the training, as on the exercise's own page: only
+ * without pain, with less load. A circuit names the exercises it is about.
+ */
+@Composable
+private fun CautionLines(page: PlayerPage, state: PlayerState, language: String) {
+    page.sets.map { it.exerciseSlug }.distinct().mapNotNull { state.def(it) }
+        .map { it to InjuryAdvisor.assess(it, state.injuries) }
+        .filter { (_, advice) -> advice.verdict == InjuryVerdict.CAUTION }
+        .groupBy { (_, advice) -> advice }
+        .forEach { (advice, found) ->
+            InjuryBanner(advice, Modifier.padding(bottom = 6.dp).testTag("player_injury"),
+                name = if (page.circuit != null) found.joinToString(", ") { (def, _) -> def.name(language) } else null)
+        }
 }
 
 /** The steps of an exercise done for the first time, open until the athlete folds them. */

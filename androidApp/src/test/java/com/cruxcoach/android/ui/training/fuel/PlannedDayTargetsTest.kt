@@ -22,6 +22,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -63,7 +64,11 @@ class PlannedDayTargetsTest : AthleteScreenTest() {
         assertEquals(PlannedTraining.Kind.BOARD, s.planned!!.kind)
         assertEquals(60, s.planned!!.minutes)
         assertEquals(DayLoad.HARD, s.dayLoad)
-        assertEquals(420, s.targets!!.carbsG)
+        // 6 g per kg are 420 g; with protein and 20 % fat that was more than this day's need. The rings fit it (#153).
+        val rings = s.targets!!
+        assertTrue("$rings", rings.carbsG in 351..420)
+        val kcal = 4 * rings.proteinG + 4 * rings.carbsG + 9 * rings.fatG
+        assertTrue("$kcal of ${s.need!!.totalKcal}", kcal in (s.need!!.totalKcal - 12)..s.need!!.totalKcal)
         // The goal sheet plans from the same today as the rings.
         assertEquals(s.need, s.weekNeeds.last())
         // The energy card stays on what was logged: today is no training day there.

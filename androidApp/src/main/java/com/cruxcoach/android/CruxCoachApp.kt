@@ -14,11 +14,9 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import com.cruxcoach.android.data.BoardSyncManager
 import com.cruxcoach.android.data.UserPreferences
-import com.cruxcoach.android.ble.ActiveBoardSelection
+import com.cruxcoach.android.data.deleteOldBetaPreviews
 import com.cruxcoach.android.ble.BoardBleConnection
-import com.cruxcoach.android.ble.BoardSwitchLinkPolicy
-import com.cruxcoach.android.ble.ConnectionState
-import com.cruxcoach.domain.board.BoardBrand
+import com.cruxcoach.android.ble.releaseLinkOnBoardSwitch
 import com.cruxcoach.android.led.LedAnimationService
 import com.cruxcoach.android.notification.BoardSyncWorker
 import com.cruxcoach.android.notification.NostrPushCoordinator
@@ -32,13 +30,13 @@ import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
+
+private const val OLD_BETA_PREVIEWS_DELAY_MS = 15_000L
 
 @HiltAndroidApp
 class CruxCoachApp : Application(), Configuration.Provider {
@@ -91,44 +89,35 @@ class CruxCoachApp : Application(), Configuration.Provider {
     @Inject
     lateinit var relayAdapterNameGuard: dagger.Lazy<com.cruxcoach.android.data.RelayAdapterNameGuard>
 
+    @Inject
+    lateinit var communityForeground: dagger.Lazy<com.cruxcoach.android.communityclient.CommunityForeground>
+
+    @Inject
+    lateinit var intensityZoneManager: dagger.Lazy<com.cruxcoach.android.data.IntensityZoneManager>
+
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
 
-    /** See [BoardSwitchLinkPolicy]. Runs on Main: disconnect() drives the GATT. */
-    private suspend fun releaseBoardLinkOnBoardSwitch() {
-        val connection = boardBleConnection.get()
-        val policy = BoardSwitchLinkPolicy()
-        var linkWasUp = false
-        val selection = combine(
-            userPreferences.boardBrand,
-            userPreferences.boardLayoutId,
-            userPreferences.boardProductSizeId,
-        ) { brand, layout, size -> ActiveBoardSelection(BoardBrand.fromWire(brand), layout, size) }
-            .distinctUntilChanged()
-        val linkUp = connection.connectionState
-            .map { it == ConnectionState.CONNECTED || it == ConnectionState.SENDING }
-            .distinctUntilChanged()
-        combine(selection, linkUp) { board, up -> board to up }.collect { (board, up) ->
-            val connectedBrand = connection.connectedBoardBrand.value
-            when {
-                up && !linkWasUp ->
-                    policy.onLinkUp(board, connectedBrand, userPreferences.isOnboardingCompleted())
-                !up && linkWasUp -> policy.onLinkDown()
-                up && policy.onSelectionChanged(
-                    board, connectedBrand, userPreferences.isOnboardingCompleted(),
-                    sizeConfirmedOnBoard = connection.sizeConfirmedOnBoard,
-                ) -> {
-                    Log.i("CruxCoachApp", "Active board switched to $board while connected — releasing the link")
-                    connection.disconnect()
-                }
-            }
-            linkWasUp = up
-        }
-    }
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
             .setWorkerFactory(workerFactory)
             .build()
+
+    @Volatile
+    private var languageResources: android.content.res.Resources? = null
+
+    /** Texts of notifications, workers and services come from here: in the app's language, also before Android 13. */
+    override fun getResources(): android.content.res.Resources = languageResources ?: super.getResources()
+
+    /** Takes the language chosen in the app (again): at the start, when it changes, when the phone's does. */
+    internal fun followAppLanguage() {
+        languageResources = com.cruxcoach.android.ui.settings.appLanguageResources(baseContext)
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (languageResources != null) followAppLanguage()
+    }
 
     /** Re-evaluate locale when user preference is "system". */
     private fun applySystemLocaleIfNeeded() {
@@ -159,6 +148,8 @@ class CruxCoachApp : Application(), Configuration.Provider {
         // When SecureDatabase is eventually needed (lazy), the lib is already loaded.
         Thread({ try { System.loadLibrary("sqlcipher") } catch (_: UnsatisfiedLinkError) {} }, "sqlcipher-preload").start()
 
+        // Before anything makes a notification channel.
+        followAppLanguage()
         PerfLogger.trace("super.onCreate") { super.onCreate() }
 
         // Per-app locale: apply on cold start
@@ -256,8 +247,19 @@ class CruxCoachApp : Application(), Configuration.Provider {
 
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             private var lastForegroundPoll = 0L
+            private var lastForegroundDay: java.time.LocalDate? = null
 
             override fun onStart(owner: LifecycleOwner) {
+                // The grade colours follow the climbs of the days before. Not at the app's start: they are
+                // read then anyway, and this would open the logbook ahead of the first page.
+                val today = java.time.LocalDate.now()
+                if (lastForegroundDay != null && lastForegroundDay != today) {
+                    appScope.launch {
+                        runCatching { intensityZoneManager.get().startDay() }
+                            .onFailure { Log.w("CruxCoachApp", "Grade colours of the new day not read", it) }
+                    }
+                }
+                lastForegroundDay = today
                 // Re-evaluate "system" locale on every foreground — picks up
                 // changes to the device's primary language without a full restart.
                 applySystemLocaleIfNeeded()
@@ -300,10 +302,14 @@ class CruxCoachApp : Application(), Configuration.Provider {
             }
         })
 
+        // Community: back on screen its session signs in at once, so messages for other rooms
+        // notify while the app is open. Nothing on a phone that never joined.
+        ProcessLifecycleOwner.get().lifecycle.addObserver(communityForeground.get())
+
         // A send uses the ACTIVE board's LED map. Switching to another board
         // while connected must release the old wall, or the next climb lights
         // the wrong holds there (the Kilter app does the same since 2.11.3).
-        appScope.launch(Dispatchers.Main) { releaseBoardLinkOnBoardSwitch() }
+        appScope.launch(Dispatchers.Main) { releaseLinkOnBoardSwitch(boardBleConnection.get(), userPreferences) }
 
         // Pre-warm board bitmap cache in background — ready before first navigation
         appScope.launch {
@@ -463,6 +469,13 @@ class CruxCoachApp : Application(), Configuration.Provider {
                 )
             }.onFailure { PerfLogger.warn("[appScope] BackupSyncWorker.schedule failed", it) }
             PerfLogger.logCoroutine("appScope", "singleton-init + sync DONE")
+        }
+
+        // Well after the start, so that it does not compete for the disk with it.
+        appScope.launch {
+            delay(OLD_BETA_PREVIEWS_DELAY_MS)
+            runCatching { deleteOldBetaPreviews(cacheDir) }
+                .onFailure { PerfLogger.warn("[appScope] deleteOldBetaPreviews failed", it) }
         }
 
         PerfLogger.logMemory("app-create-end")

@@ -172,6 +172,37 @@ class RelayListResolverTest {
     }
 
     @Test
+    fun `a refresh without an answer keeps the saved user list`() = runTest {
+        val saved = resolvedList(count = 3, hasUserList = true)
+        val f = makeFixture(this, cacheRead = saved, cacheStale = true, fetchResult = null)
+
+        f.resolver.refreshAsync()
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { f.cache.write(match { it.hasUserList && it.relays == saved.relays && it.resolvedAtEpochMs == 1_000L }) }
+        assertEquals(
+            saved.relays.map { it.url }.toSet(),
+            f.pool.writeRelays().map { it.url }.toSet(),
+        )
+    }
+
+    @Test
+    fun `a list the user emptied replaces the saved one`() = runTest {
+        val saved = resolvedList(count = 3, hasUserList = true)
+        val emptied = Kind10002Event(pubkey = FAKE_PUBKEY, createdAt = 100L, relays = emptyList())
+        val f = makeFixture(this, cacheRead = saved, cacheStale = true, fetchResult = emptied)
+
+        f.resolver.refreshAsync()
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { f.cache.write(match { !it.hasUserList }) }
+        assertEquals(
+            NostrConfig.DEFAULT_RELAYS.filter { it.write }.map { it.url }.toSet(),
+            f.pool.writeRelays().map { it.url }.toSet(),
+        )
+    }
+
+    @Test
     fun `invalidate clears cache`() = runTest {
         val f = makeFixture(this)
         f.resolver.invalidate()

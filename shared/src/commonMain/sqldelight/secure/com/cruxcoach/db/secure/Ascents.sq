@@ -77,6 +77,14 @@ WHERE uuid = ?;
 getUserSentClimbUuidsAtAngle:
 SELECT DISTINCT climb_uuid FROM ascents WHERE angle = :angle;
 
+-- The latest send of each climb at one angle, for the browser's "last climbed"
+-- order. climbed_at is TEXT and MAX compares it as text, as the logbook's own
+-- ORDER BY climbed_at does.
+-- The logbook writes "2026-01-02 18:00:00" next to "2026-01-02T18:00:00Z", and as text a space sorts
+-- before every T. With one separator the latest log of a day is the latest by its clock time.
+getLastAscentPerClimbAtAngle:
+SELECT climb_uuid, MAX(replace(climbed_at, ' ', 'T')) AS last_climbed_at FROM ascents WHERE angle = :angle GROUP BY climb_uuid;
+
 -- ═══ Logbook queries (denormalized — no JOINs needed) ═══
 
 getUserAscentsAll:
@@ -149,7 +157,7 @@ SELECT (SELECT COUNT(*) FROM ascents) + (SELECT COUNT(*) FROM bids);
 -- ═══ Difficulty queries (for grade pyramid) ═══
 
 getUserSendDifficulties:
-SELECT difficulty_average FROM ascents WHERE climbed_at >= ?;
+SELECT difficulty_average FROM ascents WHERE climbed_at >= :since AND climbed_at < :until;
 
 -- ═══ Repeat count (for browser sort-by-repeats) ═══
 

@@ -5,16 +5,20 @@ import com.cruxcoach.android.ble.NearbyClimb
 import com.cruxcoach.android.ble.NearbyClimbScanner
 import com.cruxcoach.android.ble.NearbySession
 import com.cruxcoach.android.ble.QueueItem
+import com.cruxcoach.android.ble.WallContent
 import com.cruxcoach.domain.board.BoardBrand
 import com.cruxcoach.domain.board.QuantumBoardModel
 import com.cruxcoach.domain.board.ShinyWallVariant
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.coVerify
+import io.mockk.verify
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -43,8 +47,7 @@ class BleShareManagerTest {
     // Controllable StateFlows for dependencies
     private val lastClimbFlow = MutableStateFlow<BoardStateManager.LastBoardClimb?>(null)
     private val nearbyClimbsFlow = MutableStateFlow<List<NearbyClimb>>(emptyList())
-    private val climbNamesFlow = MutableStateFlow<Map<String, String>>(emptyMap())
-    private val climbInfosFlow = MutableStateFlow<Map<String, ClimbDisplayInfo>>(emptyMap())
+    private val climbInfosFlow = MutableStateFlow<Map<ClimbAtAngle, ClimbDisplayInfo>>(emptyMap())
     private val nearbySessionsFlow = MutableStateFlow<List<NearbySession>>(emptyList())
     private val sharingEnabledFlow = MutableStateFlow(false)
     private val queueStateFlow = MutableStateFlow(SessionQueueState())
@@ -59,7 +62,6 @@ class BleShareManagerTest {
     }
     private val nearbyPresenceManager = mockk<NearbyPresenceManager>(relaxed = true) {
         every { climbs } returns nearbyClimbsFlow
-        every { climbNames } returns climbNamesFlow
         every { climbInfos } returns climbInfosFlow
     }
     private val nearbyClimbScanner = mockk<NearbyClimbScanner>(relaxed = true) {
@@ -95,6 +97,8 @@ class BleShareManagerTest {
         every { state } returns rackFlow
     }
 
+    private val wallContent = MutableStateFlow(WallContent.CLIMB)
+
     private lateinit var manager: BleShareManager
 
     @Before
@@ -103,8 +107,50 @@ class BleShareManagerTest {
         manager = BleShareManager(
             boardStateManager, nearbyPresenceManager, nearbyClimbScanner,
             sharingConfig, climbAdvertiser, sessionQueueManager, boardSessionManager,
-            userPreferences, boardLayerManager,
+            userPreferences, boardLayerManager, wallContent,
         )
+    }
+
+    @Test
+    fun `a game or a picture on the board ends the climb it replaced, here and nearby`() = runTest(testDispatcher) {
+        var active = true
+        every { climbAdvertiser.hasActiveClimb() } answers { active }
+        every { climbAdvertiser.clearClimb() } answers { active = false }
+        every { userPreferences.nearbyClimbSharing } returns flowOf(true)
+        coEvery { boardStateManager.clearLastClimb() } answers { lastClimbFlow.value = null }
+        lastClimbFlow.value = climb()
+
+        // A guest's climb is named by the relay, not dropped here.
+        wallContent.value = WallContent.GUEST_CLIMB
+        verify(exactly = 0) { climbAdvertiser.clearClimb() }
+        coVerify(exactly = 0) { boardStateManager.clearLastClimb() }
+
+        wallContent.value = WallContent.OTHER_PICTURE
+        // The phones around see a connected board without a climb, and the banner forgets it.
+        verify(exactly = 1) { climbAdvertiser.clearClimb() }
+        coVerify(exactly = 1) { boardStateManager.clearLastClimb() }
+    }
+
+    @Test
+    fun `with sharing off a replaced climb is dropped without advertising the board`() = runTest(testDispatcher) {
+        every { climbAdvertiser.hasActiveClimb() } returns true
+        every { userPreferences.nearbyClimbSharing } returns flowOf(false)
+        wallContent.value = WallContent.OTHER_PICTURE
+        verify(exactly = 1) { climbAdvertiser.clearActiveClimb() }
+        verify(exactly = 0) { climbAdvertiser.clearClimb() }
+    }
+
+    @Test
+    fun `a climb lit right after the picture keeps its name`() = runTest(testDispatcher) {
+        val sharing = MutableSharedFlow<Boolean>()
+        every { climbAdvertiser.hasActiveClimb() } returns true
+        every { userPreferences.nearbyClimbSharing } returns sharing
+        lastClimbFlow.value = climb()
+        wallContent.value = WallContent.OTHER_PICTURE
+        wallContent.value = WallContent.CLIMB
+        sharing.emit(true)
+        verify(exactly = 0) { climbAdvertiser.clearClimb() }
+        coVerify(exactly = 0) { boardStateManager.clearLastClimb() }
     }
 
     private fun litLayer(climbUuid: String) = com.cruxcoach.android.ble.BoardClimbLayer(
@@ -135,6 +181,19 @@ class BleShareManagerTest {
         rackFlow.value = live.copy(layers = emptyList())
 
         coVerify(exactly = 1) { boardStateManager.clearLastClimb() }
+    }
+
+    @Test
+    fun `a no ends the request for the board at once, here and on the air`() = runTest(testDispatcher) {
+        sharingEnabledFlow.value = true
+        nearbyClimbsFlow.value = listOf(NearbyClimb("climb", 40, -50, 0L, "AA:01"))
+        manager.requestDisconnect()
+        assertTrue(manager.uiState.value.isRequestingDisconnect)
+        verify(exactly = 0) { climbAdvertiser.endDisconnectRequest() }
+
+        disconnectResponsesFlow.emit(false)
+        assertFalse(manager.uiState.value.isRequestingDisconnect)
+        verify(exactly = 1) { climbAdvertiser.endDisconnectRequest() }
     }
 
     @Test
@@ -499,7 +558,7 @@ class BleShareManagerTest {
         nearbySessionsFlow.value = listOf(
             session(sessionId = 111, hostName = "Alice", currentClimbUuid = UUID_A)
         )
-        climbInfosFlow.value = mapOf(UUID_A to ClimbDisplayInfo("Cool Boulder", null))
+        climbInfosFlow.value = mapOf(ClimbAtAngle(UUID_A, 40) to ClimbDisplayInfo("Cool Boulder", null))
         advanceUntilIdle()
 
         val sessions = manager.uiState.value.nearbySessions
@@ -601,7 +660,7 @@ class BleShareManagerTest {
 
     @Test
     fun `climb name resolved from climbInfos map`() = runTest {
-        climbInfosFlow.value = mapOf(UUID_A to ClimbDisplayInfo("Named Boulder", null))
+        climbInfosFlow.value = mapOf(ClimbAtAngle(UUID_A, 40) to ClimbDisplayInfo("Named Boulder", null))
         nearbyClimbsFlow.value = listOf(nearbyClimb(UUID_A))
         advanceUntilIdle()
 

@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.cruxcoach.android.R
+import com.cruxcoach.android.communityclient.CommunityClientHolder
 import com.cruxcoach.android.data.NostrMessageRepository
 import com.cruxcoach.android.data.SyncInterval
 import com.cruxcoach.android.data.UserPreferences
@@ -70,6 +71,8 @@ data class KeyImportState(
     val requireRestart: Boolean = false,
     val amberTargetNpub: String? = null,
     val amberPackage: String? = null,
+    /** A community account is on this phone: the confirmations say it stays. */
+    val communityStays: Boolean = false,
 )
 
 @HiltViewModel
@@ -80,11 +83,19 @@ class KeyImportViewModel @Inject constructor(
     private val messageRepository: NostrMessageRepository,
     private val backupPreferences: BackupPreferences,
     private val relayListCache: RelayListCache,
-    @param:ApplicationContext private val context: Context
+    @param:ApplicationContext private val context: Context,
+    private val community: dagger.Lazy<CommunityClientHolder>,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(KeyImportState())
     val state: StateFlow<KeyImportState> = _state.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            val stays = withContext(Dispatchers.IO) { runCatching { community.get().accountStaysOnKeyChange() }.getOrDefault(false) }
+            _state.update { it.copy(communityStays = stays) }
+        }
+    }
 
     /** Temporarily holds password for ncryptsec decryption across dialog flows. */
     private var pendingPassword: String? = null
