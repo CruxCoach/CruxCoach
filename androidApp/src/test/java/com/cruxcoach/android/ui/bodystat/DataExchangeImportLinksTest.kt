@@ -9,7 +9,9 @@ import com.cruxcoach.data.CruxCoachBackup
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
+import io.mockk.mockkStatic
 import io.mockk.unmockkObject
+import io.mockk.unmockkStatic
 import io.mockk.verify
 import java.io.ByteArrayInputStream
 import kotlinx.coroutines.Dispatchers
@@ -20,7 +22,6 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -38,13 +39,19 @@ class DataExchangeImportLinksTest {
         every { contentResolver.openInputStream(any()) } answers { ByteArrayInputStream("""{"app":"CruxCoach"}""".toByteArray()) }
     }
 
+    /** What the view model turned into a message for the user, so that a red run names it. */
+    @Volatile private var failure: Throwable? = null
+
     @Before fun setUp() {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         mockkObject(CruxCoachBackup)
+        mockkStatic(::safeImportErrorReason)
+        every { safeImportErrorReason(any(), any()) } answers { secondArg<Exception>().also { failure = it }.toString() }
         every { CruxCoachBackup.preview(any()) } returns CruxCoachBackup.ImportPreview(boardAscents = 3)
     }
 
     @After fun tearDown() {
+        unmockkStatic(::safeImportErrorReason)
         unmockkObject(CruxCoachBackup)
         Dispatchers.resetMain()
     }
@@ -76,11 +83,11 @@ class DataExchangeImportLinksTest {
         )
         viewModel.loadImportPreview(mockk())
         await("the preview") { viewModel.state.value.importPreview != null || viewModel.state.value.error != null }
-        assertNull(viewModel.state.value.error)
+        failure?.let { throw AssertionError("The import failed", it) }
         viewModel.confirmImport()
         await("the import") { viewModel.state.value.message != null || viewModel.state.value.error != null }
         viewModel.viewModelScope.cancel()
-        assertNull(viewModel.state.value.error)
+        failure?.let { throw AssertionError("The import failed", it) }
     }
 
     private fun await(what: String, condition: () -> Boolean) {
