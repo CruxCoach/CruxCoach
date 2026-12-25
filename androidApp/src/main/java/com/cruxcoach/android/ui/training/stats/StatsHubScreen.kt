@@ -99,7 +99,7 @@ data class StatsHubState(
     /** Latest trend weight, whatever the range; null before the first weigh-in. */
     val latestWeightKg: Double? = null,
     val weeklyRateKg: Double? = null,
-    /** Start values the athlete has entered or tested. */
+    /** Exercises with a strength value, as the page behind the tile lists them: one each, however often it was entered. */
     val benchmarkCount: Int = 0,
 ) {
     val hasAnyData: Boolean get() = weeks.any { it.trainingDays > 0 } || exercises.isNotEmpty() || weight.isNotEmpty()
@@ -212,7 +212,7 @@ class StatsHubViewModel @Inject constructor(private val service: AthleteService)
                 recordsInRange = records,
                 weight = service.weightTrend().filter { it.day >= rangeStart },
                 latestWeightKg = service.weightTrend().lastOrNull()?.trend,
-                benchmarkCount = repo.allBenchmarks().size,
+                benchmarkCount = repo.allBenchmarks().map { it.exerciseSlug }.distinct().count { catalog[it] != null },
                 weeklyRateKg = com.cruxcoach.athlete.logic.TrendWeight.weeklyRate(service.weightTrend()),
                 strength = strength,
                 fingerPct = allStrength["finger.max_hang"]?.lastOrNull()?.second,

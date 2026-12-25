@@ -40,6 +40,7 @@ import com.cruxcoach.android.athlete.AthleteService
 import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
 import com.cruxcoach.android.ui.training.*
+import com.cruxcoach.android.ui.training.exercises.InjuryBanner
 import com.cruxcoach.athlete.catalog.CatalogFilter
 import com.cruxcoach.athlete.catalog.ExerciseCatalog
 import com.cruxcoach.athlete.catalog.ExerciseCategoryV2
@@ -47,6 +48,9 @@ import com.cruxcoach.athlete.catalog.ExerciseDefinition
 import com.cruxcoach.athlete.catalog.ExerciseKind
 import com.cruxcoach.athlete.catalog.LoadMode
 import com.cruxcoach.athlete.logic.BuiltinRoutines
+import com.cruxcoach.athlete.logic.InjuryAdvice
+import com.cruxcoach.athlete.logic.InjuryAdvisor
+import com.cruxcoach.athlete.logic.InjuryVerdict
 import com.cruxcoach.athlete.logic.WorkoutPlanner
 import com.cruxcoach.athlete.model.Routine
 import com.cruxcoach.athlete.model.RoutineItem
@@ -324,6 +328,7 @@ fun RoutineEditorScreen(
                     lang = lang,
                     units = state.units,
                     incrementKg = state.incrementKg,
+                    advice = InjuryAdvisor.assess(def, state.injuries),
                     isFirst = index == 0,
                     isLast = index == state.items.lastIndex,
                     onChange = { t -> viewModel.updateItem(row.key, t) },
@@ -424,6 +429,7 @@ private fun ItemCard(
     lang: String,
     units: com.cruxcoach.athlete.model.UnitSystem,
     incrementKg: Double,
+    advice: InjuryAdvice,
     isFirst: Boolean,
     isLast: Boolean,
     onChange: ((RoutineItem) -> RoutineItem) -> Unit,
@@ -458,6 +464,9 @@ private fun ItemCard(
                 IconButton(onClick = onRemove, modifier = Modifier.testTag("routine_item_remove_${row.key}")) {
                     Icon(Icons.Default.Close, contentDescription = stringResource(R.string.trwo_remove))
                 }
+            }
+            if (advice.verdict == InjuryVerdict.CAUTION) {
+                InjuryBanner(advice, Modifier.padding(end = 12.dp, bottom = 4.dp).testTag("routine_item_injury_${def.slug}"))
             }
             // 4 dp between the 48 dp steppers, so the "−" of one row is not right under the next.
             Column(Modifier.padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
