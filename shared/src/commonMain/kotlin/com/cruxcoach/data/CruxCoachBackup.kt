@@ -895,6 +895,9 @@ object CruxCoachBackup {
         /** Reads the athlete database (separate encrypted file). Null = not
          *  available on this caller; the backup then carries no athlete part. */
         athleteSnapshot: (() -> AthleteSnapshot)? = null,
+        /** False for a file: a board session that is still running stays out, it has no end and no length yet.
+         *  The online backup keeps it, so that a lost phone does not take it along. */
+        runningSession: Boolean = true,
     ): String {
         val profile = if (Category.PROFILE in categories) userRepository.getActiveProfile() else null
         val userId = profile?.id ?: (userRepository.getActiveProfile()?.id ?: 0L)
@@ -957,7 +960,7 @@ object CruxCoachBackup {
         } else emptyList()
 
         val boardSessions = if (Category.BOARD_SESSIONS in categories) {
-            personalBoardRepo.getAllBoardSessions().map { s ->
+            personalBoardRepo.getAllBoardSessions().filter { runningSession || !it.endedAt.isNullOrEmpty() }.map { s ->
                 SessionExport(
                     startedAt = s.startedAt, endedAt = s.endedAt,
                     totalDurationSeconds = s.totalDurationSeconds,
@@ -1173,6 +1176,8 @@ object CruxCoachBackup {
          *  database (insert-if-absent), so a 0.2.3 backup restored at any time
          *  shows up in the 0.2.4 body screen. Null = not available. */
         athleteLegacyBodyStats: ((List<BodyStat>) -> Int)? = null,
+        /** See [export]: false leaves out a session without an end. */
+        runningSession: Boolean = true,
     ): ImportResult {
         require(adoptLocalDraftsForPubkey == null || HEX64_REGEX.matches(adoptLocalDraftsForPubkey)) {
             "invalid import: adoptLocalDraftsForPubkey"
@@ -1405,6 +1410,7 @@ object CruxCoachBackup {
                     .map { it.startedAt }.toSet()
                 var imported = 0
                 for (session in backup.boardSessions) {
+                    if (!runningSession && session.endedAt.isNullOrEmpty()) continue
                     if (session.startedAt in existingStarts) {
                         skipped++
                     } else {
