@@ -139,8 +139,10 @@ makers' apps count them.
 - The climb editor asks before unsaved changes go, and your own draft can be saved as a draft again.
 - Unsaved work in the climb editor is still there when Android ends the app in the background.
 - A climb you move to another angle is no longer listed at the old one.
-- With the keyboard open, a search in the training area, the board browser and a spray wall shows its
-  results.
+- The app uses far less battery while nothing happens, on screen and in the background.
+- Logs from a file or a restored backup get their missing grades at once from the catalogues on the
+  phone.
+- With the keyboard open, searches show their results, also at a large font.
 - An easy set no longer lowers a strength value; every page shows the same number.
 - Timed board sessions are part of the file export and import.
 
@@ -148,4 +150,4 @@ makers' apps count them.
 CruxCoach 0.2.6 requires Android 9 or newer, like 0.2.5, and works without Google services. It
 updates 0.2.5 in place, and backups from 0.2.5 restore in 0.2.6. The community asks for no new
 permission. With Amber, or with a key brought from the Buzz app, the community account reaches
-another phone only through "Back up community account".
+another phone only through "Back up community account"; with Amber the app reminds you of it.

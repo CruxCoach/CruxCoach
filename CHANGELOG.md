@@ -100,6 +100,7 @@ Built, but switched off since 0.2.5: spray walls and the wall games (Knot among 
   on the map.
 - Spray walls: holds you marked, a climb you are setting and changed wall details are still there when
   Android ends the app in the background before you save.
+- Spray walls: with the keyboard open, the search for a climb and the one for a gym show their results.
 
 ## [0.2.6] - TBD
 
@@ -226,6 +227,8 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
   later. A server that takes the connection but never answers counts as offline after 20 seconds. The
   connection line with "Retry" is in rooms, threads and at the bottom of the room list, where it does
   not move the list.
+- Community: with Amber, a card reminds you to back up your community account; without a backup it is gone
+  with the phone.
 - Community: direct messages show their newest message and its time under the name, and the one
   written in last is on top.
 - Community: the room list opens with its rooms instead of a spinner once the app has been open for
@@ -510,9 +513,24 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
 - What an interrupted catalogue import left in the cache is cleared at the next start; it stayed for good,
   90 MB on one phone.
 - Exercise search: with the keyboard open the results are in sight. The tab bar and the round buttons make
-  room until it closes, also on the other training pages, in the board browser and on a spray wall's page.
+  room until it closes, also on the other training pages and in the board browser.
+- The other searches show what they find above the keyboard too, also at a large font: foods, gyms, boards
+  and the community.
 - An easy set no longer lowers a strength value: a set done with reserve only says "at least this much".
   The progress page, the exercise list, the climbing profile and the strength values page show one number.
+- The app uses far less battery while nothing happens, on screen and in the background.
+- Climb editor: "Finish" can be picked at a large font too; without it no climb could be completed.
+- Climb editor: a new climb no longer comes back with its last hold after you removed them all.
+- A logbook from a file or a restored backup gets its missing grades, holds and routes at once from the
+  catalogues on the phone; updates of every board fill them in too, not only those of Kilter.
+- Saving or deleting a climb of your own no longer takes seconds with many catalogues, and a Kilter export
+  is read much faster.
+- The board picker opens on the board that is set now and announces no download for a catalogue that is
+  there.
+- Your own workout and the running training also say when an injury asks for care with an exercise.
+- The climbing profile writes grades in lower case, and "Strength values" counts exercises instead of
+  entries.
+- Body page: a value that is out of range names the range.
 
 ## [0.2.5] - 2026-11-27
 
