@@ -79,6 +79,12 @@ internal interface CommunityHomePort {
     suspend fun importKey(input: String, password: String?): AccountImportError?
     suspend fun exportKey(password: String): String?
     suspend fun exportNsec(): String?
+
+    /** The encrypted key was shown or copied: this key is backed up. */
+    fun backupMade()
+
+    /** The reminder to back it up was closed. */
+    fun closeBackupHint()
     fun setAccountMode(mode: CommunityAccountMode)
     fun setHidden(pubkey: String, on: Boolean)
 
@@ -137,6 +143,8 @@ internal class HolderHomePort(
 
     override suspend fun exportKey(password: String): String? =
         withContext(Dispatchers.Default) { runCatching { holder.exportAccount(password) }.getOrNull() }
+    override fun backupMade() = holder.backupMade()
+    override fun closeBackupHint() = holder.closeBackupHint()
     override suspend fun exportNsec(): String? =
         withContext(Dispatchers.Default) { runCatching { holder.exportAccountNsec() }.getOrNull() }
     override fun setAccountMode(mode: CommunityAccountMode) = holder.setAccountMode(mode)

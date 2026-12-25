@@ -16,18 +16,28 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -72,20 +82,30 @@ internal class AccountKeyActions(
     val onShowNsec: () -> Unit,
     val onCloseExport: () -> Unit,
     val onUseAppIdentity: (Boolean) -> Unit,
+    /** The encrypted key is on screen as a QR code, or was copied. */
+    val onBackupMade: () -> Unit = {},
 )
 
 /**
  * The key rows of the account, under "Advanced": back up the own key ([hasOwnKey], also while the
- * CruxCoach identity is in use, since a removal deletes it), or use the CruxCoach identity instead
- * (a switch with its confirmation).
+ * CruxCoach identity is in use, since a removal deletes it) and that it is [notBackedUp], or use the
+ * CruxCoach identity instead (a switch with its confirmation).
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun AccountSection(mode: CommunityAccountMode, hasOwnKey: Boolean, edit: AccountEdit, actions: AccountKeyActions) {
+internal fun AccountSection(mode: CommunityAccountMode, hasOwnKey: Boolean, notBackedUp: Boolean, edit: AccountEdit, actions: AccountKeyActions) {
     var exporting by remember { mutableStateOf(false) }
     var switchTo by remember { mutableStateOf<CommunityAccountMode?>(null) }
     if (hasOwnKey) {
-        OutlinedButton(onClick = { exporting = true }, modifier = Modifier.testTag("community_account_export")) {
-            Text(stringResource(R.string.community_account_export))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+            OutlinedButton(onClick = { exporting = true }, modifier = Modifier.testTag("community_account_export")) {
+                Text(stringResource(R.string.community_account_export))
+            }
+            if (notBackedUp) {
+                Box(Modifier.testTag("community_account_not_backed_up")) {
+                    StateChip(Icons.Outlined.ErrorOutline, stringResource(R.string.community_backup_missing), MaterialTheme.colorScheme.error)
+                }
+            }
         }
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -109,12 +129,7 @@ internal fun AccountSection(mode: CommunityAccountMode, hasOwnKey: Boolean, edit
         )
     }
     if (exporting) {
-        ExportAccountDialog(
-            edit = edit,
-            onExport = actions.onExport,
-            onShowNsec = actions.onShowNsec,
-            onDismiss = { exporting = false; actions.onCloseExport() },
-        )
+        ExportAccountDialog(edit, actions, onDismiss = { exporting = false })
     }
 }
 
@@ -215,25 +230,50 @@ internal fun ImportAccountDialog(edit: AccountEdit, onImport: (String, String?) 
     )
 }
 
-/** Backs up the own key: encrypted with a password by default, as a plain nsec for the Buzz app after an extra tap. */
+/**
+ * The reminder on top of the room list: this community account is only on this phone. One sentence and the button to
+ * its backup; closed, it does not come back for this key.
+ */
 @Composable
-private fun ExportAccountDialog(edit: AccountEdit, onExport: (String) -> Unit, onShowNsec: () -> Unit, onDismiss: () -> Unit) {
+internal fun BackupCard(onBackUp: () -> Unit, onClose: () -> Unit) {
+    OutlinedCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).testTag("community_backup_card")) {
+        Row(Modifier.padding(start = 16.dp, bottom = 8.dp)) {
+            Column(Modifier.weight(1f).padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(stringResource(R.string.community_backup_hint), style = MaterialTheme.typography.bodyMedium)
+                OutlinedButton(onClick = onBackUp, modifier = Modifier.testTag("community_backup_start")) {
+                    Text(stringResource(R.string.community_backup_start))
+                }
+            }
+            IconButton(onClick = onClose, modifier = Modifier.testTag("community_backup_close")) {
+                Icon(Icons.Outlined.Close, stringResource(R.string.action_close))
+            }
+        }
+    }
+}
+
+/**
+ * Backs up the own key: encrypted with a password by default, as a plain nsec for the Buzz app after an extra tap.
+ * Only the encrypted one counts as a backup: the plain one is for an app that may be on this same phone.
+ */
+@Composable
+internal fun ExportAccountDialog(edit: AccountEdit, actions: AccountKeyActions, onDismiss: () -> Unit) {
+    val close = { onDismiss(); actions.onCloseExport() }
     var password by remember { mutableStateOf("") }
     var repeat by remember { mutableStateOf("") }
     var forBuzz by remember { mutableStateOf(false) }
     val shown = if (forBuzz) edit.exportedNsec else edit.exported
     val canEncrypt = !edit.exporting && password.length >= MIN_EXPORT_PASSWORD && password == repeat
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = close,
         properties = SecureDialog,
         title = { Text(stringResource(R.string.community_account_export)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 when {
-                    shown != null -> ShownKey(shown, plain = forBuzz)
+                    shown != null -> ShownKey(shown, plain = forBuzz, onTaken = { if (!forBuzz) actions.onBackupMade() })
                     forBuzz -> {
                         Text(stringResource(R.string.community_account_export_plain_warning), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-                        Button(onClick = onShowNsec, modifier = Modifier.testTag("community_account_show_nsec")) { Text(stringResource(R.string.community_account_export_show)) }
+                        Button(onClick = actions.onShowNsec, modifier = Modifier.testTag("community_account_show_nsec")) { Text(stringResource(R.string.community_account_export_show)) }
                     }
                     else -> {
                         Text(stringResource(R.string.community_account_export_body), style = MaterialTheme.typography.bodyMedium)
@@ -247,15 +287,15 @@ private fun ExportAccountDialog(edit: AccountEdit, onExport: (String) -> Unit, o
         },
         confirmButton = {
             if (shown == null && !forBuzz) {
-                Button(onClick = { onExport(password) }, enabled = canEncrypt, modifier = Modifier.testTag("community_account_encrypt")) {
+                Button(onClick = { actions.onExport(password) }, enabled = canEncrypt, modifier = Modifier.testTag("community_account_encrypt")) {
                     Text(stringResource(R.string.community_account_export_encrypt))
                 }
             } else {
-                TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_done)) }
+                TextButton(onClick = close) { Text(stringResource(R.string.action_done)) }
             }
         },
         dismissButton = {
-            if (shown == null && !forBuzz) TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
+            if (shown == null && !forBuzz) TextButton(onClick = close) { Text(stringResource(R.string.action_cancel)) }
         },
     )
 }
@@ -273,17 +313,21 @@ private fun PasswordField(value: String, onChange: (String) -> Unit, label: Int)
     )
 }
 
-/** The exported key as QR code and text, with a copy button that clears the clipboard again. */
+/**
+ * The exported key as QR code and text, with a copy button that clears the clipboard again. [onTaken]: the QR code is
+ * on screen, or the text was copied.
+ */
 @Composable
-private fun ShownKey(text: String, plain: Boolean) {
+private fun ShownKey(text: String, plain: Boolean, onTaken: () -> Unit) {
     val context = LocalContext.current
     // The dialog is its own window: its focus counts when the user comes back from the Buzz app.
     ClearCopiedKeyOnFocus()
     val qr = remember(text) { qrBitmap(text) }
+    LaunchedEffect(text) { if (qr != null) onTaken() }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         qr?.let { Image(it.asImageBitmap(), contentDescription = stringResource(R.string.community_account_export_qr), modifier = Modifier.size(220.dp)) }
         Text(text, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
-        OutlinedButton(onClick = { copySensitive(context, text) }) { Text(stringResource(R.string.action_copy)) }
+        OutlinedButton(onClick = { copySensitive(context, text); onTaken() }) { Text(stringResource(R.string.action_copy)) }
         Text(
             stringResource(if (plain) R.string.community_account_export_plain_hint else R.string.community_account_export_hint),
             style = MaterialTheme.typography.bodySmall,
