@@ -106,9 +106,10 @@ enum class TrainingTab(val route: String) {
     STATS(TrainingRoutes.STATS),
 }
 
-/** Bottom bar of the training area; the board app keeps its own drawer navigation. */
+/** Bottom bar of the training area; the board app keeps its own drawer navigation. Gone while the keyboard is open. */
 @Composable
 fun TrainingTabBar(selected: TrainingTab, onSelect: (TrainingTab) -> Unit) {
+    if (com.cruxcoach.android.ui.common.keyboardOpen()) return
     val labels = androidx.compose.ui.platform.LocalDensity.current.fontScale < 1.3f
     NavigationBar {
         TrainingTab.entries.forEach { tab ->
@@ -409,6 +410,8 @@ fun parseDecimal(text: String): Double? = text.trim().replace(',', '.').toDouble
  */
 @Composable
 fun TrainingFab(label: String, tag: String, onClick: () -> Unit) {
+    // It lay over the filters and the first results of the exercise search (device check of 0.2.6).
+    if (com.cruxcoach.android.ui.common.keyboardOpen()) return
     ExtendedFloatingActionButton(
         onClick = onClick,
         icon = { Icon(Icons.Default.Add, contentDescription = null) },
