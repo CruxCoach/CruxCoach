@@ -91,47 +91,53 @@ fun SprayGymPickerDialog(
                     CircularProgressIndicator(Modifier.padding(16.dp))
                     return@Column
                 }
-                val q = query.trim()
-                val matches = if (q.length < 2) emptyList() else venues.asSequence()
-                    .filter { it.name.contains(q, ignoreCase = true) || it.city?.contains(q, ignoreCase = true) == true }
-                    .take(MAX_MATCHES).toList()
-                val searching = q.length >= 2
-                val homeWall = @Composable {
-                    GymRow(
-                        icon = Icons.Default.Home,
-                        name = stringResource(R.string.spray_gym_none),
-                        place = stringResource(R.string.spray_gym_none_hint),
-                        picked = false,
-                        modifier = Modifier.clickable { onPick(null) }.testTag("spray_gym_none"),
-                    )
-                }
-                // What the choice means is behind the info symbol of the field that opens this: here the list gets the room.
-                // Above the keyboard of a small phone that is little more than two rows, so what was searched for comes
-                // first and the home wall after it. Each search starts at the top of its list.
-                LazyColumn(Modifier.padding(top = 4.dp).heightIn(max = 360.dp).testTag("spray_gym_list"), state = remember(q) { LazyListState() }) {
-                    if (!searching) item { homeWall() }
-                    items(matches, key = { it.id }) { venue ->
-                        GymRow(
-                            icon = Icons.Default.Place,
-                            name = venue.name.ifBlank { venue.id },
-                            place = venue.city?.takeIf { it.isNotBlank() },
-                            picked = venue.id == current?.id,
-                            modifier = Modifier.clickable { onPick(venue.toSprayGym()) }.testTag("spray_gym_row"),
-                        )
-                    }
-                    if (searching) {
-                        if (matches.isEmpty()) item { Text(stringResource(R.string.spray_gym_no_match), modifier = Modifier.padding(16.dp)) }
-                        item {
-                            HorizontalDivider()
-                            homeWall()
-                        }
-                    }
-                }
+                GymList(query, venues, current, onPick)
             }
         },
         confirmButton = {},
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
     )
+}
+
+/** The gyms matching [query] by name or town, and the home wall. */
+@Composable
+internal fun GymList(query: String, venues: List<MapVenue>, current: SprayGym?, onPick: (SprayGym?) -> Unit) {
+    val q = query.trim()
+    val matches = if (q.length < 2) emptyList() else venues.asSequence()
+        .filter { it.name.contains(q, ignoreCase = true) || it.city?.contains(q, ignoreCase = true) == true }
+        .take(MAX_MATCHES).toList()
+    val searching = q.length >= 2
+    val homeWall = @Composable {
+        GymRow(
+            icon = Icons.Default.Home,
+            name = stringResource(R.string.spray_gym_none),
+            place = stringResource(R.string.spray_gym_none_hint),
+            picked = false,
+            modifier = Modifier.clickable { onPick(null) }.testTag("spray_gym_none"),
+        )
+    }
+    // What the choice means is behind the info symbol of the field that opens this: here the list gets the room.
+    // Above the keyboard of a small phone that is little more than two rows, so what was searched for comes
+    // first and the home wall after it. Each search starts at the top of its list.
+    LazyColumn(Modifier.padding(top = 4.dp).heightIn(max = 360.dp).testTag("spray_gym_list"), state = remember(q) { LazyListState() }) {
+        if (!searching) item { homeWall() }
+        items(matches, key = { it.id }) { venue ->
+            GymRow(
+                icon = Icons.Default.Place,
+                name = venue.name.ifBlank { venue.id },
+                place = venue.city?.takeIf { it.isNotBlank() },
+                picked = venue.id == current?.id,
+                modifier = Modifier.clickable { onPick(venue.toSprayGym()) }.testTag("spray_gym_row"),
+            )
+        }
+        if (searching) {
+            if (matches.isEmpty()) item { Text(stringResource(R.string.spray_gym_no_match), modifier = Modifier.padding(16.dp)) }
+            item {
+                HorizontalDivider()
+                homeWall()
+            }
+        }
+    }
 }
 
 /** Lower than a Material list item (72 dp with two lines), so more of them fit above the keyboard. */

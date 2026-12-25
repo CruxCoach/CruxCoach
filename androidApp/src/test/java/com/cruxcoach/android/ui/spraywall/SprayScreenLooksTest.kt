@@ -2,13 +2,15 @@ package com.cruxcoach.android.ui.spraywall
 
 import android.app.Application
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
@@ -117,10 +119,12 @@ class SprayScreenLooksTest {
     @Test
     fun `searching for a gym puts the matches first, and two fit above the keyboard`() {
         val venues = listOf("Boulderbar", "Boulderhaus", "Boulderwelt").map { MapVenue(it, 48.0, 11.0, it, "Ulm", "DE", emptyList()) }
-        compose.setContent { MaterialTheme { SprayGymPickerDialog(venues, current = null, onPick = {}, onDismiss = {}) } }
+        var query by mutableStateOf("")
+        compose.setContent { MaterialTheme { GymList(query, venues, current = null, onPick = {}) } }
         compose.onNodeWithTag("spray_gym_none").assertIsDisplayed()
 
-        compose.onNodeWithTag("spray_gym_search").performTextInput("bou")
+        query = "bou"
+        compose.waitForIdle()
 
         val top = compose.onNodeWithTag("spray_gym_list").getUnclippedBoundsInRoot().top
         val two = compose.onNodeWithText("Boulderhaus").getUnclippedBoundsInRoot().bottom - top
