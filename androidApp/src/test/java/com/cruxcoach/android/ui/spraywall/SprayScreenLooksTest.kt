@@ -115,7 +115,10 @@ class SprayScreenLooksTest {
         verify(exactly = 1) { viewModel.downloadModel() }
     }
 
-    /** Above the keyboard of a 16:9 phone the list has 133 dp left: with the home wall first it showed one gym. */
+    /**
+     * Above the keyboard of a 16:9 phone the list has 133 dp left: with the home wall first it showed one gym. The list
+     * alone, because its dialog, which has a text field, never comes to rest under Robolectric.
+     */
     @Test
     fun `searching for a gym puts the matches first, and two fit above the keyboard`() {
         val venues = listOf("Boulderbar", "Boulderhaus", "Boulderwelt").map { MapVenue(it, 48.0, 11.0, it, "Ulm", "DE", emptyList()) }
