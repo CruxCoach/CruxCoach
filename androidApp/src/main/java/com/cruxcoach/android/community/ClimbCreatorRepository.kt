@@ -14,6 +14,7 @@ import com.cruxcoach.domain.community.encodeFrames
 import com.cruxcoach.domain.board.BoardClimbParser
 import com.cruxcoach.domain.board.BoardHold
 import com.cruxcoach.domain.board.KilterGradeMapper
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import java.util.UUID
 import javax.inject.Inject
@@ -218,7 +219,13 @@ class ClimbCreatorRepository @Inject constructor(
         // Read before the save, which may wait minutes for a board sync (see [updateDraft]).
         val layoutId = userPreferences.boardLayoutId.first().toLong()
         val uuid = existingUuid ?: newUuid
-        updateDraft(uuid, state)
+        try {
+            updateDraft(uuid, state)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw NotStoredException(e)
+        }
         // The editor's active brand — set in ClimbEditorViewModel.loadBoardData
         // from userPreferences.boardBrand (NOT fromLayoutId, which can't tell
         // Aurora boards from Kilter). Threaded into publish() so the climb
@@ -240,6 +247,9 @@ class ClimbCreatorRepository @Inject constructor(
             autoNotePublished = result.autoNotePublished,
         )
     }
+
+    /** [saveAndPublish] did not even get the climb into the database: nothing will send it later. */
+    class NotStoredException(cause: Exception) : Exception("climb not stored", cause)
 
     data class PublishOutcome(
         val uuid: String,

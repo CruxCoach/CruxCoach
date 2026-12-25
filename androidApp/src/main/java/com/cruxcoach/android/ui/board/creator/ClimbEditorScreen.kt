@@ -1,5 +1,6 @@
 package com.cruxcoach.android.ui.board.creator
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -285,12 +286,15 @@ fun ClimbEditorScreen(
         }
     }
 
+    BackHandler(enabled = state.asksBeforeLeaving, onBack = viewModel::askToLeave)
+    LaunchedEffect(state.leave) { if (state.leave) onBack() }
+
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.climb_creator_title)) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = { if (state.asksBeforeLeaving) viewModel.askToLeave() else onBack() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.action_back))
                     }
                 },
@@ -525,7 +529,8 @@ fun ClimbEditorScreen(
                         // buttons are disabled — the ValidationStatus list
                         // above already shows what's still missing. Hidden
                         // when editing an already-published climb (a
-                        // published climb is not a draft).
+                        // published climb is not a draft); an own draft
+                        // opened with "Edit climb" has it.
                         onClick = {
                             viewModel.saveAsDraft { _ ->
                                 coroutineScope.launch {
@@ -627,6 +632,18 @@ fun ClimbEditorScreen(
         }
     }
 
+    state.question?.let { question ->
+        UnsavedChangesDialog(
+            question = question,
+            savesDraft = !state.isEditingExisting,
+            issues = state.validationIssues,
+            busy = state.isSavingDraft || state.isPublishing,
+            onSave = viewModel::saveAndGoOn,
+            onDiscard = viewModel::discardAndGoOn,
+            onKeep = viewModel::cancelQuestion,
+        )
+    }
+
     if (state.draftsSheetOpen) {
         DraftsDrawer(
             drafts = state.drafts,
@@ -635,6 +652,65 @@ fun ClimbEditorScreen(
             onDismiss = viewModel::closeDraftsSheet,
         )
     }
+}
+
+/** Before unsaved changes are dropped by leaving, or replaced by another climb. [savesDraft]: not for a published climb. */
+@Composable
+internal fun UnsavedChangesDialog(
+    question: EditorQuestion,
+    savesDraft: Boolean,
+    issues: List<ClimbValidation.Issue>,
+    busy: Boolean,
+    onSave: () -> Unit,
+    onDiscard: () -> Unit,
+    onKeep: () -> Unit,
+) {
+    val leaving = question == EditorQuestion.Leave
+    AlertDialog(
+        onDismissRequest = onKeep,
+        title = {
+            Text(
+                stringResource(
+                    when {
+                        !savesDraft -> R.string.climb_creator_unsaved_discard_title
+                        leaving -> R.string.climb_creator_unsaved_leave_title
+                        else -> R.string.climb_creator_unsaved_replace_title
+                    }
+                )
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(if (leaving || !savesDraft) R.string.climb_creator_unsaved_leave_text else R.string.climb_creator_unsaved_replace_text))
+                if (savesDraft && issues.isNotEmpty()) {
+                    Text(stringResource(R.string.climb_creator_unsaved_not_yet))
+                    ValidationStatus(issues)
+                }
+            }
+        },
+        confirmButton = {
+            if (savesDraft) {
+                TextButton(onClick = onSave, enabled = issues.isEmpty() && !busy, modifier = Modifier.testTag("climb_creator_unsaved_save")) {
+                    Text(stringResource(if (leaving) R.string.action_save else R.string.climb_creator_save_draft))
+                }
+            } else {
+                TextButton(onClick = onDiscard, modifier = Modifier.testTag("climb_creator_unsaved_discard")) {
+                    Text(stringResource(R.string.climb_creator_unsaved_discard))
+                }
+            }
+        },
+        // No row of their own: the dialog wraps the buttons one by one, so none breaks at a large font.
+        dismissButton = {
+            TextButton(onClick = onKeep, modifier = Modifier.testTag("climb_creator_unsaved_keep")) {
+                Text(stringResource(if (leaving) R.string.climb_creator_dup_continue else R.string.action_cancel))
+            }
+            if (savesDraft) {
+                TextButton(onClick = onDiscard, modifier = Modifier.testTag("climb_creator_unsaved_discard")) {
+                    Text(stringResource(R.string.climb_creator_unsaved_discard))
+                }
+            }
+        },
+    )
 }
 
 /**

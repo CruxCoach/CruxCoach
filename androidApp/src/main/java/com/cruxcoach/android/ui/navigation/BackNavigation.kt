@@ -13,3 +13,19 @@ import androidx.navigation.NavController
  * @return whether a screen was closed.
  */
 internal fun NavController.goBack(): Boolean = previousBackStackEntry != null && popBackStack()
+
+/**
+ * A climb from a link. It replaces an already-open climb detail: the detail VM reads its climbUuid once at init from
+ * SavedStateHandle, so reusing the entry via launchSingleTop would keep the old climb.
+ *
+ * Not when that would close the climb editor: it stands above the detail it was opened from, and an edited climb's
+ * changes are nowhere else. The linked climb then opens on top, and Back leads into the editor again.
+ */
+internal fun NavController.openLinkedClimb(route: String) {
+    val detailOnTop = currentDestination?.route == Routes.BOARD_CLIMB_DETAIL
+    val editing = runCatching { getBackStackEntry(Routes.CLIMB_CREATOR) }.isSuccess
+    navigate(route) {
+        launchSingleTop = true
+        if (detailOnTop || !editing) popUpTo(Routes.BOARD_CLIMB_DETAIL) { inclusive = true }
+    }
+}
