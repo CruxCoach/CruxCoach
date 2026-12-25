@@ -103,15 +103,20 @@ object ApkShareHelper {
     }
 
     /**
+     * What a catalogue import downloads and unpacks, up to several hundred megabytes. The import deletes it when it
+     * ends, but not when the app is ended in the middle, and no import ever continues from it. What a received share
+     * does continue from ([LocalShareResumeStore]: `local_*.gz` and the APK) is not matched.
+     */
+    private val importLeftover = Regex(""".+\.sqlite3(-journal|-wal|-shm)?|blossom_.+\.zst|aurora_nested\.apk""")
+
+    /**
      * Delete stale temp files from previous sharing/import sessions.
-     * Call on app start to prevent cache bloat.
+     * Call on app start, before anything can import, to prevent cache bloat.
      */
     fun cleanupCache(context: Context) {
         val staleFiles = listOf(
             SHARE_APK_NAME,
             "aurora_apk_download.zip",
-            "aurora_apk_db.sqlite3",
-            "kilter_board_import.sqlite3",
             // The raw copy is never a trusted cache artifact. Only the gzip
             // plus its versioned metadata survive between share sessions.
             LocalApkServer.SNAPSHOT_NAME,
@@ -128,7 +133,7 @@ object ApkShareHelper {
             LocalApkServer.SHINYWALL_SHARE_NAME,
             "${LocalApkServer.SHINYWALL_SHARE_NAME}.copy",
         )
-        for (name in staleFiles) {
+        for (name in staleFiles + context.cacheDir.list().orEmpty().filter(importLeftover::matches)) {
             val file = File(context.cacheDir, name)
             if (file.exists()) {
                 val deleted = file.delete()
