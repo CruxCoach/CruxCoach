@@ -128,7 +128,14 @@ class BoardPickerViewModel @Inject constructor(
         combine(boardState, moonHoldSets, moonHoldSetData, gymShares) { board, holds, hasData, shares ->
             board.copy(moonBoardHoldSets = holds, moonBoardHasHoldSetData = hasData, gymShares = shares)
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), BoardPickerState())
+    }.stateIn(
+        viewModelScope,
+        // The dialog takes its selection over from the first loaded state only. Without the reset, a
+        // picker opened again after the board had changed elsewhere started on the board before that,
+        // and "Confirm" would have switched back to it.
+        SharingStarted.WhileSubscribed(stopTimeoutMillis = 5_000L, replayExpirationMillis = 0L),
+        BoardPickerState(),
+    )
 
     init {
         // Two grouped counts over the gym list (a few thousand rows): cheap, and a failure
@@ -164,13 +171,7 @@ class BoardPickerViewModel @Inject constructor(
             // database connection for several seconds on slower devices.  We
             // only need presence here, and board_brand has an index, so one
             // early-exit EXISTS probe per known brand is both exact and cheap.
-            val loaded = withContext(Dispatchers.IO) {
-                BoardBrand.entries
-                    .asSequence()
-                    .filter { boardRepository.hasClimbsForBrand(it.wireValue) }
-                    .map { it.wireValue }
-                    .toSet()
-            }
+            val loaded = brandsWithClimbs()
             loadedBrands.value = loaded
             // Picker-ready (deduped) product sizes for every interactive Aurora
             // board, so the size tier works for variant boards (Tension/Decoy)
@@ -202,10 +203,23 @@ class BoardPickerViewModel @Inject constructor(
         }
     }
 
-    fun refreshMoonBoardHoldSetData() {
+    /**
+     * For every opening of the dialog: a catalogue may have been downloaded or deleted since the last
+     * one, and "We'll download the … catalogue" must not stay on a board that has it.
+     */
+    fun refreshFromCatalogue() {
         viewModelScope.launch {
             moonHoldSetData.value = withContext(Dispatchers.IO) { boardRepository.hasMoonBoardHoldSetMask() }
         }
+        viewModelScope.launch { loadedBrands.value = brandsWithClimbs() }
+    }
+
+    private suspend fun brandsWithClimbs(): Set<String> = withContext(Dispatchers.IO) {
+        BoardBrand.entries
+            .asSequence()
+            .filter { boardRepository.hasClimbsForBrand(it.wireValue) }
+            .map { it.wireValue }
+            .toSet()
     }
 
     suspend fun needsDownloadConsent(brand: BoardBrand): Boolean =
@@ -329,7 +343,7 @@ internal fun BoardPickerDialog(
 ) {
     val viewModel: BoardPickerViewModel = hiltViewModel()
     val state by viewModel.state.collectAsState()
-    LaunchedEffect(viewModel) { viewModel.refreshMoonBoardHoldSetData() }
+    LaunchedEffect(viewModel) { viewModel.refreshFromCatalogue() }
     // Wait for the real prefs before composing the dialog — it seeds its
     // selection once (unkeyed remember), so it must not see the placeholder.
     if (!state.loaded) return
