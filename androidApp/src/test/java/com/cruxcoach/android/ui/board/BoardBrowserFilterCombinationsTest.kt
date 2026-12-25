@@ -359,7 +359,8 @@ class BoardBrowserFilterCombinationsTest {
         fake.addClimbs(*(100 until 300).map { climb("c$it", "Climb $it", OTHER_HOLDS) }.toTypedArray())
         personal.markSent("c290")
         val viewModel = viewModel()
-        fun awaitList() = await("the list") { viewModel.state.value.run { climbs.size == 50 && !isLoadingMore && !isUpdating } }
+        // Without the sent climb a random first page can be one short, and the list then holds a second one.
+        fun awaitList() = await("the list") { viewModel.state.value.run { climbs.size >= 50 && !isLoadingMore && !isUpdating } }
         awaitList()
         assertEquals(200L, viewModel.count())
         val counted = counts.get()
