@@ -6,7 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-Built, but switched off since 0.2.5: spray walls and the wall games (Knot among them) come with 0.2.7.
+Built, but switched off: spray walls and the wall games (Knot among them). They come in a later version,
+once they are good enough.
 
 ### Added
 - Spray walls, from the main menu. Photograph your own wall (camera or photo
