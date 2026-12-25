@@ -334,17 +334,7 @@ fun CruxCoachNavHost(
             // A community notification: its room or thread, a fresh screen unless it is on top.
             Routes.isCommunityTarget(route) ->
                 com.cruxcoach.android.communityclient.openCommunityTarget(navController, route)
-            route.startsWith("board_climb_detail/") ->
-                // Replace an already-open climb detail. The detail VM reads its
-                // climbUuid once at init from SavedStateHandle, so reusing the
-                // existing entry via launchSingleTop would keep the old climb
-                // when a link is tapped while viewing another one. popUpTo the
-                // detail pattern (a no-op when none is open) forces a fresh
-                // entry with a VM that reads the new uuid.
-                navController.navigate(route) {
-                    launchSingleTop = true
-                    popUpTo(Routes.BOARD_CLIMB_DETAIL) { inclusive = true }
-                }
+            route.startsWith("board_climb_detail/") -> navController.openLinkedClimb(route)
             route == Routes.ANNOUNCEMENTS ||
             route == Routes.DEV_CHAT ||
             route == Routes.SETTINGS ||

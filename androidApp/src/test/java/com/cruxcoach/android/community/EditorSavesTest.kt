@@ -125,6 +125,13 @@ class EditorSavesTest {
         assertEquals(1, retries)
     }
 
+    @Test fun `a publish says when the climb could not even be stored`() = runTest {
+        sync.value = BoardSyncState(isSyncing = false)
+        every { boards.insertLocalDraft(any(), any(), any(), any(), any(), any()) } throws IllegalStateException("disk full")
+        val failure = runCatching { saves(autosave()).publish(climb, "12x12", null, null, SLOT) }.exceptionOrNull()
+        assertTrue("$failure", failure is ClimbCreatorRepository.NotStoredException)
+    }
+
     @Test fun `edits newer than the saved climb stay in the autosave`() = runTest {
         sync.value = BoardSyncState(isSyncing = false)
         val autosave = autosave()
