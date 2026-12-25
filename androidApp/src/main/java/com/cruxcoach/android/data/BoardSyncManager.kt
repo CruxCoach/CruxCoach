@@ -2611,9 +2611,7 @@ class BoardSyncManager(
  *
  * The catalogue is read before each batch's SecureDB transaction, not inside it:
  * the SecureDB has one connection, and every logbook read waits while a
- * transaction holds it. A climb the catalogue lacks (a board whose catalogue is
- * not downloaded, a deleted climb) costs a scan of the whole catalogue; a batch
- * shares one scan for all its misses.
+ * transaction holds it.
  */
 internal fun refreshLogbookDenormalized(
     keys: List<Pair<String, Long>>,
@@ -2627,9 +2625,8 @@ internal fun refreshLogbookDenormalized(
     keys.chunked(batchSize).forEach { batch ->
         // A log keeps the spelling of whatever wrote it — the Kilter API, an
         // Aurora export, or a restore that lowercased it — while the catalogue
-        // stores the climb in one of three forms. Try the indexed spellings, then
-        // the normalized scan, so a row is never missed for its hyphens or its
-        // case alone.
+        // stores the climb in one of three forms. Try every spelling, so a row is
+        // never missed for its hyphens or its case alone.
         val climbs = boardRepository.getClimbsByUuidAnySpelling(
             batch.map { (climbUuid, angle) -> climbUuid to angle.toInt() }
         )

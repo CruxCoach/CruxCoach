@@ -104,10 +104,8 @@ class BoardClimbDetailLogbookFallbackTest {
         every { zoneManager.zones } returns
             MutableStateFlow(IntensityZones(warmUpCeiling = 10.0, optimalCeiling = 20.0, isPersonalized = false))
 
-        // The climb is absent from the board DB under every uuid form,
-        // including the normalized fallback.
+        // The climb is absent from the board DB under every uuid form.
         every { boardRepository.getClimbByUuid(any(), any()) } returns null
-        every { boardRepository.getClimbByUuidNormalized(any(), any()) } returns null
 
         every { context.getString(any(), any(), any()) } returns "Climb not found"
     }
