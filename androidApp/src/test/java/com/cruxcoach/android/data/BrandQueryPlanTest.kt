@@ -33,6 +33,7 @@ class BrandQueryPlanTest {
 
     private lateinit var dbFile: java.io.File
     private lateinit var driver: Recording
+    private lateinit var db: BoardDatabase
     private lateinit var repo: BoardRepositoryImpl
 
     private val framesAdapter = object : ColumnAdapter<String, ByteArray> {
@@ -45,7 +46,8 @@ class BrandQueryPlanTest {
         dbFile = Files.createTempDirectory("cruxcoach-brand-plan-").resolve("board.db").toFile()
         driver = Recording(JdbcSqliteDriver("jdbc:sqlite:${dbFile.absolutePath}"))
         BoardDatabase.Schema.create(driver)
-        repo = BoardRepositoryImpl(BoardDatabase(driver, Climbs.Adapter(framesAdapter = framesAdapter)), driver)
+        db = BoardDatabase(driver, Climbs.Adapter(framesAdapter = framesAdapter))
+        repo = BoardRepositoryImpl(db, driver)
 
         climbs("kilter", layout = 1, count = 25_000, angles = listOf(0, 20, 40, 70))
         climbs("kilter", layout = 8, count = 5_100, angles = listOf(20, 45))
@@ -125,6 +127,18 @@ class BrandQueryPlanTest {
     }
 
     @Test
+    fun `an import finds climbs by name without a walk, whatever the statistics say`() {
+        for ((state, enter) in statistics) {
+            enter()
+            val plan = planOf {
+                val found = db.boardQueries.lookupClimbsByNamesForAuroraImport("tension", listOf("Climb 7", "nobody"), "me").executeAsList()
+                assertEquals(setOf("tension-9-7", "tension-10-7"), found.map { it.uuid }.toSet())
+            }
+            assertEquals(emptyList(), walks(plan), "$state, in the plan\n${plan.joinToString("\n")}\n")
+        }
+    }
+
+    @Test
     fun `the climbs of a Kilter account are searched for once`() {
         repo.setClimbKilterAuthorUuid("kilter-1-7", "me")
         val read = { assertEquals(listOf("kilter-1-7"), repo.getOwnAuthoredKilterClimbs("me").map { it.uuid }) }
@@ -193,12 +207,12 @@ class BrandQueryPlanTest {
         },
     )
 
-    /** The steps of [plan] that read climbs neither by id nor from an index alone, or all stats. */
+    /** The steps of [plan] that read climbs neither by id or name nor from an index alone, or all stats. */
     private fun walks(plan: List<String>): List<String> = plan.filter { step ->
         val readsClimbs = Regex("^(SCAN|SEARCH) (climbs|c|b)\\b").containsMatchIn(step)
-        val byIdOnly = "(uuid=?)" in step || "(rowid=?)" in step || "COVERING INDEX" in step
+        val narrow = "(uuid=?)" in step || "(rowid=?)" in step || "name=?" in step || "COVERING INDEX" in step
         val readsAllStats = Regex("^SCAN (climb_stats|cs)\\b").containsMatchIn(step)
-        (readsClimbs && !byIdOnly) || readsAllStats
+        (readsClimbs && !narrow) || readsAllStats
     }
 
     /** The graded climbs of an angle, a query that leaves the way to SQLite. The lists name their index. */

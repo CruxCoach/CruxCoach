@@ -2577,34 +2577,20 @@ DELETE FROM sync_states WHERE table_name = 'homewall_force_resync';
 -- match could resolve to a same-named MoonBoard/Tension climb and the
 -- popularity tiebreaker would happily attach the user's ascents to a
 -- foreign board's climb (wrong grade/render/board).
+--
+-- In any casing: exports keep what the user typed ("MacroDre", "swift"), the
+-- catalogue has its own form. The caller prefers an exact match.
+--
+-- The index is named because GROUP BY tempts SQLite to walk all climbs by uuid,
+-- more than a minute for one batch on a slow phone.
 lookupClimbsByNamesForAuroraImport:
 SELECT c.name, c.uuid, c.source, c.is_listed,
        CAST(COALESCE(SUM(cs.ascensionist_count), 0) AS INTEGER) AS total_ascensionist_count
-FROM climbs c
+FROM climbs c INDEXED BY idx_climbs_brand_deleted_name_nocase
 LEFT JOIN climb_stats cs ON cs.climb_uuid = c.uuid
-WHERE c.name IN :names
+WHERE c.board_brand = :boardBrand
   AND c.is_deleted = 0
-  AND c.board_brand = :boardBrand
-  AND (c.source = 'kilter'
-       OR (c.source = 'local' AND c.created_by_pubkey = :ownPubkey))
-GROUP BY c.uuid;
-
--- Case-insensitive fallback for the same lookup. Aurora exports preserve
--- whatever casing the user typed when ticking, while the Kilter catalog
--- has its own canonical form. Empirical drift seen in 0.1.4 dogfooding:
--- Aurora "MacroDre" / "swift" / "big day no nap" did not match catalog
--- entries even though the climbs exist (catalog stores them with
--- different casing). LOWER() bypasses the index — call this only as a
--- fallback for names the case-sensitive query missed, with a tiny
--- residual list per import.
-lookupClimbsByLowerNamesForAuroraImport:
-SELECT c.name, c.uuid, c.source, c.is_listed,
-       CAST(COALESCE(SUM(cs.ascensionist_count), 0) AS INTEGER) AS total_ascensionist_count
-FROM climbs c
-LEFT JOIN climb_stats cs ON cs.climb_uuid = c.uuid
-WHERE LOWER(c.name) IN :lowerNames
-  AND c.is_deleted = 0
-  AND c.board_brand = :boardBrand
+  AND c.name COLLATE NOCASE IN :names
   AND (c.source = 'kilter'
        OR (c.source = 'local' AND c.created_by_pubkey = :ownPubkey))
 GROUP BY c.uuid;
