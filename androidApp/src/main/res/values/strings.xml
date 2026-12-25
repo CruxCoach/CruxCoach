@@ -35,6 +35,14 @@
     <string name="climb_creator_issue_grade_missing">Pick a setter grade.</string>
     <string name="climb_creator_grade_unset">Setter grade · tap the slider to set</string>
     <string name="climb_creator_draft_saved">Draft saved.</string>
+    <string name="climb_creator_unsaved_leave_title">Save changes?</string>
+    <string name="climb_creator_unsaved_discard_title">Discard changes?</string>
+    <string name="climb_creator_unsaved_leave_text">Your changes are not saved yet.</string>
+    <string name="climb_creator_unsaved_board_text">Changing the board closes the editor, and your changes are not saved yet.</string>
+    <string name="climb_creator_unsaved_replace_title">Save the climb in the editor?</string>
+    <string name="climb_creator_unsaved_replace_text">It is not saved yet and would be replaced.</string>
+    <string name="climb_creator_unsaved_not_yet">It can\'t be saved yet:</string>
+    <string name="climb_creator_unsaved_discard">Discard</string>
     <string name="climb_creator_also_post_note">Also post to Nostr</string>
     <string name="climb_creator_also_post_note_hint">Posts a short message to your Nostr followers linking back to this climb.</string>
     <string name="auto_note_default_template">I just published a new {board} boulder on nostr:{npub_cruxcoach}:\n\n{cruxcoach_url}\n\n#climbing #bouldering</string>
@@ -567,7 +575,10 @@
     <string name="settings_share_password">Password: %s</string>
     <string name="settings_share_step1">Step 1: Scan QR code to connect to the hotspot</string>
     <string name="settings_share_step2">Step 2: Scan this QR code or open the URL to download the app</string>
-    <string name="settings_share_permissions_needed">Permissions needed: %s. Please allow in app settings.</string>
+    <string name="settings_share_permissions_needed">Sharing offline needs the “%s” permission. Allow it in the app settings.</string>
+    <string name="settings_share_permission_nearby">Nearby devices</string>
+    <string name="settings_share_permission_location">Location</string>
+    <string name="settings_share_permission_location_precise">Precise location</string>
     <string name="settings_share_open_settings">Open app settings</string>
     <string name="settings_share_error">Error: %s</string>
     <string name="settings_share_server_error">Server error: %s</string>

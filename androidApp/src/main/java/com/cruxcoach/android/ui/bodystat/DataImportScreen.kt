@@ -206,7 +206,7 @@ private fun ImportPreviewCard(
                 stringResource(R.string.import_duplicate_hint),
             )
 
-            val detected = preview.detectedCategories()
+            val detected = preview.detectedCategories().toManualCategories()
             VISIBLE_CATEGORIES.forEach { category ->
                 if (category in detected) {
                     CategoryCheckboxRow(
@@ -362,6 +362,8 @@ private fun com.cruxcoach.data.CruxCoachBackup.ImportPreview.countLine(category:
         Category.BOARD_LOGBOOK -> listOfNotNull(
             boardAscents.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.import_result_board_sends, it, it) },
             boardBids.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.import_result_board_bids, it, it) },
+            boardSessions.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.import_result_board_sessions, it, it) },
+            climbNotes.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.import_result_notes, it, it) },
         ).joinToString(", ")
         Category.BOARD_SESSIONS -> pluralStringResource(R.plurals.import_result_board_sessions, boardSessions, boardSessions)
         Category.CLIMB_LISTS -> pluralStringResource(R.plurals.import_result_lists, climbLists, climbLists)

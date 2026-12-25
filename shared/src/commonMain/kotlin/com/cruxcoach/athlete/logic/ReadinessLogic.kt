@@ -1,5 +1,6 @@
 package com.cruxcoach.athlete.logic
 
+import com.cruxcoach.athlete.catalog.EquipmentV2
 import com.cruxcoach.athlete.catalog.ExerciseDefinition
 import com.cruxcoach.athlete.catalog.ExerciseKind
 import com.cruxcoach.athlete.catalog.LoadDomain
@@ -123,7 +124,7 @@ object InjuryAdvisor {
         if (injury.climbingPaused && def.needsClimbingWall) return InjuryAdvice(InjuryVerdict.AVOID, injury = injury)
         val region = injury.region
         if (!loads(def, region)) {
-            return if (region == InjuryRegion.WRIST && isTwoHandHang(def)) InjuryAdvice(InjuryVerdict.CAUTION, injury = injury)
+            return if ((region == InjuryRegion.WRIST || region == InjuryRegion.ELBOW) && isTwoHandHang(def)) InjuryAdvice(InjuryVerdict.CAUTION, injury = injury)
             else InjuryAdvice(InjuryVerdict.OK)
         }
         val oneSided = def.unilateral && region.limb && (injury.side == InjurySide.LEFT || injury.side == InjurySide.RIGHT)
@@ -162,8 +163,8 @@ object InjuryAdvisor {
 
     /**
      * A hang on the fingers with both hands (max hangs, repeaters, the finger ramp): body weight goes through both
-     * wrists, although the catalogue lists the fingers only. With a wrist injury it is a caution at any severity
-     * (maintainer's decision), and the coach does not pick it by itself ([coachLeavesOut]).
+     * wrists and elbows, also where the catalogue lists the fingers only. With a wrist or elbow injury it is a caution
+     * at least (maintainer's decision), and the coach does not pick it by itself ([coachLeavesOut]).
      */
     fun isTwoHandHang(def: ExerciseDefinition): Boolean =
         !def.unilateral && LoadDomain.FINGER in def.domains && (def.kind == ExerciseKind.HANG || def.kind == ExerciseKind.INTERVAL)
@@ -174,15 +175,31 @@ object InjuryAdvisor {
             (def.kind == ExerciseKind.HANG || def.kind == ExerciseKind.INTERVAL)
 
     /**
-     * What the coach never picks by itself although the athlete may add it (within [assess]): hangs, on two hands or
-     * one, while a wrist hurts, until a comeback plan opens the wrist again. The healthy hand keeps the lifts from
-     * the floor, whose load starts low.
+     * Pulling the whole body weight from a bar or a campus board, on two arms or one: pull-ups with or without a band,
+     * lock-offs, negatives, front levers. Not rows with the feet on the floor, and not dumbbells or a cable, whose
+     * load starts low.
      */
-    fun coachLeavesOut(def: ExerciseDefinition, activeInjuries: List<Injury>): Boolean =
-        (isTwoHandHang(def) || isOneHandHang(def)) && activeInjuries.any { injury ->
-            injury.isActive && injury.region == InjuryRegion.WRIST &&
-                !(Comeback.climbingLevel(injury) != null && (injury.plan?.stage ?: 0) >= REGION_OPEN_STAGE)
+    fun isBodyWeightPull(def: ExerciseDefinition): Boolean =
+        LoadDomain.ELBOW in def.domains && def.load != LoadMode.EXTERNAL &&
+            (EquipmentV2.PULL_UP_BAR in def.equipment || EquipmentV2.CAMPUS_BOARD in def.equipment)
+
+    /**
+     * What the coach never picks by itself although the athlete may add it (within [assess]), until a comeback plan
+     * opens the injured spot again: hangs, on two hands or one, while a wrist or an elbow hurts, and with an elbow
+     * the pulls at body weight too ([isBodyWeightPull]). The healthy side keeps the lifts from the floor and the
+     * one-arm work with weights, whose load starts low.
+     */
+    fun coachLeavesOut(def: ExerciseDefinition, activeInjuries: List<Injury>): Boolean {
+        val hang = isTwoHandHang(def) || isOneHandHang(def)
+        return activeInjuries.any { injury ->
+            val tooMuch = when (injury.region) {
+                InjuryRegion.WRIST -> hang
+                InjuryRegion.ELBOW -> hang || isBodyWeightPull(def)
+                else -> false
+            }
+            tooMuch && injury.isActive && !(Comeback.climbingLevel(injury) != null && (injury.plan?.stage ?: 0) >= REGION_OPEN_STAGE)
         }
+    }
 
     /** From this comeback stage on, training outside the plan may load the injured spot again (marked). */
     const val FINGER_OPEN_STAGE = 5

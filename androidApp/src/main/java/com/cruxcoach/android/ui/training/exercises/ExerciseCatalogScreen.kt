@@ -8,6 +8,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlaylistAdd
@@ -20,6 +21,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -194,6 +196,9 @@ class ExerciseCatalogViewModel @Inject constructor(private val service: AthleteS
     fun consumeEvents() = _state.update { it.copy(picked = false, pickRejected = null) }
 }
 
+/** Where the results start in the list, below the filters. */
+private const val COUNT_ITEM = 1
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ExerciseCatalogScreen(
@@ -239,6 +244,17 @@ fun ExerciseCatalogScreen(
         state.catalog.search(state.query, language, state.filter)
     }
 
+    // What a search found shows at once: above the open keyboard the filters filled the room that was left, so they
+    // scroll out while something is typed. An empty field brings them back.
+    val listState = rememberLazyListState()
+    val typing = com.cruxcoach.android.ui.common.keyboardOpen()
+    var shownFor by rememberSaveable { mutableStateOf(state.query) }
+    LaunchedEffect(state.query) {
+        if (state.query == shownFor) return@LaunchedEffect
+        shownFor = state.query
+        listState.scrollToItem(if (typing && state.query.isNotBlank()) COUNT_ITEM else 0)
+    }
+
     TrainingScaffold(
         title = stringResource(if (pickForWorkout != null) R.string.trx_title_pick else R.string.tr_tab_training),
         onBack = onBack,
@@ -275,6 +291,7 @@ fun ExerciseCatalogScreen(
             }
             LazyColumn(
                 Modifier.fillMaxSize().testTag("exercise_list"),
+                state = listState,
                 contentPadding = PaddingValues(bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -335,13 +352,16 @@ fun ExerciseCatalogScreen(
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                             )
                         }
-                        Text(
-                            pluralStringResource(R.plurals.trx_count, results.size, results.size),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("exercise_count"),
-                        )
                     }
+                }
+                // The item at [COUNT_ITEM].
+                item(key = "count") {
+                    Text(
+                        pluralStringResource(R.plurals.trx_count, results.size, results.size),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("exercise_count"),
+                    )
                 }
                 if (results.isEmpty()) {
                     item(key = "empty") { EmptyHint(stringResource(R.string.trx_no_results)) }

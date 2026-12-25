@@ -3,7 +3,6 @@ package com.cruxcoach.athlete.logic
 import com.cruxcoach.athlete.catalog.ExerciseCatalog
 import com.cruxcoach.athlete.catalog.ExerciseDefinition
 import com.cruxcoach.athlete.model.Benchmark
-import com.cruxcoach.athlete.model.BenchmarkSource
 import com.cruxcoach.athlete.model.ExerciseSet
 import com.cruxcoach.athlete.model.Sex
 import com.cruxcoach.athlete.model.Side
@@ -153,8 +152,7 @@ object PerformanceProfiles {
             snapshot?.takeIf { it > 0 } ?: sortedWeights.lastOrNull { it.first <= day }?.second ?: sortedWeights.firstOrNull()?.second
 
         val finger = strengthSeries(listOf(MAX_HANG, MAX_HANG_SMALL), sets, benchmarks, catalog, ::bwAt, dayOfMillis, side = null) { def, cap, edge ->
-            // Normalise to a 20 mm edge: about 2.5 % more total load per mm of extra edge depth.
-            if (def.unilateral) null else cap * (1.0 + 0.025 * (20.0 - (edge ?: 20.0).coerceIn(8.0, 35.0)))
+            if (def.unilateral) null else onTwentyMm(cap, edge)
         }
         val weighted = strengthSeries(listOf(WEIGHTED_PULL), sets, benchmarks, catalog, ::bwAt, dayOfMillis, side = null) { _, cap, _ -> cap }
         val pull = weighted.ifEmpty {
@@ -241,10 +239,18 @@ object PerformanceProfiles {
      */
     fun strengthToWeight(data: ClimberProfileData): Map<String, List<StrengthPoint>> = buildMap {
         put(MAX_HANG, data.finger)
-        put(ONE_ARM_PICKUP, (data.pickupLeft + data.pickupRight).groupBy { it.day }.map { (_, p) -> p.maxBy { it.pctBw } }.sortedBy { it.day })
+        // The stronger hand on every day one of them was trained or entered; the other one keeps its last value.
+        put(ONE_ARM_PICKUP, (data.pickupLeft + data.pickupRight).map { it.day }.distinct().sorted().map { day ->
+            listOfNotNull(data.pickupLeft.lastOrNull { it.day <= day }, data.pickupRight.lastOrNull { it.day <= day })
+                .maxBy { it.pctBw }.copy(day = day)
+        })
         if (!data.pullFromReps) put(WEIGHTED_PULL, data.pull)
     }.filterValues { it.isNotEmpty() }
 
+    /** A hang's total load on a 20 mm edge: about 2.5 % more per mm of extra edge depth. */
+    fun onTwentyMm(totalKg: Double, edgeMm: Double?): Double = totalKg * (1.0 + 0.025 * (20.0 - (edgeMm ?: 20.0).coerceIn(8.0, 35.0)))
+
+    /** Where the strength stood on every day with a training or a stored value ([CurrentStrength]). */
     private fun strengthSeries(
         slugs: List<String>,
         sets: List<Pair<LocalDate, ExerciseSet>>,
@@ -256,30 +262,35 @@ object PerformanceProfiles {
         repsAsMultiple: Boolean = false,
         transform: (ExerciseDefinition, Double, Double?) -> Double?,
     ): List<StrengthPoint> {
-        val points = mutableListOf<StrengthPoint>()
-        slugs.forEach { slug ->
-            val def = catalog[slug] ?: return@forEach
-            sets.filter { it.second.exerciseSlug == slug && (side == null || it.second.side == side) }.forEach { (day, set) ->
-                val bw = bwAt(day, set.bodyweightKg) ?: return@forEach
-                val cap = BenchmarkMath.implied(def, set) ?: return@forEach
-                val total = if (repsAsMultiple) bw * (1.0 + cap.value / 30.0) else cap.value
-                val value = transform(def, total, set.edgeMm) ?: return@forEach
-                points += StrengthPoint(day, value / bw * 100.0, StrengthSource.LOG)
+        val evidence = slugs.flatMap { slug ->
+            val def = catalog[slug] ?: return@flatMap emptyList()
+            fun pct(cap: Capacity, bw: Double, edgeMm: Double?): Double? {
+                val total = if (repsAsMultiple) StrengthMath.epley(bw, cap.value.roundToInt()) else cap.value
+                return transform(def, total, edgeMm)?.let { it / bw * 100.0 }
             }
-            benchmarks.filter { it.exerciseSlug == slug && (side == null || it.side == side) }.forEach { b ->
+            val trainings = sets.filter { it.second.exerciseSlug == slug && (side == null || it.second.side == side) }
+                .groupBy { (day, set) -> day to set.workoutId }
+                .mapNotNull { (training, list) ->
+                    CurrentStrength.ofTraining(slug, training.first, list.mapNotNull { (day, set) ->
+                        val bw = bwAt(day, set.bodyweightKg) ?: return@mapNotNull null
+                        BenchmarkMath.implied(def, set)?.let { pct(it, bw, set.edgeMm) }?.let { set to it }
+                    })
+                }
+            val stored = benchmarks.filter { it.exerciseSlug == slug && (side == null || it.side == side) }.mapNotNull { b ->
                 val day = dayOfMillis(b.measuredAt)
-                val bw = bwAt(day, b.bodyweightKg) ?: return@forEach
-                val cap = BenchmarkMath.capacity(def, b, bw) ?: return@forEach
-                val total = if (repsAsMultiple) bw * (1.0 + cap.value / 30.0) else cap.value
-                val value = transform(def, total, b.edgeMm) ?: return@forEach
-                val source = if (b.source == BenchmarkSource.ESTIMATE) StrengthSource.ESTIMATE else StrengthSource.BENCHMARK
-                points += StrengthPoint(day, value / bw * 100.0, source)
+                val bw = bwAt(day, b.bodyweightKg) ?: return@mapNotNull null
+                BenchmarkMath.capacity(def, b, bw)?.let { pct(it, bw, b.edgeMm) }
+                    ?.let { CurrentStrength.Evidence(slug, day, b.measuredAt, it, CurrentStrength.said(b)) }
             }
+            trainings + stored
         }
-        // One value per day: the best of the day; a measured value beats an estimate on the same day.
-        return points.groupBy { it.day }
-            .map { (_, list) -> list.filter { it.source != StrengthSource.ESTIMATE }.maxByOrNull { it.pctBw } ?: list.maxBy { it.pctBw } }
-            .sortedBy { it.day }
+        return CurrentStrength.follow(evidence).map {
+            StrengthPoint(it.day, it.value, when (it.said) {
+                CurrentStrength.Said.ESTIMATE -> StrengthSource.ESTIMATE
+                CurrentStrength.Said.AT_LEAST, CurrentStrength.Said.LIMIT -> StrengthSource.LOG
+                else -> StrengthSource.BENCHMARK
+            })
+        }
     }
 
     /** Pearson r over weeks where a working grade and a finger value measured near the week's end both exist. */

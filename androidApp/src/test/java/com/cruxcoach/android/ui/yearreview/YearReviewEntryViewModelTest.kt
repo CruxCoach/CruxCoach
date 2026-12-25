@@ -97,6 +97,42 @@ class YearReviewEntryViewModelTest {
     }
 
     @Test
+    fun theCardOfTheLastScreenHasItsTitleFromTheStart() {
+        input = days(2026, 8)
+        // A running year is "so far" at once, not first "on the boards"; a finished one is never "so far".
+        for ((day, soFar) in listOf(LocalDate(2026, 12, 25) to true, LocalDate(2027, 1, 10) to false)) {
+            today = day
+            cardYear.value = 2026
+            val logbook = CompletableDeferred<Unit>()
+            coEvery { source.load() } coAnswers { logbook.await(); input }
+            val viewModel = YearReviewEntryViewModel(source, preferences).also { built += it }
+            viewModel.checkCard()
+            await { viewModel.state.value.cardYear == 2026 }
+            assertEquals("$day, before the logbook is read", soFar, viewModel.state.value.cardSoFar)
+            logbook.complete(Unit)
+            await { viewModel.state.value.years.isNotEmpty() }
+            assertEquals("$day, after it", soFar, viewModel.state.value.cardSoFar)
+        }
+    }
+
+    @Test
+    fun theLastAnswerIsReadBeforeTheCardIsOnScreen() {
+        // The remembered year, the years closed with the X, and the card a list may count on without any check.
+        val cases = listOf<Triple<Int?, Set<Int>, Int?>>(
+            Triple(2026, emptySet(), 2026), Triple(2026, setOf(2026), null), Triple(2025, emptySet(), null), Triple(null, emptySet(), null),
+        )
+        for ((remembered, closed, card) in cases) {
+            cardYear.value = remembered
+            every { preferences.yearReviewHiddenYears } returns MutableStateFlow(closed)
+            val viewModel = YearReviewEntryViewModel(source, preferences).also { built += it }
+            await { viewModel.state.value.cardKnown }
+            assertEquals("$remembered, closed $closed", card, viewModel.state.value.cardYear)
+            assertEquals(card != null, viewModel.state.value.cardSoFar)
+        }
+        coVerify(exactly = 0) { source.load() }
+    }
+
+    @Test
     fun theStatisticsReadAgainWhenTheyOpenAfterANewSession() {
         today = LocalDate(2026, 6, 10)
         input = days(2025, 10) + days(2026, 2)

@@ -27,7 +27,7 @@
     <string name="trt_streak_start">Erreich dein Wochenziel, dann beginnt eine Serie.</string>
     <string name="trt_streak_paused">Pause aktiv – deine Serie ist eingefroren.</string>
     <string name="trt_streak_info_title">Wöchentliche Konstanz</string>
-    <string name="trt_streak_info_text">Kletterer pausieren absichtlich, darum zählt CruxCoach Wochen statt Tage. Eine Woche zählt, wenn du dein Wochenziel an Trainingstagen erreichst – Board-Sessions zählen automatisch. Wochen mit Krankheit, Verletzung oder Urlaub frieren die Serie ein. Alle vier guten Wochen gibt es einen Joker (max. zwei), der still eine verpasste Woche schützt.</string>
+    <string name="trt_streak_info_text">Kletterer pausieren absichtlich, darum zählt CruxCoach Wochen statt Tage. Eine Woche zählt, wenn du dein Wochenziel an Trainingstagen erreichst – Board-Sessions zählen automatisch, ohne geloggten Boulder ab %1$d Minuten. Wochen mit Krankheit, Verletzung oder Urlaub frieren die Serie ein. Alle vier guten Wochen gibt es einen Joker (max. zwei), der still eine verpasste Woche schützt.</string>
     <string name="trt_day_both">geklettert und trainiert</string>
     <string name="trt_day_climbed">geklettert</string>
     <string name="trt_day_trained">trainiert</string>

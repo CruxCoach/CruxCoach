@@ -1,7 +1,6 @@
 package com.cruxcoach.android.community
 
 import com.cruxcoach.android.data.USER_WRITE_RETRY_DELAYS
-import com.cruxcoach.android.data.UserPreferences
 import com.cruxcoach.android.data.retryWhileLocked
 import com.cruxcoach.android.nostr.NostrIdentity
 import com.cruxcoach.android.payment.NostrProfileManager
@@ -14,6 +13,7 @@ import com.cruxcoach.domain.community.encodeFrames
 import com.cruxcoach.domain.board.BoardClimbParser
 import com.cruxcoach.domain.board.BoardHold
 import com.cruxcoach.domain.board.KilterGradeMapper
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import java.util.UUID
 import javax.inject.Inject
@@ -30,7 +30,6 @@ import kotlinx.coroutines.sync.withLock
 class ClimbCreatorRepository @Inject constructor(
     private val boardRepository: BoardRepository,
     private val publisher: CommunityClimbPublisher,
-    private val userPreferences: UserPreferences,
     private val nostrSigner: NostrIdentity,
     private val nostrProfileManager: NostrProfileManager,
     /** Same suspend-during-board-sync gate as CommunityClimbSubscriber.
@@ -53,8 +52,8 @@ class ClimbCreatorRepository @Inject constructor(
      * `setterGradeId` is also written to `climb_stats.display_difficulty`
      * so the climb appears in the browse VIEW with a sensible grade.
      */
-    suspend fun saveDraft(state: ClimbEditorState, uuid: String = newDraftUuid()): String {
-        updateDraft(uuid, state)
+    suspend fun saveDraft(state: ClimbEditorState, layoutId: Long, uuid: String = newDraftUuid()): String {
+        updateDraft(uuid, state, layoutId)
         return uuid
     }
 
@@ -69,11 +68,12 @@ class ClimbCreatorRepository @Inject constructor(
      * row; INSERT OR REPLACE in the schema handles the upsert. Used by
      * the editor when the user opens a draft from the drawer + saves
      * after edits.
+     *
+     * [layoutId] is the editor's, never the active board's: the user may have picked another one since the climb
+     * was started, or picks it while the write waits for a catalogue.
      */
-    suspend fun updateDraft(uuid: String, state: ClimbEditorState) {
+    suspend fun updateDraft(uuid: String, state: ClimbEditorState, layoutId: Long) {
         require(state.angle != null) { "angle is required when saving draft" }
-        // Read before the wait: it can take minutes, and the user may pick another board meanwhile.
-        val layoutId = userPreferences.boardLayoutId.first().toLong()
         // One after the other, so of two saves of one draft that waited together the later one wins.
         draftWrites.withLock { writeDraft(uuid, state, state.angle!!, layoutId) }
     }
@@ -189,8 +189,7 @@ class ClimbCreatorRepository @Inject constructor(
      * If a climb on the same layout already shares this hash, the editor
      * surfaces a warning before the user publishes a duplicate.
      */
-    suspend fun findDuplicate(state: ClimbEditorState): com.cruxcoach.data.repository.CommunityClimbRow? {
-        val layoutId = userPreferences.boardLayoutId.first().toLong()
+    suspend fun findDuplicate(state: ClimbEditorState, layoutId: Long): com.cruxcoach.data.repository.CommunityClimbRow? {
         val frames = state.encodeFrames()
         val hash = FramesHash.of(frames, layoutId)
         val ownPubkey = runCatching { nostrSigner.getPublicKeyHex() }.getOrNull()
@@ -206,19 +205,27 @@ class ClimbCreatorRepository @Inject constructor(
      * When [existingUuid] is non-null, the row is re-saved in place and
      * the same uuid is re-used for the Nostr d-tag. The relay treats this
      * as a replaceable update of the original (Kind 30078, NIP-78).
+     *
+     * [layoutId] and [productSizeId] are the editor's (see [updateDraft]).
      */
     suspend fun saveAndPublish(
         state: ClimbEditorState,
+        layoutId: Long,
+        productSizeId: Int?,
         sizeLabel: String,
         existingUuid: String? = null,
         autoNote: CommunityClimbPublisher.AutoNoteSpec? = null,
         newUuid: String = newDraftUuid(),
     ): PublishOutcome {
         val isEdit = existingUuid != null
-        // Read before the save, which may wait minutes for a board sync (see [updateDraft]).
-        val layoutId = userPreferences.boardLayoutId.first().toLong()
         val uuid = existingUuid ?: newUuid
-        updateDraft(uuid, state)
+        try {
+            updateDraft(uuid, state, layoutId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw NotStoredException(e)
+        }
         // The editor's active brand — set in ClimbEditorViewModel.loadBoardData
         // from userPreferences.boardBrand (NOT fromLayoutId, which can't tell
         // Aurora boards from Kilter). Threaded into publish() so the climb
@@ -232,6 +239,7 @@ class ClimbCreatorRepository @Inject constructor(
             sizeLabel = sizeLabel,
             isEdit = isEdit,
             autoNote = autoNote,
+            productSizeId = productSizeId,
         )
         return PublishOutcome(
             uuid = uuid,
@@ -240,6 +248,9 @@ class ClimbCreatorRepository @Inject constructor(
             autoNotePublished = result.autoNotePublished,
         )
     }
+
+    /** [saveAndPublish] did not even get the climb into the database: nothing will send it later. */
+    class NotStoredException(cause: Exception) : Exception("climb not stored", cause)
 
     data class PublishOutcome(
         val uuid: String,

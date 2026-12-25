@@ -35,6 +35,14 @@
     <string name="climb_creator_issue_grade_missing">Setter-Schwierigkeit wählen.</string>
     <string name="climb_creator_grade_unset">Setter-Schwierigkeit · tippe auf den Schieber zum Setzen</string>
     <string name="climb_creator_draft_saved">Entwurf gespeichert.</string>
+    <string name="climb_creator_unsaved_leave_title">Änderungen speichern?</string>
+    <string name="climb_creator_unsaved_discard_title">Änderungen verwerfen?</string>
+    <string name="climb_creator_unsaved_leave_text">Deine Änderungen sind noch nicht gespeichert.</string>
+    <string name="climb_creator_unsaved_board_text">Ein Boardwechsel schließt den Editor, und deine Änderungen sind noch nicht gespeichert.</string>
+    <string name="climb_creator_unsaved_replace_title">Climb im Editor speichern?</string>
+    <string name="climb_creator_unsaved_replace_text">Er ist noch nicht gespeichert und würde ersetzt.</string>
+    <string name="climb_creator_unsaved_not_yet">Speichern geht noch nicht:</string>
+    <string name="climb_creator_unsaved_discard">Verwerfen</string>
     <string name="climb_creator_also_post_note">Auch auf Nostr posten</string>
     <string name="climb_creator_also_post_note_hint">Postet eine kurze Nachricht an deine Follower auf Nostr, die zurück auf den Climb verlinkt.</string>
     <string name="auto_note_default_template">Ich habe einen neuen {board}-Boulder auf nostr:{npub_cruxcoach} veröffentlicht:\n\n{cruxcoach_url}\n\n#climbing #bouldering</string>
@@ -568,7 +576,10 @@
     <string name="settings_share_password">Passwort: %s</string>
     <string name="settings_share_step1">Schritt 1: QR-Code scannen, um mit dem Hotspot zu verbinden</string>
     <string name="settings_share_step2">Schritt 2: Diesen QR-Code scannen oder URL öffnen, um die App herunterzuladen</string>
-    <string name="settings_share_permissions_needed">Berechtigungen benötigt: %s. Bitte in den App-Einstellungen erlauben.</string>
+    <string name="settings_share_permissions_needed">Offline teilen braucht die Berechtigung „%s“. Erlaube sie in den App-Einstellungen.</string>
+    <string name="settings_share_permission_nearby">Geräte in der Nähe</string>
+    <string name="settings_share_permission_location">Standort</string>
+    <string name="settings_share_permission_location_precise">Genauer Standort</string>
     <string name="settings_share_open_settings">App-Einstellungen öffnen</string>
     <string name="settings_share_error">Fehler: %s</string>
     <string name="settings_share_server_error">Server-Fehler: %s</string>

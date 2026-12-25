@@ -351,7 +351,7 @@ fun SprayWallScreen(
             )
         },
         floatingActionButton = {
-            if (hasHolds) {
+            if (hasHolds && !com.cruxcoach.android.ui.common.keyboardOpen()) {
                 ExtendedFloatingActionButton(
                     onClick = onNewClimb,
                     icon = { Icon(Icons.Default.Add, contentDescription = null) },

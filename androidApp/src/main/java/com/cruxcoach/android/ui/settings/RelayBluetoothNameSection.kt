@@ -298,7 +298,8 @@ private fun openDeviceNameSettings(context: Context) {
     }
 }
 
-private fun openAppDetails(context: Context) {
+/** CruxCoach's page in Android's settings, with its permissions. */
+internal fun openAppDetails(context: Context) {
     runCatching {
         context.startActivity(
             Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)

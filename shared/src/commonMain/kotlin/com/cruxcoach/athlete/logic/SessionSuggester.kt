@@ -403,22 +403,30 @@ object SessionSuggester {
             )
         }
         // Clearly shorter than chosen: why comes first, since the athlete just asked for that time — a lighter
-        // week keeps its fewer sets, or there are no more exercises that fit.
+        // week keeps its fewer sets, or there are no more exercises that fit. Only the reason a chosen kind of
+        // training had to be replaced stays before it: it explains the title.
         if (chosen != null && s.timeAdjustable && s.totalMinutes < chosen - max(5, chosen / 10)) {
             val phase = input.block?.phase
             val lighter = input.returnState != null || phase == BlockPhase.INTRO || phase == BlockPhase.DELOAD || phase == BlockPhase.TAPER
             val why = if (lighter) SuggestionReason.KEPT_SHORT_THIS_WEEK else SuggestionReason.LESS_THAN_CHOSEN
-            s = s.copy(reasons = (listOf(why) + s.reasons).distinct())
+            // Nothing beside it says the opposite: not filled to that time, and longer only when it is.
+            val told = s.reasons.filter {
+                it != why && it != SuggestionReason.EXTENDED_TO_TIME && (it != SuggestionReason.MORE_TIME_TODAY || s.totalMinutes > usual)
+            }
+            s = s.copy(reasons = if (choiceReplaced(told)) listOf(told.first(), why) + told.drop(1) else listOf(why) + told)
         }
         // What hurts today explains a short or unusual list: it comes first, after the reason a
         // chosen kind of training had to be replaced (that one explains the title).
         if (s.focus == SuggestionFocus.REST || input.injuries.none { Soreness.isSore(it) }) return s
         val reasons = s.reasons.toMutableList()
-        val chose = SuggestionReason.CHOSEN_TODAY in reasons || SuggestionReason.USUAL_KIND in reasons
-        val replaced = chose && reasons.firstOrNull().let { it != SuggestionReason.CHOSEN_TODAY && it != SuggestionReason.USUAL_KIND }
-        reasons.add(if (replaced) 1 else 0, SuggestionReason.SPARED_TODAY)
+        reasons.add(if (choiceReplaced(reasons)) 1 else 0, SuggestionReason.SPARED_TODAY)
         return s.copy(reasons = reasons)
     }
+
+    /** Whether the first of [reasons] says why the kind of training the athlete chose, or usually does, is another one today. */
+    private fun choiceReplaced(reasons: List<SuggestionReason>): Boolean =
+        (SuggestionReason.CHOSEN_TODAY in reasons || SuggestionReason.USUAL_KIND in reasons) &&
+            reasons.first().let { it != SuggestionReason.CHOSEN_TODAY && it != SuggestionReason.USUAL_KIND }
 
     private fun suggestByRules(input: SuggestionInput): SessionSuggestion {
         val ctx = Ctx(input)

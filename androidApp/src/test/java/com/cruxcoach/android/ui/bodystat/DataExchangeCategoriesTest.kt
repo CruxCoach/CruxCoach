@@ -40,19 +40,18 @@ class DataExchangeCategoriesTest {
     }
 
     @Test
-    fun `manual board logbook selection includes private climb notes on the wire`() {
+    fun `manual board logbook selection includes private climb notes and timed sessions on the wire`() {
         assertEquals(
-            setOf(Category.BOARD_LOGBOOK, Category.CLIMB_NOTES),
-            setOf(Category.BOARD_LOGBOOK).withBundledClimbNotes(),
+            setOf(Category.BOARD_LOGBOOK, Category.CLIMB_NOTES, Category.BOARD_SESSIONS),
+            setOf(Category.BOARD_LOGBOOK).withLogbookParts(),
         )
-        assertFalse(Category.CLIMB_NOTES in setOf(Category.CLIMB_LISTS).withBundledClimbNotes())
+        assertEquals(setOf(Category.CLIMB_LISTS), setOf(Category.CLIMB_LISTS).withLogbookParts())
     }
 
     @Test
-    fun `wire-format climb notes appear as board logbook in manual import`() {
-        assertEquals(
-            setOf(Category.BOARD_LOGBOOK),
-            setOf(Category.CLIMB_NOTES).toManualCategories(),
-        )
+    fun `wire-format climb notes and sessions appear as board logbook in manual import`() {
+        listOf(Category.CLIMB_NOTES, Category.BOARD_SESSIONS).forEach {
+            assertEquals(setOf(Category.BOARD_LOGBOOK), setOf(it).toManualCategories())
+        }
     }
 }

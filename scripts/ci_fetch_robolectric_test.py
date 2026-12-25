@@ -78,7 +78,7 @@ class FetchRobolectricTest(unittest.TestCase):
             out.write(f"{version} {sha256 or hashlib.sha256(body).hexdigest()}\n")
         return self.local / "org/robolectric/android-all-instrumented" / version / name
 
-    def fetch(self, retries=2, path=os.environ["PATH"]):
+    def fetch(self, retries=2, path=os.environ["PATH"], late_pauses="0 0", late_seconds=30):
         return subprocess.run(
             [str(SCRIPT), str(self.list)],
             env={
@@ -89,6 +89,8 @@ class FetchRobolectricTest(unittest.TestCase):
                 "ROBOLECTRIC_RETRIES": str(retries),
                 "ROBOLECTRIC_STALL_SECONDS": "2",
                 "ROBOLECTRIC_PAUSES": "0 0",
+                "ROBOLECTRIC_LATE_PAUSES": late_pauses,
+                "ROBOLECTRIC_LATE_SECONDS": str(late_seconds),
             },
             capture_output=True, text=True, timeout=60,
         )
@@ -122,6 +124,35 @@ class FetchRobolectricTest(unittest.TestCase):
         self.assertFalse(gone.exists())
         self.assertEqual(b"two", there.read_bytes())
 
+    def test_what_is_missing_after_the_list_is_asked_for_again_at_its_end(self):
+        # 2026-12-25: two runtimes got a 429 at once, after 20 and after 60 seconds; 94 tests failed without them.
+        late = self.serve("1-x", b"one", busy=4)
+        there = self.serve("2-x", b"two")
+        result = self.fetch(retries=0)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(b"one", late.read_bytes())
+        self.assertEqual(b"two", there.read_bytes())
+        self.assertNotIn("::warning::", result.stdout)
+        self.assertEqual(3 + 2, Repository.asked[late.name])
+        self.assertEqual(1, Repository.asked[there.name])
+        self.assertLess(result.stdout.index("fetched  2-x"), result.stdout.index("fetched  1-x"))
+
+    def test_the_late_rounds_end_at_their_limit(self):
+        gone = self.serve("1-x", b"one", busy=99)
+        started = time.monotonic()
+        result = self.fetch(retries=0, late_pauses="1 50", late_seconds=10)
+        self.assertLess(time.monotonic() - started, 10)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(1, result.stdout.count("::warning::Robolectric runtime 1-x"))
+        self.assertEqual(3 + 1, Repository.asked[gone.name])
+
+    def test_a_wrong_checksum_in_a_late_round_fails_too(self):
+        jar = self.serve("1-x", b"tampered", busy=3, sha256="0" * 64)
+        result = self.fetch(retries=0)
+        self.assertEqual(1, result.returncode)
+        self.assertIn("::error::", result.stdout)
+        self.assertEqual([], list(jar.parent.iterdir()))
+
     def test_a_retry_after_of_hours_is_not_waited_for_and_the_file_asked_for_again(self):
         jar = self.serve("1-x", b"one", busy=2)
         gone = self.serve("2-x", b"two", busy=99)
@@ -133,7 +164,7 @@ class FetchRobolectricTest(unittest.TestCase):
         self.assertEqual(b"one", jar.read_bytes())
         self.assertIn("::warning::Robolectric runtime 2-x", result.stdout)
         self.assertEqual([], list(gone.parent.iterdir()))
-        self.assertEqual(3, Repository.asked[gone.name])
+        self.assertEqual(3 + 2, Repository.asked[gone.name])
 
     def test_a_curl_that_reports_success_without_a_file_is_no_wrong_checksum(self):
         # What the runner's curl did after a 429 on 2026-12-24: the message, no file, exit code 0.
@@ -156,7 +187,7 @@ class FetchRobolectricTest(unittest.TestCase):
                 self.assertEqual(0, result.returncode, result.stdout)
                 self.assertNotIn("::error::", result.stdout)
                 self.assertIn(f"::warning::Robolectric runtime {version}", result.stdout)
-                self.assertEqual(3, result.stderr.count("429"))
+                self.assertEqual(3 + 2, result.stderr.count("429"))
                 self.assertEqual([], list(jar.parent.iterdir()))
                 self.assertEqual(b"two", there.read_bytes())
 

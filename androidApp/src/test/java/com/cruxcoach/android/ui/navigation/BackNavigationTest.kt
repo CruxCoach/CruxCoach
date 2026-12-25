@@ -3,9 +3,11 @@ package com.cruxcoach.android.ui.navigation
 import android.app.Application
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.navigation.NavHostController
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -53,6 +55,51 @@ class BackNavigationTest {
         host()
         assertFalse(compose.runOnIdle { nav.goBack() })
         assertEquals(BROWSER, compose.runOnIdle { nav.currentDestination?.route })
+    }
+
+    @Test fun `a linked climb opens above the climb editor and does not close it`() {
+        links()
+        compose.runOnIdle {
+            nav.navigate(detail("a"))
+            nav.navigate(Routes.climbCreator(editUuid = "a"))
+            nav.openLinkedClimb(detail("b"))
+            nav.openLinkedClimb(detail("c")) // The next link replaces the first one, still above the editor.
+        }
+        assertEquals("c", compose.runOnIdle { nav.currentBackStackEntry?.arguments?.getString("climbUuid") })
+        compose.runOnIdle { nav.goBack() }
+        assertEquals(Routes.CLIMB_CREATOR, compose.runOnIdle { nav.currentDestination?.route })
+
+        // The same from a screen the editor opened, such as the profile.
+        compose.runOnIdle {
+            nav.navigate(SETTINGS)
+            nav.openLinkedClimb(detail("b"))
+            repeat(2) { nav.goBack() }
+        }
+        assertEquals(Routes.CLIMB_CREATOR, compose.runOnIdle { nav.currentDestination?.route })
+    }
+
+    @Test fun `a linked climb replaces an open one`() {
+        links()
+        compose.runOnIdle {
+            nav.navigate(detail("a"))
+            nav.openLinkedClimb(detail("b"))
+        }
+        assertEquals("b", compose.runOnIdle { nav.currentBackStackEntry?.arguments?.getString("climbUuid") })
+        compose.runOnIdle { nav.goBack() }
+        assertEquals(BROWSER, compose.runOnIdle { nav.currentDestination?.route })
+    }
+
+    private fun detail(uuid: String) = "board_climb_detail/$uuid/40"
+
+    private fun links() = compose.setContent {
+        nav = rememberNavController()
+        NavHost(nav, startDestination = BROWSER) {
+            composable(BROWSER) {}
+            composable(SETTINGS) {}
+            val optional = { name: String -> navArgument(name) { type = NavType.StringType; nullable = true; defaultValue = null } }
+            composable(Routes.BOARD_CLIMB_DETAIL, arguments = listOf(optional("author"))) {}
+            composable(Routes.CLIMB_CREATOR, arguments = listOf(optional("forkUuid"), optional("editUuid"))) {}
+        }
     }
 
     /** Why [goBack] exists: the library's own pop does not stop at the first screen. */

@@ -40,6 +40,30 @@ class InjuredWristCatalogTest {
     }
 
     @Test
+    fun `a sore elbow leaves the hangs and the pulls at body weight out, the light work stays`() {
+        val elbow = listOf(hurt(InjuryRegion.ELBOW, 2))
+        fun leftOut(slug: String) = InjuryAdvisor.coachLeavesOut(checkNotNull(catalog[slug]) { slug }, elbow)
+        val out = listOf("finger.pinch_hang", "finger.max_hang", "finger.repeaters", "finger.one_arm_hang", "warmup.finger_ramp",
+            "pull.pull_up", "pull.band_assisted_pull_up", "pull.chin_up", "pull.negative_pull_up", "pull.lock_off_hold", "pull.weighted_pull_up",
+            "pull.archer_pull_up", "pull.one_arm_negative", "pull.front_lever", "power.explosive_pullups", "power.campus_ladders")
+        assertTrue(out.all { leftOut(it) }, "still picked: ${out.filterNot { leftOut(it) }}")
+        val stays = listOf("finger.one_arm_pickup", "pull.table_row", "pull.inverted_row", "pull.dumbbell_row", "pull.lat_pulldown",
+            "pull.single_arm_lat_pulldown", "pull.hammer_curl", "push.push_up", "antagonist.reverse_wrist_curl")
+        assertTrue(stays.none { leftOut(it) }, "gone: ${stays.filter { leftOut(it) }}")
+        // And in whole sessions, with everything a gym has.
+        val profile = AthleteProfile(equipment = EquipmentV2.entries.toSet(), equipmentConfigured = true,
+            coach = CoachProfile(experience = ExperienceBand.OVER_5, currentGrade = "7c"))
+        for (severity in listOf(2, 5)) for (wish in listOf(null, SuggestionFocus.FINGER_STRENGTH, SuggestionFocus.PULL_PUSH)) for (variant in 0..5) {
+            val injuries = listOf(hurt(InjuryRegion.ELBOW, severity))
+            val s = SessionSuggester.suggest(SuggestionInput(catalog, profile, today, ReadinessEvaluator.evaluate(null, injuries), injuries,
+                wish = wish, variant = variant))
+            val heavy = s.routine.items.map { catalog.fallbackFor(it.slug) }.filter { InjuryAdvisor.coachLeavesOut(it, injuries) }
+            assertTrue(heavy.isEmpty(), "$severity, $wish, variant $variant: ${heavy.map { it.slug }}")
+            assertTrue(s.routine.items.isNotEmpty(), "$severity, $wish, variant $variant: no session")
+        }
+    }
+
+    @Test
     fun `an injured arm brings no hard one-sided work to someone it is new to`() {
         val profile = AthleteProfile(
             equipment = setOf(EquipmentV2.NONE, EquipmentV2.MAT, EquipmentV2.HANGBOARD, EquipmentV2.PULL_UP_BAR), equipmentConfigured = true,

@@ -16,6 +16,7 @@ import android.widget.Toast
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -128,6 +129,15 @@ private fun CopyableUrlRow(
     }
 }
 
+/** What Android's settings call the permission missing in [results], the answer to the offline share's request. */
+@StringRes
+internal fun missingSharePermission(results: Map<String, Boolean>): Int = when {
+    Manifest.permission.NEARBY_WIFI_DEVICES in results -> R.string.settings_share_permission_nearby
+    // Android 12 offers the approximate location alone; the hotspot needs the precise one.
+    results[Manifest.permission.ACCESS_COARSE_LOCATION] == true -> R.string.settings_share_permission_location_precise
+    else -> R.string.settings_share_permission_location
+}
+
 @Composable
 internal fun AppShareSection(
     onNavigateToBugReport: (title: String, description: String) -> Unit = { _, _ -> },
@@ -137,6 +147,8 @@ internal fun AppShareSection(
     val activity = LocalActivity.current
     val shareState by LocalShareService.state.collectAsStateWithLifecycle()
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    /** The permission the hotspot needs and did not get: its name in Android's settings. */
+    var missingPermission by remember { mutableStateOf<Int?>(null) }
     var showReleaseQr by remember { mutableStateOf(false) }
     var showLocationRequired by remember { mutableStateOf(false) }
 
@@ -193,10 +205,7 @@ internal fun AppShareSection(
         if (results.values.all { it }) {
             startSharingAfterPreflight()
         } else {
-            val denied = results.filter { !it.value }.keys.joinToString(", ") {
-                it.substringAfterLast(".")
-            }
-            errorMessage = resources.getString(R.string.settings_share_permissions_needed, denied)
+            missingPermission = missingSharePermission(results)
         }
     }
 
@@ -298,6 +307,18 @@ internal fun AppShareSection(
             }
         )
     }
+    missingPermission?.let { name ->
+        ErrorCard(
+            error = stringResource(R.string.settings_share_permissions_needed, stringResource(name)),
+            onDismiss = { missingPermission = null },
+            onReportBug = {},
+            // Back from there, "Share offline" is in its place again.
+            onOpenAppSettings = {
+                missingPermission = null
+                openAppDetails(context)
+            },
+        )
+    }
     val activeShare = shareState as? LocalShareService.State.Active
     if (activeShare != null) {
         val wifiQr = remember(activeShare) {
@@ -315,7 +336,7 @@ internal fun AppShareSection(
             missingSpaceMb = activeShare.missingSpaceMb,
             onStop = { LocalShareService.stop(context) },
         )
-    } else if (errorMessage == null) {
+    } else if (errorMessage == null && missingPermission == null) {
         OutlinedButton(
             onClick = {
                 val perms = buildList {

@@ -533,7 +533,8 @@ private fun WeekHeader(state: TodayState, onPlanDays: () -> Unit = {}) {
                 AssistChip(onClick = {}, label = { Text(pluralStringResource(R.plurals.trt_jokers, streak.jokers, streak.jokers)) },
                     leadingIcon = { Icon(Icons.Default.Shield, null) })
             }
-            InfoButton(stringResource(R.string.trt_streak_info_title), stringResource(R.string.trt_streak_info_text))
+            InfoButton(stringResource(R.string.trt_streak_info_title),
+                stringResource(R.string.trt_streak_info_text, com.cruxcoach.athlete.logic.ClimbingLoad.MIN_MINUTES_WITHOUT_LOG))
             // Plan the days ahead: rest, climbing days, trainings, swaps (owner 2026-10-19).
             IconButton(onClick = onPlanDays, modifier = Modifier.testTag("today_plan_days")) {
                 Icon(Icons.Default.EditCalendar, contentDescription = stringResource(R.string.trdp_title))
