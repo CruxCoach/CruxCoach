@@ -1,5 +1,6 @@
 package com.cruxcoach.android.ui.spraywall
 
+import android.os.Bundle
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
@@ -66,6 +67,7 @@ import com.cruxcoach.android.spraywall.SprayWallRepository
 import com.cruxcoach.android.spraywall.SprayWithdrawal
 import com.cruxcoach.android.ui.common.InfoButton
 import com.cruxcoach.domain.board.KilterGradeMapper
+import com.cruxcoach.domain.spraywall.SprayClimbHolds
 import com.cruxcoach.domain.spraywall.SprayClimbRules
 import com.cruxcoach.domain.spraywall.SprayHold
 import com.cruxcoach.domain.spraywall.SprayHoldRole
@@ -150,7 +152,11 @@ class SprayClimbEditorViewModel @Inject constructor(
     private val _events = MutableSharedFlow<SprayClimbEditorEvent>(extraBufferCapacity = 4)
     val events: SharedFlow<SprayClimbEditorEvent> = _events.asSharedFlow()
 
+    /** The edits from before Android ended the app in the background, until the climb is read. */
+    private var unsaved: Bundle? = savedState.unsaved()
+
     init {
+        savedState.keepUnsaved { unsaved ?: _state.value.takeIf { it.dirty && !it.deleted }?.let { kept(it) } }
         viewModelScope.launch { preferences.gradeScale.collect { scale -> _state.update { it.copy(gradeScale = scale) } } }
         viewModelScope.launch {
             val wall = repository.wall(wallId)
@@ -167,7 +173,7 @@ class SprayClimbEditorViewModel @Inject constructor(
             val lastKnown = SprayWallHistory.lastKnown(repository.allHolds(wallId).filter { it.version <= version.number || version == wall.current })
             keepVersion = version.number.takeIf { version != wall.current }
             _state.update {
-                if (climb == null) {
+                val read = if (climb == null) {
                     it.copy(loading = false, wall = wall, version = version, wallHolds = wallHolds, lastKnown = lastKnown)
                 } else {
                     it.copy(
@@ -180,9 +186,45 @@ class SprayClimbEditorViewModel @Inject constructor(
                         original = SprayClimbEditorState.Snapshot(climb.holds, climb.name.trim(), climb.description.trim(), climb.difficulty),
                     )
                 }
+                unsaved?.let { edits -> read.withEdits(edits) } ?: read
             }
+            unsaved = null
             _state.update { it.copy(photo = photos.load(version.photoFile)?.asImageBitmap()) }
         }
+    }
+
+    private fun kept(s: SprayClimbEditorState) = Bundle().apply {
+        putString(KEPT_BASE, s.original.toString())
+        putString(KEPT_HOLDS, SprayClimbHolds.encode(s.holds))
+        putString(KEPT_NAME, s.name)
+        putString(KEPT_DESCRIPTION, s.description)
+        putBoolean(KEPT_GRADED, s.graded)
+        putInt(KEPT_DIFFICULTY, s.difficulty)
+        putString(KEPT_BRUSH, s.brush.wire)
+    }
+
+    /** Edits come back only onto the climb they were made on, and only with holds the climb may have. */
+    private fun SprayClimbEditorState.withEdits(edits: Bundle): SprayClimbEditorState {
+        if (edits.getString(KEPT_BASE) != original.toString()) return this
+        val known = holdsOnWall + originalHolds.keys
+        return copy(
+            holds = SprayClimbHolds.decode(edits.getString(KEPT_HOLDS).orEmpty()).filterKeys { it in known },
+            name = edits.getString(KEPT_NAME).orEmpty(),
+            description = edits.getString(KEPT_DESCRIPTION).orEmpty(),
+            graded = edits.getBoolean(KEPT_GRADED),
+            difficulty = edits.getInt(KEPT_DIFFICULTY),
+            brush = SprayHoldRole.fromWire(edits.getString(KEPT_BRUSH).orEmpty()) ?: brush,
+        )
+    }
+
+    private companion object {
+        const val KEPT_BASE = "base"
+        const val KEPT_HOLDS = "holds"
+        const val KEPT_NAME = "name"
+        const val KEPT_DESCRIPTION = "description"
+        const val KEPT_GRADED = "graded"
+        const val KEPT_DIFFICULTY = "difficulty"
+        const val KEPT_BRUSH = "brush"
     }
 
     /** Set for a climb from before a reset: it keeps its version instead of moving to the current one. */
