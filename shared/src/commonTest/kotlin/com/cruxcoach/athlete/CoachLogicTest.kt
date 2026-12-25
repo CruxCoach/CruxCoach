@@ -76,13 +76,6 @@ class CoachLogicTest {
         assertTrue(PLAN_BOARD !in plan.values, "$plan")
         assertTrue("builtin:" + BuiltinRoutines.INJURY_ONE_ARM in plan.values, "$plan")
         assertTrue("builtin:" + BuiltinRoutines.FINGER_BASICS !in plan.values)
-        // The finger day is hangs with both hands: none with a sore elbow or wrist either, also while the climbing goes on.
-        val coach = CoachProfile(trainingDaysPerWeek = 5, experience = ExperienceBand.OVER_5)
-        assertTrue(fingerDay in WeekPlanSuggester.suggest(coach, logbook, emptyList(), home, emptyList()).values, "healthy")
-        for (region in listOf(InjuryRegion.ELBOW, InjuryRegion.WRIST)) {
-            val arm = Injury("a", region, InjurySide.RIGHT, severity = 3, climbingPaused = false, startedOn = "2026-09-01")
-            assertTrue(fingerDay !in WeekPlanSuggester.suggest(coach, logbook, emptyList(), home, listOf(arm)).values, "$region")
-        }
     }
 
     @Test
@@ -110,6 +103,12 @@ class CoachLogicTest {
         // Three trainings a week and nothing else known: apart from each other, one mobility day, the rest is rest.
         val plan = WeekPlanSuggester.suggest(threeDays.coach, LogbookSummary(), emptyList(), home, emptyList())
         assertEquals(mapOf(1 to fingerDay, 2 to PLAN_REST, 3 to PLAN_REST, 4 to pullDay, 5 to PLAN_REST, 6 to legsDay, 7 to mobilityDay), plan)
+        // The finger day is hangs with both hands: none with a sore elbow or wrist, also while the climbing goes on.
+        for (region in listOf(InjuryRegion.ELBOW, InjuryRegion.WRIST)) {
+            val arm = Injury("a", region, InjurySide.RIGHT, severity = 3, climbingPaused = false, startedOn = "2026-09-01")
+            val hurt = WeekPlanSuggester.suggest(threeDays.coach, LogbookSummary(), emptyList(), home, listOf(arm))
+            assertTrue(fingerDay !in hurt.values && pullDay in hurt.values, "$region: $hurt")
+        }
     }
 
     @Test
