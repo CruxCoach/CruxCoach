@@ -169,21 +169,16 @@ class StatsHubViewModel @Inject constructor(private val service: AthleteService)
                     if ((set.completedAt ?: 0L) >= rangeStartMs &&
                         PersonalRecords.detect(def, set, chronological.subList(0, i)) != null) records++
                 }
-                val progress = ProgressStats.exerciseProgress(def, history, zone, bodyweight)
-                // A value entered or tested after the last training is the current one.
-                val entered = repo.benchmarks(t.slug).maxByOrNull { it.measuredAt }
-                    ?.takeIf { it.source != com.cruxcoach.athlete.model.BenchmarkSource.AUTO && it.measuredAt > (t.lastAt ?: 0L) }
-                val enteredBw = entered?.bodyweightKg ?: bodyweight
-                val enteredCapacity = entered?.let { com.cruxcoach.athlete.logic.BenchmarkMath.capacity(def, it, enteredBw) }?.value
+                val progress = ProgressStats.exerciseProgress(def, history, zone, bodyweight, repo.benchmarks(t.slug))
                 val percent = if (progress.kind != CapacityKind.TEN_SECOND_MAX || def.load != LoadMode.BODYWEIGHT_PLUS) emptyList()
-                    else allStrength[t.slug]?.map { it.second } ?: (progress.sessions.mapNotNull { s ->
+                    else allStrength[t.slug]?.map { it.second } ?: listOfNotNull(progress.sessions.firstNotNullOfOrNull { s ->
                         s.bodyweightKg?.takeIf { it > 0 }?.let { bw -> s.bestCapacity?.let { it / bw * 100.0 } }
-                    } + listOfNotNull(enteredBw?.takeIf { it > 0 }?.let { bw -> enteredCapacity?.let { it / bw * 100.0 } }))
+                    }, progress.percentBodyweight)
                 ExerciseRow(
                     def = def,
                     kind = progress.kind,
-                    last = enteredCapacity?.let { ProgressStats.displayValue(def, progress.kind, it, enteredBw) } ?: progress.last,
-                    change = progress.change28.takeIf { enteredCapacity == null },
+                    last = progress.last,
+                    change = progress.change28,
                     firstPct = percent.firstOrNull(),
                     lastPct = percent.lastOrNull(),
                     spark = progress.sessions.mapNotNull { it.bestDisplay }.takeLast(12),

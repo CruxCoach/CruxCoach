@@ -140,6 +140,28 @@ class TrainingDisplayFixesTest : AthleteScreenTest() {
         assertEquals(profile, assertNotNull(state.exercises.first { it.def.slug == "finger.max_hang" }.lastPct), 1e-6)
     }
 
+    @Test
+    fun `an easy hang leaves one finger strength on the hub, the profile and the strength values`() {
+        // Device check of 0.2.6: 134 % entered, one set at the same weight with "3+" in reserve, and three places said 126 %.
+        val entered = Benchmark("b", "finger.max_hang", loadKg = 15.0, durationS = 10.0, edgeMm = 18.0, bodyweightKg = 70.0,
+            source = BenchmarkSource.MANUAL, measuredAt = System.currentTimeMillis() - 3 * 86_400_000L, sets = 3)
+        service.saveBenchmark(entered)
+        val stands = service.climberProfile().finger.last().pctBw
+        val id = service.startWorkout(null, null)
+        service.addExercise(id, "finger.max_hang")
+        val set = repo.setsFor(id).first { it.setType == SetType.WORK }
+        service.completeSet(set.copy(durationS = 10.0, loadKg = 15.0, edgeMm = 18.0, rir = 3), startRest = false)
+        service.finishWorkout(id, 6, null)
+
+        val state = loaded(StatsHubViewModel(service)).state.value
+        assertEquals(stands, service.climberProfile().finger.last().pctBw, 1e-6)
+        assertEquals(stands, assertNotNull(state.fingerPct), 1e-6)
+        assertEquals(stands, assertNotNull(state.exercises.first { it.def.slug == "finger.max_hang" }.lastPct), 1e-6)
+        val listed = repo.benchmarks("finger.max_hang").maxBy { it.measuredAt }
+        val value = com.cruxcoach.android.ui.training.benchmarks.normValue(service.catalog.fallbackFor("finger.max_hang"), listed, 70.0)
+        assertEquals(stands, assertNotNull(value).second, 1e-6)
+    }
+
     // ── Rows and fields ──────────────────────────────────────────────
 
     @Test

@@ -140,7 +140,7 @@ internal fun normValue(def: ExerciseDefinition, b: Benchmark, bodyweight: Double
     val cap = BenchmarkMath.capacity(def, b, bw) ?: return null
     return when {
         def.slug == "finger.max_hang" && cap.kind == CapacityKind.TEN_SECOND_MAX && (b.edgeMm?.let { kotlin.math.abs(it - 20.0) <= 2.0 } ?: true) ->
-            GradeStrengthNorms.Metric.FINGER_MAX_HANG_20MM to cap.value / bw * 100.0
+            GradeStrengthNorms.Metric.FINGER_MAX_HANG_20MM to com.cruxcoach.athlete.logic.PerformanceProfiles.onTwentyMm(cap.value, b.edgeMm) / bw * 100.0
         def.slug == "pull.weighted_pull_up" && cap.kind == CapacityKind.E1RM_TOTAL ->
             GradeStrengthNorms.Metric.PULL_UP_1RM to cap.value / bw * 100.0
         def.slug == "pull.pull_up" && cap.kind == CapacityKind.MAX_REPS ->
