@@ -64,7 +64,7 @@ fun YearReviewEntryCard(onOpen: (Int) -> Unit, modifier: Modifier = Modifier, vi
     }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val year = state.cardYear ?: return
-    YearReviewCard(year, soFar = state.today?.year == year, onOpen = { onOpen(year) }, onHide = { viewModel.hideCard(year) }, modifier = modifier)
+    YearReviewCard(year, soFar = state.cardSoFar, onOpen = { onOpen(year) }, onHide = { viewModel.hideCard(year) }, modifier = modifier)
 }
 
 /** The card itself: "your year so far" in December, the finished year in January. */
