@@ -2267,12 +2267,16 @@ WHERE source = 'local'
 ORDER BY created_at DESC;
 
 -- Single-row stats lookup for the editor's draft-restore path. Drafts have
--- exactly one climb_stats row (one angle); LIMIT 1 is defensive against
--- legacy data shapes. display_difficulty carries the setter grade for
+-- one climb_stats row (one angle). Up to 0.2.5 a changed angle left the old
+-- row behind, so of several rows of an own climb the one written last counts;
+-- of a catalogue climb the lowest angle. display_difficulty carries the setter grade for
 -- local drafts (see upsertLocalClimbStat). Returns NULL for both columns
 -- when the climb has no stats row yet.
 getClimbStatsForUuid:
-SELECT angle, display_difficulty FROM climb_stats WHERE climb_uuid = ? LIMIT 1;
+SELECT angle, display_difficulty FROM climb_stats WHERE climb_uuid = :climb_uuid
+ORDER BY CASE WHEN (SELECT source FROM climbs WHERE uuid = :climb_uuid) = 'local'
+    THEN -climb_stats.rowid ELSE angle END
+LIMIT 1;
 
 -- Per-climb publish context for CommunityPublishRetryWorker (FEAT-031).
 -- The retry queue may hold drafts for a board that ISN'T the active one,
@@ -2515,6 +2519,17 @@ INSERT OR REPLACE INTO climb_stats(climb_uuid, angle, display_difficulty,
     fa_username, fa_at, official_kilter_difficulty, layout_id)
 VALUES (:climb_uuid, ?, ?, ?, NULL, 0, NULL, NULL, NULL, NULL,
     COALESCE((SELECT layout_id FROM climbs WHERE uuid = :climb_uuid), 0));
+
+-- A climb made in CruxCoach is set for one angle. When its setter changes it,
+-- the row of the old one has to go, or the climb is still listed there and
+-- opens and is published again with the old angle. Only rows that hold nothing
+-- but the setter's grade: catalogue numbers stay.
+deleteFormerSetterAngles:
+DELETE FROM climb_stats
+WHERE climb_uuid = :climb_uuid AND angle != :angle
+  AND COALESCE(ascensionist_count, 0) = 0
+  AND quality_average IS NULL AND benchmark_difficulty IS NULL AND official_kilter_difficulty IS NULL
+  AND EXISTS (SELECT 1 FROM climbs WHERE uuid = :climb_uuid AND origin = 'cruxcoach');
 
 -- Grade-consensus cache (MVP: setter_grade_id only, vote-aggregation deferred).
 upsertGradeCache:

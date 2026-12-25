@@ -312,6 +312,9 @@ data class BrowserFilterState(
      *  the explicit opt-in). */
     val ungradedOnly: Boolean = false,
 ) {
+    /** What decides which climbs match: equal for two filters that differ only in the order of the list. */
+    fun withoutOrder() = copy(sortField = ClimbSortField.ASCENSIONISTS, sortDirection = SortDirection.DESC)
+
     companion object {
         /** Default (untouched) grade-slider range — single source of truth
          *  for the property defaults and the filter reset. */
@@ -738,6 +741,8 @@ class BoardBrowserViewModel @Inject constructor(
     private var filtersLoaded = false
     private var searchJob: Job? = null
     private var countJob: Job? = null
+    /** What [countJob] counts or has counted, see [BrowserFilterState.withoutOrder]. Null: the climbs may have changed. */
+    private var countedFilter: BrowserFilterState? = null
     private val browseRequestGate = BrowseRequestGate()
     // Latest-wins guard for refreshBoardData. A board switch fans out from
     // several pref/sync collectors and the user can switch rapidly; without
@@ -1375,7 +1380,7 @@ class BoardBrowserViewModel @Inject constructor(
     fun reshuffle() {
         if (_state.value.filter.sortField != ClimbSortField.RANDOM) return
         invalidateRandomCache()
-        searchClimbs()
+        searchClimbs(orderOnly = true)
     }
 
     fun updateSortField(field: ClimbSortField) {
@@ -1395,7 +1400,7 @@ class BoardBrowserViewModel @Inject constructor(
             )
         }
         persistFilters()
-        searchClimbs()
+        searchClimbs(orderOnly = true)
     }
 
     fun toggleSortDirection() {
@@ -1404,7 +1409,7 @@ class BoardBrowserViewModel @Inject constructor(
             s.copy(filter = s.filter.copy(sortDirection = next))
         }
         persistFilters()
-        searchClimbs()
+        searchClimbs(orderOnly = true)
     }
 
     fun updateStatusFilter(statuses: Set<ClimbStatusFilter>) {
@@ -1830,11 +1835,15 @@ class BoardBrowserViewModel @Inject constructor(
      *  same-query refresh after returning from the climb detail / editor:
      *  the list is refilled to the depth the user had already scrolled to
      *  (instead of truncating back to one page), so the restored scroll
-     *  position survives while the status-dependent rows still update. */
-    fun searchClimbs(preserveDepth: Boolean = false, debounceMs: Long = 0L) {
+     *  position survives while the status-dependent rows still update.
+     *  [orderOnly]: the same climbs in another order, so their count stays or goes on. */
+    fun searchClimbs(preserveDepth: Boolean = false, debounceMs: Long = 0L, orderOnly: Boolean = false) {
         if (!_state.value.hasBoardData) return
 
-        countJob?.cancel()
+        if (!orderOnly || countedFilter != _state.value.filter.withoutOrder()) {
+            countJob?.cancel()
+            countedFilter = null
+        }
         val requestGeneration = browseRequestGate.invalidate()
         val targetSize = if (preserveDepth) _state.value.climbs.size else 0
         searchJob?.cancel()
@@ -1845,7 +1854,7 @@ class BoardBrowserViewModel @Inject constructor(
                 isLoading = !hasExisting,
                 isLoadingMore = hasExisting,
                 isUpdating = hasExisting,
-                filteredCount = -1,
+                filteredCount = if (countedFilter == null) -1 else it.filteredCount,
                 error = null
             ) }
             try {
@@ -1892,10 +1901,11 @@ class BoardBrowserViewModel @Inject constructor(
      * it while the user is adjusting filters.
      */
     fun requestFilteredCount() {
-        val requestGeneration = browseRequestGate.current()
-        val filter = _state.value.filter
+        val filter = _state.value.filter.withoutOrder()
         if (_state.value.filteredCount >= 0 || _state.value.isLoading || _state.value.isLoadingMore) return
+        if (countJob?.isActive == true && countedFilter == filter) return
         countJob?.cancel()
+        countedFilter = filter
         countJob = viewModelScope.safeLaunch(TAG) {
             delay(750)
             val snapshot = _state.value
@@ -1904,7 +1914,7 @@ class BoardBrowserViewModel @Inject constructor(
             val count = if (!snapshot.canLoadMore) snapshot.climbs.size.toLong() else {
                 withContext(Dispatchers.IO) { resolveCount(filter) }
             }
-            if (browseRequestGate.accepts(requestGeneration) && _state.value.filter == filter) {
+            if (countedFilter == filter && _state.value.filter.withoutOrder() == filter) {
                 _state.update { it.copy(
                     filteredCount = count,
                     quantumLayers = if (filter.quantumOverlapFilter.active) {

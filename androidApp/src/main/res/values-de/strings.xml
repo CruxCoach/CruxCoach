@@ -35,6 +35,7 @@
     <string name="climb_creator_issue_grade_missing">Setter-Schwierigkeit wählen.</string>
     <string name="climb_creator_grade_unset">Setter-Schwierigkeit · tippe auf den Schieber zum Setzen</string>
     <string name="climb_creator_draft_saved">Entwurf gespeichert.</string>
+    <string name="climb_creator_resumed_as_new">Der Climb hat sich inzwischen geändert. Deine Bearbeitung ist jetzt ein neuer Climb.</string>
     <string name="climb_creator_unsaved_leave_title">Änderungen speichern?</string>
     <string name="climb_creator_unsaved_discard_title">Änderungen verwerfen?</string>
     <string name="climb_creator_unsaved_leave_text">Deine Änderungen sind noch nicht gespeichert.</string>

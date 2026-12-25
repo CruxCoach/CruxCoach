@@ -1,5 +1,6 @@
 package com.cruxcoach.android.ui.spraywall
 
+import android.os.Bundle
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -154,7 +155,22 @@ class SprayWallDetailsViewModel @Inject constructor(
      */
     private val wallRead = Mutex()
 
+    /** The edits from before Android ended the app in the background, until the wall is read. */
+    private var unsaved: Bundle? = savedState.unsaved()
+
     init {
+        // Not who sees the wall: that choice asks first, so it is made again.
+        savedState.keepUnsaved {
+            unsaved ?: _state.value.takeIf { it.dirty }?.let { s ->
+                Bundle().apply {
+                    putString(KEPT_BASE, s.stored.toString())
+                    putString(KEPT_NAME, s.name)
+                    putInt(KEPT_ANGLE, s.angle)
+                    putString(KEPT_GYM_ID, s.gym?.id)
+                    putString(KEPT_GYM_NAME, s.gym?.name)
+                }
+            }
+        }
         // Also every later change: a withdrawal the wall page finished while this screen is open, a first publish that
         // ended. The name, angle and gym are read once; they are what the climber edits here.
         viewModelScope.launch { repository.changes.collect { refresh() } }
@@ -171,9 +187,10 @@ class SprayWallDetailsViewModel @Inject constructor(
         _state.update { s ->
             when {
                 wall != null && wall.isMine -> {
-                    val read = if (s.loading) s.copy(loading = false, name = wall.name, angle = wall.angle, gym = wall.gym) else s
+                    val stored = SprayWallDetailsState.Stored(wall.name, wall.angle, wall.gym, wall.visibility)
+                    val read = if (s.loading) s.copy(loading = false, name = wall.name, angle = wall.angle, gym = wall.gym).withEditsOf(stored) else s
                     read.copy(
-                        stored = SprayWallDetailsState.Stored(wall.name, wall.angle, wall.gym, wall.visibility),
+                        stored = stored,
                         visibility = if (visibilityChosen) s.visibility else wall.visibility,
                         published = wall.visibility == SprayWallVisibility.PUBLIC && wall.publishedVersion != null,
                         // A withdrawal marks the wall when it starts: while it runs, the screen stays as it was.
@@ -185,6 +202,25 @@ class SprayWallDetailsViewModel @Inject constructor(
                 else -> s
             }
         }
+        unsaved = null
+    }
+
+    /** Edits come back only onto the details they were made on. */
+    private fun SprayWallDetailsState.withEditsOf(stored: SprayWallDetailsState.Stored): SprayWallDetailsState {
+        val edits = unsaved?.takeIf { it.getString(KEPT_BASE) == stored.toString() } ?: return this
+        return copy(
+            name = edits.getString(KEPT_NAME).orEmpty(),
+            angle = edits.getInt(KEPT_ANGLE),
+            gym = edits.getString(KEPT_GYM_ID)?.let { SprayGym(it, edits.getString(KEPT_GYM_NAME).orEmpty()) },
+        )
+    }
+
+    private companion object {
+        const val KEPT_BASE = "base"
+        const val KEPT_NAME = "name"
+        const val KEPT_ANGLE = "angle"
+        const val KEPT_GYM_ID = "gym_id"
+        const val KEPT_GYM_NAME = "gym_name"
     }
 
     /** Public asks first (and needs an identity); private on a published wall asks before withdrawing it. */

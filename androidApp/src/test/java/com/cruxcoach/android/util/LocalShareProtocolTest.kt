@@ -342,29 +342,32 @@ class LocalShareProtocolTest {
         val stopped = CountDownLatch(1)
         server = LocalApkServer(
             apkFile = apk,
-            autoShutdownMs = 150L,
+            autoShutdownMs = 1_000L,
         ).also { it.onAutoShutdown = { stopped.countDown() } }
         val port = server!!.start(port = 0, hostIp = "127.0.0.1")
 
-        var successfulRequests = 0
+        val successfulRequests = java.util.concurrent.atomic.AtomicInteger()
         val requestThread = kotlin.concurrent.thread {
-            repeat(8) {
+            // Until the end, however slow the machine is: a deadline that moved with them would never come.
+            while (stopped.count > 0) {
                 runCatching {
                     val connection = URL("http://127.0.0.1:$port/")
                         .openConnection() as HttpURLConnection
-                    connection.connectTimeout = 200
-                    connection.readTimeout = 200
+                    connection.connectTimeout = 500
+                    connection.readTimeout = 500
                     connection.inputStream.use { it.readBytes() }
                     connection.disconnect()
-                    successfulRequests++
+                    successfulRequests.incrementAndGet()
                 }
                 Thread.sleep(35)
             }
         }
 
-        assertTrue(stopped.await(1, TimeUnit.SECONDS))
-        requestThread.join(1_000)
-        assertTrue(successfulRequests >= 2)
+        val ended = stopped.await(10, TimeUnit.SECONDS)
+        stopped.countDown()
+        requestThread.join(2_000)
+        assertTrue(ended)
+        assertTrue(successfulRequests.get() >= 2)
     }
 
     @Test

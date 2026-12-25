@@ -68,6 +68,7 @@ class BoardBrowserFilterCombinationsTest {
     private var aliases = emptyMap<String, String>()
     private val searches = AtomicInteger()
     private val holdReads = AtomicInteger()
+    private val counts = AtomicInteger()
     private val climbChanges = MutableSharedFlow<Unit>()
     private var hasSize = true
 
@@ -105,6 +106,17 @@ class BoardBrowserFilterCombinationsTest {
             super.forEachFramesForHeatmap(
                 angle, layoutId, boardBrand, minDifficulty, maxDifficulty, minAscensionists, climbType, selProductSizeId,
                 hsmExcludedMask, onClimb,
+            )
+        }
+        override fun countFilteredClimbs(
+            angle: Int, layoutId: Int, boardBrand: String, minDifficulty: Double, maxDifficulty: Double,
+            minAscensionists: Int, climbType: ClimbTypeFilter, selProductSizeId: Int, hsmExcludedMask: Long,
+            showUngraded: Boolean,
+        ): Long {
+            counts.incrementAndGet()
+            return fake.countFilteredClimbs(
+                angle, layoutId, boardBrand, minDifficulty, maxDifficulty, minAscensionists, climbType, selProductSizeId,
+                hsmExcludedMask, showUngraded,
             )
         }
         override fun climbChanges() = climbChanges
@@ -340,6 +352,50 @@ class BoardBrowserFilterCombinationsTest {
         viewModel.updateStatusFilter(setOf(ClimbStatusFilter.NEW, ClimbStatusFilter.ATTEMPTED))
         await("the list with the tried climb") { viewModel.state.value.run { climbs.size == 50 && !isLoadingMore && !isUpdating } }
         assertEquals(197L, viewModel.count())
+    }
+
+    @Test
+    fun `another order keeps the count and another filter counts anew`() {
+        fake.addClimbs(*(100 until 300).map { climb("c$it", "Climb $it", OTHER_HOLDS) }.toTypedArray())
+        personal.markSent("c290")
+        val viewModel = viewModel()
+        // Without the sent climb a random first page can be one short, and the list then holds a second one.
+        fun awaitList() = await("the list") { viewModel.state.value.run { climbs.size >= 50 && !isLoadingMore && !isUpdating } }
+        awaitList()
+        assertEquals(200L, viewModel.count())
+        val counted = counts.get()
+        val orders = listOf<BoardBrowserViewModel.() -> Unit>(
+            { updateSortField(ClimbSortField.NAME) }, { toggleSortDirection() },
+            { updateSortField(ClimbSortField.RANDOM) }, { reshuffle() },
+        )
+        for (order in orders) {
+            viewModel.order()
+            assertEquals("the count stays while the list loads", 200L, viewModel.state.value.filteredCount)
+            awaitList()
+            assertEquals(200L, viewModel.count())
+        }
+        assertEquals("counts for another order", counted, counts.get())
+
+        viewModel.updateStatusFilter(setOf(ClimbStatusFilter.NEW))
+        awaitList()
+        assertEquals(199L, viewModel.count())
+        assertEquals(counted + 1, counts.get())
+    }
+
+    @Test
+    fun `a count that has begun goes on in another order`() {
+        fake.addClimbs(*(100 until 300).map { climb("c$it", "Climb $it", OTHER_HOLDS) }.toTypedArray())
+        val viewModel = viewModel()
+        await("the list") { viewModel.state.value.run { climbs.size == 50 && !isLoadingMore } }
+        settle()
+        val before = counts.get()
+        viewModel.requestFilteredCount()
+        viewModel.toggleSortDirection()
+        await("the other order") { viewModel.state.value.run { !isLoadingMore && !isUpdating } }
+        viewModel.requestFilteredCount()
+        main.scheduler.advanceTimeBy(COUNT_PAUSE_MS)
+        await("the count") { viewModel.state.value.filteredCount == 200L }
+        assertEquals(before + 1, counts.get())
     }
 
     private fun BoardBrowserViewModel.count(): Long {

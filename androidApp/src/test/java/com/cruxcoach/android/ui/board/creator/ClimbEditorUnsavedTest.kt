@@ -1,6 +1,9 @@
 package com.cruxcoach.android.ui.board.creator
 
+import android.annotation.SuppressLint
 import android.app.Application
+import android.os.Bundle
+import android.os.Parcel
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
@@ -18,7 +21,9 @@ import com.cruxcoach.android.ui.board.endScope
 import com.cruxcoach.android.ui.board.endViewModels
 import com.cruxcoach.android.ui.navigation.ClimbNavigationState
 import com.cruxcoach.data.repository.BoardRepository
+import com.cruxcoach.data.repository.ClimbWithStats
 import com.cruxcoach.data.repository.CommunityClimbRow
+import com.cruxcoach.data.repository.KilterPublishState
 import com.cruxcoach.data.repository.LocalClimbDraft
 import com.cruxcoach.domain.community.ClimbEditorState
 import io.mockk.every
@@ -61,6 +66,9 @@ class ClimbEditorUnsavedTest {
     private val autosave = EditorAutosave(PreferenceDataStoreFactory.create(scope = io) { file })
     private val sync = MutableStateFlow(BoardSyncState(isSyncing = false))
     private val built = mutableListOf<ViewModel>()
+    /** Per editor what Android keeps for it, and the app's scope in which its saves run. */
+    private val opened = mutableMapOf<ViewModel, Pair<SavedStateHandle, CoroutineScope>>()
+    private val kilterStatus = ConcurrentHashMap<String, String>()
 
     /** The board database: climbs by uuid. */
     private val rows = ConcurrentHashMap<String, CommunityClimbRow>()
@@ -74,7 +82,16 @@ class ClimbEditorUnsavedTest {
         every { getCommunityClimbs() } returns emptyList()
         every { getDraftClimbs(any(), any()) } answers { rows.values.filter { it.syncStatus == "draft" } }
         every { getClimbStatsForUuid(any()) } returns (40 to 18)
-        every { getKilterPublishState(any()) } returns null
+        every { getKilterPublishState(any()) } answers { kilterStatus[firstArg<String>()]?.let { KilterPublishState(it, null) } }
+        every { getClimbByUuid(any(), any()) } answers {
+            rows[firstArg<String>()]?.let {
+                ClimbWithStats(
+                    uuid = it.uuid, layoutId = it.layoutId, setterUsername = null, name = it.name, frames = it.framesText,
+                    framesCount = 1, difficultyAverage = null, qualityAverage = null, ascensionistCount = null,
+                    description = it.description, syncStatus = it.syncStatus, nostrEventId = it.nostrEventId,
+                )
+            }
+        }
         every { insertLocalDraft(any(), any(), any(), any(), any(), any()) } answers {
             val draft = firstArg<LocalClimbDraft>()
             writtenTo += arg<String?>(5) to secondArg<Long>()
@@ -115,15 +132,41 @@ class ClimbEditorUnsavedTest {
         framesHash = null, createdAt = null, moveCount = 1, kilterSyncedAt = null, layoutId = 2, boardBrand = "moonboard",
     )
 
-    private fun editor(vararg arguments: Pair<String, String>): ClimbEditorViewModel {
+    private fun editor(vararg arguments: Pair<String, String>) = open(SavedStateHandle(mapOf(*arguments)))
+
+    private fun open(handle: SavedStateHandle): ClimbEditorViewModel {
+        val app = CoroutineScope(io.coroutineContext + SupervisorJob(io.coroutineContext.job))
         val viewModel = ClimbEditorViewModel(
             appContext = RuntimeEnvironment.getApplication(), repository = repository, boardRepository = boards,
             userPreferences = preferences, bleConnection = mockk(relaxed = true), autosave = autosave,
-            saves = EditorSaves(repository, autosave, navigation, io) {}, savedStateHandle = SavedStateHandle(mapOf(*arguments)),
+            saves = EditorSaves(repository, autosave, navigation, app) {}, savedStateHandle = handle,
             nostrSigner = identity, nostrProfileManager = mockk(relaxed = true), climbNavState = navigation, boardSyncManager = syncManager,
-        ).also { built += it }
+        ).also { built += it; opened[it] = handle to app }
         return viewModel.settled()
     }
+
+    /** What Android keeps of the screen, by the way it takes to another process. */
+    @SuppressLint("RestrictedApi")
+    private fun ClimbEditorViewModel.kept(): Bundle {
+        val parcel = Parcel.obtain()
+        parcel.writeBundle(opened.getValue(this).first.savedStateProvider().saveState())
+        parcel.setDataPosition(0)
+        return parcel.readBundle(javaClass.classLoader)!!.also { parcel.recycle() }
+    }
+
+    /** Android ends the app in the background, a save under way included, and the user comes back to the screen. */
+    @SuppressLint("RestrictedApi")
+    private fun ClimbEditorViewModel.endedAndBack(meanwhile: () -> Unit = {}): ClimbEditorViewModel {
+        val kept = kept()
+        endScope(opened.getValue(this).second)
+        endViewModels(listOf(this))
+        meanwhile()
+        return open(SavedStateHandle.createHandle(kept, null))
+    }
+
+    @SuppressLint("RestrictedApi")
+    private fun ClimbEditorViewModel.unsavedWork(): SavedEditor? =
+        SavedEditor.from(SavedStateHandle.createHandle(kept(), null)["unsaved_editor"])
 
     /** Once nothing is under way any more, the delayed autosave included. */
     private fun ClimbEditorViewModel.settled() = apply {
@@ -377,6 +420,170 @@ class ClimbEditorUnsavedTest {
         vm.setName("Mine")
         vm.settled()
         assertEquals("Mine", slot()?.name)
+    }
+
+    @Test fun `an edit outlives the app and still belongs to its draft`() {
+        rows["d1"] = row("d1", "Draft")
+        keepUnfinished()
+        val first = editor("editUuid" to "d1")
+        assertNull("nothing changed, nothing to keep", first.unsavedWork())
+        first.setName("Better")
+
+        val vm = first.endedAndBack()
+        assertEquals("Better", vm.state.value.editor.name)
+        assertEquals("moonboard", vm.state.value.editor.boardBrand)
+        assertTrue("still asks", vm.state.value.asksBeforeLeaving)
+        assertFalse("still a draft", vm.state.value.isEditingExisting)
+        assertTrue(vm.saveAsDraft {})
+        vm.settled()
+
+        assertEquals(listOf("d1" to "Better"), rows.values.map { it.uuid to it.name })
+        assertNull("saved, nothing left to keep", vm.unsavedWork())
+        assertFalse(vm.endedAndBack().state.value.asksBeforeLeaving)
+        assertTrue("another unfinished climb stays", slot()!!.sameClimbAs(unfinished))
+    }
+
+    @Test fun `an edit given up does not come back`() {
+        rows["p1"] = row("p1", "Published", status = "published_nostr")
+        val first = editor("editUuid" to "p1")
+        first.setName("Other")
+        val vm = first.endedAndBack()
+        assertTrue("still published", vm.state.value.isEditingExisting)
+        assertNotNull(vm.unsavedWork())
+        vm.askToLeave()
+        vm.discardAndGoOn()
+        assertTrue(vm.settled().state.value.leave)
+        assertNull(vm.unsavedWork())
+    }
+
+    @Test fun `an old edit never replaces what was stored since`() {
+        rows["d1"] = row("d1", "Draft")
+        val first = editor("editUuid" to "d1")
+        first.setName("Mine")
+
+        val vm = first.endedAndBack { rows["d1"] = row("d1", "Newer") }
+        assertEquals("Mine", vm.state.value.editor.name)
+        assertNull("a climb of its own now", vm.state.value.loadedDraftUuid)
+        assertNotNull("and it says so", vm.state.value.infoMessage)
+        assertTrue(vm.saveAsDraft {})
+        vm.settled()
+        assertEquals("Newer", rows.getValue("d1").name)
+        assertEquals(setOf("Newer", "Mine"), rows.values.map { it.name }.toSet())
+    }
+
+    @Test fun `an edit of a climb that Kilter closed meanwhile goes on as a new one`() {
+        rows["p1"] = row("p1", "Published", status = "published_nostr")
+        val first = editor("editUuid" to "p1")
+        first.setName("Mine")
+        val vm = first.endedAndBack { kilterStatus["p1"] = "synced" }
+        assertEquals("Mine", vm.state.value.editor.name)
+        assertNull(vm.state.value.loadedDraftUuid)
+        assertFalse(vm.state.value.isEditingExisting)
+    }
+
+    @Test fun `a save cut off by the end of the app is unsaved again, one that got through is not`() {
+        rows["d1"] = row("d1", "Draft")
+        val first = editor("editUuid" to "d1")
+        first.setName("Better")
+        sync.value = BoardSyncState(isSyncing = true)
+        assertTrue(first.saveAsDraft {})
+        val vm = first.endedAndBack()
+        assertEquals("Draft", rows.getValue("d1").name)
+        assertEquals("Better", vm.state.value.editor.name)
+        assertEquals("d1", vm.state.value.loadedDraftUuid)
+        assertTrue(vm.state.value.asksBeforeLeaving)
+
+        assertTrue(vm.saveAsDraft {})
+        val later = vm.endedAndBack { rows["d1"] = row("d1", "Better") }
+        assertEquals("Better", later.state.value.editor.name)
+        assertEquals("d1", later.state.value.loadedDraftUuid)
+        assertFalse(later.state.value.asksBeforeLeaving)
+    }
+
+    @Test fun `a draft from the list comes back as that draft`() {
+        val draft = row("d1", "Draft").also { rows["d1"] = it }
+        val first = editor()
+        first.loadDraft(draft)
+        first.settled().setName("Better")
+
+        val vm = first.settled().endedAndBack()
+        assertEquals("Better", vm.state.value.editor.name)
+        assertTrue(vm.saveAsDraft {})
+        vm.settled()
+        assertEquals("no second one", listOf("d1" to "Better"), rows.values.map { it.uuid to it.name })
+        assertNull(slot())
+    }
+
+    @Test fun `a draft that was published before the app ended comes back as published`() {
+        val draft = row("d1", "Draft").also { rows["d1"] = it }
+        val first = editor()
+        first.loadDraft(draft)
+        first.settled().setName("Better")
+        val vm = first.settled().endedAndBack { rows["d1"] = row("d1", "Better", status = "published_nostr") }
+        assertEquals("d1", vm.state.value.loadedDraftUuid)
+        assertTrue("cannot become a draft again", vm.state.value.isEditingExisting)
+        assertFalse(vm.state.value.unsaved)
+        assertNull(slot())
+    }
+
+    @Test fun `a new climb is not saved twice when its first save got through`() {
+        val first = startedEditor()
+        first.setSetterGradeId(18)
+        first.settled()
+        sync.value = BoardSyncState(isSyncing = true)
+        assertTrue(first.saveAsDraft {})
+        val uuid = first.unsavedWork()!!.newUuid!!
+
+        val cutOff = first.endedAndBack()
+        assertNull("never stored", cutOff.state.value.loadedDraftUuid)
+        assertNull("nothing to say about it", cutOff.state.value.infoMessage)
+        assertTrue(cutOff.state.value.unsaved)
+        assertEquals("Started", cutOff.state.value.editor.name)
+
+        assertTrue(cutOff.saveAsDraft {})
+        val second = cutOff.unsavedWork()!!.newUuid!!
+        assertFalse(second == uuid)
+        val vm = cutOff.endedAndBack { rows[second] = row(second, "Started", frames = "p7r42p8r43p9r44") }
+        assertEquals(second, vm.state.value.loadedDraftUuid)
+        assertFalse(vm.state.value.unsaved)
+        assertNull(slot())
+    }
+
+    @Test fun `what is kept stays small and holds are complete`() {
+        val climb = ClimbEditorState(
+            selectedHolds = (1..500).associateWith { 42 }, name = "Long", description = "x".repeat(1_000_000), angle = 40,
+        )
+        val kept = SavedEditor(
+            climb, original = climb, writing = climb, uuid = "d1", newUuid = null, published = false,
+            brand = "moonboard", layoutId = 2, sizeId = 1,
+        ).toBundle()
+        val parcel = Parcel.obtain()
+        parcel.writeBundle(kept)
+        assertTrue("${parcel.dataSize()} bytes", parcel.dataSize() < 100_000)
+        parcel.recycle()
+        assertEquals(climb.selectedHolds, SavedEditor.from(kept)!!.climb.selectedHolds)
+    }
+
+    @Test fun `a changed remix comes back without a question`() {
+        rows["p1"] = row("p1", "Published", status = "published_nostr")
+        val first = editor("forkUuid" to "p1")
+        first.setName("Mine")
+        val vm = first.settled().endedAndBack()
+        assertNull(vm.state.value.question)
+        assertEquals("Mine", vm.state.value.editor.name)
+        assertTrue(vm.state.value.unsaved)
+        assertNull(vm.state.value.loadedDraftUuid)
+    }
+
+    @Test fun `an edit comes back on its own board`() {
+        rows["d1"] = row("d1", "Draft")
+        val first = editor("editUuid" to "d1")
+        first.setName("Better")
+        val vm = first.endedAndBack { activeBrand.value = "kilter"; activeLayout.value = 1 }
+        assertEquals("moonboard" to 2L, vm.state.value.run { editor.boardBrand to layoutId })
+        assertTrue(vm.saveAsDraft {})
+        vm.settled()
+        assertEquals(listOf("moonboard" to 2L), writtenTo.toList())
     }
 
     /** The editor reads and writes on the IO dispatcher. */

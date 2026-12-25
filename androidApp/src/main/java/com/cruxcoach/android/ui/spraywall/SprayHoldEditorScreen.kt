@@ -1,5 +1,6 @@
 package com.cruxcoach.android.ui.spraywall
 
+import android.os.Bundle
 import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.LinearEasing
@@ -170,7 +171,18 @@ class SprayHoldEditorViewModel @Inject constructor(
     /** Loaded on the first model run, freed when the screen is gone and no run is going. */
     private val segmentation = HoldModelSession { OnnxHoldDetector(models.file) }
 
+    /** The edits from before Android ended the app in the background, until the wall is read. */
+    private var unsaved: Bundle? = savedState.unsaved()
+
     init {
+        savedState.keepUnsaved {
+            val s = _state.value
+            unsaved ?: if (!s.dirty) null else Bundle().apply {
+                putInt(KEPT_BASE, s.saved.hashCode())
+                putByteArray(KEPT_HOLDS, EditedHolds.encode(s.editor.holds))
+                putFloat(KEPT_RADIUS, s.editor.lastRadius)
+            }
+        }
         viewModelScope.launch { models.state.collect { model -> _state.update { it.copy(model = model) } } }
         viewModelScope.launch {
             val wall = repository.wall(wallId)
@@ -178,13 +190,17 @@ class SprayHoldEditorViewModel @Inject constructor(
                 _state.update { it.copy(loading = false, notFound = true) }
                 return@launch
             }
-            val editor = SprayHoldEditorState.from(repository.holds(wallId, wall.current.number))
+            val stored = SprayHoldEditorState.from(repository.holds(wallId, wall.current.number))
+            // Edits come back only onto the holds they were made on; those saved since are in the wall already.
+            val edits = unsaved?.takeIf { it.getInt(KEPT_BASE) == stored.holds.hashCode() }
+            val editor = edits?.getByteArray(KEPT_HOLDS)?.let { stored.withEdits(EditedHolds.decode(it), edits.getFloat(KEPT_RADIUS)) } ?: stored
             // An empty wall starts in Add mode: there is nothing to pick yet.
-            _state.update { it.copy(loading = false, wall = wall, editor = editor, saved = editor.holds, addMode = editor.holds.isEmpty()) }
+            _state.update { it.copy(loading = false, wall = wall, editor = editor, saved = stored.holds, addMode = editor.holds.isEmpty()) }
+            unsaved = null
             val bitmap = photos.load(wall.photoFile)?.asImageBitmap()
             _state.update { it.copy(photo = bitmap) }
             // A fresh photo: look for holds straight away.
-            if (editor.holds.isEmpty()) detect()
+            if (editor.holds.isEmpty() && stored.holds.isEmpty()) detect()
         }
     }
 
@@ -380,6 +396,9 @@ class SprayHoldEditorViewModel @Inject constructor(
             seamAware = true,
         )
         const val TAG = "SprayHoldEditor"
+        const val KEPT_BASE = "base"
+        const val KEPT_HOLDS = "holds"
+        const val KEPT_RADIUS = "radius"
         const val DETECT_LONG_SIDE = 1024
     }
 }
