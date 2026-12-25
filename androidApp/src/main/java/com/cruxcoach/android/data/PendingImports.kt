@@ -13,6 +13,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -38,6 +39,8 @@ import kotlinx.coroutines.withContext
  *  - The Kilter backfill of the user's own climbs waits for the Kilter
  *    catalogue too; before it, every logged climb looked missing and was
  *    inserted as a placeholder.
+ *  - Imported logs take what their file lacks (grade, holds, board) from the
+ *    catalogues, at once or after a running download.
  */
 @Singleton
 class PendingImports @Inject constructor(
@@ -91,6 +94,19 @@ class PendingImports @Inject constructor(
 
     fun stageAurora(json: String) = stage(PendingImportSource.AURORA, json, options = null)
 
+    /**
+     * Fills imported logs from the catalogues, in the background: a large logbook takes a while.
+     * Staged, so that a refresh the app did not finish is repeated at the next start.
+     */
+    fun linkImportedLogs(): Job {
+        val now = System.currentTimeMillis()
+        // An id of its own: an import during the refresh of the one before needs another refresh.
+        secureDb.pendingImportsQueries.stagePendingImport(
+            "${PendingImportSource.LOGBOOK_LINKS}:$now", PendingImportSource.LOGBOOK_LINKS, "", null, now,
+        )
+        return scope.launch { finalizeUntilSettled() }
+    }
+
     /** Asks for the own-climb backfill once the Kilter catalogue is in (see [KilterSyncEngine]). */
     fun deferKilterBackfill() {
         secureDb.pendingImportsQueries.stagePendingImport(
@@ -138,7 +154,8 @@ class PendingImports @Inject constructor(
         if (boardDbBusy()) return@withContext false
         val sources = secureDb.pendingImportsQueries.selectPendingImports().executeAsList().map { it.source }
         if (sources.isEmpty()) return@withContext false
-        PendingImportSource.OWN_CLIMBS in sources || !waitingForKilterCatalogue()
+        PendingImportSource.OWN_CLIMBS in sources || PendingImportSource.LOGBOOK_LINKS in sources ||
+            !waitingForKilterCatalogue()
     }
 
     /** Applies what can be applied now; returns how many staged imports completed. */
@@ -148,8 +165,9 @@ class PendingImports @Inject constructor(
             val rows = secureDb.pendingImportsQueries.selectPendingImports().executeAsList()
             if (rows.isEmpty()) return@withLock 0
             val kilterReady = !waitingForKilterCatalogue()
+            val (links, imports) = rows.partition { it.source == PendingImportSource.LOGBOOK_LINKS }
             var completed = 0
-            for (row in rows) {
+            for (row in imports) {
                 // A sync that started meanwhile takes the board DB again.
                 if (boardDbBusy()) break
                 val done = runCatching {
@@ -179,8 +197,9 @@ class PendingImports @Inject constructor(
                     completed++
                 }
             }
-            if (completed > 0) boardSyncManager.refreshLogbookLinks()
-            completed
+            if (completed > 0 || links.isNotEmpty()) boardSyncManager.refreshLogbookLinks()
+            links.forEach { secureDb.pendingImportsQueries.deletePendingImport(it.id) }
+            completed + links.size
         }
     }
 

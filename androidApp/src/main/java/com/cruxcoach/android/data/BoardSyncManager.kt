@@ -1231,6 +1231,7 @@ class BoardSyncManager(
         _state.update { it.copy(importStep = null, kilterSyncing = false, moonBoardStep = null, moonBoardError = null,
             auroraSteps = emptyMap(), auroraErrors = emptyMap()) }
         var changed = false
+        var othersChanged = false
         for (brand in catalogueSyncOrder(activeBrand, selectedBrands)) {
             if (brand == BoardBrand.KILTER) {
                 _state.update { it.copy(kilterSyncing = true) }
@@ -1244,7 +1245,12 @@ class BoardSyncManager(
                     _state.update { it.copy(importStep = null, errorMessage = message,
                         auroraErrors = it.auroraErrors + (BoardBrand.KILTER to message)) }
                 }
-            } else if (syncCatalogue(brand)) changed = true
+            } else if (syncCatalogue(brand)) othersChanged = true
+        }
+        // Kilter's import refreshes the logbook itself; once for all the others.
+        if (othersChanged) {
+            changed = true
+            withBackgroundThreadPriority { refreshDenormalizedData() }
         }
         val failed = _state.value.errorMessage != null || _state.value.boardErrors.isNotEmpty()
         val timestamp = if (recordFullSync && selectedBrands.isNotEmpty() && !failed) DateTimeUtil.nowIso()
@@ -1655,6 +1661,7 @@ class BoardSyncManager(
                 BoardBrand.SHINYWALL -> syncShinyWallBoard()
                 else -> syncAuroraBoard(brand)
             }
+            if (imported) withBackgroundThreadPriority { refreshDenormalizedData() }
         } finally {
             finishSyncSlot()
         }
@@ -2299,6 +2306,7 @@ class BoardSyncManager(
                 .onFailure { Log.w(TAG, "Shared Shiny Wall snapshot not kept", it) }
             // Not in the board snapshot: the memo of the received snapshot stays true.
             bumpCatalogueRevision(clearShareMemo = false)
+            refreshDenormalizedData()
             true
         } catch (error: kotlinx.coroutines.CancellationException) {
             throw error
@@ -2576,7 +2584,7 @@ class BoardSyncManager(
         _state.update { it.copy(errorMessage = null) }
     }
 
-    /** Re-links logbook entries to the board DB after staged imports were applied ([PendingImports]). */
+    /** Re-links logbook entries to the board DB after an import ([PendingImports]). */
     suspend fun refreshLogbookLinks() = withContext(Dispatchers.IO) { refreshDenormalizedData() }
 
     /**

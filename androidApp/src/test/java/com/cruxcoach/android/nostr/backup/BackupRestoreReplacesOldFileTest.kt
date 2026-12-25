@@ -10,6 +10,7 @@ import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.spyk
 import io.mockk.unmockkObject
+import io.mockk.verify
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -51,6 +52,7 @@ class BackupRestoreReplacesOldFileTest {
             BackupCrypto.encrypt(BackupCompression.compress("{}".toByteArray()), key)
         }
         every { pending.restoreOrStageOwnClimbs(any(), any()) } returns PendingImports.OwnClimbsOutcome()
+        every { pending.linkImportedLogs() } returns mockk()
     }
 
     @After fun tearDown() = unmockkObject(CruxCoachBackup)
@@ -70,6 +72,16 @@ class BackupRestoreReplacesOldFileTest {
         assertEquals(3, restore().logbookEntriesInBackup)
 
         coVerify(exactly = 1) { prefs.setPreviousBlobSha256(sha) }
+    }
+
+    @Test fun `restored logs are filled from the catalogues, a restore without new logs is not`() = runTest {
+        imports { CruxCoachBackup.ImportResult(skippedDuplicates = 3) }
+        restore()
+        verify(exactly = 0) { pending.linkImportedLogs() }
+
+        imports { CruxCoachBackup.ImportResult(boardBids = 1) }
+        restore()
+        verify(exactly = 1) { pending.linkImportedLogs() }
     }
 
     @Test fun `a restore that failed leaves the file alone`() = runTest {

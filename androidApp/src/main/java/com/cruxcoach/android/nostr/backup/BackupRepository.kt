@@ -475,7 +475,9 @@ class BackupRepository @Inject constructor(
         }
         // The logbook is in; own climbs are written now or after the catalogue import.
         val own = withContext(Dispatchers.IO) {
-            pendingImports.restoreOrStageOwnClimbs(json, adoptLocalDraftsForPubkey = null)
+            pendingImports.restoreOrStageOwnClimbs(json, adoptLocalDraftsForPubkey = null).also {
+                if (logbookResult.boardAscents + logbookResult.boardBids > 0) pendingImports.linkImportedLogs()
+            }
         }
         val importResult = logbookResult.copy(
             ownClimbs = own.restored,
