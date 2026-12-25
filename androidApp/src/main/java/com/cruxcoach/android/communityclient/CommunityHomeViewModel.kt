@@ -60,6 +60,8 @@ data class CommunityHomeState(
     val name: NameEdit = NameEdit(),
     /** A connect from this screen was refused; its joined state is gone, the line stays here. */
     val refusedProbe: Boolean = false,
+    /** The room list reminds of the backup only the user can make. */
+    val askBackup: Boolean = false,
 ) {
     /** The relay refused this key as no member: the start screen shows again. */
     val notMember: Boolean get() = session is SessionState.NotMember || refusedProbe
@@ -150,6 +152,7 @@ class CommunityHomeViewModel internal constructor(private val port: CommunityHom
             earlierKeys = setup.earlierKeys,
             mode = setup.mode,
             canConnect = setup.canConnect,
+            askBackup = setup.backup == CommunityKeyBackup.MISSING,
         )
         combine(member?.session ?: flowOf(SessionState.Idle), pass, nameEdit, account, port.saidAlreadyMember) { session, p, name, edit, first ->
             base.copy(
@@ -161,7 +164,9 @@ class CommunityHomeViewModel internal constructor(private val port: CommunityHom
         viewModelScope,
         SharingStarted.WhileSubscribed(5_000),
         // Start from the stored setup, so a member does not see the start screen flash by.
-        port.setup.value.let { CommunityHomeState(enabled = it.enabled, joined = it.enabled && it.joined != null) },
+        port.setup.value.let {
+            CommunityHomeState(enabled = it.enabled, joined = it.enabled && it.joined != null, askBackup = it.backup == CommunityKeyBackup.MISSING)
+        },
     )
 
     init {
@@ -483,6 +488,8 @@ class CommunityHomeViewModel internal constructor(private val port: CommunityHom
     }
 
     fun skipName() = port.nameAsked()
+
+    fun closeBackupHint() = port.closeBackupHint()
 
     fun clearNameError() {
         nameEdit.update { it.copy(error = null) }

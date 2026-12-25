@@ -184,6 +184,25 @@ class AlertDialogTest {
         for (tag in listOf("title", "pinned", "save")) compose.onNodeWithTag(tag).assertIsDisplayed()
     }
 
+    /** At a large font they step aside: `SearchDialogLargeFontTest`. */
+    @Test
+    fun `a search keeps title and buttons at a normal font`() {
+        show {
+            AlertDialog(
+                onDismissRequest = {},
+                title = { Text("Choose", Modifier.testTag("title")) },
+                textScrolls = false,
+                searching = true,
+                text = { Text("What it found") },
+                confirmButton = { Buttons("save") },
+                dismissButton = { Buttons("cancel") },
+            )
+        }
+        asksForPlace(covered = 200)
+        compose.waitForIdle()
+        for (tag in listOf("title", "save", "cancel")) compose.onNodeWithTag(tag).assertIsDisplayed()
+    }
+
     @Test
     fun `a text that scrolls on its own scrolls with the dialog`() {
         show {

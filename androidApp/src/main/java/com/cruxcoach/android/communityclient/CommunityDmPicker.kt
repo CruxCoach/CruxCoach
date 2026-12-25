@@ -55,6 +55,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.cruxcoach.android.R
+import com.cruxcoach.android.ui.common.searchIsCramped
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
 import com.cruxcoach.android.ui.theme.OrangeAccent
 
@@ -102,10 +103,12 @@ internal fun PeoplePickerSheet(picker: PeoplePicker, actions: PickerActions) {
                     tag = "community_dm_picker_error",
                 )
             }
-            if (picker.picked.isNotEmpty()) PickedChips(picker.picked, actions.onToggle)
             // The field keeps what is typed itself: the list comes back from the background a
             // moment later, and a field fed from it would lose letters typed in between.
             var query by rememberSaveable(stateSaver = LongTexts.FieldSaver) { mutableStateOf(TextFieldValue(picker.query, TextRange(picker.query.length))) }
+            // One chip a line at a large font: above the keyboard they left nobody in sight. The count above still says how
+            // many are picked, and the rows are ticked.
+            if (picker.picked.isNotEmpty() && !searchIsCramped(query.text)) PickedChips(picker.picked, actions.onToggle)
             OutlinedTextField(
                 value = query,
                 onValueChange = { value ->

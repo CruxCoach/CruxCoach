@@ -30,9 +30,10 @@ object ClimbUuid {
      * exact hit costs a single indexed point lookup. Deduplicated, so an
      * already-canonical uuid does not widen the query.
      *
-     * Callers that can afford a scan should still fall back to a normalized
-     * comparison (`BoardRepository.findClimbCanonicalUuid`,
-     * `getClimbByUuidNormalized`) for spellings nobody has seen yet.
+     * These are all there are: every catalogue and the app itself store ids in
+     * lower case, with the usual hyphens or without any, and a free-form id
+     * keeps its own. A lookup that misses them all has nothing to scan for; the
+     * scan that used to follow read every climb, 12 s on a slow phone.
      */
     fun spellings(uuid: String): List<String> {
         val nodash = uuid.replace("-", "")
@@ -40,6 +41,7 @@ object ClimbUuid {
         out.add(uuid)
         out.add(nodash.uppercase())
         out.add(nodash.lowercase())
+        out.add(uuid.lowercase())
         // Canonical 8-4-4-4-12 grouping. Guarded on length: a non-uuid key
         // (community rows carry free-form ids) must not be re-cut into a
         // string that could collide with an unrelated climb.

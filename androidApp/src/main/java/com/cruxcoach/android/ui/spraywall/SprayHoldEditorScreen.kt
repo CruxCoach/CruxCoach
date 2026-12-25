@@ -517,43 +517,33 @@ fun SprayHoldEditorScreen(
                     Column(Modifier.heightIn(max = screenHeightShare(0.45f)).verticalScroll(rememberScrollState())) {
                         // The model is offered where it helps: with suggestions, on a wall without holds, and after
                         // "Find holds" (so it stays reachable on a wall whose holds are all marked), not while plain editing.
-                        if (state.model !is HoldModelStore.State.Ready && (editor.suggestions.isNotEmpty() || editor.holds.isEmpty() || state.detected)) {
-                            ModelCard(state.model, viewModel::downloadModel)
+                        // Beside suggestions the offer is a symbol on their card; a download has its progress here.
+                        val suggesting = editor.suggestions.isNotEmpty()
+                        val showModel = if (suggesting) {
+                            state.model is HoldModelStore.State.Downloading || state.model == HoldModelStore.State.Failed
+                        } else {
+                            state.model !is HoldModelStore.State.Ready && (editor.holds.isEmpty() || state.detected)
                         }
-                        if (editor.suggestions.isNotEmpty()) SuggestionBar(editor, viewModel)
-                        val selected = editor.selected
-                        // One box for the hint and the size row, as tall as the hint (which wraps at large fonts): picking
-                        // a hold swaps what it shows, never its height, so the photo does not move under the finger.
-                        Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
-                            Text(
-                                stringResource(R.string.spray_holds_size_hint),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = if (selected == null) {
-                                    Modifier.testTag("spray_hold_size_hint")
-                                } else {
-                                    Modifier.alpha(0f).clearAndSetSemantics { }
-                                },
-                            )
-                            if (selected != null) {
-                                Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(stringResource(R.string.spray_holds_size), style = MaterialTheme.typography.labelLarge)
-                                    Spacer(Modifier.width(12.dp))
-                                    var resizing by remember(selected.id) { mutableStateOf(false) }
-                                    Slider(
-                                        value = selected.radius,
-                                        onValueChange = {
-                                            if (!resizing) { resizing = true; viewModel.onResizeStart() }
-                                            viewModel.onResize(it)
-                                        },
-                                        onValueChangeFinished = { resizing = false },
-                                        valueRange = SprayHoldEditorState.MIN_RADIUS..SprayHoldEditorState.MAX_RADIUS,
-                                        modifier = Modifier.weight(1f).testTag("spray_hold_size"),
-                                    )
-                                    IconButton(onClick = viewModel::deleteSelected, modifier = Modifier.testTag("spray_hold_delete")) {
-                                        Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.spray_holds_delete))
-                                    }
-                                }
+                        if (showModel) ModelCard(state.model, viewModel::downloadModel)
+                        if (suggesting) {
+                            // The size row is on the card, in the place of the sensitivity: two more rows took the photo's room.
+                            SuggestionBar(editor, viewModel, offerModel = state.model == HoldModelStore.State.Missing)
+                        } else {
+                            val selected = editor.selected
+                            // One box for the hint and the size row, as tall as the hint (which wraps at large fonts): picking
+                            // a hold swaps what it shows, never its height, so the photo does not move under the finger.
+                            Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
+                                Text(
+                                    stringResource(R.string.spray_holds_size_hint),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = if (selected == null) {
+                                        Modifier.testTag("spray_hold_size_hint")
+                                    } else {
+                                        Modifier.alpha(0f).clearAndSetSemantics { }
+                                    },
+                                )
+                                if (selected != null) HoldSizeRow(selected, viewModel)
                             }
                         }
                     }
@@ -636,6 +626,29 @@ fun SprayHoldEditorScreen(
     }
 }
 
+/** Size and removal of the picked hold. */
+@Composable
+private fun HoldSizeRow(selected: EditableHold, viewModel: SprayHoldEditorViewModel) {
+    Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.spray_holds_size), style = MaterialTheme.typography.labelLarge)
+        Spacer(Modifier.width(12.dp))
+        var resizing by remember(selected.id) { mutableStateOf(false) }
+        Slider(
+            value = selected.radius,
+            onValueChange = {
+                if (!resizing) { resizing = true; viewModel.onResizeStart() }
+                viewModel.onResize(it)
+            },
+            onValueChangeFinished = { resizing = false },
+            valueRange = SprayHoldEditorState.MIN_RADIUS..SprayHoldEditorState.MAX_RADIUS,
+            modifier = Modifier.weight(1f).testTag("spray_hold_size"),
+        )
+        IconButton(onClick = viewModel::deleteSelected, modifier = Modifier.testTag("spray_hold_delete")) {
+            Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.spray_holds_delete))
+        }
+    }
+}
+
 @Composable
 private fun ModelCard(model: HoldModelStore.State, onDownload: () -> Unit) {
     Card(Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag("spray_model")) {
@@ -679,7 +692,7 @@ private fun ModelCard(model: HoldModelStore.State, onDownload: () -> Unit) {
 }
 
 @Composable
-private fun SuggestionBar(editor: SprayHoldEditorState, viewModel: SprayHoldEditorViewModel) {
+private fun SuggestionBar(editor: SprayHoldEditorState, viewModel: SprayHoldEditorViewModel, offerModel: Boolean) {
     Card(Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag("spray_suggestions")) {
         // The card's one button sits in its first line where that is wide enough, so the photo above keeps its room.
         val width = LocalConfiguration.current.screenWidthDp / LocalDensity.current.fontScale
@@ -692,6 +705,24 @@ private fun SuggestionBar(editor: SprayHoldEditorState, viewModel: SprayHoldEdit
                     modifier = Modifier.testTag("spray_suggestions_accept"),
                 ) { Text(stringResource(R.string.spray_detect_accept_all)) }
             }
+        }
+        // The better hold model as one symbol; what it is and its size are read before the download starts.
+        var askDownload by remember { mutableStateOf(false) }
+        val offer = @Composable {
+            if (offerModel) {
+                IconButton(onClick = { askDownload = true }, modifier = Modifier.testTag("spray_model_download")) {
+                    Icon(Icons.Default.Download, contentDescription = stringResource(R.string.spray_model_offer))
+                }
+            }
+        }
+        if (askDownload) {
+            SprayConfirmDialog(
+                title = stringResource(R.string.spray_model_title),
+                text = stringResource(R.string.spray_model_text),
+                confirmLabel = stringResource(R.string.spray_model_download),
+                onConfirm = { askDownload = false; viewModel.downloadModel() },
+                onDismiss = { askDownload = false },
+            )
         }
         Column(Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -711,18 +742,31 @@ private fun SuggestionBar(editor: SprayHoldEditorState, viewModel: SprayHoldEdit
                     Icon(Icons.Default.Close, contentDescription = stringResource(R.string.spray_detect_dismiss))
                 }
             }
-            // The slider gets the whole width.
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 8.dp)) {
-                Text(stringResource(R.string.spray_detect_sensitivity), style = MaterialTheme.typography.labelMedium)
-                // More sensitive = a lower confidence threshold.
-                Slider(
-                    value = 1f - editor.threshold,
-                    onValueChange = { viewModel.setThreshold(1f - it) },
-                    valueRange = 0.05f..0.95f,
-                    modifier = Modifier.weight(1f).padding(start = 12.dp).testTag("spray_detect_sensitivity"),
-                )
+            // One row for the sensitivity and, while a hold is picked, its size: the same height, so the photo does not move
+            // under the finger.
+            val selected = editor.selected
+            if (selected != null) {
+                HoldSizeRow(selected, viewModel)
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.height(48.dp).padding(end = if (offerModel && acceptInLine) 0.dp else 8.dp)) {
+                    Text(stringResource(R.string.spray_detect_sensitivity), style = MaterialTheme.typography.labelMedium)
+                    // More sensitive = a lower confidence threshold.
+                    Slider(
+                        value = 1f - editor.threshold,
+                        onValueChange = { viewModel.setThreshold(1f - it) },
+                        valueRange = 0.05f..0.95f,
+                        modifier = Modifier.weight(1f).padding(start = 12.dp).testTag("spray_detect_sensitivity"),
+                    )
+                    if (acceptInLine) offer()
+                }
             }
-            if (!acceptInLine) accept()
+            // On a short line (narrow phone, large font) the slider keeps the width, and the offer sits beside the button.
+            if (!acceptInLine) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { accept() }
+                    offer()
+                }
+            }
         }
     }
 }

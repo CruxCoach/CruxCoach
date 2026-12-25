@@ -4,6 +4,7 @@ import app.cash.sqldelight.ColumnAdapter
 import app.cash.sqldelight.db.SqlDriver
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import com.cruxcoach.data.repository.BoardRepositoryImpl
+import com.cruxcoach.data.repository.getClimbByUuidAnySpelling
 import com.cruxcoach.data.repository.getClimbsByUuidAnySpelling
 import com.cruxcoach.db.board.BoardDatabase
 import com.cruxcoach.db.board.Climbs
@@ -18,14 +19,9 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Integration test for getClimbByUuidNormalized (Point 1 of the
- * "Climb nicht gefunden" fix).
- *
- * The board DB mixes uuid formats: legacy rows are nodash-UPPERCASE, new-world
- * rows are dashed-lowercase. A Kilter logbook-imported uuid can therefore fail
- * the exact/case getClimbByUuid lookups even though the same climb is stored
- * under a differently-formatted uuid. The normalized lookup strips hyphens +
- * lowercases on both sides so it resolves regardless of format.
+ * A climb is found under whichever spelling of its uuid it is asked for: a
+ * Kilter logbook carries dashed-lowercase or nodash-UPPERCASE ids, the
+ * catalogue holds others. Every spelling is a lookup by primary key.
  *
  * Also covers findClimbCanonicalUuid — the format-blind exists-gate the
  * Kilter own-climb backfills use so an already-mirrored climb is never
@@ -102,7 +98,7 @@ class ClimbUuidNormalizedLookupTest {
         assertNull(repo.getClimbByUuid(dashedLower.lowercase(), 25))
         assertNull(repo.getClimbByUuid(dashedLower.uppercase(), 25))
 
-        val resolved = repo.getClimbByUuidNormalized(dashedLower, 25)
+        val resolved = repo.getClimbByUuidAnySpelling(dashedLower, 25)
         assertEquals(nodashUpper, resolved?.uuid)
         // The angle-scoped stats LEFT JOIN still resolves (25° row present).
         assertEquals(15.0, resolved?.difficultyAverage)
@@ -114,14 +110,14 @@ class ClimbUuidNormalizedLookupTest {
 
         assertNull(repo.getClimbByUuid(nodashUpper, 25))
 
-        val resolved = repo.getClimbByUuidNormalized(nodashUpper, 25)
+        val resolved = repo.getClimbByUuidAnySpelling(nodashUpper, 25)
         assertEquals(dashedLower, resolved?.uuid)
     }
 
     @Test
     fun unknownUuid_returnsNull() {
         insertClimb(dashedLower)
-        assertNull(repo.getClimbByUuidNormalized("ffffffff-0000-0000-0000-000000000000", 25))
+        assertNull(repo.getClimbByUuidAnySpelling("ffffffff-0000-0000-0000-000000000000", 25))
     }
 
     // ── findClimbCanonicalUuid (format-blind backfill exists-gate) ───────
@@ -135,15 +131,12 @@ class ClimbUuidNormalizedLookupTest {
     @Test
     fun canonicalUuid_dashedLowercaseQuery_resolvesNodashUppercaseRow() {
         insertClimb(nodashUpper)
-        // The indexed legacy-spelling fast path must hit.
         assertEquals(nodashUpper, repo.findClimbCanonicalUuid(dashedLower))
     }
 
     @Test
     fun canonicalUuid_nodashUppercaseQuery_resolvesDashedLowercaseRow() {
         insertClimb(dashedLower)
-        // Neither exact nor legacy-spelling fast path matches → normalized
-        // scan fallback.
         assertEquals(dashedLower, repo.findClimbCanonicalUuid(nodashUpper))
     }
 
@@ -174,7 +167,7 @@ class ClimbUuidNormalizedLookupTest {
     fun normalizedLookup_resolvesNodashLowercaseRow_fromEverySpelling() {
         insertClimb(nodashLower)
         for (query in listOf(dashedLower, nodashUpper, dashedLower.uppercase())) {
-            assertEquals(nodashLower, repo.getClimbByUuidNormalized(query, 25)?.uuid,
+            assertEquals(nodashLower, repo.getClimbByUuidAnySpelling(query, 25)?.uuid,
                 "normalisierter Lookup verfehlt $query")
         }
     }
@@ -251,33 +244,29 @@ class ClimbUuidNormalizedLookupTest {
 
     // ── Many keys at once (the logbook refresh after a catalogue import) ──
 
-    /** A spelling none of [ClimbUuid.spellings] produces: only the normalized scan finds it. */
-    private val otherMixedCase = "B41e9153BFFB43df912634A127D98870"
     private val otherDashedLower = "b41e9153-bffb-43df-9126-34a127d98870"
+    private val otherNodashUpper = "B41E9153BFFB43DF912634A127D98870"
     private val missing = "ffffffff-0000-0000-0000-000000000000"
 
     @Test
-    fun normKeys_oneScanFindsTheStoredSpellings() {
-        insertClimb(nodashUpper)
-        insertClimb(otherMixedCase)
-        val stored = repo.findClimbUuidsByNormKeys(
-            listOf(ClimbUuid.normKey(dashedLower), ClimbUuid.normKey(otherDashedLower), ClimbUuid.normKey(missing))
-        )
-        assertEquals(setOf(nodashUpper, otherMixedCase), stored.toSet())
-        assertTrue(repo.findClimbUuidsByNormKeys(emptyList()).isEmpty())
+    fun ownIdWithItsOwnHyphens_isFoundInAnyCase() {
+        val stored = "0a1b2c3d-4e5f6a7b-climb"
+        insertClimb(stored)
+        assertEquals(stored, repo.getClimbByUuidAnySpelling(stored.uppercase(), 25)?.uuid)
+        assertEquals(stored, repo.findClimbCanonicalUuid(stored.uppercase()))
     }
 
     @Test
-    fun manyKeys_resolveByIndexedSpellingOrScanAndLeaveMissesOut() {
+    fun manyKeys_resolveUnderEverySpellingAndLeaveMissesOut() {
         insertClimb(nodashUpper)
-        insertClimb(otherMixedCase)
+        insertClimb(otherDashedLower)
         val found = repo.getClimbsByUuidAnySpelling(
-            listOf(dashedLower to 25, otherDashedLower to 25, missing to 25)
+            listOf(dashedLower to 25, otherNodashUpper to 25, missing to 25)
         )
-        assertEquals(setOf(dashedLower to 25, otherDashedLower to 25), found.keys)
+        assertEquals(setOf(dashedLower to 25, otherNodashUpper to 25), found.keys)
         assertEquals(nodashUpper, found.getValue(dashedLower to 25).uuid)
-        assertEquals(otherMixedCase, found.getValue(otherDashedLower to 25).uuid)
+        assertEquals(otherDashedLower, found.getValue(otherNodashUpper to 25).uuid)
         // The stats of the requested angle come along, as with the single lookup.
-        assertEquals(15.0, found.getValue(otherDashedLower to 25).difficultyAverage)
+        assertEquals(15.0, found.getValue(otherNodashUpper to 25).difficultyAverage)
     }
 }

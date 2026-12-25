@@ -7,7 +7,6 @@ import io.mockk.mockk
 import io.mockk.verify
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Before
 import org.junit.Test
 
 /**
@@ -16,7 +15,7 @@ import org.junit.Test
  * The resolver collapses every uuid spelling the catalogue stores
  * ([com.cruxcoach.domain.board.ClimbUuid.spellings]: the uuid as given plus
  * nodash-UPPERCASE, nodash-lowercase, dashed-lowercase and dashed-UPPERCASE,
- * deduplicated) onto a single DB row, then falls back to the normalized scan.
+ * deduplicated) onto a single DB row.
  * The DB lookup is case-sensitive, so the test uses a mock with exact-string
  * `every` matchers — an equalsIgnoreCase fake would hide bugs in the ladder.
  */
@@ -24,18 +23,6 @@ class ClimbNameResolverTest {
 
     private val repo: BoardRepository = mockk(relaxed = true)
     private val resolver = ClimbNameResolver(repo)
-
-    /**
-     * A relaxed mock answers an unstubbed reference-returning call with a
-     * child mock, not null. The resolver's normalized fallback would then
-     * "find" a climb in the very tests that assert nothing is found, so the
-     * empty-catalogue default is stated explicitly. Tests that want the
-     * normalized path to hit override this.
-     */
-    @Before
-    fun stubEmptyNormalizedScan() {
-        every { repo.getClimbByUuidNormalized(any(), any()) } returns null
-    }
 
     private fun climb(uuid: String, name: String = "Test Climb", diff: Double? = 18.5) =
         TestClimb.stats(uuid = uuid, name = name, difficulty = diff, ascensionists = 42L)

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -54,6 +55,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -370,7 +372,14 @@ fun SprayWallScreen(
             }
             return@Scaffold
         }
-        LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(bottom = 96.dp)) {
+        // The search stands below the photo, so the keyboard covered all it found: it goes to the top while one types.
+        val listState = rememberLazyListState()
+        val typing = com.cruxcoach.android.ui.common.keyboardOpen()
+        LaunchedEffect(typing, state.query) {
+            if (!typing || state.query.isEmpty()) return@LaunchedEffect
+            listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == CONTROLS }?.let { listState.scrollToItem(it.index) }
+        }
+        LazyColumn(Modifier.fillMaxSize().padding(padding), state = listState, contentPadding = PaddingValues(bottom = 96.dp)) {
             item {
                 SprayWallCanvas(
                     photo = state.photo,
@@ -437,7 +446,7 @@ fun SprayWallScreen(
             }
             if (state.climbs.isEmpty() && !hasHolds) return@LazyColumn
             // Search, filters and sorting only once there is something to search, filter and sort.
-            if (state.climbs.isNotEmpty()) item { ListControls(state, viewModel) }
+            if (state.climbs.isNotEmpty()) item(key = CONTROLS) { ListControls(state, viewModel) }
             val rows = state.rows
             if (rows.isEmpty()) {
                 val empty = when {
@@ -585,8 +594,10 @@ private fun ListControls(state: SprayWallUiState, viewModel: SprayWallViewModel)
                 modifier = Modifier.fillMaxWidth().testTag("spray_search"),
             )
         }
-        // Chips wrap instead of scrolling sideways; the sort is one chip with its choices in a menu.
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Chips wrap instead of scrolling sideways; the sort is one chip with its choices in a menu. A set filter stays
+        // in sight while one types: it says why a climb is missing.
+        val cramped = com.cruxcoach.android.ui.common.searchIsCramped(state.query)
+        if (!cramped || state.filter != SprayClimbFilter.ALL) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             // The holds filters only matter once a climb lost a hold, "earlier" once the wall was reset.
             val filters = state.filters
             if (filters.size > 1) {
@@ -680,3 +691,6 @@ private fun ClimbRow(row: SprayClimbRow, scale: GradeScale, zones: IntensityZone
 }
 
 private const val SEARCH_FROM = 8
+
+/** The key of search, filters and sorting in the list. */
+private const val CONTROLS = "controls"

@@ -75,6 +75,9 @@ class BoardBrowserFilterCombinationsTest {
     /** Runs after logged uuids were read and before they are mapped to their climbs. */
     @Volatile private var beforeMapping: () -> Unit = {}
 
+    /** Runs while the climbs are being counted. */
+    @Volatile private var duringCount: () -> Unit = {}
+
     /** The whole-set queries as in SQL: rows without frames, at any angle, with or without a grade. */
     private val repository = object : BoardRepository by fake {
         override fun hasAnyClimbs() = true
@@ -114,6 +117,7 @@ class BoardBrowserFilterCombinationsTest {
             showUngraded: Boolean,
         ): Long {
             counts.incrementAndGet()
+            duringCount()
             return fake.countFilteredClimbs(
                 angle, layoutId, boardBrand, minDifficulty, maxDifficulty, minAscensionists, climbType, selProductSizeId,
                 hsmExcludedMask, showUngraded,
@@ -389,11 +393,16 @@ class BoardBrowserFilterCombinationsTest {
         await("the list") { viewModel.state.value.run { climbs.size == 50 && !isLoadingMore } }
         settle()
         val before = counts.get()
+        val mayFinish = CountDownLatch(1)
+        duringCount = { mayFinish.await(5, TimeUnit.SECONDS) }
         viewModel.requestFilteredCount()
+        main.scheduler.advanceTimeBy(COUNT_PAUSE_MS)
+        await("the count to begin") { counts.get() == before + 1 }
         viewModel.toggleSortDirection()
         await("the other order") { viewModel.state.value.run { !isLoadingMore && !isUpdating } }
         viewModel.requestFilteredCount()
         main.scheduler.advanceTimeBy(COUNT_PAUSE_MS)
+        mayFinish.countDown()
         await("the count") { viewModel.state.value.filteredCount == 200L }
         assertEquals(before + 1, counts.get())
     }

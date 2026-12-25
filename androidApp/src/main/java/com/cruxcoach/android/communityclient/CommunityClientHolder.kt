@@ -96,6 +96,8 @@ data class CommunitySetup(
      * the own key the app key derives. "Already a member?" then connects with it first.
      */
     val canConnect: Boolean = false,
+    /** Whether a member still has to back up the key in use. */
+    val backup: CommunityKeyBackup = CommunityKeyBackup.NOT_NEEDED,
 )
 
 /**
@@ -419,6 +421,17 @@ class CommunityClientHolder @Inject constructor(
     fun exportAccountNsec(): String? {
         vault.retryNow()
         return accounts.own()?.let { nsecOf(it.secret) }
+    }
+
+    /** The own key was shown or copied in its backup dialog: no reminder for this key any more. */
+    fun backupMade() {
+        runCatching { accounts.backupMade() }
+        _setup.value = readSetup()
+    }
+
+    fun closeBackupHint() {
+        runCatching { accounts.closeBackupHint() }
+        _setup.value = readSetup()
     }
 
     fun setEnabled(enabled: Boolean) {

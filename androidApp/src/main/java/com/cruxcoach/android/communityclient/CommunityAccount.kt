@@ -26,6 +26,18 @@ enum class CommunityAccountMode {
  */
 enum class CommunityKeySource { DERIVED, RANDOM, IMPORTED, EARLIER }
 
+/** Whether a member still has to back up the community key in use. Only a random one (Amber): no app key brings it back. */
+enum class CommunityKeyBackup {
+    /** It comes back by itself, the user brought it along, or it is backed up. */
+    NOT_NEEDED,
+
+    /** Not backed up: the room list reminds the user. */
+    MISSING,
+
+    /** Not backed up and the reminder closed: only the account page still says so. */
+    MISSING_HINT_CLOSED,
+}
+
 /**
  * The own community key as stored: the secret key as hex, and where it came from. [pinnedApp]: for
  * [CommunityKeySource.EARLIER], the app's public key when it was taken back.
@@ -72,6 +84,10 @@ internal interface AccountModeStore {
     /** The own key the server confirmed as a member, if any. Kept when the device forgets the community. */
     fun loadOwnMember(): String?
     fun saveOwnMember(pubkey: String)
+
+    /** What the user did about a backup of the own key with this public key; null for nothing yet. */
+    fun loadBackup(pubkey: String): String?
+    fun saveBackup(pubkey: String, done: String)
 }
 
 /**
@@ -303,6 +319,33 @@ internal class CommunityAccounts(
         CommunityAccountMode.APP_IDENTITY -> runCatching { app.pubkey }.getOrNull()
     }
 
+    /** The own key if nothing but a backup brings it back. */
+    private fun randomOwn(): OwnCommunityKey? = own()?.takeIf { it.source == CommunityKeySource.RANDOM }
+
+    /** Kept per key, so a new key is asked for again. */
+    @Synchronized
+    fun backup(): CommunityKeyBackup {
+        if (mode() != CommunityAccountMode.OWN || !ownIsMember()) return CommunityKeyBackup.NOT_NEEDED
+        val own = randomOwn() ?: return CommunityKeyBackup.NOT_NEEDED
+        return when (modes.loadBackup(own.pubkey)) {
+            BACKUP_MADE -> CommunityKeyBackup.NOT_NEEDED
+            BACKUP_HINT_CLOSED -> CommunityKeyBackup.MISSING_HINT_CLOSED
+            else -> CommunityKeyBackup.MISSING
+        }
+    }
+
+    /** The own key was shown or copied, encrypted, in its backup dialog. */
+    @Synchronized
+    fun backupMade() {
+        randomOwn()?.let { modes.saveBackup(it.pubkey, BACKUP_MADE) }
+    }
+
+    /** The user closed the reminder. */
+    @Synchronized
+    fun closeBackupHint() {
+        if (backup() == CommunityKeyBackup.MISSING) randomOwn()?.let { modes.saveBackup(it.pubkey, BACKUP_HINT_CLOSED) }
+    }
+
     /**
      * Whether a join after "Remove from device" brings the own key back: it is the key the app
      * key derives (or none was made yet). A random key (Amber), an imported or an earlier key is
@@ -349,6 +392,8 @@ internal class CommunityAccounts(
 
     private companion object {
         const val MAX_RANDOM_TRIES = 64
+        const val BACKUP_MADE = "made"
+        const val BACKUP_HINT_CLOSED = "hint_closed"
     }
 }
 
@@ -514,11 +559,19 @@ internal class PrefsAccountModeStore(
         prefs.edit().putString(KEY_OWN_MEMBER, pubkey).commit()
     }
 
+    override fun loadBackup(pubkey: String): String? = prefs.getString(KEY_BACKUP_PREFIX + pubkey, null)
+
+    override fun saveBackup(pubkey: String, done: String) {
+        prefs.edit().putString(KEY_BACKUP_PREFIX + pubkey, done).apply()
+    }
+
     companion object {
         /** Kept by "Remove from device": the next join uses the identity the user chose. */
         const val KEY_MODE = "account_mode"
         /** The own key the server confirmed as a member; read without the key store too ([neverUsedSetup]). */
         internal const val KEY_OWN_MEMBER = "own_member_pubkey"
+        /** With the public key; the key itself is only in its encrypted file. */
+        private const val KEY_BACKUP_PREFIX = "backup:"
     }
 }
 

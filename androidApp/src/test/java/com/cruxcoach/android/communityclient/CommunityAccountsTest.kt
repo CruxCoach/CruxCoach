@@ -354,6 +354,44 @@ class CommunityAccountsTest {
         assertFalse(accounts.removalKeepsKeys())
     }
 
+    @Test
+    fun amber_aRandomKeyAsksForABackup_onceAMember_andEachNewKeyAgain() {
+        val secrets = ArrayDeque(listOf("04".repeat(32), "05".repeat(32)))
+        val accounts = accounts(FakeApp(secret = null, usesAmber = true), FakeVault(), random = { secrets.removeFirst().hexToBytes() })
+        assertEquals(CommunityKeyBackup.NOT_NEEDED, accounts.backup(), "no key yet")
+        val first = accounts.ensureOwn().pubkey
+        assertEquals(CommunityKeyBackup.NOT_NEEDED, accounts.backup(), "not let in yet")
+        accounts.confirmMember(first)
+        assertEquals(CommunityKeyBackup.MISSING, accounts.backup())
+
+        accounts.closeBackupHint()
+        assertEquals(CommunityKeyBackup.MISSING_HINT_CLOSED, accounts.backup())
+        accounts.setMode(CommunityAccountMode.APP_IDENTITY)
+        assertEquals(CommunityKeyBackup.NOT_NEEDED, accounts.backup(), "the CruxCoach identity is in use")
+        accounts.setMode(CommunityAccountMode.OWN)
+        accounts.backupMade()
+        assertEquals(CommunityKeyBackup.NOT_NEEDED, accounts.backup())
+        accounts.closeBackupHint()
+        assertEquals(CommunityKeyBackup.NOT_NEEDED, accounts.backup(), "a backup made stays made")
+
+        accounts.forgetAll()
+        accounts.confirmMember(accounts.ensureOwn().pubkey)
+        assertEquals(CommunityKeyBackup.MISSING, accounts.backup(), "another key, another backup")
+    }
+
+    @Test
+    fun aKeyTheAppKeyBringsBack_orTheUserBrought_asksForNoBackup() {
+        val derived = accounts(FakeApp(secret = "01".repeat(32).hexToBytes()), FakeVault())
+        derived.confirmMember(derived.ensureOwn().pubkey)
+        assertTrue(derived.ownIsMember())
+        assertEquals(CommunityKeyBackup.NOT_NEEDED, derived.backup())
+
+        val brought = accounts(FakeApp(secret = null, usesAmber = true), FakeVault())
+        brought.confirmMember(brought.importOwn("06".repeat(32).hexToBytes()).pubkey)
+        assertTrue(brought.ownIsMember())
+        assertEquals(CommunityKeyBackup.NOT_NEEDED, brought.backup())
+    }
+
     private fun accounts(
         app: FakeApp,
         vault: FakeVault,
@@ -405,6 +443,11 @@ class CommunityAccountsTest {
         override fun loadOwnMember(): String? = ownMember
         override fun saveOwnMember(pubkey: String) {
             ownMember = pubkey
+        }
+        private val backups = mutableMapOf<String, String>()
+        override fun loadBackup(pubkey: String): String? = backups[pubkey]
+        override fun saveBackup(pubkey: String, done: String) {
+            backups[pubkey] = done
         }
     }
 

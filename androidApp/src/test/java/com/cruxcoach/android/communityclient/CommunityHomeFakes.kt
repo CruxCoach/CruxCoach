@@ -126,6 +126,16 @@ internal class FakeHomePort : CommunityHomePort {
     override suspend fun exportKey(password: String): String = "ncryptsec1made-up"
     override suspend fun exportNsec(): String = "nsec1made-up"
 
+    override fun backupMade() {
+        calls += "backup made"
+        setup.update { it.copy(backup = CommunityKeyBackup.NOT_NEEDED) }
+    }
+
+    override fun closeBackupHint() {
+        calls += "backup hint closed"
+        setup.update { it.copy(backup = CommunityKeyBackup.MISSING_HINT_CLOSED) }
+    }
+
     override fun setAccountMode(mode: CommunityAccountMode) {
         calls += "mode=$mode"
     }

@@ -102,6 +102,29 @@ class OwnClimbAdoptionSqlTest {
         assertEquals(listOf(ownUuid), mine.map { it.uuid })
     }
 
+    /** The ids of the list are kept, as finding them reads every climb. */
+    @Test
+    fun own_authored_list_follows_every_change() {
+        fun mine() = repo.getOwnAuthoredKilterClimbs(myKilterUuid).map { it.uuid }
+        assertEquals(listOf(ownUuid), mine())
+        assertEquals(listOf(foreignUuid), repo.getOwnAuthoredKilterClimbs(otherKilterUuid).map { it.uuid })
+
+        repo.setClimbKilterAuthorUuid(curatedUuid, myKilterUuid)
+        assertEquals(setOf(ownUuid, curatedUuid), mine().toSet())
+
+        repo.runInTransaction {
+            climb("11111111-aaaa-bbbb-cccc-000000000004", "Noch einer")
+            repo.setClimbKilterAuthorUuid("11111111-aaaa-bbbb-cccc-000000000004", myKilterUuid)
+        }
+        assertEquals(3, mine().size)
+
+        driver.execute(null, "DELETE FROM climbs WHERE uuid = '$curatedUuid'", 0)
+        driver.execute(null, "UPDATE climbs SET is_deleted = 1 WHERE uuid = '$ownUuid'", 0)
+        assertEquals(listOf("11111111-aaaa-bbbb-cccc-000000000004"), mine())
+        driver.execute(null, "UPDATE climbs SET is_deleted = 0 WHERE uuid = '$ownUuid'", 0)
+        assertEquals(2, mine().size)
+    }
+
     @Test
     fun gated_row_lookup_refuses_foreign_and_curated_rows() {
         assertNotNull(repo.getOwnAuthoredClimbRow(ownUuid, myKilterUuid))

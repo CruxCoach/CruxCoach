@@ -2,10 +2,12 @@ package com.cruxcoach.android.ui.spraywall
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
@@ -14,7 +16,6 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -24,7 +25,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,6 +77,7 @@ fun SprayGymPickerDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.spray_gym_pick_title)) },
         textScrolls = false,
+        searching = query.isNotEmpty(),
         text = {
             Column {
                 OutlinedTextField(
@@ -88,40 +92,66 @@ fun SprayGymPickerDialog(
                     CircularProgressIndicator(Modifier.padding(16.dp))
                     return@Column
                 }
-                val q = query.trim()
-                val matches = if (q.length < 2) emptyList() else venues.asSequence()
-                    .filter { it.name.contains(q, ignoreCase = true) || it.city?.contains(q, ignoreCase = true) == true }
-                    .take(MAX_MATCHES).toList()
-                // What the choice means is behind the info symbol of the field that opens this: here the list gets the room.
-                LazyColumn(Modifier.padding(top = 4.dp).heightIn(max = 360.dp)) {
-                    item {
-                        ListItem(
-                            headlineContent = { Text(stringResource(R.string.spray_gym_none)) },
-                            supportingContent = { Text(stringResource(R.string.spray_gym_none_hint)) },
-                            leadingContent = { Icon(Icons.Default.Home, contentDescription = null) },
-                            modifier = Modifier.clickable { onPick(null) }.testTag("spray_gym_none"),
-                        )
-                        HorizontalDivider()
-                    }
-                    items(matches, key = { it.id }) { venue ->
-                        ListItem(
-                            headlineContent = { Text(venue.name.ifBlank { venue.id }) },
-                            supportingContent = venue.city?.takeIf { it.isNotBlank() }?.let { city -> { Text(city) } },
-                            leadingContent = {
-                                Icon(Icons.Default.Place, contentDescription = null, tint = if (venue.id == current?.id) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                            },
-                            modifier = Modifier.clickable { onPick(venue.toSprayGym()) }.testTag("spray_gym_row"),
-                        )
-                    }
-                    if (q.length >= 2 && matches.isEmpty()) {
-                        item { Text(stringResource(R.string.spray_gym_no_match), modifier = Modifier.padding(16.dp)) }
-                    }
-                }
+                GymList(query, venues, current, onPick)
             }
         },
         confirmButton = {},
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
     )
+}
+
+/** The gyms matching [query] by name or town, and the home wall. */
+@Composable
+internal fun GymList(query: String, venues: List<MapVenue>, current: SprayGym?, onPick: (SprayGym?) -> Unit) {
+    val q = query.trim()
+    val matches = if (q.length < 2) emptyList() else venues.asSequence()
+        .filter { it.name.contains(q, ignoreCase = true) || it.city?.contains(q, ignoreCase = true) == true }
+        .take(MAX_MATCHES).toList()
+    val searching = q.length >= 2
+    val homeWall = @Composable {
+        GymRow(
+            icon = Icons.Default.Home,
+            name = stringResource(R.string.spray_gym_none),
+            place = stringResource(R.string.spray_gym_none_hint),
+            picked = false,
+            modifier = Modifier.clickable { onPick(null) }.testTag("spray_gym_none"),
+        )
+    }
+    // What the choice means is behind the info symbol of the field that opens this: here the list gets the room.
+    // Above the keyboard of a small phone that is little more than two rows, so what was searched for comes
+    // first and the home wall after it. Each search starts at the top of its list.
+    LazyColumn(Modifier.padding(top = 4.dp).heightIn(max = 360.dp).testTag("spray_gym_list"), state = remember(q) { LazyListState() }) {
+        if (!searching) item { homeWall() }
+        items(matches, key = { it.id }) { venue ->
+            GymRow(
+                icon = Icons.Default.Place,
+                name = venue.name.ifBlank { venue.id },
+                place = venue.city?.takeIf { it.isNotBlank() },
+                picked = venue.id == current?.id,
+                modifier = Modifier.clickable { onPick(venue.toSprayGym()) }.testTag("spray_gym_row"),
+            )
+        }
+        if (searching) {
+            if (matches.isEmpty()) item { Text(stringResource(R.string.spray_gym_no_match), modifier = Modifier.padding(16.dp)) }
+            item {
+                HorizontalDivider()
+                homeWall()
+            }
+        }
+    }
+}
+
+/** Lower than a Material list item (72 dp with two lines), so more of them fit above the keyboard. */
+@Composable
+private fun GymRow(icon: ImageVector, name: String, place: String?, picked: Boolean, modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Row(modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, contentDescription = null, tint = if (picked) colors.primary else colors.onSurfaceVariant)
+        Column(Modifier.padding(start = 16.dp)) {
+            Text(name, style = MaterialTheme.typography.bodyLarge, color = colors.onSurface)
+            if (place != null) Text(place, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+        }
+    }
 }
 
 private const val MAX_MATCHES = 50

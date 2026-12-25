@@ -384,7 +384,7 @@ class BoardClimbDetailViewModel @Inject constructor(
     private val cruxRelayManager: com.cruxcoach.android.data.CruxRelayManager,
     private val bleShareManager: BleShareManager,
     private val kilterSyncEngine: com.cruxcoach.android.data.kilter.KilterSyncEngine,
-    private val nostrSigner: com.cruxcoach.android.nostr.NostrSigner,
+    private val nostrSigner: com.cruxcoach.android.nostr.NostrIdentity,
     private val nostrProfileManager: com.cruxcoach.android.payment.NostrProfileManager,
     private val communityClimbDeleter: com.cruxcoach.android.community.CommunityClimbDeleter,
     private val ownClimbPublisher: com.cruxcoach.android.community.OwnKilterClimbPublisher,
@@ -453,6 +453,8 @@ class BoardClimbDetailViewModel @Inject constructor(
             requiredLinkAuthor == null || author.equals(requiredLinkAuthor, ignoreCase = true)
 
     private var currentClimbUuid: String = initialClimbUuid
+    /** The climb the user deleted on this page, which closes now. */
+    private var deletedHere: String? = null
     private var currentAngle: Int = savedStateHandle.get<String>("angle")?.toIntOrNull() ?: 40
     /** The angle navigation asked for when [loadClimb] opened the current climb at another one
      *  ([ClimbAngleFit]). The pager asks for it again whenever it resettles; that is still this climb. */
@@ -741,6 +743,8 @@ class BoardClimbDetailViewModel @Inject constructor(
         // drop(1) skips the replayed initial value.
         viewModelScope.launch {
             climbNavState.creatorRevision.drop(1).collect {
+                // The page closes after a deletion: there is nothing left to load.
+                if (currentClimbUuid == deletedHere) return@collect
                 loadClimb(currentClimbUuid, currentAngle)
             }
         }
@@ -1016,6 +1020,7 @@ class BoardClimbDetailViewModel @Inject constructor(
             }
             _state.update { it.copy(draftDeleteDialog = null) }
             if (ok) {
+                deletedHere = currentClimbUuid
                 // Browser cache stale — the deleted draft must drop
                 // on its next refresh. Same flag the editor uses for
                 // save/delete so back-nav from either screen lands
@@ -1069,6 +1074,7 @@ class BoardClimbDetailViewModel @Inject constructor(
                 )
             }
             if (feedback is CommunityDeleteFeedback.Done) {
+                deletedHere = currentClimbUuid
                 // Browser cache is stale: the deleted publication must
                 // drop on its next refresh. Same flag the editor uses
                 // for save/delete so back-nav from either screen lands
@@ -1347,7 +1353,6 @@ class BoardClimbDetailViewModel @Inject constructor(
                 PerfLogger.navMilestone("loadClimb start ($uuid)")
                 var shownAngle = angle
                 withContext(Dispatchers.IO) {
-                    // Indexed spellings first, normalized scan only on a miss.
                     val opened = PerfLogger.trace("loadClimb.getClimbByUuid") {
                         openClimb(uuid, angle, fitAngle)
                     }

@@ -5,6 +5,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -32,6 +33,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -45,6 +47,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.coroutineScope
 import com.cruxcoach.android.R
 import com.cruxcoach.android.ui.common.AlertDialog
+import com.cruxcoach.android.ui.common.keyboardOpen
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
 import com.cruxcoach.android.ui.training.EmptyHint
 import com.cruxcoach.android.ui.training.LabelBesideOrAbove
@@ -293,6 +296,25 @@ private fun LoggedStrip(
     }
 }
 
+/** "+ Dish" and "+ Food": each says what it makes ("Recipe" and "New" did not). */
+@Composable
+private fun CreateButtons(onCreateRecipe: (() -> Unit)?, onCreate: (() -> Unit)?) {
+    onCreateRecipe?.let { create ->
+        TextButton(onClick = create, modifier = Modifier.testTag("fuel_recipe_new")) {
+            Icon(Icons.Default.Add, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(4.dp))
+            Text(stringResource(R.string.trf_recipe_new))
+        }
+    }
+    onCreate?.let { create ->
+        TextButton(onClick = create, modifier = Modifier.testTag("fuel_food_new")) {
+            Icon(Icons.Default.Add, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(4.dp))
+            Text(stringResource(R.string.trf_food_new))
+        }
+    }
+}
+
 /**
  * Saved foods (favourites first, then most used) plus, while searching, the
  * 7,140 foods of the bundled BLS 4.0 – offline on every phone (FEAT-069).
@@ -416,17 +438,24 @@ fun FoodsSheet(
         // for in here.
         val focus = LocalFocusManager.current
         fun picked(pick: () -> Unit) { focus.clearFocus(); pick() }
+        val largeFont = LocalDensity.current.fontScale >= 1.3f
+        // At a large font what stands around the search left no room above the keyboard for what it finds (device
+        // check of 0.2.6). It steps aside while something is typed and is back once the keyboard closes.
+        val keyboard = keyboardOpen()
+        val tight = largeFont && keyboard && q.isNotEmpty()
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-            // The meal as one small choice next to the title, not six chips above the search; below it when both do
-            // not fit in a row ("Ess/en/eintr/age/n" at the largest font).
-            LabelBesideOrAbove(modifier = Modifier.padding(bottom = 8.dp), label = {
-                Text(title ?: stringResource(R.string.trf_my_foods), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(end = 8.dp))
-            }) {
-                if (meal != null) MealPicker(meal, onMealChange)
-            }
-            logged.lastOrNull()?.let { last ->
-                LoggedStrip(last, foodsById[last.foodItemId], dayEntries, showCalories, units, onUndo = { onUndoLogged(last) }, onDone = onDismiss)
+            if (!tight) {
+                // The meal as one small choice next to the title, not six chips above the search; below it when both do
+                // not fit in a row ("Ess/en/eintr/age/n" at the largest font).
+                LabelBesideOrAbove(modifier = Modifier.padding(bottom = 8.dp), label = {
+                    Text(title ?: stringResource(R.string.trf_my_foods), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(end = 8.dp))
+                }) {
+                    if (meal != null) MealPicker(meal, onMealChange)
+                }
+                logged.lastOrNull()?.let { last ->
+                    LoggedStrip(last, foodsById[last.foodItemId], dayEntries, showCalories, units, onUndo = { onUndoLogged(last) }, onDone = onDismiss)
+                }
             }
             OutlinedTextField(
                 value = query, onValueChange = { query = it },
@@ -443,12 +472,22 @@ fun FoodsSheet(
             )
             // The other ways in, while nothing is typed: the list below belongs to the search. At a large font they
             // scroll with the list, where they left it one or two rows (#153).
-            val actionsScroll = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.3f
-            if (q.isEmpty() && !actionsScroll) addActions?.invoke()
+            if (q.isEmpty() && !largeFont) addActions?.invoke()
+            // Another search starts at its top.
+            val listState = rememberLazyListState()
+            LaunchedEffect(q) { listState.scrollToItem(0) }
+            // "My foods" stands over foods it lists: a search that finds none of them starts with what it did find, and
+            // the way to a new one stands below.
+            val ownListed = q.isEmpty() || visible.isNotEmpty()
+            val createBelow = !ownListed || tight
+            val canCreate = onCreate != null || onCreateRecipe != null
             // What this meal usually holds, the own foods and the databases scroll together: on a small phone
             // the "log again" rows above a fixed list squeezed "my foods" away (render review 2026-10-16).
-            LazyColumn(Modifier.heightIn(max = 460.dp).testTag("fuel_foods_list")) {
-                    if (q.isEmpty() && actionsScroll && addActions != null) item(key = "add_actions") { Column { addActions() } }
+            LazyColumn(Modifier.heightIn(max = 460.dp).testTag("fuel_foods_list"), state = listState) {
+                    // Holds the list at its top while the sources answer one by one: rows that come in above the first
+                    // one in sight stay out of sight.
+                    item(key = "top") { Spacer(Modifier.height(1.dp)) }
+                    if (q.isEmpty() && largeFont && addActions != null) item(key = "add_actions") { Column { addActions() } }
                     if (onLogDish != null && shownDishes.isNotEmpty()) {
                         item(key = "dishes_title") {
                             Text(stringResource(R.string.trf_dishes_title), style = MaterialTheme.typography.titleSmall, maxLines = 1,
@@ -514,27 +553,13 @@ fun FoodsSheet(
                             )
                         }
                     }
-                    if (onCreate != null || onCreateRecipe != null) {
+                    if (canCreate && ownListed) {
                         item(key = "own_title") {
                             // The two actions below the title when they leave it no room ("Mein" at the largest font).
                             LabelBesideOrAbove(modifier = Modifier.padding(top = 4.dp), label = {
                                 Text(stringResource(R.string.trf_my_foods), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(end = 8.dp))
                             }) {
-                                // "+ Dish" and "+ Food": each says what it makes ("Recipe" and "New" did not).
-                                onCreateRecipe?.let { create ->
-                                    TextButton(onClick = create, modifier = Modifier.testTag("fuel_recipe_new")) {
-                                        Icon(Icons.Default.Add, null, Modifier.size(18.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text(stringResource(R.string.trf_recipe_new))
-                                    }
-                                }
-                                onCreate?.let { create ->
-                                    TextButton(onClick = create, modifier = Modifier.testTag("fuel_food_new")) {
-                                        Icon(Icons.Default.Add, null, Modifier.size(18.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text(stringResource(R.string.trf_food_new))
-                                    }
-                                }
+                                if (!createBelow) CreateButtons(onCreateRecipe, onCreate)
                             }
                         }
                     }
@@ -568,10 +593,11 @@ fun FoodsSheet(
                             modifier = Modifier.clickable { picked { onPick(item) } }.testTag("fuel_food_${item.id}"),
                         )
                     }
-                    item(key = "bls_header") {
+                    // Without room "no match" here does not push down what another source found.
+                    if (!tight || blsResults.isNotEmpty() || (usdaResults.isEmpty() && productResults.isEmpty())) item(key = "bls_header") {
                         Column(Modifier.padding(top = 12.dp)) {
                             Text(stringResource(R.string.trf_foods_bls_title), style = MaterialTheme.typography.titleSmall)
-                            Text(
+                            if (!tight || blsResults.isEmpty()) Text(
                                 stringResource(when {
                                     q.length < 2 -> R.string.trf_foods_bls_hint
                                     searchingBls && blsResults.isEmpty() -> R.string.trf_foods_searching
@@ -597,7 +623,7 @@ fun FoodsSheet(
                         item(key = "usda_header") {
                             Column(Modifier.padding(top = 12.dp)) {
                                 Text(stringResource(R.string.trf_foods_usda_title), style = MaterialTheme.typography.titleSmall)
-                                Text(stringResource(R.string.trf_usda_attribution), style = MaterialTheme.typography.bodySmall,
+                                if (!tight) Text(stringResource(R.string.trf_usda_attribution), style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
@@ -615,7 +641,7 @@ fun FoodsSheet(
                         item(key = "off_header") {
                             Column(Modifier.padding(top = 12.dp)) {
                                 Text(stringResource(R.string.trf_foods_products_title), style = MaterialTheme.typography.titleSmall)
-                                Text(
+                                if (!tight || productResults.isEmpty()) Text(
                                     stringResource(when {
                                         productsPreparing && productResults.isEmpty() -> R.string.trf_products_preparing
                                         searching && productResults.isEmpty() -> R.string.trf_foods_searching
@@ -637,6 +663,9 @@ fun FoodsSheet(
                                 modifier = Modifier.clickable { picked { onPickProduct(product) } }.testTag("fuel_off_${product.code}"),
                             )
                         }
+                    }
+                    if (canCreate && createBelow) {
+                        item(key = "create") { Row(Modifier.padding(top = 12.dp)) { CreateButtons(onCreateRecipe, onCreate) } }
                     }
             }
         }

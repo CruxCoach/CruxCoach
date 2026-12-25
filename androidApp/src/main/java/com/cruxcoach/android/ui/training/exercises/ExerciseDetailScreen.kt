@@ -304,7 +304,9 @@ fun ExerciseDetailScreen(
                         AssistChip(onClick = viewModel::toggleExcluded, label = { Text(stringResource(R.string.tre_excluded_info)) },
                             leadingIcon = { Icon(Icons.Default.Block, null) }, modifier = Modifier.testTag("exercise_detail_excluded"))
                     }
-                    if (state.advice.verdict != InjuryVerdict.OK) item { InjuryBanner(state.advice) }
+                    if (state.advice.verdict != InjuryVerdict.OK) item {
+                        InjuryBanner(state.advice, Modifier.padding(top = 12.dp).testTag("exercise_detail_injury"))
+                    }
                     item { TextSections(def, language) }
                     item { Facts(def) }
                     if (state.chain.size > 1) item { ChainStepper(state.chain, def.slug, language, onOpenExercise) }
@@ -438,8 +440,9 @@ private fun LegendSwatch(color: androidx.compose.ui.graphics.Color) {
     Box(Modifier.size(12.dp).background(color, androidx.compose.foundation.shape.CircleShape))
 }
 
+/** What an open injury asks of an exercise; [name] says which one where several stand together. Nothing for OK. */
 @Composable
-private fun InjuryBanner(advice: InjuryAdvice) {
+internal fun InjuryBanner(advice: InjuryAdvice, modifier: Modifier = Modifier, name: String? = null) {
     val injury = advice.injury
     val where = injury?.let { injuryPlaceLabel(it.region, it.side) } ?: ""
     val message = when (advice.verdict) {
@@ -455,9 +458,9 @@ private fun InjuryBanner(advice: InjuryAdvice) {
             containerColor = if (avoid) MaterialTheme.colorScheme.errorContainer else CruxCoachDesign.colors.cautionContainer,
             contentColor = if (avoid) MaterialTheme.colorScheme.onErrorContainer else CruxCoachDesign.colors.onCautionContainer,
         ),
-        modifier = Modifier.fillMaxWidth().padding(top = 12.dp).testTag("exercise_detail_injury"),
+        modifier = modifier.fillMaxWidth(),
     ) {
-        Text(message, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(12.dp))
+        Text(listOfNotNull(name, message).joinToString(": "), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(12.dp))
     }
 }
 

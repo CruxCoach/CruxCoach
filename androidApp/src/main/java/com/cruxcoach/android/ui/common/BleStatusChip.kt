@@ -1,9 +1,7 @@
 package com.cruxcoach.android.ui.common
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -28,7 +26,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import com.cruxcoach.android.R
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -45,6 +43,31 @@ import com.cruxcoach.android.ui.theme.ErrorRed
 import com.cruxcoach.android.ui.theme.OrangeAccent
 import com.cruxcoach.android.ui.theme.SuccessGreen
 import com.cruxcoach.android.ui.theme.WarningYellow
+
+private const val BLINKS = 3
+
+/** Climb and angle of somebody else that blinked last: on the next page the same one is not new any more. */
+private var lastBlinked: Pair<String, Int>? = null
+
+/**
+ * The opacity of the icon: it blinks [BLINKS] times when a [climb] of somebody else is new or changes, then it stands
+ * still. A climb often hangs on a wall for hours, and every step of an animation wakes the phone. Read the value only
+ * while drawing, so the chip is not composed anew for each step.
+ */
+@Composable
+private fun blinkForNew(climb: Pair<String, Int>?): Animatable<Float, AnimationVector1D> {
+    val alpha = remember { Animatable(1f) }
+    LaunchedEffect(climb) {
+        alpha.snapTo(1f)
+        if (climb == null || climb == lastBlinked) return@LaunchedEffect
+        lastBlinked = climb
+        repeat(BLINKS) {
+            alpha.animateTo(0.4f, tween(500))
+            alpha.animateTo(1f, tween(500))
+        }
+    }
+    return alpha
+}
 
 @Composable
 internal fun BleStatusChip(
@@ -70,12 +93,8 @@ internal fun BleStatusChip(
     }
 
     // Normal BLE sharing chip
-    val pulse = rememberInfiniteTransition(label = "ble_pulse")
-    val iconAlpha by pulse.animateFloat(
-        initialValue = 1f,
-        targetValue = 0.4f,
-        animationSpec = infiniteRepeatable(tween(1000), RepeatMode.Reverse),
-        label = "ble_icon_alpha"
+    val blink = blinkForNew(
+        effectiveOnBoard?.takeIf { it.source == OnBoardSource.REMOTE_ACTIVE }?.let { it.climbUuid to it.angle },
     )
 
     Card(
@@ -103,7 +122,7 @@ internal fun BleStatusChip(
                 tint = OrangeAccent,
                 modifier = Modifier
                     .size(18.dp)
-                    .alpha(if (effectiveOnBoard?.source == OnBoardSource.REMOTE_ACTIVE) iconAlpha else 1f)
+                    .graphicsLayer { alpha = blink.value }
             )
             Spacer(Modifier.width(8.dp))
 
