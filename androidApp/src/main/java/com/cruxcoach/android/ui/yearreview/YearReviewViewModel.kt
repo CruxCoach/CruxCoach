@@ -119,6 +119,7 @@ class YearReviewEntryViewModel @Inject constructor(
 ) : ViewModel() {
 
     data class State(
+        /** The day this was worked out for; set together with a first [cardYear], as the card's title depends on it. */
         val today: LocalDate? = null,
         /** Years with a full review, newest first: what the statistics offer to open. */
         val years: List<Int> = emptyList(),
@@ -131,7 +132,10 @@ class YearReviewEntryViewModel @Inject constructor(
          * review: the statistics show how far it got below that year's button.
          */
         val current: YearReview? = null,
-    )
+    ) {
+        /** The card's year is still running: "so far" instead of the finished year. */
+        val cardSoFar: Boolean get() = cardYear != null && cardYear == today?.year
+    }
 
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
@@ -169,7 +173,8 @@ class YearReviewEntryViewModel @Inject constructor(
                         // The last answer at once. The new one takes seconds, and a card that comes then pushes
                         // what is below it down, under a finger.
                         if (_state.value.today == null && userPreferences.yearReviewCardYear.first() == year) {
-                            _state.update { it.copy(cardYear = year) }
+                            // With its day: without it the card would first call a running year finished.
+                            _state.update { it.copy(today = today, cardYear = year) }
                         }
                         load()
                     }

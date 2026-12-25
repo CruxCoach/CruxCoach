@@ -568,7 +568,10 @@
     <string name="settings_share_password">Passwort: %s</string>
     <string name="settings_share_step1">Schritt 1: QR-Code scannen, um mit dem Hotspot zu verbinden</string>
     <string name="settings_share_step2">Schritt 2: Diesen QR-Code scannen oder URL öffnen, um die App herunterzuladen</string>
-    <string name="settings_share_permissions_needed">Berechtigungen benötigt: %s. Bitte in den App-Einstellungen erlauben.</string>
+    <string name="settings_share_permissions_needed">Offline teilen braucht die Berechtigung „%s“. Erlaube sie in den App-Einstellungen.</string>
+    <string name="settings_share_permission_nearby">Geräte in der Nähe</string>
+    <string name="settings_share_permission_location">Standort</string>
+    <string name="settings_share_permission_location_precise">Genauer Standort</string>
     <string name="settings_share_open_settings">App-Einstellungen öffnen</string>
     <string name="settings_share_error">Fehler: %s</string>
     <string name="settings_share_server_error">Server-Fehler: %s</string>

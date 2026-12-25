@@ -567,7 +567,10 @@
     <string name="settings_share_password">Password: %s</string>
     <string name="settings_share_step1">Step 1: Scan QR code to connect to the hotspot</string>
     <string name="settings_share_step2">Step 2: Scan this QR code or open the URL to download the app</string>
-    <string name="settings_share_permissions_needed">Permissions needed: %s. Please allow in app settings.</string>
+    <string name="settings_share_permissions_needed">Sharing offline needs the “%s” permission. Allow it in the app settings.</string>
+    <string name="settings_share_permission_nearby">Nearby devices</string>
+    <string name="settings_share_permission_location">Location</string>
+    <string name="settings_share_permission_location_precise">Precise location</string>
     <string name="settings_share_open_settings">Open app settings</string>
     <string name="settings_share_error">Error: %s</string>
     <string name="settings_share_server_error">Server error: %s</string>
