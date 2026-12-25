@@ -115,8 +115,8 @@ makers' apps count them.
   starts at once.
 - The climb list and the logbook keep their place, and your own and community climbs show the same grade
   in the list and on their page.
-- The coach plans no hangs with an injured wrist, and an injury no longer brings one-arm exercises above
-  your level.
+- The coach plans no hangs with an injured wrist or elbow and no pull-ups with an injured elbow, and says
+  so first when you chose finger training. An injury no longer brings one-arm exercises above your level.
 - Finger strength reads the same on every training page, and after a hard day the nutrients add up to the
   energy target.
 - "Share offline" works with many catalogues also on a phone with little memory, where it could end the
@@ -133,6 +133,14 @@ makers' apps count them.
   above all on older phones.
 - Every grade has one colour in the list, on the climb page and in the logbook. A deleted draft leaves "My
   climbs" at once.
+- A board session without a logged climb counts as a climbing day only from 15 minutes on.
+- In a playlist the same climb at two angles counts as two problems, and a send at one angle keeps the
+  other.
+- The climb editor asks before unsaved changes go, and your own draft can be saved as a draft again.
+- With the keyboard open, a search in the training area, the board browser and a spray wall shows its
+  results.
+- An easy set no longer lowers a strength value; every page shows the same number.
+- Timed board sessions are part of the file export and import.
 
 ## Compatibility
 CruxCoach 0.2.6 requires Android 9 or newer, like 0.2.5, and works without Google services. It

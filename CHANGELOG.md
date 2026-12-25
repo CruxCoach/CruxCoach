@@ -423,9 +423,9 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
   Kilter Original 16x12 is no longer pale.
 - Setters without a name are shown by a real short npub instead of "npub:" and a piece of the key, and one
   climb is no longer "1 Climbs".
-- Coach: with an injured wrist it plans no hangs, on two hands or one, and an injury no longer brings
-  one-arm hangs, lock-offs or pull-ups above your level. What you add yourself stays, with a caution or
-  for the healthy side.
+- Coach: with an injured wrist or elbow it plans no hangs, on two hands or one, and with an elbow no
+  pull-ups, lock-offs or campus moves either. An injury no longer brings one-arm hangs, lock-offs or
+  pull-ups above your level. What you add yourself follows the advice shown on the exercise.
 - Coach: when the hangs leave a session, the finger warm-up on the hangboard leaves with them and a
   general warm-up takes its place. Balance exercises are swapped for work on the same joint.
 - Coach: "Why?" says which area already has most of its sets this week. When there is no finger training,
@@ -462,8 +462,8 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
 - Messages to the developers: a tap or Back ends a text selection, a waiting reply says "Sending…", and a
   crash report that could not be sent is offered again.
 - On Android 9 to 12, notifications use the language chosen in the app.
-- In dialogs with a text field the keyboard no longer covers the buttons. Long content scrolls and the
-  buttons stay in sight, also at a large font.
+- In dialogs with a text field the keyboard no longer covers the buttons, also the first time it opens and
+  in date dialogs. Long content scrolls and the buttons stay in sight, also at a large font.
 - At a large font words no longer break in the middle without a hyphen, and labels, numbers and buttons
   are no longer cut off on many pages: settings, climb page, history, logbook overview, map, PaintBox,
   training and more. How long the history is kept follows the app's language; it was always German.
@@ -480,6 +480,31 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
   session recap. Two climbs of 6a could be green and orange, and one log could turn a grade red. The
   colours still follow what you climb, now up to the day before.
 - A draft deleted on its page leaves "My climbs" at once.
+- Coach: when an injury rules out the finger training you chose, the card says so first, also in a lighter
+  week. The reasons no longer say "filled to your time" next to a session that is shorter than you chose.
+- A board session without a logged climb counts as a climbing day from 15 minutes on. Looking at a
+  playlist for two minutes counted in the week strip, the week goal and for the coach. Past days follow
+  the same rule.
+- Board size check: all buttons fit on a 1080x1920 phone with a button bar; "Close" was cut in half. The
+  picture takes the room that is left.
+- Playlists: the same climb at two angles counts as two problems. It was shown as "attempt 1 of 2", and a
+  send at one angle removed the other from the queue.
+- Share offline without its permission names the permission as Android shows it and opens the app
+  settings, instead of a technical name and a bug report button.
+- The year in review card shows the right title at once after the start, not the one of a finished year.
+- The logbook no longer slides down when the year card appears above it after a fresh start.
+- The climb editor asks before unsaved changes go: when you leave an edited climb, open another draft or
+  start a remix. Your own draft opened with "Edit climb" can be saved as a draft again.
+- Connecting a board of another brand asks before it closes an edited climb with unsaved changes. A save
+  that ends after the board changed goes to the board the climb was made for.
+- Timed board sessions are part of the file export and import, together with the logbook. A CSV archive
+  with sessions needs this version or a newer one to be read.
+- What an interrupted catalogue import left in the cache is cleared at the next start; it stayed for good,
+  90 MB on one phone.
+- Exercise search: with the keyboard open the results are in sight. The tab bar and the round buttons make
+  room until it closes, also on the other training pages, in the board browser and on a spray wall's page.
+- An easy set no longer lowers a strength value: a set done with reserve only says "at least this much".
+  The progress page, the exercise list, the climbing profile and the strength values page show one number.
 
 ## [0.2.5] - 2026-11-27
 
