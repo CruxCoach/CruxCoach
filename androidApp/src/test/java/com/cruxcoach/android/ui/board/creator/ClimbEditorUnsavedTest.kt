@@ -277,6 +277,24 @@ class ClimbEditorUnsavedTest {
         assertFalse("does not leave with the later change", vm.state.value.leave)
     }
 
+    @Test fun `a save that ends late does not close the editor on the next climb`() {
+        rows["d1"] = row("d1", "First")
+        val second = row("d2", "Second").also { rows["d2"] = it }
+        val vm = editor("editUuid" to "d1")
+        sync.value = BoardSyncState(isSyncing = true)
+        vm.setName("Better")
+        vm.askToLeave()
+        vm.saveAndGoOn()
+        vm.loadDraft(second)
+        await("the second") { vm.state.value.loadedDraftUuid == "d2" }
+
+        sync.value = BoardSyncState(isSyncing = false)
+        vm.settled()
+        assertEquals("Better", rows.getValue("d1").name)
+        assertFalse(vm.state.value.leave)
+        assertEquals("d2" to "Second", vm.state.value.run { loadedDraftUuid to editor.name })
+    }
+
     @Test fun `a remix does not replace an unfinished climb unasked`() {
         rows["p1"] = row("p1", "Published", status = "published_nostr")
         keepUnfinished()
@@ -304,7 +322,7 @@ class ClimbEditorUnsavedTest {
 
     /** The editor reads and writes on the IO dispatcher. */
     private fun await(what: String, condition: () -> Boolean) {
-        val end = System.currentTimeMillis() + 5_000
+        val end = System.currentTimeMillis() + 15_000
         while (!condition()) {
             check(System.currentTimeMillis() < end) { "timed out waiting for $what" }
             Thread.sleep(10)

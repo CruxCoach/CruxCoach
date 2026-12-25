@@ -803,9 +803,11 @@ class ClimbEditorViewModel @Inject constructor(
     /** Answered with "Save as draft": first the save, then what was asked for. */
     fun saveAndGoOn() {
         val question = _state.value.question ?: return
+        val session = climbSession
         val started = saveAsDraft {
-            // The save can wait minutes for a catalogue; what was changed meanwhile is not in it.
-            if (!_state.value.unsaved) {
+            // The save can wait minutes for a catalogue: what was changed meanwhile is not in it, and the user may
+            // have gone on to another climb.
+            if (session == climbSession && !_state.value.unsaved) {
                 if (question is EditorQuestion.Open) {
                     _state.update { it.copy(infoMessage = appContext.getString(com.cruxcoach.android.R.string.climb_creator_draft_saved)) }
                 }
