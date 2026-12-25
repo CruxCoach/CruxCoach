@@ -9,7 +9,7 @@ import androidx.lifecycle.viewModelScope
 import com.cruxcoach.android.R
 import com.cruxcoach.android.data.CruxCoachCsvArchive
 import com.cruxcoach.android.data.CruxCoachExcelWorkbook
-import com.cruxcoach.android.nostr.NostrSigner
+import com.cruxcoach.android.nostr.NostrIdentity
 import com.cruxcoach.data.CruxCoachBackup
 import com.cruxcoach.data.CruxCoachBackup.Category
 import com.cruxcoach.data.TransactionRunner
@@ -156,7 +156,7 @@ class DataExchangeViewModel @Inject constructor(
      *  different identity: exports silently dropped their authored climbs
      *  and importing their own backup raised a bogus pubkey-mismatch (it
      *  also side-effect-created a fresh local key). */
-    private val nostrSigner: NostrSigner,
+    private val nostrSigner: NostrIdentity,
     private val boardSyncManager: com.cruxcoach.android.data.BoardSyncManager,
     /** Own climbs need the board DB, which a catalogue import holds: they are
      *  written now or staged, the logbook itself never waits. */
