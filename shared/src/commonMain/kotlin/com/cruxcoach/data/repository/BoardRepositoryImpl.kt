@@ -223,30 +223,6 @@ class BoardRepositoryImpl(
         return climb
     }
 
-    override fun getClimbByUuidNormalized(uuid: String, angle: Int): ClimbWithStats? {
-        return q.getClimbByUuidNormalized(angle.toLong(), uuid).executeAsOneOrNull()?.let {
-            mapClimb(
-                it.uuid, it.layout_id, it.setter_username, it.name, it.frames, it.frames_count,
-                it.difficulty_average, it.quality_average, it.ascensionist_count, it.description,
-                it.is_nomatch, it.frames_pace, it.hsm,
-                benchmarkDifficulty = it.benchmark_difficulty ?: 0.0,
-                faUsername = it.fa_username, faAt = it.fa_at,
-                moveCount = it.move_count,
-                origin = it.origin,
-                kilterStatus = it.kilter_status,
-                createdByPubkey = it.created_by_pubkey,
-                source = it.source,
-                syncStatus = it.sync_status,
-                nostrEventId = it.nostr_event_id,
-                boardBrand = it.board_brand,
-                method = it.method,
-            )
-        }
-    }
-
-    override fun findClimbUuidsByNormKeys(normKeys: Collection<String>): List<String> =
-        if (normKeys.isEmpty()) emptyList() else q.findClimbUuidsByNormKeys(normKeys).executeAsList()
-
     override fun searchClimbsSorted(
         angle: Int, layoutId: Int, boardBrand: String, minDifficulty: Double, maxDifficulty: Double, minAscensionists: Int,
         sortField: ClimbSortField, sortDirection: SortDirection, limit: Int, offset: Int,
@@ -387,18 +363,9 @@ class BoardRepositoryImpl(
         return q.climbExistsByUuid(uuid).executeAsOne() > 0
     }
 
-    override fun findClimbCanonicalUuid(uuid: String): String? {
-        // Indexed fast paths first — every spelling the catalogue is known
-        // to store ([ClimbUuid.spellings]), each a PK point-lookup. The
-        // legacy pair (uuid as given + nodash-UPPERCASE) left the
-        // nodash-lowercase and dashed-lowercase rows to the scan below.
-        for (spelling in ClimbUuid.spellings(uuid)) {
-            q.getClimbUuidExact(spelling).executeAsOneOrNull()?.let { return it }
-        }
-        // Last resort: format-blind normalized scan (covers any residual
-        // case/hyphenation mix).
-        return q.findClimbCanonicalUuidNormalized(uuid).executeAsOneOrNull()
-    }
+    override fun findClimbCanonicalUuid(uuid: String): String? =
+        // Every spelling a climb can be stored under, each a point lookup by primary key.
+        ClimbUuid.spellings(uuid).firstNotNullOfOrNull { q.getClimbUuidExact(it).executeAsOneOrNull() }
 
     override fun statExistsByUuid(uuid: String): Boolean {
         return q.statExistsByUuid(uuid).executeAsOne() > 0
@@ -995,14 +962,35 @@ class BoardRepositoryImpl(
     }
 
     override fun setClimbKilterAuthorUuid(uuid: String, authorUuid: String) {
-        q.setClimbKilterAuthorUuid(authorUuid = authorUuid, uuid = uuid)
+        q.transaction {
+            q.setClimbKilterAuthorUuid(authorUuid = authorUuid, uuid = uuid)
+            afterCommit { authorWrites++ }
+        }
     }
+
+    /** The ids of one Kilter author's climbs, as read after [writes] changes of authorship. */
+    private class AuthoredClimbs(val author: String, val writes: Int, val uuids: List<String>)
+
+    @Volatile
+    private var authoredClimbs: AuthoredClimbs? = null
+
+    /** Counts the writes to `kilter_author_uuid`; a catalogue import never sets it. */
+    @Volatile
+    private var authorWrites = 0
 
     override fun getClimbKilterAuthorUuid(uuid: String): String? =
         q.getClimbKilterAuthorUuid(uuid).executeAsOneOrNull()?.kilter_author_uuid
 
-    override fun getOwnAuthoredKilterClimbs(authorUuid: String): List<CommunityClimbRow> =
-        q.getOwnAuthoredKilterClimbs(authorUuid).executeAsList().map { it.toCommunityRow() }
+    override fun getOwnAuthoredKilterClimbs(authorUuid: String): List<CommunityClimbRow> {
+        val writes = authorWrites
+        val known = authoredClimbs?.takeIf { it.author == authorUuid && it.writes == writes }
+            ?: AuthoredClimbs(authorUuid, writes, q.getUuidsOfKilterAuthor(authorUuid).executeAsList())
+                .also { authoredClimbs = it }
+        return known.uuids.chunked(500)
+            .flatMap { q.getOwnAuthoredKilterClimbs(it, authorUuid).executeAsList() }
+            .sortedByDescending { it.created_at.orEmpty() }
+            .map { it.toCommunityRow() }
+    }
 
     override fun getOwnAuthoredClimbRow(uuid: String, authorUuid: String): CommunityClimbRow? =
         q.getOwnAuthoredClimbRow(uuid = uuid, authorUuid = authorUuid)
@@ -1949,6 +1937,7 @@ class BoardRepositoryImpl(
 
     override fun restoreOwnClimb(row: OwnClimbBackupRow): Boolean =
         q.transactionWithResult {
+            if (row.kilterAuthorUuid != null) afterCommit { authorWrites++ }
             q.restoreOwnClimbInsert(
                 uuid = row.uuid,
                 layout_id = row.layoutId,

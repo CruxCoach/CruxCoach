@@ -500,11 +500,17 @@ SELECT kilter_author_uuid FROM climbs WHERE uuid = :uuid LIMIT 1;
 -- All climbs authored by the given Kilter user (the "Meine Climbs" list +
 -- the logbook publish gate). Tombstoned rows are excluded; unlisted rows
 -- are NOT (an own unlisted climb is still the user's work and publishable).
+-- By id, from getUuidsOfKilterAuthor.
 getOwnAuthoredKilterClimbs:
 SELECT * FROM climbs
-WHERE kilter_author_uuid = :authorUuid
-  AND is_deleted = 0
-ORDER BY created_at DESC;
+WHERE uuid IN :uuids
+  AND kilter_author_uuid = :authorUuid
+  AND is_deleted = 0;
+
+-- Reads every climb, as the column has no index: BoardRepositoryImpl asks once
+-- and keeps the ids.
+getUuidsOfKilterAuthor:
+SELECT uuid FROM climbs WHERE kilter_author_uuid = :authorUuid;
 
 -- Single-row variant of the above for the publish path: resolves the row
 -- AND enforces the authorship gate in one indexed lookup. Returns nothing
@@ -974,29 +980,6 @@ WHERE c.board_brand = :boardBrand
   AND hex(c.frames) LIKE :anchor2
 ORDER BY c.is_listed DESC, popularity DESC
 LIMIT 500;
-
--- Defensive fallback for getClimbByUuid: the board DB mixes uuid formats
--- (legacy rows are nodash-UPPERCASE, ~640 new-world rows are dashed-lowercase).
--- A Kilter logbook-imported uuid may not match any stored row by exact case/
--- hyphenation, yet the same climb can exist under a differently-formatted uuid.
--- This normalizes BOTH sides (strip hyphens + lowercase) so the row resolves
--- regardless of format. NOT a primary-key lookup — it is a full scan, so callers
--- must try the indexed getClimbByUuid (exact / lower / upper) first and only
--- fall back here on a miss.
-getClimbByUuidNormalized:
-SELECT c.*, cs.difficulty_average, cs.quality_average, cs.ascensionist_count,
-    cs.benchmark_difficulty, cs.fa_username, cs.fa_at
-FROM climbs c
-LEFT JOIN climb_stats cs ON c.uuid = cs.climb_uuid AND cs.angle = ?
-WHERE lower(replace(c.uuid, '-', '')) = lower(replace(?, '-', ''))
-LIMIT 1;
-
--- The same normalized match for many keys in one scan: the stored uuids whose
--- normalized form (hyphens stripped, lowercased) is in the list. For callers
--- that would otherwise scan once per missed uuid.
-findClimbUuidsByNormKeys:
-SELECT uuid FROM climbs
-WHERE lower(replace(uuid, '-', '')) IN ?;
 
 countLeds:
 SELECT COUNT(*) FROM leds;
@@ -1508,20 +1491,6 @@ SELECT COUNT(*) FROM climbs WHERE uuid = ?;
 -- Indexed exact-uuid fast path for findClimbCanonicalUuid (PK lookup).
 getClimbUuidExact:
 SELECT uuid FROM climbs WHERE uuid = :uuid LIMIT 1;
-
--- Format-blind canonical-uuid resolution: the board DB mixes uuid
--- spellings (legacy curated rows are nodash-UPPERCASE, new-world Kilter
--- API rows dashed-lowercase), so an exact-match existence check on an
--- API uuid can miss a row the DB already has under the other spelling
--- and cause a logical duplicate insert. This normalizes BOTH sides
--- (strip hyphens + lowercase) and returns the CANONICAL stored uuid so
--- callers can address the existing row. Full scan — callers must try
--- the indexed getClimbUuidExact spellings first (see
--- BoardRepositoryImpl.findClimbCanonicalUuid).
-findClimbCanonicalUuidNormalized:
-SELECT uuid FROM climbs
-WHERE lower(replace(uuid, '-', '')) = lower(replace(:uuid, '-', ''))
-LIMIT 1;
 
 statExistsByUuid:
 SELECT COUNT(*) FROM climb_stats WHERE climb_uuid = ?;
@@ -2235,9 +2204,13 @@ LIMIT 25;
 -- included so pre-key-init drafts (legacy data, signer not yet ready
 -- when the row was first written) remain visible to the first identity
 -- that opens the editor.
+--
+-- The local climbs come first, by id: SQLite used to walk every climb of the
+-- board through the brand index for them, 7 s on a slow phone. The inner query
+-- reads idx_climbs_source alone, whatever the statistics say.
 getDraftClimbs:
 SELECT * FROM climbs
-WHERE source = 'local'
+WHERE rowid IN (SELECT rowid FROM climbs WHERE source = 'local')
   AND sync_status IN ('draft', 'failed')
   -- Board-isolation: only the active board's drafts. Without this the
   -- drawer leaks every board's drafts into whatever board is open (e.g.
@@ -2246,7 +2219,9 @@ WHERE source = 'local'
   -- userPreferences. Unlike `created_by_pubkey` there is no NULL/legacy
   -- short-circuit: the column is NOT NULL DEFAULT 'kilter', so pre-split
   -- rows already carry 'kilter' and match when Kilter is active.
-  AND board_brand = :boardBrand
+  --
+  -- The plus keeps SQLite off the brand index, see above.
+  AND +board_brand = :boardBrand
   AND (
     -- Identity-isolation: a draft's `created_by_pubkey` must match the
     -- caller's pubkey, OR be NULL (legacy / pre-signer-init data).

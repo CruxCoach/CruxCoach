@@ -23,6 +23,8 @@ import com.cruxcoach.android.data.RestTimerState
 import com.cruxcoach.android.data.SessionQueueManager
 import com.cruxcoach.android.data.SessionQueueState
 import com.cruxcoach.android.data.UserPreferences
+import com.cruxcoach.android.nostr.NostrSigner
+import com.cruxcoach.android.ui.navigation.ClimbNavigationState
 import com.cruxcoach.data.repository.BoardPlacement
 import com.cruxcoach.data.repository.BoardRepository
 import com.cruxcoach.data.repository.BoardSize
@@ -62,6 +64,9 @@ abstract class BoardClimbDetailTestBase {
     protected val cruxRelayManager = mockk<CruxRelayManager>(relaxed = true)
     protected val bleShareManager = mockk<BleShareManager>(relaxed = true)
     protected val climbAdvertiser = mockk<ClimbBleAdvertiser>(relaxed = true) { every { getActiveClimb() } returns null }
+
+    protected open val climbNavState = mockk<ClimbNavigationState>(relaxed = true)
+    protected val nostrSigner = mockk<NostrSigner>(relaxed = true)
 
     protected val climbUuid = "11111111-aaaa-bbbb-cccc-000000000002"
     protected val otherUuid = "11111111-aaaa-bbbb-cccc-000000000003"
@@ -172,11 +177,11 @@ abstract class BoardClimbDetailTestBase {
         cruxRelayManager = cruxRelayManager,
         bleShareManager = bleShareManager,
         kilterSyncEngine = mockk(relaxed = true),
-        nostrSigner = mockk(relaxed = true),
+        nostrSigner = nostrSigner,
         nostrProfileManager = mockk(relaxed = true),
         communityClimbDeleter = mockk(relaxed = true),
         ownClimbPublisher = mockk(relaxed = true),
-        climbNavState = mockk(relaxed = true),
+        climbNavState = climbNavState,
         ledAnimationEngine = mockk(relaxed = true),
         ledEffectsController = mockk(relaxed = true),
         playbackCoordinator = mockk(relaxed = true),
