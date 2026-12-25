@@ -25,6 +25,7 @@ import io.mockk.every
 import io.mockk.mockk
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -63,6 +64,11 @@ class ClimbEditorUnsavedTest {
 
     /** The board database: climbs by uuid. */
     private val rows = ConcurrentHashMap<String, CommunityClimbRow>()
+    /** Brand and layout of every write. */
+    private val writtenTo = CopyOnWriteArrayList<Pair<String?, Long>>()
+    /** The active board, which the user can change while an editor is open. */
+    private val activeBrand = MutableStateFlow("moonboard")
+    private val activeLayout = MutableStateFlow(2)
     private val boards = mockk<BoardRepository> {
         every { getMyClimbs(OWN) } answers { rows.values.toList() }
         every { getCommunityClimbs() } returns emptyList()
@@ -71,14 +77,15 @@ class ClimbEditorUnsavedTest {
         every { getKilterPublishState(any()) } returns null
         every { insertLocalDraft(any(), any(), any(), any(), any(), any()) } answers {
             val draft = firstArg<LocalClimbDraft>()
+            writtenTo += arg<String?>(5) to secondArg<Long>()
             rows[draft.uuid] = row(draft.uuid, draft.name, frames = draft.framesText)
         }
     }
     private val preferences = mockk<UserPreferences> {
         every { boardProductSizeId } returns flowOf(1)
-        every { boardLayoutId } returns flowOf(2)
+        every { boardLayoutId } returns activeLayout
         every { boardAngle } returns flowOf(40)
-        every { boardBrand } returns flowOf("moonboard")
+        every { boardBrand } returns activeBrand
         every { ledHoldColors } returns flowOf(LedHoldColors())
         every { autoNoteEnabled } returns flowOf(false)
     }
@@ -86,7 +93,7 @@ class ClimbEditorUnsavedTest {
     private val syncManager = mockk<BoardSyncManager> { every { state } returns sync }
     private val navigation = ClimbNavigationState()
     private val repository = ClimbCreatorRepository(
-        boardRepository = boards, publisher = mockk(), userPreferences = preferences, nostrSigner = identity,
+        boardRepository = boards, publisher = mockk(), nostrSigner = identity,
         nostrProfileManager = mockk { every { getProfileFromCache(any()) } returns null }, boardSyncManager = syncManager,
     )
 
@@ -293,6 +300,58 @@ class ClimbEditorUnsavedTest {
         assertEquals("Better", rows.getValue("d1").name)
         assertFalse(vm.state.value.leave)
         assertEquals("d2" to "Second", vm.state.value.run { loadedDraftUuid to editor.name })
+    }
+
+    @Test fun `another board waits until the edited climb is saved, and the save goes to its own board`() {
+        rows["d1"] = row("d1", "Draft")
+        val vm = editor("editUuid" to "d1")
+        assertFalse("nothing changed, nothing to wait for", vm.state.value.holdsBoard)
+        vm.askToChangeBoard()
+        assertNull(vm.state.value.question)
+
+        vm.setName("Better")
+        assertTrue(vm.state.value.holdsBoard)
+        vm.askToChangeBoard()
+        vm.cancelQuestion()
+        assertEquals("Better", vm.state.value.editor.name)
+        assertTrue("cancelled, so the board stays", vm.state.value.holdsBoard)
+
+        sync.value = BoardSyncState(isSyncing = true)
+        vm.askToChangeBoard()
+        vm.saveAndGoOn()
+        assertTrue("not before it is stored", vm.state.value.holdsBoard)
+        // Changed all the same, somewhere else in the app.
+        activeBrand.value = "kilter"
+        activeLayout.value = 1
+        sync.value = BoardSyncState(isSyncing = false)
+        vm.settled()
+
+        assertFalse(vm.state.value.holdsBoard)
+        assertEquals("Better", rows.getValue("d1").name)
+        assertEquals(listOf("moonboard" to 2L), writtenTo.toList())
+    }
+
+    @Test fun `given up for another board, the climb is what it was`() {
+        rows["p1"] = row("p1", "Published", status = "published_nostr")
+        val vm = editor("editUuid" to "p1")
+        vm.setName("Other")
+        vm.askToChangeBoard()
+        vm.discardAndGoOn()
+        vm.settled()
+        assertFalse(vm.state.value.holdsBoard)
+        assertFalse(vm.state.value.leave)
+        assertEquals("Published", vm.state.value.editor.name)
+        assertTrue(writtenTo.isEmpty())
+    }
+
+    @Test fun `a new climb is saved to the board it was started on and does not hold it`() {
+        val vm = startedEditor()
+        assertFalse("autosaved for its board", vm.state.value.holdsBoard)
+        activeBrand.value = "kilter"
+        activeLayout.value = 1
+        assertTrue(vm.saveAsDraft {})
+        vm.settled()
+        assertEquals(listOf("moonboard" to 2L), writtenTo.toList())
     }
 
     @Test fun `a remix does not replace an unfinished climb unasked`() {

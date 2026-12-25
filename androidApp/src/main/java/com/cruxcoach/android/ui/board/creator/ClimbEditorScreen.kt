@@ -148,9 +148,12 @@ fun ClimbEditorScreen(
         BleConnectionSheet(
             onDismiss = { showBleSheet = false },
             onBoardMismatchExit = onNavigateToBoardBrowser,
+            holdsBoard = state.holdsBoard,
+            onBoardChangeHeld = viewModel::askToChangeBoard,
         )
     }
-    if (editorMismatch != null && !mismatchDismissed && !showMismatchPicker) {
+    // While the sheet is open it asks itself.
+    if (editorMismatch != null && !mismatchDismissed && !showMismatchPicker && !showBleSheet) {
         AlertDialog(
             onDismissRequest = { mismatchDismissed = true },
             title = { Text(stringResource(R.string.board_mismatch_title)) },
@@ -177,7 +180,8 @@ fun ClimbEditorScreen(
     }
     if (showMismatchPicker) {
         editorMismatch?.let { mismatch ->
-            BoardPickerDialog(
+            if (state.holdsBoard) LaunchedEffect(Unit) { viewModel.askToChangeBoard() }
+            else BoardPickerDialog(
                 onDismiss = {
                     showMismatchPicker = false
                     onNavigateToBoardBrowser()
@@ -640,7 +644,16 @@ fun ClimbEditorScreen(
             busy = state.isSavingDraft || state.isPublishing,
             onSave = viewModel::saveAndGoOn,
             onDiscard = viewModel::discardAndGoOn,
-            onKeep = viewModel::cancelQuestion,
+            onKeep = {
+                if (question == EditorQuestion.ChangeBoard) {
+                    // The board stays as it is; asked again at the next connection.
+                    bleConnViewModel.dismissConnectionMismatchPrompt()
+                    showBleSheet = false
+                    showMismatchPicker = false
+                    mismatchDismissed = true
+                }
+                viewModel.cancelQuestion()
+            },
         )
     }
 
@@ -654,7 +667,8 @@ fun ClimbEditorScreen(
     }
 }
 
-/** Before unsaved changes are dropped by leaving, or replaced by another climb. [savesDraft]: not for a published climb. */
+/** Before unsaved changes are dropped by leaving or by another board, or replaced by another climb. [savesDraft]: not
+ *  for a published climb. */
 @Composable
 internal fun UnsavedChangesDialog(
     question: EditorQuestion,
@@ -665,7 +679,7 @@ internal fun UnsavedChangesDialog(
     onDiscard: () -> Unit,
     onKeep: () -> Unit,
 ) {
-    val leaving = question == EditorQuestion.Leave
+    val opening = question is EditorQuestion.Open
     AlertDialog(
         onDismissRequest = onKeep,
         title = {
@@ -673,15 +687,23 @@ internal fun UnsavedChangesDialog(
                 stringResource(
                     when {
                         !savesDraft -> R.string.climb_creator_unsaved_discard_title
-                        leaving -> R.string.climb_creator_unsaved_leave_title
-                        else -> R.string.climb_creator_unsaved_replace_title
+                        opening -> R.string.climb_creator_unsaved_replace_title
+                        else -> R.string.climb_creator_unsaved_leave_title
                     }
                 )
             )
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(if (leaving || !savesDraft) R.string.climb_creator_unsaved_leave_text else R.string.climb_creator_unsaved_replace_text))
+                Text(
+                    stringResource(
+                        when {
+                            question == EditorQuestion.ChangeBoard -> R.string.climb_creator_unsaved_board_text
+                            opening && savesDraft -> R.string.climb_creator_unsaved_replace_text
+                            else -> R.string.climb_creator_unsaved_leave_text
+                        }
+                    )
+                )
                 if (savesDraft && issues.isNotEmpty()) {
                     Text(stringResource(R.string.climb_creator_unsaved_not_yet))
                     ValidationStatus(issues)
@@ -691,7 +713,7 @@ internal fun UnsavedChangesDialog(
         confirmButton = {
             if (savesDraft) {
                 TextButton(onClick = onSave, enabled = issues.isEmpty() && !busy, modifier = Modifier.testTag("climb_creator_unsaved_save")) {
-                    Text(stringResource(if (leaving) R.string.action_save else R.string.climb_creator_save_draft))
+                    Text(stringResource(if (opening) R.string.climb_creator_save_draft else R.string.action_save))
                 }
             } else {
                 TextButton(onClick = onDiscard, modifier = Modifier.testTag("climb_creator_unsaved_discard")) {
@@ -702,7 +724,7 @@ internal fun UnsavedChangesDialog(
         // No row of their own: the dialog wraps the buttons one by one, so none breaks at a large font.
         dismissButton = {
             TextButton(onClick = onKeep, modifier = Modifier.testTag("climb_creator_unsaved_keep")) {
-                Text(stringResource(if (leaving) R.string.climb_creator_dup_continue else R.string.action_cancel))
+                Text(stringResource(if (question == EditorQuestion.Leave) R.string.climb_creator_dup_continue else R.string.action_cancel))
             }
             if (savesDraft) {
                 TextButton(onClick = onDiscard, modifier = Modifier.testTag("climb_creator_unsaved_discard")) {

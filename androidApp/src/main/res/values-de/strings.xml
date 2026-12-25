@@ -38,6 +38,7 @@
     <string name="climb_creator_unsaved_leave_title">Änderungen speichern?</string>
     <string name="climb_creator_unsaved_discard_title">Änderungen verwerfen?</string>
     <string name="climb_creator_unsaved_leave_text">Deine Änderungen sind noch nicht gespeichert.</string>
+    <string name="climb_creator_unsaved_board_text">Ein Boardwechsel schließt den Editor, und deine Änderungen sind noch nicht gespeichert.</string>
     <string name="climb_creator_unsaved_replace_title">Climb im Editor speichern?</string>
     <string name="climb_creator_unsaved_replace_text">Er ist noch nicht gespeichert und würde ersetzt.</string>
     <string name="climb_creator_unsaved_not_yet">Speichern geht noch nicht:</string>

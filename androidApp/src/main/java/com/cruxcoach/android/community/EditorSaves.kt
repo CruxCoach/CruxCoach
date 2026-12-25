@@ -49,14 +49,17 @@ class EditorSaves internal constructor(
     private val slot = Mutex()
     private val lastWritten = HashMap<String, ClimbEditorState>()
 
-    /** Writes the draft and returns its uuid; [draftUuid] is the draft it replaces, null for a new one. */
-    suspend fun saveDraft(state: ClimbEditorState, draftUuid: String?, autosaveKey: String): String {
+    /** Writes the draft and returns its uuid; [draftUuid] is the draft it replaces, null for a new one.
+     *  [layoutId] is the board the editor opened on, whichever is active by now. */
+    suspend fun saveDraft(state: ClimbEditorState, layoutId: Long, draftUuid: String?, autosaveKey: String): String {
         val uuid = draftUuid ?: repository.newDraftUuid()
-        return toTheEnd(Waiting(state, uuid), autosaveKey) { repository.saveDraft(state, uuid) }
+        return toTheEnd(Waiting(state, uuid), autosaveKey) { repository.saveDraft(state, layoutId, uuid) }
     }
 
     suspend fun publish(
         state: ClimbEditorState,
+        layoutId: Long,
+        productSizeId: Int?,
         sizeLabel: String,
         existingUuid: String?,
         autoNote: CommunityClimbPublisher.AutoNoteSpec?,
@@ -65,7 +68,7 @@ class EditorSaves internal constructor(
         val uuid = existingUuid ?: repository.newDraftUuid()
         return toTheEnd(Waiting(state, uuid), autosaveKey) {
             try {
-                repository.saveAndPublish(state, sizeLabel, existingUuid, autoNote, newUuid = uuid)
+                repository.saveAndPublish(state, layoutId, productSizeId, sizeLabel, existingUuid, autoNote, newUuid = uuid)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

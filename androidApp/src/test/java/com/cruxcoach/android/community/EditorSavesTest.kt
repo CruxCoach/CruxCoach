@@ -3,12 +3,13 @@ package com.cruxcoach.android.community
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.cruxcoach.android.data.BoardSyncManager
 import com.cruxcoach.android.data.BoardSyncState
-import com.cruxcoach.android.data.UserPreferences
 import com.cruxcoach.android.ui.navigation.ClimbNavigationState
 import com.cruxcoach.data.repository.BoardRepository
 import com.cruxcoach.data.repository.LocalClimbDraft
+import com.cruxcoach.domain.board.BoardBrand
 import com.cruxcoach.domain.community.ClimbEditorState
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import java.io.File
@@ -40,7 +41,6 @@ class EditorSavesTest {
         }
     }
     private val sync = MutableStateFlow(BoardSyncState(isSyncing = true))
-    private val layout = MutableStateFlow(10)
     private val publisher = mockk<CommunityClimbPublisher>()
     private val navigation = ClimbNavigationState()
     private var retries = 0
@@ -57,7 +57,6 @@ class EditorSavesTest {
         repository = ClimbCreatorRepository(
             boardRepository = boards,
             publisher = publisher,
-            userPreferences = mockk<UserPreferences> { every { boardLayoutId } returns layout },
             nostrSigner = mockk { every { getPublicKeyHex() } returns "ab".repeat(32) },
             nostrProfileManager = mockk { every { getProfileFromCache(any()) } returns null },
             boardSyncManager = mockk<BoardSyncManager> { every { state } returns sync },
@@ -74,32 +73,31 @@ class EditorSavesTest {
         autosave.save(SLOT, climb)
         val saves = saves(autosave)
 
-        val editor = launch { saves.saveDraft(climb, null, SLOT) }
+        val editor = launch { saves.saveDraft(climb, LAYOUT, null, SLOT) }
         testScheduler.runCurrent()
         editor.cancel()
         testScheduler.runCurrent()
         assertTrue("waits for the catalogue", written.isEmpty())
         assertNotNull("a killed app still has the climb", autosave.load(SLOT))
 
-        layout.value = 1 // another board picked meanwhile
         sync.value = BoardSyncState(isSyncing = false)
         testScheduler.runCurrent()
 
-        assertEquals(listOf("Saved in time" to 10L), written.map { it.first.name to it.second })
+        assertEquals(listOf("Saved in time" to LAYOUT), written.map { it.first.name to it.second })
         assertNull("the draft is saved, nothing to recover", autosave.load(SLOT))
         assertTrue("the browser reads its list again", navigation.creatorDataChanged)
     }
 
     @Test fun `an editor opened again meanwhile goes on with the same draft`() = runTest {
         val saves = saves(autosave())
-        val editor = launch { saves.saveDraft(climb, null, SLOT) }
+        val editor = launch { saves.saveDraft(climb, LAYOUT, null, SLOT) }
         testScheduler.runCurrent()
         editor.cancel()
 
         val uuid = saves.uuidOfWaiting(climb.copy(activeBrush = null), SLOT)
         assertNotNull(uuid)
         assertNull("another climb", saves.uuidOfWaiting(climb.copy(name = "Other"), SLOT))
-        launch { saves.saveDraft(climb.copy(description = "better"), uuid, SLOT) }
+        launch { saves.saveDraft(climb.copy(description = "better"), LAYOUT, uuid, SLOT) }
         testScheduler.runCurrent()
         sync.value = BoardSyncState(isSyncing = false)
         testScheduler.runCurrent()
@@ -111,11 +109,11 @@ class EditorSavesTest {
 
     @Test fun `a publish goes on after the editor closed and is retried when no relay took it`() = runTest {
         coEvery {
-            publisher.publish(any(), any(), any(), any(), any(), any(), any())
+            publisher.publish(any(), any(), any(), any(), any(), any(), any(), any())
         } throws IllegalStateException("no relay")
         val saves = saves(autosave())
 
-        val editor = launch { runCatching { saves.publish(climb, "12x12", null, null, SLOT) } }
+        val editor = launch { runCatching { saves.publish(climb, LAYOUT, SIZE, "12x12", null, null, SLOT) } }
         testScheduler.runCurrent()
         editor.cancel()
         sync.value = BoardSyncState(isSyncing = false)
@@ -125,10 +123,28 @@ class EditorSavesTest {
         assertEquals(1, retries)
     }
 
+    /** The active board can change while the write waits; nothing here reads it. */
+    @Test fun `a publish goes out for the board the editor opened on`() = runTest {
+        coEvery {
+            publisher.publish(any(), any(), any(), any(), any(), any(), any(), any())
+        } returns CommunityClimbPublisher.Result(nostrEventId = "event", nudgeToConnectKilter = false)
+
+        val editor = launch { saves(autosave()).publish(climb, LAYOUT, SIZE, "12x12", null, null, SLOT) }
+        testScheduler.runCurrent()
+        sync.value = BoardSyncState(isSyncing = false)
+        testScheduler.runCurrent()
+        editor.join()
+
+        assertEquals(listOf(LAYOUT), written.map { it.second })
+        coVerify(exactly = 1) {
+            publisher.publish(any(), LAYOUT, BoardBrand.TENSION, climb, any(), any(), any(), productSizeId = SIZE)
+        }
+    }
+
     @Test fun `a publish says when the climb could not even be stored`() = runTest {
         sync.value = BoardSyncState(isSyncing = false)
         every { boards.insertLocalDraft(any(), any(), any(), any(), any(), any()) } throws IllegalStateException("disk full")
-        val failure = runCatching { saves(autosave()).publish(climb, "12x12", null, null, SLOT) }.exceptionOrNull()
+        val failure = runCatching { saves(autosave()).publish(climb, LAYOUT, SIZE, "12x12", null, null, SLOT) }.exceptionOrNull()
         assertTrue("$failure", failure is ClimbCreatorRepository.NotStoredException)
     }
 
@@ -138,7 +154,7 @@ class EditorSavesTest {
         val newer = climb.copy(name = "Newer")
         autosave.save(SLOT, newer)
 
-        saves(autosave).saveDraft(climb, null, SLOT)
+        saves(autosave).saveDraft(climb, LAYOUT, null, SLOT)
 
         assertEquals("Newer", autosave.load(SLOT)?.state?.name)
     }
@@ -152,11 +168,15 @@ class EditorSavesTest {
         testScheduler.runCurrent()
         assertEquals("Saved in time", autosave.load(SLOT)?.state?.name)
 
-        saves.saveDraft(climb, null, SLOT)
+        saves.saveDraft(climb, LAYOUT, null, SLOT)
         saves.autosaveOnClose(climb, SLOT)
         testScheduler.runCurrent()
         assertNull(autosave.load(SLOT))
     }
 
-    private companion object { const val SLOT = "tension_10_6" }
+    private companion object {
+        const val SLOT = "tension_10_6"
+        const val LAYOUT = 10L
+        const val SIZE = 6
+    }
 }
