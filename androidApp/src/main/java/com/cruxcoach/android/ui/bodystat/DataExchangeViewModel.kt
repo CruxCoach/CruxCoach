@@ -463,6 +463,9 @@ class DataExchangeViewModel @Inject constructor(
                         )
                     }
                 } else com.cruxcoach.android.data.PendingImports.OwnClimbsOutcome()
+                if (result.boardAscents + result.boardBids > 0) {
+                    withContext(Dispatchers.IO) { pendingImports.linkImportedLogs() }
+                }
 
                 val parts = mutableListOf<String>()
                 if (result.profileImported) parts.add(context.getString(R.string.import_result_profile))
