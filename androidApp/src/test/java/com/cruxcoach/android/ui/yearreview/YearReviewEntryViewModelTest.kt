@@ -116,6 +116,23 @@ class YearReviewEntryViewModelTest {
     }
 
     @Test
+    fun theLastAnswerIsReadBeforeTheCardIsOnScreen() {
+        // The remembered year, the years closed with the X, and the card a list may count on without any check.
+        val cases = listOf<Triple<Int?, Set<Int>, Int?>>(
+            Triple(2026, emptySet(), 2026), Triple(2026, setOf(2026), null), Triple(2025, emptySet(), null), Triple(null, emptySet(), null),
+        )
+        for ((remembered, closed, card) in cases) {
+            cardYear.value = remembered
+            every { preferences.yearReviewHiddenYears } returns MutableStateFlow(closed)
+            val viewModel = YearReviewEntryViewModel(source, preferences).also { built += it }
+            await { viewModel.state.value.cardKnown }
+            assertEquals("$remembered, closed $closed", card, viewModel.state.value.cardYear)
+            assertEquals(card != null, viewModel.state.value.cardSoFar)
+        }
+        coVerify(exactly = 0) { source.load() }
+    }
+
+    @Test
     fun theStatisticsReadAgainWhenTheyOpenAfterANewSession() {
         today = LocalDate(2026, 6, 10)
         input = days(2025, 10) + days(2026, 2)

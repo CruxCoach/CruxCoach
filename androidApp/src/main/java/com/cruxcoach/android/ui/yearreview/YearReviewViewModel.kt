@@ -125,6 +125,8 @@ class YearReviewEntryViewModel @Inject constructor(
         val years: List<Int> = emptyList(),
         /** The year the card invites to, when it should show now. */
         val cardYear: Int? = null,
+        /** The last answer to whether the card shows has been read: what stands below it may be shown. */
+        val cardKnown: Boolean = false,
         val selectedYear: Int? = null,
         val selected: YearReview? = null,
         /**
@@ -139,6 +141,21 @@ class YearReviewEntryViewModel @Inject constructor(
 
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
+
+    /**
+     * The last answer, read as soon as the screen is there and not only once it is fully open. The new one takes
+     * seconds, and a card that comes then pushes what is below it down, under a finger.
+     */
+    private val remembered = viewModelScope.launch {
+        val today = source.today()
+        val year = YearReviewWindow.invitedYear(today)
+        val shows = year != null && userPreferences.yearReviewCardYear.first() == year &&
+            year !in userPreferences.yearReviewHiddenYears.first()
+        _state.update {
+            // With its day: without it the card would first call a running year finished. Not over a new answer.
+            if (shows && it.today == null) it.copy(today = today, cardYear = year, cardKnown = true) else it.copy(cardKnown = true)
+        }
+    }
 
     private var input: YearReviewComputer.Input? = null
     /** [YearReviewSource.writes] when [input] was read: another count means the logbook changed since. */
@@ -160,6 +177,7 @@ class YearReviewEntryViewModel @Inject constructor(
         if (cardStarted) return
         cardStarted = true
         viewModelScope.launch {
+            remembered.join()
             combine(userPreferences.yearReviewHiddenYears, cardCheck) { hidden, _ -> hidden }.collect { hidden ->
                 val today = source.today()
                 val year = YearReviewWindow.invitedYear(today)
@@ -169,15 +187,7 @@ class YearReviewEntryViewModel @Inject constructor(
                         _state.update { it.copy(cardYear = null) }
                         if (statsStarted && newDay) load()
                     }
-                    newDay || changed() -> {
-                        // The last answer at once. The new one takes seconds, and a card that comes then pushes
-                        // what is below it down, under a finger.
-                        if (_state.value.today == null && userPreferences.yearReviewCardYear.first() == year) {
-                            // With its day: without it the card would first call a running year finished.
-                            _state.update { it.copy(today = today, cardYear = year) }
-                        }
-                        load()
-                    }
+                    newDay || changed() -> load()
                 }
             }
         }
