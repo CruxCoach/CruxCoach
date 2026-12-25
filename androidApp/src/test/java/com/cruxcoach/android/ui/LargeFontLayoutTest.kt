@@ -18,6 +18,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.unit.Dp
@@ -177,6 +178,14 @@ class LargeFontLayoutTest {
         assertTrue(top(label) >= top(amount) && top(label) + label.size.height <= top(amount) + amount.size.height)
         val message = top(text("Optional, verschlüsselt").fetchSemanticsNode()) - top(field("Nachricht"))
         assertTrue("$message", message >= 56f)
+
+        // An amount of money never stands without its unit.
+        compose.onNodeWithText("Eigener Betrag").performTextInput("21000")
+        text("sats").performScrollTo().assertIsDisplayed()
+        assertEquals(listOf("sats"), text("sats").lines())
+        assertWholeWords(text("sats"))
+        val filled = field("Eigener Betrag")
+        assertTrue("${end("sats")}", end("sats") <= filled.positionInRoot.x + filled.size.width)
     }
 
     @Test fun `a hold role and its LED colour both stay whole`() {

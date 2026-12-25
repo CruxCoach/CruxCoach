@@ -99,6 +99,7 @@ internal fun ZapAmountDialog(
                         }
                     },
                     label = { Text(stringResource(R.string.payment_custom_amount)) },
+                    suffix = { Text("sats") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     enabled = !isSending,
