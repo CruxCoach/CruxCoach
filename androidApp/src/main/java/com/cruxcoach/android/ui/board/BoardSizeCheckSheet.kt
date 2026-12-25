@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -55,6 +56,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -177,12 +179,7 @@ internal fun BoardSizeCheckContent(
     onTest: (Int) -> Unit,
     onClose: () -> Unit,
 ) {
-    Column(
-        Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp).padding(bottom = 24.dp)
-            .testTag("board_size_check_sheet"),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    PictureFitsColumn(spacing = 12.dp) {
         // How the check works sits at the title's info icon (design.md): the sheet itself only
         // shows the size, its holds and the question.
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -260,8 +257,11 @@ internal fun BoardSizeCheckContent(
                                 modifier = Modifier.testTag("board_size_check_no"),
                             ) { Text(stringResource(R.string.board_size_check_no)) }
                         }
-                        RelightButton(state.sends, enabled = ready && !state.busy, onLight = onLight)
-                        if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                        Box {
+                            RelightButton(state.sends, enabled = ready && !state.busy, onLight = onLight)
+                            // On the button's lower edge: a line of its own would move the picture for a moment.
+                            if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.BottomCenter))
+                        }
                     }
                     state.sendFailed || state.replaced -> {
                         if (state.sendFailed) {
@@ -356,6 +356,48 @@ internal fun BoardSizeCheckContent(
         }
     }
 }
+
+/**
+ * The sheet's scrolling column. Its picture ([PICTURE]) gets the height that the rest leaves free, so the
+ * question and every button are on the screen at once. Below [MIN_PICTURE], which grows with the font,
+ * it shrinks no further: there the column scrolls.
+ */
+@Composable
+private fun PictureFitsColumn(spacing: Dp, content: @Composable () -> Unit) {
+    // The height between the drag handle and the navigation bar: inside the scroll it is unknown.
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val visible = constraints.maxHeight
+        Layout(
+            content,
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp).padding(bottom = SHEET_BOTTOM_PADDING)
+                .testTag("board_size_check_sheet"),
+        ) { measurables, constraints ->
+            val gap = spacing.roundToPx()
+            val loose = constraints.copy(minWidth = 0, minHeight = 0, maxHeight = Constraints.Infinity)
+            val rest = measurables.map { if (it.layoutId == PICTURE) null else it.measure(loose) }
+            val gaps = gap * (measurables.size - 1).coerceAtLeast(0)
+            val pictureHeight = if (visible == Constraints.Infinity) visible else {
+                (visible - SHEET_BOTTOM_PADDING.roundToPx() - gaps - rest.sumOf { it?.height ?: 0 })
+                    .coerceAtLeast((MIN_PICTURE * fontScale).roundToPx())
+            }
+            val placeables = rest.mapIndexed { i, placeable ->
+                placeable ?: measurables[i].measure(loose.copy(maxHeight = pictureHeight))
+            }
+            layout(constraints.maxWidth, placeables.sumOf { it.height } + gaps) {
+                var y = 0
+                placeables.forEach { placeable ->
+                    placeable.placeRelative(0, y)
+                    y += placeable.height + gap
+                }
+            }
+        }
+    }
+}
+
+private const val PICTURE = "picture"
+private val MIN_PICTURE = 160.dp
+private val SHEET_BOTTOM_PADDING = 24.dp
 
 /**
  * "Light them again" while the holds are lit. Lit again they look the same, so for a moment after the
@@ -486,7 +528,7 @@ private fun SizeOption(
     }
 }
 
-/** The board picture of [boardSize] with the holds that should light up ringed. */
+/** The board picture of [boardSize] with the holds that should light up ringed, for a [PictureFitsColumn]. */
 @Composable
 private fun BoardSizeCheckImage(
     brand: BoardBrand,
@@ -498,14 +540,13 @@ private fun BoardSizeCheckImage(
     val width = (boardSize.edgeRight - boardSize.edgeLeft).toFloat().coerceAtLeast(1f)
     val height = (boardSize.edgeTop - boardSize.edgeBottom).toFloat().coerceAtLeast(1f)
     val description = stringResource(R.string.board_size_check_image_cd, boardSizeCheckLabel(brand, boardSize))
-    // At most a little under half the screen: on a small phone a tall board would push the
-    // question and its answers below the fold.
+    // At most a little under half the screen, and no more than the sheet has left for it.
     val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.45f).dp
     Box(
-        Modifier.fillMaxWidth()
+        Modifier.layoutId(PICTURE).fillMaxWidth()
             .layout { measurable, constraints ->
                 val w = constraints.maxWidth
-                val h = minOf((w * height / width).roundToInt(), maxHeight.roundToPx())
+                val h = minOf((w * height / width).roundToInt(), maxHeight.roundToPx(), constraints.maxHeight)
                 val placeable = measurable.measure(Constraints.fixed(w, h))
                 layout(w, h) { placeable.place(0, 0) }
             }
