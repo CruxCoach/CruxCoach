@@ -383,6 +383,35 @@ class PlaylistPlaybackCoordinatorTest {
         assertNull("single climb has no attempt chip", awaitState { it.currentIndex == 3 }.attemptInfo)
     }
 
+    @Test
+    fun `the same climb at another angle is no further attempt`() {
+        queueManager.loadPlaylist(
+            "Playlist",
+            listOf(QueueItem("a", 25), QueueItem("a", 40), QueueItem("a", 40)),
+        )
+        assertNull(awaitState { it.currentIndex == 0 }.attemptInfo)
+        queueManager.nextClimb()
+        assertEquals(1 to 2, awaitState { it.currentIndex == 1 }.attemptInfo)
+        queueManager.nextClimb()
+        assertEquals(2 to 2, awaitState { it.currentIndex == 2 }.attemptInfo)
+    }
+
+    @Test
+    fun `a send drops the further attempts, but not the climb at another angle`() {
+        every { bleShareManager.uiState } returns MutableStateFlow(
+            mockk(relaxed = true) { every { sharingEnabled } returns false }
+        )
+        val steeper = QueueItem("a", 40)
+        coordinator.play("Training", listOf(QueueItem("a", 25), QueueItem("a", 25), steeper, QueueItem("b", 40)))
+        awaitState { it.isActive && it.queue.size == 4 }
+
+        coordinator.onClimbLogged(isSend = true)
+
+        val left = awaitState { it.queue.size != 4 }
+        assertEquals(listOf("a" to 25, "a" to 40, "b" to 40), left.queue.map { it.climbUuid to it.angle })
+        assertEquals(0, left.currentIndex)
+    }
+
     // ── Remote transport control (participant → host) ──────────────────────
 
     /**
