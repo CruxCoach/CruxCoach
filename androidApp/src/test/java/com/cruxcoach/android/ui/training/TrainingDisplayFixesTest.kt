@@ -30,7 +30,10 @@ import com.cruxcoach.android.ui.training.exercises.ExerciseDetailScreen
 import com.cruxcoach.android.ui.training.exercises.ExerciseDetailViewModel
 import com.cruxcoach.android.ui.training.player.PlayerPhase
 import com.cruxcoach.android.ui.training.player.WorkoutPlayerViewModel
+import com.cruxcoach.android.ui.training.stats.ClimberProfileScreen
+import com.cruxcoach.android.ui.training.stats.ClimberProfileViewModel
 import com.cruxcoach.android.ui.training.stats.StatsHubViewModel
+import com.cruxcoach.android.ui.training.stats.fontLabel
 import com.cruxcoach.android.ui.training.today.TodayScreen
 import com.cruxcoach.android.ui.training.today.TodayViewModel
 import com.cruxcoach.android.ui.training.workout.WorkoutSummaryScreen
@@ -138,6 +141,16 @@ class TrainingDisplayFixesTest : AthleteScreenTest() {
         assertEquals(profile, assertNotNull(state.fingerPct), 1e-6)
         assertEquals(profile, state.strength.getValue("finger.max_hang").last().second, 1e-6)
         assertEquals(profile, assertNotNull(state.exercises.first { it.def.slug == "finger.max_hang" }.lastPct), 1e-6)
+    }
+
+    @Test
+    fun `the climbing profile and its charts write grades like the rest of the app`() {
+        // Device check of 0.2.6: "Working grade 7C" here, "7c" on every other page.
+        assertEquals("7b", fontLabel(24.0))
+        repo.updateProfile { it.copy(coach = it.coach.copy(currentGrade = "7c")) }
+        val vm = loaded(ClimberProfileViewModel(service))
+        render { ClimberProfileScreen({}, {}, {}, viewModel = vm) }
+        waitForText("7c")
     }
 
     @Test
