@@ -728,14 +728,20 @@ internal fun ExercisePickerSheet(
     }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         modifier = Modifier.testTag("routine_picker")) {
+        // At a large font the title, the categories and the button left no exercise in sight above the keyboard.
+        val cramped = com.cruxcoach.android.ui.common.searchIsCramped(query)
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-            Text(stringResource(R.string.trwo_editor_add), style = MaterialTheme.typography.titleLarge)
+            if (!cramped) Text(stringResource(R.string.trwo_editor_add), style = MaterialTheme.typography.titleLarge)
             OutlinedTextField(
                 value = query, onValueChange = { query = it }, singleLine = true,
                 label = { Text(stringResource(R.string.trwo_picker_search)) },
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("routine_picker_search"),
             )
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            // A chosen category stays in sight: it says why an exercise is missing.
+            if (!cramped || category != null) Row(
+                Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 8.dp).testTag("routine_picker_categories"),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 FilterChip(selected = category == null, onClick = { category = null }, label = { Text(stringResource(R.string.trwo_picker_all)) })
                 ExerciseCategoryV2.entries.forEach { c ->
                     FilterChip(selected = category == c, onClick = { category = if (category == c) null else c }, label = { Text(categoryLabel(c)) })
@@ -759,7 +765,7 @@ internal fun ExercisePickerSheet(
                 PickerRow(def, lang, def.slug in selected, def.slug in favorites, onToggleFavorite) { toggle(selected, def.slug) }
             }
         }
-        Button(
+        if (!cramped || selected.isNotEmpty()) Button(
             onClick = { onConfirm(selected.toList()) },
             enabled = selected.isNotEmpty(),
             modifier = Modifier.fillMaxWidth().padding(16.dp).heightIn(min = 52.dp).testTag("routine_picker_confirm"),

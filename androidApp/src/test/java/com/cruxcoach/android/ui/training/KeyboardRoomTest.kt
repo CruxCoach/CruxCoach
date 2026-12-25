@@ -11,6 +11,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTextReplacement
 import androidx.core.graphics.Insets
@@ -110,6 +111,26 @@ class KeyboardRoomTest : AthleteScreenTest() {
         keyboard(open = false)
         compose.onNodeWithTag("board_create_fab").assertIsDisplayed()
         compose.onNodeWithTag("board_search_fab").assertIsDisplayed()
+    }
+
+    @Test
+    fun `what stands above the climbs makes room for what their search finds`() {
+        val hide = context.getString(com.cruxcoach.android.R.string.yr_card_hide)
+        render {
+            view = LocalView.current
+            androidx.compose.foundation.layout.Column {
+                com.cruxcoach.android.ui.yearreview.YearReviewCard(2026, soFar = true, onOpen = {}, onHide = {})
+                com.cruxcoach.android.ui.board.SessionTimerBar()
+            }
+        }
+        compose.onNodeWithContentDescription(hide).assertIsDisplayed()
+        compose.onNodeWithTag("board_random_climb").assertIsDisplayed()
+        keyboard(open = true)
+        compose.onNodeWithContentDescription(hide).assertDoesNotExist()
+        compose.onNodeWithTag("board_random_climb").assertDoesNotExist()
+        keyboard(open = false)
+        compose.onNodeWithContentDescription(hide).assertIsDisplayed()
+        compose.onNodeWithTag("board_random_climb").assertIsDisplayed()
     }
 
     private companion object {

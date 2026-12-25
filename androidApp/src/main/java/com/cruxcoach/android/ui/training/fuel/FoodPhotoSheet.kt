@@ -470,7 +470,7 @@ private fun QuickAmounts(item: ReviewItem, grams: Double, viewModel: FoodPhotoVi
 }
 
 @Composable
-private fun ChooseFoodDialog(
+internal fun ChooseFoodDialog(
     suggestions: List<BlsFood>,
     viewModel: FoodPhotoViewModel,
     allowNone: Boolean,
@@ -491,6 +491,7 @@ private fun ChooseFoodDialog(
         modifier = Modifier.testTag("fuel_photo_choose"),
         title = { Text(stringResource(R.string.fvp_choose_title)) },
         textScrolls = false,
+        searching = query.isNotEmpty(),
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(

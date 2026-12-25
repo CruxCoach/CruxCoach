@@ -80,6 +80,8 @@ internal fun yearReviewCardKnown(viewModel: YearReviewEntryViewModel): Boolean {
 /** The card itself: "your year so far" in December, the finished year in January. */
 @Composable
 internal fun YearReviewCard(year: Int, soFar: Boolean, onOpen: () -> Unit, onHide: () -> Unit, modifier: Modifier = Modifier) {
+    // It stands above the list: while someone types a search there, the room belongs to what it finds.
+    if (com.cruxcoach.android.ui.common.keyboardOpen()) return
     // The same card as "At a glance" in the logbook, with an orange arrow like its
     // "Statistics" link: it invites without competing with the screen's own main action.
     Card(

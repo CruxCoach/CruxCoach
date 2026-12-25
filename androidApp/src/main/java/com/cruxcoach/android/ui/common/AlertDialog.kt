@@ -16,11 +16,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -42,6 +48,8 @@ import androidx.compose.material3.AlertDialog as MaterialAlertDialog
  * @param textScrolls false for a [text] that scrolls by itself: one that keeps its scroll state, or has its own list
  *   with something pinned beside it (a search field, say). The title then stays in place and [text] has to fit itself
  *   into the height it is given.
+ * @param searching true while something is typed into a search in [text]. With the keyboard open at a large font, title
+ *   and buttons left no room for what it finds; they step aside then and are back once the keyboard closes.
  */
 @Composable
 fun AlertDialog(
@@ -53,6 +61,7 @@ fun AlertDialog(
     title: @Composable (() -> Unit)? = null,
     text: @Composable (() -> Unit)? = null,
     textScrolls: Boolean = true,
+    searching: Boolean = false,
     shape: Shape = AlertDialogDefaults.shape,
     containerColor: Color = AlertDialogDefaults.containerColor,
     iconContentColor: Color = AlertDialogDefaults.iconContentColor,
@@ -63,23 +72,27 @@ fun AlertDialog(
 ) {
     // Below an icon Material centres the title, so there it stays Material's.
     val titleScrolls = textScrolls && text != null && icon == null
+    // The dialog's window keeps the keyboard's insets to itself, so its content asks here and not keyboardOpen().
+    var keyboardOpen by remember { mutableStateOf(false) }
+    val cramped = searching && keyboardOpen && LocalDensity.current.fontScale >= LARGE_FONT_SCALE
+    val shownTitle = title.takeUnless { cramped }
     MaterialAlertDialog(
         onDismissRequest = onDismissRequest,
         confirmButton = {
-            MakeRoomForKeyboard()
-            confirmButton()
+            MakeRoomForKeyboard { keyboardOpen = it }
+            if (!cramped) confirmButton()
         },
         modifier = modifier,
-        dismissButton = dismissButton,
+        dismissButton = dismissButton.takeUnless { cramped },
         icon = icon,
-        title = title.takeUnless { titleScrolls },
+        title = shownTitle.takeUnless { titleScrolls },
         text = if (text == null || !textScrolls) text else {
             {
                 ScrollingColumn {
-                    if (titleScrolls && title != null) {
+                    if (titleScrolls && shownTitle != null) {
                         CompositionLocalProvider(LocalContentColor provides titleContentColor) {
                             ProvideTextStyle(MaterialTheme.typography.headlineSmall) {
-                                Box(Modifier.padding(bottom = 16.dp)) { title() }
+                                Box(Modifier.padding(bottom = 16.dp)) { shownTitle() }
                             }
                         }
                     }
@@ -123,20 +136,23 @@ private fun ScrollingColumn(content: @Composable () -> Unit) {
  * that has just come up is often only announced after that. A dialog as high as its content does nothing with the
  * announcement, so it stayed where it was, its buttons behind the keyboard. It therefore asks for its place again
  * whenever the keyboard comes, goes or covers more or less of it.
+ *
+ * @param onKeyboard hears whether the keyboard is open, whenever that or what it covers has changed.
  */
 @Composable
-internal fun MakeRoomForKeyboard() {
+internal fun MakeRoomForKeyboard(onKeyboard: (Boolean) -> Unit = {}) {
     val view = LocalView.current
+    val heard by rememberUpdatedState(onKeyboard)
     SideEffect { (view.parent as? DialogWindowProvider)?.window?.resizeForKeyboard() }
     DisposableEffect(view) {
         val window = (view.parent as? DialogWindowProvider)?.window
-        window?.askForPlaceWithKeyboard()
+        window?.askForPlaceWithKeyboard { heard(it) }
         onDispose { window?.let { ViewCompat.setOnApplyWindowInsetsListener(it.decorView, null) } }
     }
 }
 
 /** On the decor view, because that keeps the keyboard's insets to itself and the content never sees them. */
-private fun Window.askForPlaceWithKeyboard() {
+private fun Window.askForPlaceWithKeyboard(onKeyboard: (Boolean) -> Unit) {
     var last = false to 0
     ViewCompat.setOnApplyWindowInsetsListener(decorView) { decor, insets ->
         val keyboard = WindowInsetsCompat.Type.ime()
@@ -145,6 +161,7 @@ private fun Window.askForPlaceWithKeyboard() {
         if (now != last) {
             last = now
             setLayout(attributes.width, attributes.height)
+            onKeyboard(now.first)
         }
         ViewCompat.onApplyWindowInsets(decor, insets)
     }

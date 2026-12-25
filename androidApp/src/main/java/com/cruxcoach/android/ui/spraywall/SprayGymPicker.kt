@@ -77,6 +77,7 @@ fun SprayGymPickerDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.spray_gym_pick_title)) },
         textScrolls = false,
+        searching = query.isNotEmpty(),
         text = {
             Column {
                 OutlinedTextField(
