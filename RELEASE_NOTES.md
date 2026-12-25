@@ -137,6 +137,8 @@ makers' apps count them.
 - In a playlist the same climb at two angles counts as two problems, and a send at one angle keeps the
   other.
 - The climb editor asks before unsaved changes go, and your own draft can be saved as a draft again.
+- Unsaved work in the climb editor is still there when Android ends the app in the background.
+- A climb you move to another angle is no longer listed at the old one.
 - With the keyboard open, a search in the training area, the board browser and a spray wall shows its
   results.
 - An easy set no longer lowers a strength value; every page shows the same number.

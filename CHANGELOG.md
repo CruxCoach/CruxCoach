@@ -98,6 +98,8 @@ Built, but switched off since 0.2.5: spray walls and the wall games (Knot among 
 - Spray walls: the wall details ask before unsaved changes are dropped, the photo keeps more room while
   you mark holds, grades have the same colour as in the board browser, and a deleted wall leaves the list
   on the map.
+- Spray walls: holds you marked, a climb you are setting and changed wall details are still there when
+  Android ends the app in the background before you save.
 
 ## [0.2.6] - TBD
 
@@ -497,6 +499,12 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
   start a remix. Your own draft opened with "Edit climb" can be saved as a draft again.
 - Connecting a board of another brand asks before it closes an edited climb with unsaved changes. A save
   that ends after the board changed goes to the board the climb was made for.
+- The climb editor keeps unsaved work when Android ends the app in the background, also the changes to an
+  edited climb and which draft it was. If the climb changed in the meantime, the work goes on as a new
+  climb and the editor says so.
+- A climb you move to another angle opens with that angle and is no longer listed at the old one. An angle
+  with logged ascents stays.
+- Another order on the filter page no longer counts the climbs again; the number stays on the button.
 - Timed board sessions are part of the file export and import, together with the logbook. A CSV archive
   with sessions needs this version or a newer one to be read.
 - What an interrupted catalogue import left in the cache is cleared at the next start; it stayed for good,
