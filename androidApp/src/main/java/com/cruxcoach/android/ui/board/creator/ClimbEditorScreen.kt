@@ -4,6 +4,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -523,35 +525,27 @@ fun ClimbEditorScreen(
                 )
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (!state.isEditingExisting) {
-                    OutlinedButton(
-                        // Save-as-draft stays in the editor: the user can keep
-                        // tweaking and the now-loaded draft gets re-saved in
-                        // place via loadedDraftUuid. Same validation gate as
-                        // Publish so the user gets one consistent reason the
-                        // buttons are disabled — the ValidationStatus list
-                        // above already shows what's still missing. Hidden
-                        // when editing an already-published climb (a
-                        // published climb is not a draft); an own draft
-                        // opened with "Edit climb" has it.
-                        onClick = {
-                            viewModel.saveAsDraft { _ ->
-                                coroutineScope.launch {
-                                    snackbarHostState.showSnackbar(draftSavedMessage)
-                                }
-                            }
-                        },
-                        enabled = !state.isPublishing && !state.isSavingDraft && state.validationIssues.isEmpty(),
-                        modifier = Modifier.weight(1f),
-                    ) { Text(stringResource(R.string.climb_creator_save_draft)) }
+            // Save-as-draft stays in the editor: the user can keep
+            // tweaking and the now-loaded draft gets re-saved in
+            // place via loadedDraftUuid. Same validation gate as
+            // Publish so the user gets one consistent reason the
+            // buttons are disabled — the ValidationStatus list
+            // above already shows what's still missing. Hidden
+            // when editing an already-published climb (a
+            // published climb is not a draft); an own draft
+            // opened with "Edit climb" has it.
+            val saveDraft: () -> Unit = {
+                viewModel.saveAsDraft { _ ->
+                    coroutineScope.launch {
+                        snackbarHostState.showSnackbar(draftSavedMessage)
+                    }
                 }
-                Button(
-                    onClick = { viewModel.publish(sizeLabel = "12x12", autoNoteTemplate = autoNoteTemplate) },
-                    enabled = !state.isPublishing && !state.isSavingDraft && state.validationIssues.isEmpty(),
-                    modifier = Modifier.weight(1f),
-                ) { Text(stringResource(R.string.climb_creator_publish)) }
             }
+            EditorButtons(
+                enabled = !state.isPublishing && !state.isSavingDraft && state.validationIssues.isEmpty(),
+                onSaveDraft = saveDraft.takeUnless { state.isEditingExisting },
+                onPublish = { viewModel.publish(sizeLabel = "12x12", autoNoteTemplate = autoNoteTemplate) },
+            )
         }
     }
 
@@ -748,9 +742,13 @@ internal fun UnsavedChangesDialog(
  *
  * The role-coloured leading icon makes the colour mapping explicit so
  * users don't have to guess which board colour means which role.
+ *
+ * The chips wrap: in one row the last one had no width left at a large font,
+ * and without "Finish" no climb can be completed.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun HoldCountStatus(
+internal fun HoldCountStatus(
     holds: Map<Int, Int>,
     activeBrush: Int?,
     ledColors: com.cruxcoach.android.data.LedHoldColors,
@@ -765,7 +763,7 @@ private fun HoldCountStatus(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -795,7 +793,7 @@ private fun HoldCountStatus(
                     isActive = activeBrush == HoldRole.ROUTE_FINISH,
                     onClick = onBrushTap,
                 )
-                return@Row
+                return@FlowRow
             }
             BrushChip(
                 label = stringResource(R.string.climb_creator_count_start, holds.values.count { it == HoldRole.START }),
@@ -847,6 +845,27 @@ private fun BrushChip(
             }
         },
     )
+}
+
+/**
+ * "Publish" is one long word in German: it takes the width it needs. "Save as draft" gets the rest, or a line of its
+ * own once its longest word no longer fits there.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun EditorButtons(enabled: Boolean, onSaveDraft: (() -> Unit)?, onPublish: () -> Unit) {
+    FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+        if (onSaveDraft != null) {
+            OutlinedButton(onClick = onSaveDraft, enabled = enabled, modifier = Modifier.weight(1f)) {
+                Text(stringResource(R.string.climb_creator_save_draft))
+            }
+        }
+        Button(
+            onClick = onPublish,
+            enabled = enabled,
+            modifier = if (onSaveDraft == null) Modifier.weight(1f) else Modifier,
+        ) { Text(stringResource(R.string.climb_creator_publish)) }
+    }
 }
 
 @Composable
