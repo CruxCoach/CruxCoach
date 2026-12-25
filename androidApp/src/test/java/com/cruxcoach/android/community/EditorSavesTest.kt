@@ -88,6 +88,14 @@ class EditorSavesTest {
         assertTrue("the browser reads its list again", navigation.creatorDataChanged)
     }
 
+    @Test fun `a climb emptied right before the editor closed is gone from the autosave`() = runTest {
+        val autosave = autosave()
+        autosave.save(SLOT, climb)
+        saves(autosave).autosaveOnClose(ClimbEditorState(angle = 40), SLOT)
+        testScheduler.runCurrent()
+        assertNull(autosave.load(SLOT))
+    }
+
     @Test fun `an editor opened again meanwhile goes on with the same draft`() = runTest {
         val saves = saves(autosave())
         val editor = launch { saves.saveDraft(climb, LAYOUT, null, SLOT) }

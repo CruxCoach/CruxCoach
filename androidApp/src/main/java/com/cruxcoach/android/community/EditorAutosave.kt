@@ -38,10 +38,11 @@ import javax.inject.Singleton
 class EditorAutosave @Inject constructor(
     @Named("keyScoped") private val store: DataStore<Preferences>,
 ) {
-    /** [boardKey] = exact-board identity (e.g. "tension_10_6"). */
+    /** [boardKey] = exact-board identity (e.g. "tension_10_6"). An emptied climb takes its slot with it: left there,
+     *  the hold taken off last was back the next time. */
     suspend fun save(boardKey: String, state: ClimbEditorState) {
-        if (state.selectedHolds.isEmpty() && state.name.isBlank() && state.description.isBlank()) {
-            // Nothing meaningful to restore — skip the write.
+        if (state.nothingSet()) {
+            clear(boardKey)
             return
         }
         val holds = encodeHolds(state.selectedHolds)
@@ -135,3 +136,6 @@ class EditorAutosave @Inject constructor(
         }
     }
 }
+
+/** Nothing worth bringing back; grade and angle alone are not. */
+internal fun ClimbEditorState.nothingSet(): Boolean = selectedHolds.isEmpty() && name.isBlank() && description.isBlank()

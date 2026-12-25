@@ -7,6 +7,7 @@ import com.cruxcoach.android.ble.BoardBleConnection
 import com.cruxcoach.android.ble.WallContent
 import com.cruxcoach.android.community.ClimbCreatorRepository
 import com.cruxcoach.android.community.EditorAutosave
+import com.cruxcoach.android.community.nothingSet
 import com.cruxcoach.android.community.sameClimbAs
 import com.cruxcoach.android.data.LedHoldColors
 import com.cruxcoach.android.data.UserPreferences
@@ -1474,7 +1475,7 @@ class ClimbEditorViewModel @Inject constructor(
     }
 
     private fun applyEditor(next: ClimbEditorState) {
-        val prevHolds = _state.value.editor.selectedHolds
+        val previous = _state.value.editor
         // Live validation — the publish-ready banner stays accurate as the
         // user types/taps instead of only updating on the publish click.
         val issues = ClimbValidation.validate(
@@ -1493,8 +1494,10 @@ class ClimbEditorViewModel @Inject constructor(
                 validationIssues = issues,
             )
         }
-        scheduleAutosave(next)
-        if (next.selectedHolds.keys != prevHolds.keys) recomputeHeatmap()
+        // Only an editor that held a climb may empty the slot. Another angle in an empty one says nothing about the
+        // climb in there, which may not even be read yet.
+        if (!next.nothingSet() || !previous.nothingSet()) scheduleAutosave(next)
+        if (next.selectedHolds.keys != previous.selectedHolds.keys) recomputeHeatmap()
     }
 
     /** Debounced write to DataStore; latest call wins.
