@@ -1308,6 +1308,8 @@ fun BoardClimbDetailScreen(
                         }
                     }
                 )
+                // Another brand has its own way out where the climb is sent.
+                WrongBoardNotice(bleConnState.wrongBoardLabel().takeIf { bleConnState.setupMismatch != null }) { showBleSheet = true }
                 RestTimerBannerSlot()
                 SyncStatusBannerSlot()
                 run {

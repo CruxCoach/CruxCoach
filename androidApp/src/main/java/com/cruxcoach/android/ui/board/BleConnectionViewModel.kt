@@ -141,6 +141,30 @@ data class BleConnectionState(
     val rememberedBoardsOfActiveBrand: List<RememberedBoardController>
         get() = rememberedBoards.filter { it.boardBrand == activeBoardBrand }
 
+    /**
+     * The board to take back without asking: the one used last whose layout and
+     * size are what the app is set to, else one of which nothing is known. In a
+     * gym with several boards of one brand the one used last may be another
+     * layout, whose holds would light wrong.
+     */
+    val boardToReconnect: RememberedBoardController?
+        get() {
+            val possible = rememberedBoardsOfActiveBrand.filter { mayTakeUnasked(it.boardBrand, matchOf(it), it) }
+            return possible.firstOrNull { setupOf(it) != null } ?: possible.firstOrNull()
+        }
+
+    /** Whether [board] may be connected where nobody is asked. */
+    fun mayTakeUnasked(board: DiscoveredBoard): Boolean =
+        mayTakeUnasked(board.boardBrand, matchOf(board), rememberedBoards.recordOf(board))
+
+    private fun mayTakeUnasked(brand: BoardBrand, match: SetupMatch, record: RememberedBoardController?): Boolean = when (match) {
+        SetupMatch.SAME -> true
+        // The layout was changed on its link: to correct it, or for the board beside it.
+        // A Quantum controller reports its model itself.
+        SetupMatch.UNKNOWN -> record?.setupChanged != true || brand == BoardBrand.QUANTUM
+        SetupMatch.OTHER -> false
+    }
+
     /** What to call the board on the link: the climber's name, else its layout and size, else the Bluetooth name. */
     val connectedBoardShownName: String?
         get() = connectedBoard?.let { boardRowText(it, rememberedBoards.recordOf(it), setupOf(it)).title } ?: connectedBoardName
@@ -178,8 +202,8 @@ data class BleConnectionState(
         return when {
             active == null -> SetupMatch.UNKNOWN
             brand != active.brand -> SetupMatch.OTHER
-            // As in [setupMismatch]: what is stored for it is about to be corrected.
-            setup == null || record?.setupChanged == true -> SetupMatch.UNKNOWN
+            // As in [setupMismatch]: what is stored for it is about to be corrected. The gym list still counts then.
+            setup == null || (record?.setupChanged == true && !listed) -> SetupMatch.UNKNOWN
             !setup.sameAs(active) -> SetupMatch.OTHER
             // What was set when it first connected is stored for it, right or wrong.
             listed || record?.setupConfirmed == true -> SetupMatch.SAME
@@ -651,7 +675,7 @@ class BleConnectionViewModel @Inject constructor(
      */
     private suspend fun awaitAutomaticTarget(): DiscoveredBoard? {
         val activeBrand = BoardBrand.fromWire(userPreferences.boardBrand.first())
-        val remembered = _state.value.rememberedBoards.firstOrNull { it.boardBrand == activeBrand }
+        val remembered = _state.value.boardToReconnect?.takeIf { it.boardBrand == activeBrand }
         // By serial where it has one: the address it had last time may have changed.
         fun List<DiscoveredBoard>.known() = firstOrNull { !it.isCruxRelay && remembered?.isBoard(it.boardBrand, it.serial, it.address) == true }
         if (remembered != null) {
@@ -659,6 +683,8 @@ class BleConnectionViewModel @Inject constructor(
         }
         val boards = awaitBoardsForAutoConnect()
         return BoardConnectFlowPolicy.automaticTarget(boards, activeBrand, boards.known()?.address ?: remembered?.address)
+            // Being the only one in sight does not make it the right one.
+            ?.takeIf { _state.value.mayTakeUnasked(it) }
     }
 
     /**
@@ -794,7 +820,8 @@ class BleConnectionViewModel @Inject constructor(
     fun tryRememberedControllerFirst(board: RememberedBoardController? = null) {
         val s = _state.value
         if (s.directReconnectInFlight || s.connectionState != ConnectionState.DISCONNECTED) return
-        val remembered = board ?: s.rememberedBoardsOfActiveBrand.firstOrNull() ?: run {
+        // The sheet is open and warns, so a board that does not fit is still better than none.
+        val remembered = board ?: s.boardToReconnect ?: s.rememberedBoardsOfActiveBrand.firstOrNull() ?: run {
             _state.update { it.copy(directReconnectFailed = true) }
             return
         }
@@ -836,13 +863,12 @@ class BleConnectionViewModel @Inject constructor(
      * Reuses the active board family's last successful physical-controller
      * descriptor. This is a direct GATT connect and intentionally performs no
      * discovery scan; on Android 8-11 it therefore needs no location access.
+     * Nobody is asked here, so only a board that fits what the app is set to.
      */
     fun reconnectRememberedBoard() {
         checkState()
         if (!_state.value.hasConnectionPermission) return
-        val remembered = _state.value
-            .rememberedBoardsOfActiveBrand.firstOrNull()
-            ?: return
+        val remembered = _state.value.boardToReconnect ?: return
         connectToBoard(remembered.toDiscoveredBoard())
     }
 

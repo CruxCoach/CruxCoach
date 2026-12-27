@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.cruxcoach.android.ble.ActiveBoardSelection
 import com.cruxcoach.android.ble.BoardBleConnection
 import com.cruxcoach.android.ble.BoardBleScanner
+import com.cruxcoach.android.ble.BlePermissionHelper
 import com.cruxcoach.android.ble.BoardLayerManager
 import com.cruxcoach.android.ble.BoardLayerState
 import com.cruxcoach.android.ble.BoardSetupRecorder
@@ -27,6 +28,7 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
@@ -55,6 +57,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /** Names and layouts of remembered boards through the connection view model. */
@@ -63,6 +66,7 @@ import org.robolectric.annotation.Config
 @Config(application = Application::class)
 class BleConnectionBoardNamesTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val main = UnconfinedTestDispatcher()
     private lateinit var preferences: UserPreferences
     private val viewModels = mutableListOf<BleConnectionViewModel>()
     private val link = MutableStateFlow(ConnectionState.DISCONNECTED)
@@ -101,7 +105,7 @@ class BleConnectionBoardNamesTest {
 
     @Before
     fun setUp() {
-        Dispatchers.setMain(UnconfinedTestDispatcher())
+        Dispatchers.setMain(main)
         preferences = createTestUserPreferences(scope)
         runBlocking {
             preferences.applyBoardSetup(spray)
@@ -277,6 +281,110 @@ class BleConnectionBoardNamesTest {
         runBlocking { preferences.setRememberedBoardSetup(mirrorWall.toRemembered(), mirror) }
         val chosen = viewModel.await { it.rememberedBoards.recordOf(mirrorWall)?.setupConfirmed == true }
         assertEquals(SetupMatch.SAME, chosen.matchOf(mirrorWall))
+    }
+
+    @Test
+    fun `starting a list takes back the board that fits, not the one used last`() {
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(*BlePermissionHelper.getReconnectPermissions())
+        val viewModel = viewModel()
+        // Used last: the mirror wall. The app is set to the spray wall beside it.
+        runBlocking { preferences.applyBoardSetup(spray) }
+        val state = viewModel.await { it.rememberedBoards.size == 2 && it.activeSetup == spray }
+        assertEquals("AA:01", state.rememberedBoardsOfActiveBrand.first().address)
+        viewModel.reconnectRememberedBoard()
+        verify(exactly = 1) { connection.connect(match { it.address == "AA:02" }, any()) }
+        verify(exactly = 0) { connection.connect(match { it.address == "AA:01" }, any()) }
+    }
+
+    @Test
+    fun `set for the board beside it while still connected - the fitting board is taken, not the one just left`() {
+        val viewModel = viewModel()
+        viewModel.await { it.rememberedBoards.size == 2 && it.activeSetup == mirror }
+        // As releaseLinkOnBoardSwitch does when the climber chooses the spray wall on the mirror wall's link.
+        runBlocking {
+            preferences.noteRememberedBoardSetupChanged(mirrorWall.toRemembered())
+            preferences.applyBoardSetup(spray)
+        }
+        val moved = viewModel.await { it.activeSetup == spray && it.rememberedBoards.recordOf(mirrorWall)?.setupChanged == true }
+        assertEquals("AA:02", moved.boardToReconnect?.address)
+
+        // Without the other board nobody knows whether this one was corrected or left.
+        viewModel.forgetBoard(moved.rememberedBoards.recordOf(sprayWall)!!)
+        assertNull(viewModel.await { it.rememberedBoards.size == 1 }.boardToReconnect)
+    }
+
+    /** A local list makes this phone the host, and a host without a board looks for one. What it then connected to. */
+    private fun searchAsHost(vararg inSight: DiscoveredBoard): List<String> {
+        val taken = CopyOnWriteArrayList<String>()
+        every { connection.connect(any(), any()) } answers { taken += firstArg<DiscoveredBoard>().address }
+        searching.value = true
+        found.value = inSight.toList()
+        queue.value = SessionQueueState(role = SessionRole.HOST)
+        // The search waits on the test clock (it gives up after 30 s), the store answers in real time.
+        var steps = 0
+        while (taken.isEmpty() && steps++ < 80) {
+            Thread.sleep(25)
+            main.scheduler.advanceTimeBy(300)
+        }
+        queue.value = SessionQueueState()
+        return taken
+    }
+
+    @Test
+    fun `a list that starts does not take the only board in sight when it is another layout`() {
+        listHomewall()
+        runBlocking { preferences.applyBoardSetup(original) }
+        val unlisted = kilterWall.copy(serial = "99999", address = "KK:02")
+        val viewModel = viewModel()
+        found.value = listOf(kilterWall, unlisted)
+        viewModel.await { it.activeSetup == original && it.listedSetups.isNotEmpty() }
+        assertEquals(emptyList<String>(), searchAsHost(kilterWall))
+        // Two in sight stay a choice, also when one of them is ruled out.
+        assertEquals(emptyList<String>(), searchAsHost(kilterWall, unlisted))
+        assertEquals(listOf("KK:02"), searchAsHost(unlisted))
+    }
+
+    @Test
+    fun `a list that starts does not take the board just left either`() {
+        val viewModel = viewModel()
+        viewModel.await { it.rememberedBoards.size == 2 && it.activeSetup == mirror }
+        runBlocking {
+            preferences.noteRememberedBoardSetupChanged(mirrorWall.toRemembered())
+            preferences.applyBoardSetup(spray)
+        }
+        viewModel.await { it.activeSetup == spray && it.rememberedBoards.recordOf(mirrorWall)?.setupChanged == true }
+        assertEquals(emptyList<String>(), searchAsHost(mirrorWall))
+        assertEquals(listOf("AA:02"), searchAsHost(mirrorWall, sprayWall))
+    }
+
+    @Test
+    fun `a Quantum board is taken back also after its model was changed`() {
+        val quantum = DiscoveredBoard("Quantum", "", 0, "QQ:01", -50, BoardBrand.QUANTUM).toRemembered().copy(setupChanged = true)
+        val state = BleConnectionState(
+            rememberedBoards = listOf(quantum),
+            activeBoardBrand = BoardBrand.QUANTUM,
+            activeSetup = BoardSetup(BoardBrand.QUANTUM, 1, 1),
+        )
+        assertEquals("QQ:01", state.boardToReconnect?.address)
+    }
+
+    @Test
+    fun `starting a list connects to nothing when the only known board is another layout`() {
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(*BlePermissionHelper.getReconnectPermissions())
+        listHomewall()
+        runBlocking {
+            preferences.applyBoardSetup(original)
+            preferences.setRememberedBoardController(kilterWall.toRemembered())
+        }
+        val viewModel = viewModel()
+        val state = viewModel.await { it.activeSetup == original && it.listedSetups.isNotEmpty() && it.rememberedBoardsOfActiveBrand.size == 1 }
+        assertNull(state.boardToReconnect)
+        viewModel.reconnectRememberedBoard()
+        verify(exactly = 0) { connection.connect(any(), any()) }
+
+        // The sheet, which warns, may still take it.
+        viewModel.tryRememberedControllerFirst()
+        verify(exactly = 1) { connection.connect(match { it.address == "KK:01" }, any()) }
     }
 
     @Test
