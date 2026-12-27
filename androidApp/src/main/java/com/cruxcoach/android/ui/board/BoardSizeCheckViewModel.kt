@@ -289,8 +289,10 @@ class BoardSizeCheckViewModel internal constructor(
                 withContext(io) { boardRepository.getPlacementLedMap(sizeId, brand.wireValue) },
             )
             // Seen on the wall, so it counts for this board, also when the app is set to it already
-            // and nothing else would store it.
-            link.board(brand)?.let { userPreferences.setRememberedBoardSetup(it.toRemembered(), BoardSetup(brand, layout, sizeId)) }
+            // and nothing else would store it. The active layout says nothing about another brand.
+            if (layoutId != null || BoardBrand.fromWire(userPreferences.boardBrand.first()) == brand) {
+                link.board(brand)?.let { userPreferences.setRememberedBoardSetup(it.toRemembered(), BoardSetup(brand, layout, sizeId)) }
+            }
         }
 
         override suspend fun apply(brand: BoardBrand, layoutId: Int?, sizeId: Int) {
