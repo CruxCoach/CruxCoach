@@ -20,6 +20,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTouchHeightIsEqualTo
 import androidx.compose.ui.test.assertTouchWidthIsEqualTo
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onFirst
@@ -296,6 +297,17 @@ class BoardNameUiTest {
         connected = null
         frames()
         compose.onNodeWithTag("wrong_board_bar").assertDoesNotExist()
+    }
+
+    @Test fun `back from a climb the bar is there at once`() {
+        val screen = StateRestorationTester(compose)
+        screen.setContent { CruxCoachTheme(DarkModeSetting.LIGHT) { WrongBoardNotice("Kilter Homewall") {} } }
+        compose.onNodeWithTag("wrong_board_bar").assertDoesNotExist()
+        compose.mainClock.advanceTimeBy(WRONG_BOARD_SETTLE_MS + 100)
+        compose.onNodeWithTag("wrong_board_bar").assertIsDisplayed()
+        // What the navigation keeps of a screen while another one is open.
+        screen.emulateSavedInstanceStateRestore()
+        compose.onNodeWithTag("wrong_board_bar").assertIsDisplayed()
     }
 
     @Test fun `a layout from the gym list says where it comes from`() {

@@ -235,13 +235,16 @@ internal fun BleConnectionState.wrongBoardLabel(): String? =
 
 /**
  * On every screen that lights climbs, for as long as the wrong board is
- * connected: a link can come up without the sheet. A board that was just set right is stored a moment
- * after the app's setting changed, and the list must not jump for that moment.
+ * connected: a link can come up without the sheet. A board that was just set
+ * right is stored a moment after the app's setting changed, and the list must
+ * not jump for that moment. Nor when it is shown again after a climb: the bar
+ * that was there is there at once.
  */
 @Composable
 internal fun WrongBoardNotice(connected: String?, onClick: () -> Unit) {
-    var settled by remember { mutableStateOf<String?>(null) }
+    var settled by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(connected) {
+        if (connected == settled) return@LaunchedEffect
         settled = null
         if (connected != null) {
             delay(WRONG_BOARD_SETTLE_MS)
