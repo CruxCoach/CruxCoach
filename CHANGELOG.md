@@ -259,8 +259,9 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
   entered the number, about three quarters of the walls in that list; a board the app cannot place says
   "Type unknown". Not yet tried on a real board.
 - A warning when the app is set to another board than the one you use: the list marks the boards that
-  differ from your setting, the connection sheet warns, and a bar above the climb list stays for as long as
-  the wrong board is connected.
+  differ from your setting, the connection sheet warns, and a bar stays above the climb list, on the climb
+  page and in the playlist player for as long as the wrong board is connected. Starting a playlist no longer
+  connects on its own to a board known to have another layout or size.
 - The list of boards shows how near a board is as three bars instead of a number. A board with a serial
   number stands there once, also when it answers from two Bluetooth addresses.
 - Sort the board browser by grade or by name. A newly chosen name or grade starts ascending.
