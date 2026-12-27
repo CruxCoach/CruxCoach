@@ -139,7 +139,7 @@ fun BoardSizeCheckSheet(
     // Coming back from connecting lights the marked holds without another tap.
     LaunchedEffect(ready) { if (ready) viewModel.lightIfDark() }
     if (showConnection) {
-        BleConnectionSheet(onDismiss = { showConnection = false })
+        BleConnectionSheet(onDismiss = { showConnection = false }, warnAboutSetup = false)
         return
     }
     // Fully open, like the cleaning sheet: the picture and the answers do not fit half a screen.

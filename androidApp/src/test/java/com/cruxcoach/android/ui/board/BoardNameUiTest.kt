@@ -224,7 +224,7 @@ class BoardNameUiTest {
     @Test fun `the warning in german`() {
         show {
             WrongBoardBar("Kilter Original · 12x16 Super Wide, with Kickboard") {}
-            RememberedSetupCard(BoardSetup(BoardBrand.KILTER, 1, 28), listed = true, BoardSetup(BoardBrand.KILTER, 8, 25), {}, {})
+            RememberedSetupCard(BoardSetup(BoardBrand.KILTER, 1, 28), listed = true, BoardSetup(BoardBrand.KILTER, 8, 25), {}, {}, {})
         }
         compose.onNodeWithTag("board_setup_switch").assertIsDisplayed()
         capture("kilter-warning-de")
@@ -255,15 +255,39 @@ class BoardNameUiTest {
     }
 
     @Test fun `while something is edited or played the card warns without a switch`() {
-        show { RememberedSetupCard(BoardSetup(BoardBrand.KILTER, 8, 25), listed = true, BoardSetup(BoardBrand.KILTER, 1, 10), null, {}) }
+        var kept = 0
+        var closed = 0
+        show { RememberedSetupCard(BoardSetup(BoardBrand.KILTER, 8, 25), listed = true, BoardSetup(BoardBrand.KILTER, 1, 10), null, { kept++ }) { closed++ } }
         compose.onNodeWithText(string(R.string.board_setup_warning)).assertIsDisplayed()
         compose.onNodeWithTag("board_setup_switch").assertDoesNotExist()
-        compose.onNodeWithTag("board_setup_keep").assertIsDisplayed()
+        // "Keep" as the only way on would store the wrong setting for the board.
+        compose.onNodeWithTag("board_setup_keep").assertDoesNotExist()
+        compose.onNodeWithTag("board_setup_understood").performClick()
+        assertEquals(0 to 1, kept to closed)
+    }
+
+    @Test fun `the bar waits until the wrong board is certain and leaves at once`() {
+        var connected by mutableStateOf<String?>(null)
+        compose.mainClock.autoAdvance = false
+        show { WrongBoardNotice(connected) {} }
+        connected = "Kilter Homewall"
+        compose.mainClock.advanceTimeBy(WRONG_BOARD_SETTLE_MS / 2)
+        compose.onNodeWithTag("wrong_board_bar").assertDoesNotExist()
+        // Set right meanwhile: nothing moved.
+        connected = null
+        compose.mainClock.advanceTimeBy(WRONG_BOARD_SETTLE_MS * 2)
+        compose.onNodeWithTag("wrong_board_bar").assertDoesNotExist()
+        connected = "Kilter Homewall"
+        compose.mainClock.advanceTimeBy(WRONG_BOARD_SETTLE_MS + 200)
+        compose.onNodeWithTag("wrong_board_bar").assertIsDisplayed()
+        connected = null
+        compose.mainClock.advanceTimeBy(100)
+        compose.onNodeWithTag("wrong_board_bar").assertDoesNotExist()
     }
 
     @Test fun `a layout from the gym list says where it comes from`() {
         show {
-            RememberedSetupCard(BoardSetup(BoardBrand.KILTER, 8, 25), listed = true, BoardSetup(BoardBrand.KILTER, 1, 10), {}, {})
+            RememberedSetupCard(BoardSetup(BoardBrand.KILTER, 8, 25), listed = true, BoardSetup(BoardBrand.KILTER, 1, 10), {}, {}, {})
         }
         compose.onNodeWithText(string(R.string.board_setup_listed)).assertIsDisplayed()
         compose.onNodeWithText("Kilter Homewall · 10x12 — Full Ride").assertIsDisplayed()
@@ -342,7 +366,7 @@ class BoardNameUiTest {
     @Composable
     private fun Question(onSwitch: () -> Unit, onKeep: () -> Unit) = RememberedSetupCard(
         here = BoardSetup(BoardBrand.TENSION, 11, 6), listed = false, active = BoardSetup(BoardBrand.TENSION, 10, 6),
-        onSwitch = onSwitch, onKeep = onKeep,
+        onSwitch = onSwitch, onKeep = onKeep, onClose = {},
     )
 
     @Composable

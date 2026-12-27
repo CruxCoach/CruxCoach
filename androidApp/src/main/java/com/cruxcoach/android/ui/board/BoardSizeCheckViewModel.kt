@@ -8,9 +8,11 @@ import com.cruxcoach.android.ble.ActiveBoardSelection
 import com.cruxcoach.android.ble.BoardBleConnection
 import com.cruxcoach.android.ble.ConnectionState
 import com.cruxcoach.android.data.BoardConstants
+import com.cruxcoach.android.data.BoardSetup
 import com.cruxcoach.android.data.BoardSizeCheckPoint
 import com.cruxcoach.android.data.BoardSizeCheckPoints
 import com.cruxcoach.android.data.UserPreferences
+import com.cruxcoach.android.data.toRemembered
 import com.cruxcoach.android.led.LedAnimationEngine
 import com.cruxcoach.android.led.LedAnimationService
 import com.cruxcoach.data.repository.BoardLocationRepository
@@ -280,11 +282,16 @@ class BoardSizeCheckViewModel internal constructor(
         override suspend fun clear(brand: BoardBrand): Boolean = link.clear(brand)
 
         // The selection saving this size writes, here ([apply]) or in the board picker.
-        override suspend fun confirmed(brand: BoardBrand, layoutId: Int?, sizeId: Int) =
+        override suspend fun confirmed(brand: BoardBrand, layoutId: Int?, sizeId: Int) {
+            val layout = layoutId ?: userPreferences.boardLayoutId.first()
             link.confirmed(
-                ActiveBoardSelection(brand, layoutId ?: userPreferences.boardLayoutId.first(), sizeId),
+                ActiveBoardSelection(brand, layout, sizeId),
                 withContext(io) { boardRepository.getPlacementLedMap(sizeId, brand.wireValue) },
             )
+            // Seen on the wall, so it counts for this board, also when the app is set to it already
+            // and nothing else would store it.
+            link.board(brand)?.let { userPreferences.setRememberedBoardSetup(it.toRemembered(), BoardSetup(brand, layout, sizeId)) }
+        }
 
         override suspend fun apply(brand: BoardBrand, layoutId: Int?, sizeId: Int) {
             val layout = layoutId ?: userPreferences.boardLayoutId.first()

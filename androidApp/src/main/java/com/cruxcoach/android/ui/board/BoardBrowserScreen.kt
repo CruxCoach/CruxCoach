@@ -565,12 +565,9 @@ fun BoardBrowserScreen(
                 }
             }
 
-            val wrongBoard = bleConnState.wrongBoardLabel()
-            if (wrongBoard != null && queueState.boardMismatch == null) {
-                WrongBoardBar(connected = wrongBoard) {
-                    // Another layout or size: the sheet shows both and switches. Another brand: choose the board.
-                    if (bleConnState.setupMismatch != null) showBleSheet = true else showBoardPicker = true
-                }
+            WrongBoardNotice(bleConnState.wrongBoardLabel().takeIf { queueState.boardMismatch == null }) {
+                // Another layout or size: the sheet shows both and switches. Another brand: choose the board.
+                if (bleConnState.setupMismatch != null) showBleSheet = true else showBoardPicker = true
             }
 
             // Connecting indicator while GATT connection is being established

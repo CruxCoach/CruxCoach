@@ -118,6 +118,8 @@ fun BleConnectionSheet(
      * played. It leaves through [onBoardMismatchExit], as correcting a mismatch
      * does. */
     offerRememberedSetup: Boolean = false,
+    /** False for the size check: whoever opens it is about to find out what the board is. */
+    warnAboutSetup: Boolean = true,
     viewModel: BleConnectionViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -131,7 +133,7 @@ fun BleConnectionSheet(
         shinyVariantSuggestionAnswered = state.connectedBoardName in state.shinyVariantHintAnswered,
     )?.withRememberedSetup(state.connectedBoard?.let(state::setupOf))
     val setupMismatch = state.setupMismatch?.takeIf {
-        !neutralDiscovery && connectionMismatch == null && boardSetupLabel(it.setup) != null
+        warnAboutSetup && !neutralDiscovery && connectionMismatch == null && boardSetupLabel(it.setup) != null
     }
     val rememberedBoards = if (neutralDiscovery) emptyList() else state.rememberedBoardsOfActiveBrand
     val rememberedBoard = rememberedBoards.firstOrNull()
@@ -202,7 +204,7 @@ fun BleConnectionSheet(
     // Brief delay so the user catches a glimpse of the "Verbunden" state.
     val initialConnectionState = remember { state.connectionState }
     // A slow look-up must not lose the question: the sheet waits for it, but not for long.
-    val setupPending = !neutralDiscovery && state.listLookupPending
+    val setupPending = warnAboutSetup && !neutralDiscovery && state.listLookupPending
     LaunchedEffect(state.connectionState, connectionMismatch, setupMismatch, editedBoard, setupPending) {
         if (state.connectionState == ConnectionState.CONNECTED &&
             initialConnectionState != ConnectionState.CONNECTED &&
@@ -461,6 +463,7 @@ fun BleConnectionSheet(
                                     }
                                 },
                                 onKeep = viewModel::keepActiveSetup,
+                                onClose = onDismiss,
                             )
                         }
                     }

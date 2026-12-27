@@ -270,9 +270,13 @@ class BleConnectionBoardNamesTest {
         runBlocking { preferences.applyBoardSetup(mirror) }
         val tension = viewModel.await { it.activeSetup == mirror }
         assertEquals(
-            listOf(SetupMatch.OTHER, SetupMatch.OTHER, SetupMatch.SAME, SetupMatch.OTHER),
+            // The mirror wall only carries what was set when it first connected: no proof that it is right.
+            listOf(SetupMatch.OTHER, SetupMatch.OTHER, SetupMatch.UNKNOWN, SetupMatch.OTHER),
             tension.discoveredBoards.map(tension::matchOf),
         )
+        runBlocking { preferences.setRememberedBoardSetup(mirrorWall.toRemembered(), mirror) }
+        val chosen = viewModel.await { it.rememberedBoards.recordOf(mirrorWall)?.setupConfirmed == true }
+        assertEquals(SetupMatch.SAME, chosen.matchOf(mirrorWall))
     }
 
     @Test

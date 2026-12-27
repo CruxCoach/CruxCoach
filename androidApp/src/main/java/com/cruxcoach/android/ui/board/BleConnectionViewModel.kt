@@ -164,21 +164,26 @@ data class BleConnectionState(
         else listedSetups[boardSerialKey(board.serial)]
 
     /** Whether the app is set to [board], for the mark in the list. */
-    fun matchOf(board: DiscoveredBoard): SetupMatch =
-        matchOf(board.boardBrand, setupOf(board), rememberedBoards.recordOf(board))
+    fun matchOf(board: DiscoveredBoard): SetupMatch {
+        val record = rememberedBoards.recordOf(board)
+        return matchOf(board.boardBrand, setupOf(board), record, listed = listedSetupOf(board, record) != null)
+    }
 
     /** For a remembered board that is out of sight. */
-    fun matchOf(record: RememberedBoardController): SetupMatch = matchOf(record.boardBrand, setupOf(record), record)
+    fun matchOf(record: RememberedBoardController): SetupMatch =
+        matchOf(record.boardBrand, setupOf(record), record, listed = listedSetupOf(record.toDiscoveredBoard(), record) != null)
 
-    private fun matchOf(brand: BoardBrand, setup: BoardSetup?, record: RememberedBoardController?): SetupMatch {
+    private fun matchOf(brand: BoardBrand, setup: BoardSetup?, record: RememberedBoardController?, listed: Boolean): SetupMatch {
         val active = activeSetup
         return when {
             active == null -> SetupMatch.UNKNOWN
             brand != active.brand -> SetupMatch.OTHER
             // As in [setupMismatch]: what is stored for it is about to be corrected.
             setup == null || record?.setupChanged == true -> SetupMatch.UNKNOWN
-            setup.sameAs(active) -> SetupMatch.SAME
-            else -> SetupMatch.OTHER
+            !setup.sameAs(active) -> SetupMatch.OTHER
+            // What was set when it first connected is stored for it, right or wrong.
+            listed || record?.setupConfirmed == true -> SetupMatch.SAME
+            else -> SetupMatch.UNKNOWN
         }
     }
 

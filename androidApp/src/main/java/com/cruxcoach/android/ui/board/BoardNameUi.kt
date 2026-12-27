@@ -35,8 +35,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -67,6 +69,7 @@ import com.cruxcoach.android.ui.theme.OrangeAccent
 import com.cruxcoach.android.ui.theme.SuccessGreen
 import com.cruxcoach.android.ui.theme.WarningYellow
 import com.cruxcoach.domain.board.BoardBrand
+import kotlinx.coroutines.delay
 
 /** A name inside a sentence: a right-to-left name must not reorder the words around it. */
 internal fun isolated(name: String): String = "\u2068$name\u2069"
@@ -230,7 +233,26 @@ internal fun BleConnectionState.wrongBoardLabel(): String? =
             connectedBoardBrand != null && connectedBoardBrand != activeBoardBrand
     }
 
-/** Above the climb list, for as long as the wrong board is connected: a link can come up without the sheet. */
+/**
+ * Above the climb list, for as long as the wrong board is connected: a link can
+ * come up without the sheet. A board that was just set right is stored a moment
+ * after the app's setting changed, and the list must not jump for that moment.
+ */
+@Composable
+internal fun WrongBoardNotice(connected: String?, onClick: () -> Unit) {
+    var settled by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(connected) {
+        settled = null
+        if (connected != null) {
+            delay(WRONG_BOARD_SETTLE_MS)
+            settled = connected
+        }
+    }
+    if (connected != null && settled == connected) WrongBoardBar(connected, onClick)
+}
+
+internal const val WRONG_BOARD_SETTLE_MS = 1_000L
+
 @Composable
 internal fun WrongBoardBar(connected: String, onClick: () -> Unit) {
     Surface(
@@ -390,6 +412,9 @@ internal fun RememberedSetupCard(
     /** Null where the climb list must not change now: something is being edited or played. */
     onSwitch: (() -> Unit)?,
     onKeep: () -> Unit,
+    /** The only button without [onSwitch]. "Keep" beside nothing else would be tapped to get on,
+     * and store the wrong setting for this board. */
+    onClose: () -> Unit,
 ) {
     val hereLabel = boardSetupLabel(here) ?: return
     Card(
@@ -421,12 +446,18 @@ internal fun RememberedSetupCard(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.testTag("board_setup_switch"),
                     ) { Text(stringResource(R.string.board_setup_switch), fontWeight = FontWeight.Bold) }
+                    OutlinedButton(
+                        onClick = onKeep,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.testTag("board_setup_keep"),
+                    ) { Text(stringResource(R.string.board_setup_keep)) }
+                } else {
+                    OutlinedButton(
+                        onClick = onClose,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.testTag("board_setup_understood"),
+                    ) { Text(stringResource(R.string.action_understood)) }
                 }
-                OutlinedButton(
-                    onClick = onKeep,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.testTag("board_setup_keep"),
-                ) { Text(stringResource(R.string.board_setup_keep)) }
             }
         }
     }
