@@ -58,9 +58,12 @@ makers' apps count them.
   same Bluetooth name can be told apart. The app remembers up to ten boards per manufacturer with the layout
   and size you last used, and asks before it switches. Names stay on your phone. Not yet tried on a real
   board.
-- **Several Kilter boards in one gym.** The list shows which board is which, with the layout and size from
-  Kilter's gym list by serial number, and the app offers to switch when it is set to another one. Only for
-  boards whose gym has entered the number, about three quarters of that list. Not yet tried on a real board.
+- **Several Kilter boards in one gym.** The list calls each board by its layout and size instead of a
+  number, from Kilter's gym list by serial number. Only for boards whose gym has entered the number, about
+  three quarters of that list. Not yet tried on a real board.
+- **A warning for the wrong board.** The list marks the boards that differ from your setting, the connection
+  sheet warns, and a bar above the climb list stays while the wrong board is connected. A board with a serial
+  number is listed only once, and three bars show how near it is.
 - **Sort by grade, by name or by "Not climbed for long"** in the board browser. The last one starts with
   climbs you never logged at this angle, then the ones you climbed longest ago.
 - **Quantum: start and finish holds in colour.** Start holds light white and finish holds red on the
