@@ -28,6 +28,7 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
@@ -65,6 +66,7 @@ import org.robolectric.annotation.Config
 @Config(application = Application::class)
 class BleConnectionBoardNamesTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val main = UnconfinedTestDispatcher()
     private lateinit var preferences: UserPreferences
     private val viewModels = mutableListOf<BleConnectionViewModel>()
     private val link = MutableStateFlow(ConnectionState.DISCONNECTED)
@@ -103,7 +105,7 @@ class BleConnectionBoardNamesTest {
 
     @Before
     fun setUp() {
-        Dispatchers.setMain(UnconfinedTestDispatcher())
+        Dispatchers.setMain(main)
         preferences = createTestUserPreferences(scope)
         runBlocking {
             preferences.applyBoardSetup(spray)
@@ -311,18 +313,59 @@ class BleConnectionBoardNamesTest {
         assertNull(viewModel.await { it.rememberedBoards.size == 1 }.boardToReconnect)
     }
 
+    /** A local list makes this phone the host, and a host without a board looks for one. What it then connected to. */
+    private fun searchAsHost(vararg inSight: DiscoveredBoard): List<String> {
+        val taken = CopyOnWriteArrayList<String>()
+        every { connection.connect(any(), any()) } answers { taken += firstArg<DiscoveredBoard>().address }
+        searching.value = true
+        found.value = inSight.toList()
+        queue.value = SessionQueueState(role = SessionRole.HOST)
+        // The search waits on the test clock (it gives up after 30 s), the store answers in real time.
+        var steps = 0
+        while (taken.isEmpty() && steps++ < 80) {
+            Thread.sleep(25)
+            main.scheduler.advanceTimeBy(300)
+        }
+        queue.value = SessionQueueState()
+        return taken
+    }
+
     @Test
-    fun `a list that starts does not search its way to a board of another layout`() {
+    fun `a list that starts does not take the only board in sight when it is another layout`() {
         listHomewall()
         runBlocking { preferences.applyBoardSetup(original) }
+        val unlisted = kilterWall.copy(serial = "99999", address = "KK:02")
         val viewModel = viewModel()
-        searching.value = true
-        found.value = listOf(kilterWall, kilterWall.copy(serial = "99999", address = "KK:02"))
-        viewModel.await { it.activeSetup == original && it.listedSetups.isNotEmpty() && it.discoveredBoards.size == 2 }
-        // A local list makes this phone the host, and a host without a board looks for one.
-        queue.value = SessionQueueState(role = SessionRole.HOST)
-        verify(timeout = 5_000, exactly = 1) { connection.connect(match { it.address == "KK:02" }, any()) }
-        verify(exactly = 0) { connection.connect(match { it.address == "KK:01" }, any()) }
+        found.value = listOf(kilterWall, unlisted)
+        viewModel.await { it.activeSetup == original && it.listedSetups.isNotEmpty() }
+        assertEquals(emptyList<String>(), searchAsHost(kilterWall))
+        // Two in sight stay a choice, also when one of them is ruled out.
+        assertEquals(emptyList<String>(), searchAsHost(kilterWall, unlisted))
+        assertEquals(listOf("KK:02"), searchAsHost(unlisted))
+    }
+
+    @Test
+    fun `a list that starts does not take the board just left either`() {
+        val viewModel = viewModel()
+        viewModel.await { it.rememberedBoards.size == 2 && it.activeSetup == mirror }
+        runBlocking {
+            preferences.noteRememberedBoardSetupChanged(mirrorWall.toRemembered())
+            preferences.applyBoardSetup(spray)
+        }
+        viewModel.await { it.activeSetup == spray && it.rememberedBoards.recordOf(mirrorWall)?.setupChanged == true }
+        assertEquals(emptyList<String>(), searchAsHost(mirrorWall))
+        assertEquals(listOf("AA:02"), searchAsHost(mirrorWall, sprayWall))
+    }
+
+    @Test
+    fun `a Quantum board is taken back also after its model was changed`() {
+        val quantum = DiscoveredBoard("Quantum", "", 0, "QQ:01", -50, BoardBrand.QUANTUM).toRemembered().copy(setupChanged = true)
+        val state = BleConnectionState(
+            rememberedBoards = listOf(quantum),
+            activeBoardBrand = BoardBrand.QUANTUM,
+            activeSetup = BoardSetup(BoardBrand.QUANTUM, 1, 1),
+        )
+        assertEquals("QQ:01", state.boardToReconnect?.address)
     }
 
     @Test

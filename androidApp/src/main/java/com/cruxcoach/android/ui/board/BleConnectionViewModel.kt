@@ -149,16 +149,21 @@ data class BleConnectionState(
      */
     val boardToReconnect: RememberedBoardController?
         get() {
-            val possible = rememberedBoardsOfActiveBrand.filter {
-                when (matchOf(it)) {
-                    SetupMatch.SAME -> true
-                    // The layout was changed on its link: to correct it, or for the board beside it.
-                    SetupMatch.UNKNOWN -> !it.setupChanged
-                    SetupMatch.OTHER -> false
-                }
-            }
+            val possible = rememberedBoardsOfActiveBrand.filter { mayTakeUnasked(it.boardBrand, matchOf(it), it) }
             return possible.firstOrNull { setupOf(it) != null } ?: possible.firstOrNull()
         }
+
+    /** Whether [board] may be connected where nobody is asked. */
+    fun mayTakeUnasked(board: DiscoveredBoard): Boolean =
+        mayTakeUnasked(board.boardBrand, matchOf(board), rememberedBoards.recordOf(board))
+
+    private fun mayTakeUnasked(brand: BoardBrand, match: SetupMatch, record: RememberedBoardController?): Boolean = when (match) {
+        SetupMatch.SAME -> true
+        // The layout was changed on its link: to correct it, or for the board beside it.
+        // A Quantum controller reports its model itself.
+        SetupMatch.UNKNOWN -> record?.setupChanged != true || brand == BoardBrand.QUANTUM
+        SetupMatch.OTHER -> false
+    }
 
     /** What to call the board on the link: the climber's name, else its layout and size, else the Bluetooth name. */
     val connectedBoardShownName: String?
@@ -676,9 +681,10 @@ class BleConnectionViewModel @Inject constructor(
         if (remembered != null) {
             withTimeoutOrNull(REMEMBERED_BOARD_WAIT_MS) { bleScanner.discoveredBoards.first { it.known() != null } }
         }
-        // Nor the only board in sight when it is known to be another layout.
-        val boards = awaitBoardsForAutoConnect().filter { _state.value.matchOf(it) != SetupMatch.OTHER }
+        val boards = awaitBoardsForAutoConnect()
         return BoardConnectFlowPolicy.automaticTarget(boards, activeBrand, boards.known()?.address ?: remembered?.address)
+            // Being the only one in sight does not make it the right one.
+            ?.takeIf { _state.value.mayTakeUnasked(it) }
     }
 
     /**
