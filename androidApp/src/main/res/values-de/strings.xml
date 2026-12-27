@@ -3728,4 +3728,23 @@
     <string name="settings_dual_boulder_colors_title">Eigene Farben für 2. Boulder</string>
     <string name="settings_dual_boulder_colors_desc">Nutzt eigene Grifffarben für den zweiten Boulder auf dem Bildschirm und auf Aurora-/Kilter-LED-Boards.</string>
     <string name="settings_dual_boulder_colors_reset">Farben für 2. Boulder zurücksetzen</string>
+    <string name="dual_boulder_browser_active_remote">Auf dem Board (andere Person): %s</string>
+    <string name="dual_boulder_browser_active_local">Aktiver Boulder: %s</string>
+    <string name="dual_boulder_browser_filter_chip">Nur passende</string>
+    <string name="dual_boulder_browser_clear_active">Aktiven Boulder lösen</string>
+    <string name="board_filter_dual_boulder_title">2. Boulder (ohne Überschreibung)</string>
+    <string name="board_filter_dual_boulder_chip">Nur passende Boulder anzeigen</string>
+    <string name="board_filter_dual_boulder_hint_active">Passt zu „%s“, ohne Griffe zu überschreiben.</string>
+    <string name="board_filter_dual_boulder_hint_active_overlap">Teilt keine Griffe mit „%s“ (horizontale Überschneidung erlaubt).</string>
+    <string name="board_filter_dual_boulder_hint_inert">Zeige oder merke zuerst einen Boulder (oder erkenne einen auf dem Board), um passende Boulder zu filtern.</string>
+    <string name="dual_boulder_coexist_combine">Gleichzeitig</string>
+    <string name="dual_boulder_coexist_replace">Ersetzen</string>
+    <string name="dual_boulder_conflict_shared_holds">Verwendet gleiche Griffe — kann nur ersetzt werden.</string>
+    <string name="dual_boulder_conflict_horizontal_overlap">Überschneidet sich horizontal — in den Einstellungen erlauben oder ersetzen.</string>
+    <string name="dual_boulder_conflict_invalid_geometry">Griffkoordinaten fehlen — kann nur ersetzt werden.</string>
+    <string name="dual_boulder_delivery_dialog_title">Auf dem Board anzeigen</string>
+    <string name="dual_boulder_delivery_dialog_message_compatible">„%s“ wird gerade angezeigt. Beide Boulder gleichzeitig anzeigen oder ersetzen?</string>
+    <string name="dual_boulder_delivery_dialog_message_incompatible">„%s“ wird gerade angezeigt und kann nicht kombiniert werden. Ersetzen?</string>
+    <string name="dual_boulder_pin_active">Als aktuellen Boulder merken</string>
+    <string name="dual_boulder_unpin_active">Aktiven Boulder lösen</string>
 </resources>

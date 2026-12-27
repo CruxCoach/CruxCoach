@@ -17,7 +17,9 @@ import com.cruxcoach.android.data.BoardConstants
 import com.cruxcoach.android.data.BoardSessionManager
 import com.cruxcoach.android.data.BoardSessionState
 import com.cruxcoach.android.data.IntensityZoneManager
+import com.cruxcoach.android.data.OnBoardSource
 import com.cruxcoach.android.data.RestTimerState
+import com.cruxcoach.android.ui.navigation.ActiveDualReference
 import com.cruxcoach.android.data.BoardDatabaseImporter.ImportStep
 import com.cruxcoach.android.data.BoardSyncManager
 import com.cruxcoach.android.data.GradeScale
@@ -38,10 +40,14 @@ import com.cruxcoach.data.repository.PersonalBoardRepository
 import com.cruxcoach.data.repository.ClimbSortField
 import com.cruxcoach.data.repository.ClimbTypeFilter
 import com.cruxcoach.data.repository.SortDirection
+import com.cruxcoach.data.repository.brand
+import com.cruxcoach.data.repository.getClimbByUuidAnySpelling
 import com.cruxcoach.android.util.GradeDisplayHelper
 import com.cruxcoach.domain.board.BoardClimbParser
+import com.cruxcoach.domain.board.BoardHold
 import com.cruxcoach.domain.board.BoardZone
 import com.cruxcoach.domain.board.BoardZoneFilter
+import com.cruxcoach.domain.board.DualBoulderPolicy
 import com.cruxcoach.domain.board.HoldHeatmapComputer
 import com.cruxcoach.domain.board.HoldSetMask
 import com.cruxcoach.domain.board.HoldRole
@@ -283,6 +289,10 @@ data class BrowserFilterState(
     val quantumRuleMask: Long = 0L,
     /** Quantum-only filter against controller-confirmed, physically lit layers. */
     val quantumOverlapFilter: QuantumOverlapFilter = QuantumOverlapFilter.OFF,
+    /** When true, restrict the browser list to climbs that can be displayed
+     *  simultaneously beside the active remote or local boulder without
+     *  overwriting any of its holds. */
+    val fitBesideActiveBoulder: Boolean = false,
     /** When true, restrict the browser list to climbs authored by the local
      *  user's Nostr pubkey (drafts + published). Bypasses angle/grade/asc
      *  filters at fetch time so drafts saved at any angle remain visible. */
@@ -481,7 +491,89 @@ data class BoardBrowserState(
     val ble: BrowserBleState = BrowserBleState(),
     val holdSearch: HoldSearchState = HoldSearchState(),
     val quantumLayers: BrowserQuantumLayerState = BrowserQuantumLayerState(),
+    val dualBoulderRef: BrowserDualBoulderReference? = null,
+    val dualBoulderAllowOverlap: Boolean = false,
 )
+
+data class BrowserDualBoulderReference(
+    val climbUuid: String,
+    val climbName: String,
+    val angle: Int,
+    val boardBrand: String,
+    val layoutId: Long,
+    val frames: String,
+    val holds: List<BoardHold> = emptyList(),
+    val isMirrored: Boolean = false,
+    val isRemote: Boolean = false,
+    val difficultyAverage: Double? = null,
+    val setterUsername: String? = null,
+) {
+    fun toActiveDualReference() = ActiveDualReference(
+        climbUuid = climbUuid,
+        climbName = climbName,
+        angle = angle,
+        boardBrand = boardBrand,
+        layoutId = layoutId,
+        frames = frames,
+        holds = holds,
+        isMirrored = isMirrored,
+        difficultyAverage = difficultyAverage,
+        setterUsername = setterUsername,
+    )
+}
+
+internal fun filterDualBoulderCompatibleClimbs(
+    climbs: List<ClimbWithStats>,
+    hydratedFrames: Map<String, String>,
+    reference: BrowserDualBoulderReference,
+    xByPlacement: Map<Int, Long>,
+    allowOverlap: Boolean,
+): List<ClimbWithStats> {
+    val brand = BoardBrand.fromWire(reference.boardBrand)
+    if (!DualBoulderPolicy.isEligibleBoardBrand(brand)) return climbs
+    val isMoonBoard = brand == BoardBrand.MOONBOARD
+    val moonGridRows = if (isMoonBoard) {
+        MoonBoardVariant.fromLayoutId(reference.layoutId)?.gridRows ?: MoonBoardVariant.GRID_ROWS
+    } else MoonBoardVariant.GRID_ROWS
+
+    val primaryIds: Set<Int>?
+    val primarySpan: com.cruxcoach.domain.board.HorizontalSpan?
+    if (isMoonBoard) {
+        primaryIds = DualBoulderPolicy.moonBoardHoldIds(reference.frames, moonGridRows)
+        primarySpan = DualBoulderPolicy.moonBoardHorizontalSpan(reference.frames, moonGridRows)
+    } else {
+        val primaryHolds = reference.holds.ifEmpty {
+            BoardClimbParser.parseMultiFrames(reference.frames).firstOrNull().orEmpty()
+        }
+        primaryIds = primaryHolds.mapTo(HashSet()) { it.placementId }.ifEmpty { null }
+        primarySpan = DualBoulderPolicy.horizontalSpan(primaryHolds, xByPlacement)
+    }
+    if (primaryIds.isNullOrEmpty() || (!allowOverlap && primarySpan == null)) return emptyList()
+
+    return climbs.filter { climb ->
+        if (climb.uuid == reference.climbUuid) return@filter false
+        if (climb.layoutId != reference.layoutId || climb.boardBrand != reference.boardBrand) return@filter false
+        val frames = climb.frames.ifBlank { hydratedFrames[climb.uuid].orEmpty() }
+        if (frames.isBlank()) return@filter false
+        val candidateIds = if (isMoonBoard) {
+            DualBoulderPolicy.moonBoardHoldIds(frames, moonGridRows)
+        } else {
+            DualBoulderPolicy.placementIdsFromFrames(frames)
+        }
+        val candidateSpan = if (isMoonBoard) {
+            DualBoulderPolicy.moonBoardHorizontalSpan(frames, moonGridRows)
+        } else {
+            DualBoulderPolicy.horizontalSpanFromFrames(frames, xByPlacement)
+        }
+        DualBoulderPolicy.match(
+            primarySpan = primarySpan,
+            primaryIds = primaryIds,
+            candidateSpan = candidateSpan,
+            candidateIds = candidateIds,
+            allowOverlap = allowOverlap,
+        ) != null
+    }
+}
 
 data class BrowserQuantumLayerState(
     val litPlacements: Set<Int> = emptySet(),
@@ -550,8 +642,13 @@ internal fun BoardBrowserState.onBoardSwitch(
         quantumRuleMask = if (BoardBrowsePolicy.usesRouteTagMask(brand)) filter.quantumRuleMask else 0L,
         quantumOverlapFilter = if (brand == BoardBrand.QUANTUM) filter.quantumOverlapFilter
         else QuantumOverlapFilter.OFF,
+        fitBesideActiveBoulder = false,
     ),
     quantumLayers = if (brand == BoardBrand.QUANTUM) quantumLayers else BrowserQuantumLayerState(),
+    dualBoulderRef = if (dualBoulderRef != null &&
+        BoardBrand.fromWire(dualBoulderRef.boardBrand) == brand &&
+        dualBoulderRef.layoutId == layoutId.toLong()
+    ) dualBoulderRef else null,
 )
 }
 
@@ -708,6 +805,47 @@ class BoardBrowserViewModel @Inject constructor(
         PerfLogger.milestone("BoardBrowserVM.init START")
         viewModelScope.safeLaunch(TAG) {
             boardLayerManager.state.collect { layers -> refreshQuantumLayers(layers) }
+        }
+        viewModelScope.safeLaunch(TAG) {
+            try {
+                userPreferences.dualBoulderAllowOverlap.collect { allow ->
+                    val changed = _state.value.dualBoulderAllowOverlap != allow
+                    _state.update { it.copy(dualBoulderAllowOverlap = allow) }
+                    if (changed && _state.value.filter.fitBesideActiveBoulder) searchClimbs()
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "dualBoulderAllowOverlap collect terminated", e)
+            }
+        }
+        viewModelScope.safeLaunch(TAG) {
+            try {
+                bleShareManager.uiState
+                    .map { it.onBoardClimb }
+                    .distinctUntilChanged()
+                    .collect { refreshDualBoulderReference() }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "bleShareManager onBoardClimb collect terminated", e)
+            }
+        }
+        viewModelScope.safeLaunch(TAG) {
+            val flow = runCatching { climbNavState.localDisplayedClimb }.getOrNull()
+                ?: return@safeLaunch
+            try {
+                flow.collect { refreshDualBoulderReference() }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "localDisplayedClimb collect terminated", e)
+            }
+        }
+        viewModelScope.safeLaunch(TAG) {
+            _state.map { it.filter.boardBrand to it.filter.layoutId }
+                .distinctUntilChanged()
+                .collect { refreshDualBoulderReference() }
         }
         // Reactive creator-change trigger. The browser's nav entry stays
         // RESUMED while the detail/editor sits on top, so the lifecycle
@@ -1283,6 +1421,7 @@ class BoardBrowserViewModel @Inject constructor(
                 ungradedOnly = false,
                 quantumRuleMask = 0L,
                 quantumOverlapFilter = QuantumOverlapFilter.OFF,
+                fitBesideActiveBoulder = false,
             ))
         }
         persistFilters()
@@ -1517,6 +1656,159 @@ class BoardBrowserViewModel @Inject constructor(
         if (_state.value.filter.quantumOverlapFilter.active) searchClimbs()
     }
 
+    private var dualBoulderRefJob: Job? = null
+
+    fun setDualBoulderFilter(enabled: Boolean) {
+        val current = _state.value
+        val next = enabled && current.dualBoulderRef != null
+        if (current.filter.fitBesideActiveBoulder == next) return
+        _state.update { it.copy(filter = it.filter.copy(fitBesideActiveBoulder = next)) }
+        searchClimbs()
+    }
+
+    fun toggleDualBoulderFilter() = setDualBoulderFilter(!_state.value.filter.fitBesideActiveBoulder)
+
+    fun clearLocalActiveBoulder() {
+        runCatching { climbNavState.setLocalDisplayedClimb(null) }
+        refreshDualBoulderReference()
+    }
+
+    private fun refreshDualBoulderReference() {
+        dualBoulderRefJob?.cancel()
+        dualBoulderRefJob = viewModelScope.safeLaunch(TAG) {
+            val f = _state.value.filter
+            val brand = BoardBrand.fromWire(f.boardBrand)
+            val layoutIdLong = f.layoutId.toLong()
+            val nextRef: BrowserDualBoulderReference? = if (!DualBoulderPolicy.isEligibleBoardBrand(brand)) {
+                null
+            } else {
+                val onBoard = runCatching { bleShareManager.uiState.value.onBoardClimb }.getOrNull()
+                val localDisplayed = runCatching { climbNavState.localDisplayedClimb.value }.getOrNull()
+                    ?.takeIf { BoardBrand.fromWire(it.boardBrand) == brand && it.layoutId == layoutIdLong }
+                val remoteCandidate = onBoard?.takeIf {
+                    it.source == OnBoardSource.REMOTE_ACTIVE ||
+                        it.source == OnBoardSource.SESSION_REMOTE ||
+                        (it.source == OnBoardSource.REMOTE_LAST && it.isStillProjected && localDisplayed == null)
+                }
+                val localLastCandidate = onBoard?.takeIf {
+                    (it.source == OnBoardSource.LOCAL_ACTIVE || it.source == OnBoardSource.LOCAL_MANAGER) &&
+                        it.isStillProjected
+                }
+
+                withContext(Dispatchers.IO) {
+                    if (remoteCandidate != null) {
+                        val climb = boardRepository.getClimbByUuidAnySpelling(
+                            remoteCandidate.climbUuid,
+                            remoteCandidate.angle,
+                        )
+                        if (climb != null &&
+                            climb.framesCount <= 1L &&
+                            climb.brand == brand &&
+                            climb.layoutId == layoutIdLong
+                        ) {
+                            return@withContext BrowserDualBoulderReference(
+                                climbUuid = climb.uuid,
+                                climbName = climb.name,
+                                angle = remoteCandidate.angle,
+                                boardBrand = climb.boardBrand,
+                                layoutId = climb.layoutId,
+                                frames = climb.frames,
+                                isRemote = true,
+                                difficultyAverage = climb.difficultyAverage,
+                                setterUsername = climb.setterUsername,
+                            )
+                        }
+                    }
+                    if (localDisplayed != null) {
+                        return@withContext BrowserDualBoulderReference(
+                            climbUuid = localDisplayed.climbUuid,
+                            climbName = localDisplayed.climbName,
+                            angle = localDisplayed.angle,
+                            boardBrand = localDisplayed.boardBrand,
+                            layoutId = localDisplayed.layoutId,
+                            frames = localDisplayed.frames,
+                            holds = localDisplayed.holds,
+                            isMirrored = localDisplayed.isMirrored,
+                            isRemote = false,
+                            difficultyAverage = localDisplayed.difficultyAverage,
+                            setterUsername = localDisplayed.setterUsername,
+                        )
+                    }
+                    if (localLastCandidate != null) {
+                        val climb = boardRepository.getClimbByUuidAnySpelling(
+                            localLastCandidate.climbUuid,
+                            localLastCandidate.angle,
+                        )
+                        if (climb != null &&
+                            climb.framesCount <= 1L &&
+                            climb.brand == brand &&
+                            climb.layoutId == layoutIdLong
+                        ) {
+                            return@withContext BrowserDualBoulderReference(
+                                climbUuid = climb.uuid,
+                                climbName = climb.name,
+                                angle = localLastCandidate.angle,
+                                boardBrand = climb.boardBrand,
+                                layoutId = climb.layoutId,
+                                frames = climb.frames,
+                                isRemote = false,
+                                difficultyAverage = climb.difficultyAverage,
+                                setterUsername = climb.setterUsername,
+                            )
+                        }
+                    }
+                    null
+                }
+            }
+
+            val previous = _state.value.dualBoulderRef
+            val wasFiltering = _state.value.filter.fitBesideActiveBoulder
+            if (previous == nextRef) return@safeLaunch
+            val keepFiltering = wasFiltering && nextRef != null
+            _state.update {
+                it.copy(
+                    dualBoulderRef = nextRef,
+                    filter = it.filter.copy(fitBesideActiveBoulder = keepFiltering),
+                )
+            }
+            if (wasFiltering) searchClimbs()
+        }
+    }
+
+    private suspend fun applyDualBoulderFilter(
+        climbs: List<ClimbWithStats>,
+        f: BrowserFilterState,
+    ): List<ClimbWithStats> {
+        if (!f.fitBesideActiveBoulder || climbs.isEmpty()) return climbs
+        val ref = _state.value.dualBoulderRef ?: return climbs
+        val brand = BoardBrand.fromWire(f.boardBrand)
+        val xByPlacement = if (brand == BoardBrand.MOONBOARD) {
+            emptyMap()
+        } else {
+            val cached = _state.value.placements
+            if (cached.isNotEmpty()) {
+                cached.mapValues { it.value.x }
+            } else {
+                boardRepository.getAllPlacements(f.boardBrand)
+                    .associate { it.placementId.toInt() to it.x }
+            }
+        }
+        val missingFrames = climbs.asSequence()
+            .filter { it.frames.isBlank() }
+            .map { it.uuid }
+            .toSet()
+        val hydratedFrames = if (missingFrames.isNotEmpty()) {
+            boardRepository.getClimbFramesByUuids(missingFrames)
+        } else emptyMap()
+        return filterDualBoulderCompatibleClimbs(
+            climbs = climbs,
+            hydratedFrames = hydratedFrames,
+            reference = ref,
+            xByPlacement = xByPlacement,
+            allowOverlap = _state.value.dualBoulderAllowOverlap,
+        )
+    }
+
     private var firstContentReported = false
 
     /** Re-runs the browse query from page 0. [preserveDepth] is set by the
@@ -1608,7 +1900,9 @@ class BoardBrowserViewModel @Inject constructor(
         val plain = filter.statusFilter.isEmpty() &&
             filter.originFilter == OriginFilter.ALL && !filter.myClimbsOnly &&
             !_state.value.holdSearch.holdFilterActive &&
-            !filter.quantumOverlapFilter.active && hiddenUuids.isEmpty()
+            !filter.quantumOverlapFilter.active &&
+            !filter.fitBesideActiveBoulder &&
+            hiddenUuids.isEmpty()
         if (plain) return fetchDbCount(filter)
 
         // Counting must not reroll or mutate the random browse cache.
@@ -1668,7 +1962,10 @@ class BoardBrowserViewModel @Inject constructor(
             val benchFiltered = applyBenchmarkFilter(statusFiltered, f.benchmarkOnly)
             val originFiltered = applyQuantumRuleFilter(applyOriginFilter(benchFiltered, f.originFilter), f)
             val sorted = sortInKotlin(
-                applyQuantumOverlapFilter(applyHiddenFilter(originFiltered), f),
+                applyDualBoulderFilter(
+                    applyQuantumOverlapFilter(applyHiddenFilter(originFiltered), f),
+                    f,
+                ),
                 f.sortField, f.sortDirection,
             )
             return completeBrowseResults(sorted)
@@ -1695,8 +1992,11 @@ class BoardBrowserViewModel @Inject constructor(
             val statusFiltered = applyStatusFilter(nameFiltered, f.statusFilter)
             val benchFiltered = applyBenchmarkFilter(statusFiltered, f.benchmarkOnly)
             val sorted = sortInKotlin(
-                applyQuantumOverlapFilter(
-                    applyHiddenFilter(applyQuantumRuleFilter(benchFiltered, f)), f,
+                applyDualBoulderFilter(
+                    applyQuantumOverlapFilter(
+                        applyHiddenFilter(applyQuantumRuleFilter(benchFiltered, f)), f,
+                    ),
+                    f,
                 ),
                 f.sortField, f.sortDirection,
             )
@@ -1725,8 +2025,11 @@ class BoardBrowserViewModel @Inject constructor(
             val statusFiltered = applyStatusFilter(nameFiltered, f.statusFilter)
             val benchFiltered = applyBenchmarkFilter(statusFiltered, f.benchmarkOnly)
             val sorted = sortInKotlin(
-                applyQuantumOverlapFilter(
-                    applyHiddenFilter(applyQuantumRuleFilter(benchFiltered, f)), f,
+                applyDualBoulderFilter(
+                    applyQuantumOverlapFilter(
+                        applyHiddenFilter(applyQuantumRuleFilter(benchFiltered, f)), f,
+                    ),
+                    f,
                 ),
                 f.sortField, f.sortDirection,
             )
@@ -1755,7 +2058,10 @@ class BoardBrowserViewModel @Inject constructor(
             } else nameFiltered
             val statusFiltered = applyStatusFilter(holdFiltered, f.statusFilter)
             val sorted = sortInKotlin(
-                applyQuantumOverlapFilter(applyHiddenFilter(statusFiltered), f),
+                applyDualBoulderFilter(
+                    applyQuantumOverlapFilter(applyHiddenFilter(statusFiltered), f),
+                    f,
+                ),
                 f.sortField, f.sortDirection,
             )
             // The query intentionally returned the complete official set; do
@@ -1779,7 +2085,10 @@ class BoardBrowserViewModel @Inject constructor(
             )
             val filtered = applyQuantumRuleFilter(applyOriginFilter(applyBenchmarkFilter(applyStatusFilter(all, f.statusFilter), f.benchmarkOnly), f.originFilter), f)
             val sorted = sortInKotlin(
-                applyQuantumOverlapFilter(applyHiddenFilter(filtered), f),
+                applyDualBoulderFilter(
+                    applyQuantumOverlapFilter(applyHiddenFilter(filtered), f),
+                    f,
+                ),
                 f.sortField, f.sortDirection,
             )
             return completeBrowseResults(sorted)
@@ -1799,14 +2108,17 @@ class BoardBrowserViewModel @Inject constructor(
             )
             val filtered = applyQuantumRuleFilter(applyOriginFilter(applyBenchmarkFilter(all, f.benchmarkOnly), f.originFilter), f)
             val sorted = sortInKotlin(
-                applyQuantumOverlapFilter(applyHiddenFilter(filtered), f),
+                applyDualBoulderFilter(
+                    applyQuantumOverlapFilter(applyHiddenFilter(filtered), f),
+                    f,
+                ),
                 f.sortField, f.sortDirection,
             )
             return completeBrowseResults(sorted)
         }
 
         // ALLE (empty selection): no client-side status filtering (benchmark/origin only)
-        if (f.statusFilter.isEmpty()) {
+        if (f.statusFilter.isEmpty() && !f.fitBesideActiveBoulder) {
             val rawPage = fetchPage(f, dbOffset, pageSize)
             val filtered = applyQuantumOverlapFilter(
                 applyHiddenFilter(
@@ -1819,7 +2131,7 @@ class BoardBrowserViewModel @Inject constructor(
             return Triple(filtered, dbOffset + rawPage.size, rawPage.size < pageSize)
         }
 
-        // Selection includes NEW (the unbounded complement of the logged sets):
+        // Selection includes NEW (the unbounded complement of the logged sets) or dual-boulder filter:
         // page-scan with client-side filtering (high hit rate — most climbs are new)
         val collected = mutableListOf<ClimbWithStats>()
         var currentOffset = dbOffset
@@ -1829,17 +2141,20 @@ class BoardBrowserViewModel @Inject constructor(
             if (page.isEmpty()) return Triple(collected, currentOffset, true)
             currentOffset += page.size
             collected.addAll(
-                applyQuantumOverlapFilter(
-                    applyHiddenFilter(
-                        applyQuantumRuleFilter(
-                            applyOriginFilter(
-                                applyBenchmarkFilter(
-                                    applyStatusFilter(page, f.statusFilter), f.benchmarkOnly,
+                applyDualBoulderFilter(
+                    applyQuantumOverlapFilter(
+                        applyHiddenFilter(
+                            applyQuantumRuleFilter(
+                                applyOriginFilter(
+                                    applyBenchmarkFilter(
+                                        applyStatusFilter(page, f.statusFilter), f.benchmarkOnly,
+                                    ),
+                                    f.originFilter,
                                 ),
-                                f.originFilter,
+                                f,
                             ),
-                            f,
                         ),
+                        f,
                     ),
                     f,
                 ),

@@ -97,6 +97,7 @@ internal class BoardSendController(
     private val isSharingEnabled: () -> Boolean,
     private val boardLayerManager: BoardLayerManager,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val onSingleClimbProjected: ((ClimbWithStats, Int, List<BoardHold>, Boolean) -> Unit)? = null,
 ) {
 
     private var sendJob: Job? = null
@@ -419,6 +420,11 @@ internal class BoardSendController(
                 ) }
                 if (success) {
                     recordSentToHistory(s)
+                    if (s.pairedBoulder == null) {
+                        s.climb?.let { projected ->
+                            onSingleClimbProjected?.invoke(projected, s.angle, s.holds, s.isMirrored)
+                        }
+                    }
                     if (privatePlaylistOverride) {
                         sessionQueueManager.markExternalBoardWrite(s.climb?.uuid, s.angle)
                     }
@@ -1155,6 +1161,9 @@ internal class BoardSendController(
                 ) }
                 if (success) {
                     recordSentToHistory(s)
+                    if (s.pairedBoulder == null) {
+                        onSingleClimbProjected?.invoke(climb, s.angle, s.holds, s.isMirrored)
+                    }
                     if (privatePlaylistOverride) {
                         sessionQueueManager.markExternalBoardWrite(climb.uuid, s.angle)
                     }

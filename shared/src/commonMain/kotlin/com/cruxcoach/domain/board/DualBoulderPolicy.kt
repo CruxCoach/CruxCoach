@@ -27,6 +27,15 @@ enum class BoulderSide {
 }
 
 /**
+ * Why two boulders cannot be displayed simultaneously under the active policy.
+ */
+enum class DualBoulderConflictReason {
+    SHARED_HOLDS,
+    HORIZONTAL_OVERLAP,
+    INVALID_GEOMETRY,
+}
+
+/**
  * Compatibility result for pairing a candidate boulder with the active boulder.
  *
  * When the two boulders are strictly horizontally separated, [side] tells which
@@ -214,6 +223,34 @@ object DualBoulderPolicy {
             firstIds.none { it in secondIds }
 
     /**
+     * Explain why [candidateSpan]/[candidateIds] cannot be displayed alongside
+     * [primarySpan]/[primaryIds] under [allowOverlap], or return `null` if compatible.
+     */
+    fun conflictReason(
+        primarySpan: HorizontalSpan?,
+        primaryIds: Set<Int>?,
+        candidateSpan: HorizontalSpan?,
+        candidateIds: Set<Int>?,
+        allowOverlap: Boolean,
+    ): DualBoulderConflictReason? {
+        if (primaryIds.isNullOrEmpty() || candidateIds.isNullOrEmpty()) {
+            return DualBoulderConflictReason.INVALID_GEOMETRY
+        }
+        if (!sharesNoHolds(primaryIds, candidateIds)) {
+            return DualBoulderConflictReason.SHARED_HOLDS
+        }
+        if (!allowOverlap) {
+            if (primarySpan == null || candidateSpan == null) {
+                return DualBoulderConflictReason.INVALID_GEOMETRY
+            }
+            if (!canDisplayTogether(primarySpan, candidateSpan)) {
+                return DualBoulderConflictReason.HORIZONTAL_OVERLAP
+            }
+        }
+        return null
+    }
+
+    /**
      * Evaluate whether [candidateSpan]/[candidateIds] can be displayed alongside
      * [primarySpan]/[primaryIds] under [allowOverlap].
      *
@@ -227,9 +264,10 @@ object DualBoulderPolicy {
         candidateIds: Set<Int>?,
         allowOverlap: Boolean,
     ): DualBoulderMatch? {
-        if (!sharesNoHolds(primaryIds, candidateIds)) return null
+        if (conflictReason(primarySpan, primaryIds, candidateSpan, candidateIds, allowOverlap) != null) {
+            return null
+        }
         val horizontallyDisjoint = canDisplayTogether(primarySpan, candidateSpan)
-        if (!allowOverlap && !horizontallyDisjoint) return null
         return if (horizontallyDisjoint && primarySpan != null && candidateSpan != null) {
             DualBoulderMatch(
                 side = sideOf(candidateSpan, primarySpan),

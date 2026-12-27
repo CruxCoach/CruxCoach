@@ -142,8 +142,86 @@ class DualBoulderPolicyTest {
         assertTrue(DualBoulderPolicy.isEligibleBoardBrand(BoardBrand.DECOY))
         assertTrue(DualBoulderPolicy.isEligibleBoardBrand(BoardBrand.SOILL))
         assertTrue(DualBoulderPolicy.isEligibleBoardBrand(BoardBrand.TOUCHSTONE))
+        assertTrue(DualBoulderPolicy.isEligibleBoardBrand(BoardBrand.SHINYWALL))
         assertFalse(DualBoulderPolicy.isEligibleBoardBrand(BoardBrand.QUANTUM))
         assertFalse(DualBoulderPolicy.isEligibleBoardBrand(BoardBrand.AURORA))
         assertFalse(DualBoulderPolicy.isEligibleBoardBrand(BoardBrand.TWELVECLIMB))
+    }
+
+    @Test
+    fun conflictReasonClassifiesSharedHoldsOverlapAndInvalidGeometry() {
+        val left = HorizontalSpan(minX = 10, maxX = 40)
+        val overlapping = HorizontalSpan(minX = 30, maxX = 80)
+        val right = HorizontalSpan(minX = 50, maxX = 90)
+
+        assertEquals(
+            DualBoulderConflictReason.SHARED_HOLDS,
+            DualBoulderPolicy.conflictReason(
+                primarySpan = left,
+                primaryIds = setOf(1, 2),
+                candidateSpan = right,
+                candidateIds = setOf(2, 3),
+                allowOverlap = false,
+            ),
+        )
+        assertEquals(
+            DualBoulderConflictReason.SHARED_HOLDS,
+            DualBoulderPolicy.conflictReason(
+                primarySpan = left,
+                primaryIds = setOf(1, 2),
+                candidateSpan = right,
+                candidateIds = setOf(2, 3),
+                allowOverlap = true,
+            ),
+        )
+        assertEquals(
+            DualBoulderConflictReason.HORIZONTAL_OVERLAP,
+            DualBoulderPolicy.conflictReason(
+                primarySpan = left,
+                primaryIds = setOf(1, 2),
+                candidateSpan = overlapping,
+                candidateIds = setOf(3, 4),
+                allowOverlap = false,
+            ),
+        )
+        assertNull(
+            DualBoulderPolicy.conflictReason(
+                primarySpan = left,
+                primaryIds = setOf(1, 2),
+                candidateSpan = overlapping,
+                candidateIds = setOf(3, 4),
+                allowOverlap = true,
+            ),
+        )
+        assertEquals(
+            DualBoulderConflictReason.INVALID_GEOMETRY,
+            DualBoulderPolicy.conflictReason(
+                primarySpan = left,
+                primaryIds = emptySet(),
+                candidateSpan = right,
+                candidateIds = setOf(3, 4),
+                allowOverlap = false,
+            ),
+        )
+        assertEquals(
+            DualBoulderConflictReason.INVALID_GEOMETRY,
+            DualBoulderPolicy.conflictReason(
+                primarySpan = left,
+                primaryIds = setOf(1, 2),
+                candidateSpan = right,
+                candidateIds = null,
+                allowOverlap = true,
+            ),
+        )
+        assertEquals(
+            DualBoulderConflictReason.INVALID_GEOMETRY,
+            DualBoulderPolicy.conflictReason(
+                primarySpan = null,
+                primaryIds = setOf(1, 2),
+                candidateSpan = right,
+                candidateIds = setOf(3, 4),
+                allowOverlap = false,
+            ),
+        )
     }
 }

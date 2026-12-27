@@ -24,8 +24,10 @@ import com.cruxcoach.android.data.BoardSessionManager
 import com.cruxcoach.android.data.GradeScale
 import com.cruxcoach.android.data.IntensityZoneManager
 import com.cruxcoach.android.data.LedHoldColors
+import com.cruxcoach.android.data.OnBoardSource
 import com.cruxcoach.android.data.SessionVisibility
 import com.cruxcoach.android.data.UserPreferences
+import com.cruxcoach.android.ui.navigation.ActiveDualReference
 import com.cruxcoach.domain.board.IntensityZones
 import com.cruxcoach.data.repository.AscentWithClimb
 import com.cruxcoach.data.repository.ClimbWithStats
@@ -47,6 +49,7 @@ import com.cruxcoach.data.repository.SortDirection
 import com.cruxcoach.domain.board.BoardClimbParser
 import com.cruxcoach.domain.board.BoardHold
 import com.cruxcoach.domain.board.BoulderSide
+import com.cruxcoach.domain.board.DualBoulderConflictReason
 import com.cruxcoach.domain.board.DualBoulderPolicy
 import com.cruxcoach.domain.board.HorizontalSpan
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -242,6 +245,7 @@ internal fun ClimbDetailState.withLiveDeviceState(live: ClimbDetailState): Climb
         selectedBoardLayerColor = null,
         pairedBoulder = null,
         dualBoulderPicker = DualBoulderPickerState(),
+        showDeliveryModeChoice = false,
     )
 
 data class ClimbDetailState(
@@ -297,6 +301,12 @@ data class ClimbDetailState(
     val dualBoulderAllowOverlap: Boolean = false,
     val dualBoulderCustomColorsEnabled: Boolean = false,
     val dualBoulderLedColors: LedHoldColors = LedHoldColors.dualBoulderDefault(),
+    /** Another boulder currently on the physical board (remote user or local active/pinned). */
+    val activeBoardReference: ActiveDualReference? = null,
+    val activeBoardReferenceIsRemote: Boolean = false,
+    val activeBoardReferenceConflict: DualBoulderConflictReason? = null,
+    /** True when the user tapped the Lamp while another boulder is active, asking Replace vs Show together. */
+    val showDeliveryModeChoice: Boolean = false,
     val listDialog: ListDialogState = ListDialogState(),
     val nearby: NearbySharingState = NearbySharingState(),
     /** Hex pubkey of the local NostrSigner. Used by the UI to gate
@@ -332,7 +342,10 @@ data class ClimbDetailState(
     /** One-shot feedback from the most recent own-climb publish attempt.
      *  UI consumes via [BoardClimbDetailViewModel.consumeOwnPublishFeedback]. */
     val ownPublishFeedback: OwnPublishFeedback? = null,
-)
+) {
+    val activeBoardReferenceCompatible: Boolean
+        get() = activeBoardReference != null && activeBoardReferenceConflict == null
+}
 
 /** Snackbar-mapped outcomes of the own-Kilter-climb community publish. */
 sealed interface OwnPublishFeedback {
@@ -556,13 +569,60 @@ class BoardClimbDetailViewModel @Inject constructor(
         sessionQueueManager = sessionQueueManager,
         isSharingEnabled = { bleShareManager.uiState.value.sharingEnabled },
         boardLayerManager = boardLayerManager,
+        onSingleClimbProjected = { climb, angle, holds, mirrored ->
+            runCatching {
+                climbNavState.setLocalDisplayedClimb(
+                    ActiveDualReference(
+                        climbUuid = climb.uuid,
+                        climbName = climb.name,
+                        angle = angle,
+                        boardBrand = climb.boardBrand,
+                        layoutId = climb.layoutId,
+                        frames = climb.frames,
+                        holds = holds,
+                        isMirrored = mirrored,
+                        difficultyAverage = climb.difficultyAverage,
+                        setterUsername = climb.setterUsername,
+                    )
+                )
+            }
+        },
     )
+
+    private var sessionAutoPairRef: ActiveDualReference? = null
+    private var activeBoardRefJob: Job? = null
 
     init {
         PerfLogger.navMilestone("BoardClimbDetailVM.init start")
+        sessionAutoPairRef = runCatching {
+            climbNavState.pendingAutoPairRef.also { climbNavState.pendingAutoPairRef = null }
+        }.getOrNull()
         viewModelScope.launch {
             boardLayerManager.state.collect { layers ->
                 _state.update { current -> current.copy(boardLayers = layers) }
+            }
+        }
+        viewModelScope.launch {
+            try {
+                bleShareManager.uiState
+                    .map { it.onBoardClimb }
+                    .distinctUntilChanged()
+                    .collect { refreshActiveBoardReference() }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "onBoardClimb collect terminated", e)
+            }
+        }
+        viewModelScope.launch {
+            val flow = runCatching { climbNavState.localDisplayedClimb }.getOrNull()
+                ?: return@launch
+            try {
+                flow.collect { refreshActiveBoardReference() }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "localDisplayedClimb collect terminated", e)
             }
         }
         // Attach the rack to the board it is for, before anything reconciles
@@ -691,6 +751,7 @@ class BoardClimbDetailViewModel @Inject constructor(
                             pairedBoulder = revalidated,
                         )
                     }
+                    refreshActiveBoardReference()
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -1100,6 +1161,7 @@ class BoardClimbDetailViewModel @Inject constructor(
                 selectedBoardLayerColor = null,
                 pairedBoulder = null,
                 dualBoulderPicker = DualBoulderPickerState(),
+                showDeliveryModeChoice = false,
             ) }
         }
         loadClimb(uuid, angle)
@@ -1315,6 +1377,29 @@ class BoardClimbDetailViewModel @Inject constructor(
                         }
                         _pageCache.update { it + (uuid to _state.value) }
                         PerfLogger.navMilestone("loadClimb complete ($uuid)")
+                        // If navigated from the browser's compatibility filter,
+                        // automatically pair the loaded climb with the active boulder.
+                        val autoPairRef = sessionAutoPairRef
+                        if (autoPairRef != null &&
+                            !isRoute &&
+                            autoPairRef.climbUuid != climb.uuid &&
+                            autoPairRef.boardBrand == climb.boardBrand &&
+                            autoPairRef.layoutId == climb.layoutId &&
+                            DualBoulderPolicy.isEligibleBoardBrand(climb.brand)
+                        ) {
+                            val currentState = _state.value
+                            val autoPaired = buildPairedBoulderFromReference(
+                                primary = climb,
+                                primaryHolds = currentState.holds,
+                                placements = currentState.placements,
+                                reference = autoPairRef,
+                                allowOverlap = currentState.dualBoulderAllowOverlap,
+                            )
+                            if (autoPaired != null) {
+                                _state.update { it.copy(pairedBoulder = autoPaired) }
+                            }
+                        }
+                        refreshActiveBoardReference()
                         sendAutomaticallyIfEnabled()
                         // Fire-and-forget Kind 0 lookup. Doesn't block UI;
                         // updates state when the relay responds (or skips
@@ -1587,10 +1672,21 @@ class BoardClimbDetailViewModel @Inject constructor(
             // A tap on the lamp is an explicit projection request. Quantum may
             // therefore claim the first genuinely free, conflict-free layer
             // without making the user open the layer rack first.
-            BoardDeliveryTarget.DIRECT_BOARD -> sendController.sendToBoard(
-                automaticLayer = true,
-                userInitiated = true,
-            )
+            BoardDeliveryTarget.DIRECT_BOARD -> {
+                if (climbState.pairedBoulder == null &&
+                    !climbState.playback.isRoute &&
+                    DualBoulderPolicy.isEligibleBoardBrand(climb.brand) &&
+                    climbState.activeBoardReference != null &&
+                    climbState.activeBoardReference.climbUuid != climb.uuid
+                ) {
+                    _state.update { it.copy(showDeliveryModeChoice = true) }
+                    return
+                }
+                sendController.sendToBoard(
+                    automaticLayer = true,
+                    userInitiated = true,
+                )
+            }
             BoardDeliveryTarget.SHARED_QUEUE ->
                 sessionQueueManager.addClimb(climb.uuid, climbState.angle)
             BoardDeliveryTarget.NONE -> Unit
@@ -1800,6 +1896,7 @@ class BoardClimbDetailViewModel @Inject constructor(
             playback = it.playback.copy(allFrames = frames),
             ble = it.ble.copy(isSending = false, success = false, error = null, warning = null),
         ) }
+        refreshActiveBoardReference()
         viewModelScope.launch { sendAutomaticallyIfEnabled() }
     }
 
@@ -1869,6 +1966,7 @@ class BoardClimbDetailViewModel @Inject constructor(
     }
 
     fun clearPairedBoulder() {
+        sessionAutoPairRef = null
         if (_state.value.pairedBoulder == null) return
         ascentLogger.finishQuickSequence()
         sendController.cancelSend()
@@ -1878,7 +1976,223 @@ class BoardClimbDetailViewModel @Inject constructor(
                 ble = it.ble.copy(isSending = false, success = false, error = null, warning = null),
             )
         }
+        refreshActiveBoardReference()
         viewModelScope.launch { sendAutomaticallyIfEnabled() }
+    }
+
+    fun dismissDeliveryModeChoice() {
+        _state.update { it.copy(showDeliveryModeChoice = false) }
+    }
+
+    fun combineWithActiveBoardReference() {
+        val s = _state.value
+        val primary = s.climb ?: return
+        val ref = s.activeBoardReference ?: return
+        if (ref.climbUuid == primary.uuid) return
+        val paired = buildPairedBoulderFromReference(
+            primary = primary,
+            primaryHolds = s.holds,
+            placements = s.placements,
+            reference = ref,
+            allowOverlap = s.dualBoulderAllowOverlap,
+        ) ?: run {
+            _state.update { it.copy(showDeliveryModeChoice = false) }
+            return
+        }
+        ascentLogger.finishQuickSequence()
+        sendController.cancelSend()
+        _state.update {
+            it.copy(
+                pairedBoulder = paired,
+                showDeliveryModeChoice = false,
+                ble = it.ble.copy(isSending = false, success = false, error = null, warning = null),
+            )
+        }
+        if (sendController.isConnected()) {
+            sendController.sendToBoard(automaticLayer = false, userInitiated = true)
+        }
+    }
+
+    fun replaceActiveBoardReference() {
+        val s = _state.value
+        val primary = s.climb ?: return
+        sessionAutoPairRef = null
+        ascentLogger.finishQuickSequence()
+        sendController.cancelSend()
+        runCatching {
+            climbNavState.setLocalDisplayedClimb(currentClimbAsDualReference(s, primary))
+        }
+        _state.update {
+            it.copy(
+                pairedBoulder = null,
+                showDeliveryModeChoice = false,
+                activeBoardReference = null,
+                activeBoardReferenceIsRemote = false,
+                activeBoardReferenceConflict = null,
+                ble = it.ble.copy(isSending = false, success = false, error = null, warning = null),
+            )
+        }
+        if (sendController.isConnected()) {
+            sendController.sendToBoard(automaticLayer = false, userInitiated = true)
+        }
+    }
+
+    fun pinCurrentAsActiveBoulder() {
+        val s = _state.value
+        val climb = s.climb ?: return
+        if (!DualBoulderPolicy.isEligibleBoardBrand(climb.brand) || s.playback.isRoute) return
+        runCatching {
+            climbNavState.setLocalDisplayedClimb(currentClimbAsDualReference(s, climb))
+        }
+    }
+
+    fun clearActiveBoulder() {
+        sessionAutoPairRef = null
+        runCatching { climbNavState.setLocalDisplayedClimb(null) }
+        refreshActiveBoardReference()
+    }
+
+    val localDisplayedClimb: StateFlow<ActiveDualReference?>
+        get() = runCatching { climbNavState.localDisplayedClimb }.getOrNull() ?: emptyLocalDisplayedFlow
+
+    private val emptyLocalDisplayedFlow = MutableStateFlow<ActiveDualReference?>(null)
+
+    private fun currentClimbAsDualReference(
+        s: ClimbDetailState,
+        climb: ClimbWithStats,
+    ) = ActiveDualReference(
+        climbUuid = climb.uuid,
+        climbName = climb.name,
+        angle = s.angle,
+        boardBrand = climb.boardBrand,
+        layoutId = climb.layoutId,
+        frames = climb.frames,
+        holds = s.holds,
+        isMirrored = s.isMirrored,
+        difficultyAverage = climb.difficultyAverage,
+        setterUsername = climb.setterUsername,
+    )
+
+    private fun refreshActiveBoardReference() {
+        activeBoardRefJob?.cancel()
+        activeBoardRefJob = viewModelScope.launch {
+            val s = _state.value
+            val currentClimb = s.climb
+            if (currentClimb == null ||
+                s.playback.isRoute ||
+                !DualBoulderPolicy.isEligibleBoardBrand(currentClimb.brand)
+            ) {
+                _state.update {
+                    it.copy(
+                        activeBoardReference = null,
+                        activeBoardReferenceIsRemote = false,
+                        activeBoardReferenceConflict = null,
+                    )
+                }
+                return@launch
+            }
+
+            val onBoard = runCatching { bleShareManager.uiState.value.onBoardClimb }.getOrNull()
+            val localDisplayed = runCatching { climbNavState.localDisplayedClimb.value }.getOrNull()
+                ?.takeIf {
+                    it.climbUuid != currentClimb.uuid &&
+                        it.boardBrand == currentClimb.boardBrand &&
+                        it.layoutId == currentClimb.layoutId
+                }
+            val remoteCandidate = onBoard?.takeIf {
+                it.climbUuid != currentClimb.uuid && (
+                    it.source == OnBoardSource.REMOTE_ACTIVE ||
+                        it.source == OnBoardSource.SESSION_REMOTE ||
+                        (it.source == OnBoardSource.REMOTE_LAST && it.isStillProjected && localDisplayed == null)
+                    )
+            }
+            val localLastCandidate = onBoard?.takeIf {
+                it.climbUuid != currentClimb.uuid &&
+                    (it.source == OnBoardSource.LOCAL_ACTIVE || it.source == OnBoardSource.LOCAL_MANAGER) &&
+                    it.isStillProjected
+            }
+
+            val resolved: Pair<ActiveDualReference, Boolean>? = withContext(Dispatchers.IO) {
+                if (remoteCandidate != null) {
+                    val climb = boardRepository.getClimbByUuidAnySpelling(
+                        remoteCandidate.climbUuid,
+                        remoteCandidate.angle,
+                    )
+                    if (climb != null &&
+                        climb.framesCount <= 1L &&
+                        climb.boardBrand == currentClimb.boardBrand &&
+                        climb.layoutId == currentClimb.layoutId
+                    ) {
+                        return@withContext ActiveDualReference(
+                            climbUuid = climb.uuid,
+                            climbName = climb.name,
+                            angle = remoteCandidate.angle,
+                            boardBrand = climb.boardBrand,
+                            layoutId = climb.layoutId,
+                            frames = climb.frames,
+                            difficultyAverage = climb.difficultyAverage,
+                            setterUsername = climb.setterUsername,
+                        ) to true
+                    }
+                }
+                if (localDisplayed != null) {
+                    return@withContext localDisplayed to false
+                }
+                if (localLastCandidate != null) {
+                    val climb = boardRepository.getClimbByUuidAnySpelling(
+                        localLastCandidate.climbUuid,
+                        localLastCandidate.angle,
+                    )
+                    if (climb != null &&
+                        climb.framesCount <= 1L &&
+                        climb.boardBrand == currentClimb.boardBrand &&
+                        climb.layoutId == currentClimb.layoutId
+                    ) {
+                        return@withContext ActiveDualReference(
+                            climbUuid = climb.uuid,
+                            climbName = climb.name,
+                            angle = localLastCandidate.angle,
+                            boardBrand = climb.boardBrand,
+                            layoutId = climb.layoutId,
+                            frames = climb.frames,
+                            difficultyAverage = climb.difficultyAverage,
+                            setterUsername = climb.setterUsername,
+                        ) to false
+                    }
+                }
+                null
+            }
+
+            val latest = _state.value
+            val latestClimb = latest.climb ?: return@launch
+            if (latestClimb.uuid != currentClimb.uuid) return@launch
+            if (resolved == null) {
+                _state.update {
+                    it.copy(
+                        activeBoardReference = null,
+                        activeBoardReferenceIsRemote = false,
+                        activeBoardReferenceConflict = null,
+                    )
+                }
+                return@launch
+            }
+
+            val (ref, isRemote) = resolved
+            val conflict = computeConflictReason(
+                primary = latestClimb,
+                primaryHolds = latest.holds,
+                placements = latest.placements,
+                reference = ref,
+                allowOverlap = latest.dualBoulderAllowOverlap,
+            )
+            _state.update {
+                it.copy(
+                    activeBoardReference = ref,
+                    activeBoardReferenceIsRemote = isRemote,
+                    activeBoardReferenceConflict = conflict,
+                )
+            }
+        }
     }
 
     private fun refreshDualBoulderCandidates(query: String) {
@@ -2104,6 +2418,86 @@ class BoardClimbDetailViewModel @Inject constructor(
         }
     }
 
+    private fun buildPairedBoulderFromReference(
+        primary: ClimbWithStats,
+        primaryHolds: List<BoardHold>,
+        placements: Map<Int, BoardPlacement>,
+        reference: ActiveDualReference,
+        allowOverlap: Boolean,
+    ): PairedBoulderState? {
+        val candidate = ClimbWithStats(
+            uuid = reference.climbUuid,
+            layoutId = reference.layoutId,
+            setterUsername = reference.setterUsername,
+            name = reference.climbName,
+            frames = reference.frames,
+            framesCount = 1L,
+            difficultyAverage = reference.difficultyAverage,
+            qualityAverage = null,
+            ascensionistCount = null,
+            boardBrand = reference.boardBrand,
+        )
+        val brand = primary.brand
+        if (brand == BoardBrand.MOONBOARD) {
+            return buildPairedBoulderState(primary, primaryHolds, placements, candidate, allowOverlap)
+        }
+        val xByPlacement = placements.mapValues { it.value.x }
+        val refHolds = reference.holds.ifEmpty {
+            BoardClimbParser.parseMultiFrames(reference.frames).firstOrNull().orEmpty()
+        }
+        if (refHolds.isEmpty()) return null
+        val primaryIds = primaryHolds.mapTo(HashSet()) { it.placementId }
+        val refIds = refHolds.mapTo(HashSet()) { it.placementId }
+        val primarySpan = DualBoulderPolicy.horizontalSpan(primaryHolds, xByPlacement)
+        val refSpan = DualBoulderPolicy.horizontalSpan(refHolds, xByPlacement)
+        val match = DualBoulderPolicy.match(
+            primarySpan = primarySpan,
+            primaryIds = primaryIds,
+            candidateSpan = refSpan,
+            candidateIds = refIds,
+            allowOverlap = allowOverlap,
+        ) ?: return null
+        return PairedBoulderState(
+            climb = candidate,
+            holds = refHolds,
+            frames = reference.frames,
+            side = match.side,
+            dividerX = match.dividerX,
+        )
+    }
+
+    private fun computeConflictReason(
+        primary: ClimbWithStats,
+        primaryHolds: List<BoardHold>,
+        placements: Map<Int, BoardPlacement>,
+        reference: ActiveDualReference,
+        allowOverlap: Boolean,
+    ): DualBoulderConflictReason? {
+        return if (primary.brand == BoardBrand.MOONBOARD) {
+            val gridRows = MoonBoardVariant.fromLayoutId(primary.layoutId)?.gridRows
+                ?: MoonBoardVariant.GRID_ROWS
+            DualBoulderPolicy.conflictReason(
+                primarySpan = DualBoulderPolicy.moonBoardHorizontalSpan(primary.frames, gridRows),
+                primaryIds = DualBoulderPolicy.moonBoardHoldIds(primary.frames, gridRows),
+                candidateSpan = DualBoulderPolicy.moonBoardHorizontalSpan(reference.frames, gridRows),
+                candidateIds = DualBoulderPolicy.moonBoardHoldIds(reference.frames, gridRows),
+                allowOverlap = allowOverlap,
+            )
+        } else {
+            val xByPlacement = placements.mapValues { it.value.x }
+            val refHolds = reference.holds.ifEmpty {
+                BoardClimbParser.parseMultiFrames(reference.frames).firstOrNull().orEmpty()
+            }
+            DualBoulderPolicy.conflictReason(
+                primarySpan = DualBoulderPolicy.horizontalSpan(primaryHolds, xByPlacement),
+                primaryIds = primaryHolds.mapTo(HashSet()) { it.placementId },
+                candidateSpan = DualBoulderPolicy.horizontalSpan(refHolds, xByPlacement),
+                candidateIds = refHolds.mapTo(HashSet()) { it.placementId },
+                allowOverlap = allowOverlap,
+            )
+        }
+    }
+
     private fun revalidatePairedBoulder(
         primaryBrand: BoardBrand?,
         primaryLayoutId: Long,
@@ -2171,6 +2565,20 @@ class BoardClimbDetailViewModel @Inject constructor(
             _state.value.boardSendMode
         }
         val climbState = _state.value
+        val activeClimb = climbState.climb
+        if (activeClimb != null &&
+            climbState.pairedBoulder == null &&
+            DualBoulderPolicy.isEligibleBoardBrand(activeClimb.brand)
+        ) {
+            val onBoard = runCatching { bleShareManager.uiState.value.onBoardClimb }.getOrNull()
+            val remoteActiveDifferent = onBoard != null &&
+                onBoard.climbUuid != activeClimb.uuid &&
+                (onBoard.source == OnBoardSource.REMOTE_ACTIVE || onBoard.source == OnBoardSource.SESSION_REMOTE)
+            if (remoteActiveDifferent) {
+                // Do not silently overwrite another climber's live boulder on page open.
+                return
+            }
+        }
         val queueState = sessionQueueManager.state.value
         val decision = BoardDeliveryPolicy.resolve(
             sendMode = mode,

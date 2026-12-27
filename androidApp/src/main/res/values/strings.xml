@@ -3732,4 +3732,23 @@
     <string name="settings_dual_boulder_colors_title">Distinct colors for 2nd boulder</string>
     <string name="settings_dual_boulder_colors_desc">Use custom hold colors for the second boulder on screen and on Aurora/Kilter LED boards.</string>
     <string name="settings_dual_boulder_colors_reset">Reset 2nd boulder colors</string>
+    <string name="dual_boulder_browser_active_remote">On board (other user): %s</string>
+    <string name="dual_boulder_browser_active_local">Active boulder: %s</string>
+    <string name="dual_boulder_browser_filter_chip">Fits beside</string>
+    <string name="dual_boulder_browser_clear_active">Clear active boulder</string>
+    <string name="board_filter_dual_boulder_title">2nd boulder (no hold conflict)</string>
+    <string name="board_filter_dual_boulder_chip">Only compatible boulders</string>
+    <string name="board_filter_dual_boulder_hint_active">Fits beside “%s” without overwriting holds.</string>
+    <string name="board_filter_dual_boulder_hint_active_overlap">Shares no holds with “%s” (horizontal overlap allowed).</string>
+    <string name="board_filter_dual_boulder_hint_inert">Display or pin a boulder first (or detect one on the board) to filter compatible boulders.</string>
+    <string name="dual_boulder_coexist_combine">Show together</string>
+    <string name="dual_boulder_coexist_replace">Replace</string>
+    <string name="dual_boulder_conflict_shared_holds">Shares holds with active boulder — can only replace.</string>
+    <string name="dual_boulder_conflict_horizontal_overlap">Overlaps horizontally — allow overlap in settings or replace.</string>
+    <string name="dual_boulder_conflict_invalid_geometry">Hold coordinates unavailable — can only replace.</string>
+    <string name="dual_boulder_delivery_dialog_title">Show on board</string>
+    <string name="dual_boulder_delivery_dialog_message_compatible">“%s” is currently shown. Show both boulders together or replace it?</string>
+    <string name="dual_boulder_delivery_dialog_message_incompatible">“%s” is currently shown and cannot be combined with this boulder. Replace it?</string>
+    <string name="dual_boulder_pin_active">Keep as active boulder</string>
+    <string name="dual_boulder_unpin_active">Clear active boulder</string>
 </resources>

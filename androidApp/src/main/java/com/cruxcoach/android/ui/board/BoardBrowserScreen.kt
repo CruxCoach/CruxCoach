@@ -50,6 +50,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.cruxcoach.android.ble.ConnectionState
 import com.cruxcoach.android.data.SessionQueueState
 import com.cruxcoach.domain.board.BoardBrand
+import com.cruxcoach.domain.board.DualBoulderPolicy
 import com.cruxcoach.android.ui.common.LocalSessionQueueManager
 import com.cruxcoach.android.ui.common.RestTimerBannerSlot
 import com.cruxcoach.android.ui.common.BleStatusArea
@@ -140,6 +141,9 @@ fun BoardBrowserScreen(
         viewModel.climbNavState.climbUuids = listOf(event.uuid)
         viewModel.climbNavState.angle = state.filter.angle
         viewModel.climbNavState.source = com.cruxcoach.android.ui.navigation.ClimbNavigationSource.BROWSER
+        viewModel.climbNavState.pendingAutoPairRef =
+            if (state.filter.fitBesideActiveBoulder) state.dualBoulderRef?.toActiveDualReference()
+            else null
         onNavigateToClimb(event.uuid, state.filter.angle)
     }
 
@@ -220,6 +224,7 @@ fun BoardBrowserScreen(
                 viewModel.climbNavState.climbUuids = listOf(uuid)
                 viewModel.climbNavState.angle = angle
                 viewModel.climbNavState.source = com.cruxcoach.android.ui.navigation.ClimbNavigationSource.BROWSER
+                viewModel.climbNavState.pendingAutoPairRef = null
                 onNavigateToClimb(uuid, angle)
             },
         )
@@ -499,10 +504,22 @@ fun BoardBrowserScreen(
                 onClimbTapped = { uuid, angle ->
                     viewModel.climbNavState.climbUuids = listOf(uuid)
                     viewModel.climbNavState.angle = angle
+                    viewModel.climbNavState.pendingAutoPairRef = null
                     onNavigateToClimb(uuid, angle)
                 },
                 onRandomToQueue = { viewModel.addRandomClimbToQueue() },
             )
+
+            val browserBrand = BoardBrand.fromWire(state.filter.boardBrand)
+            state.dualBoulderRef?.takeIf { DualBoulderPolicy.isEligibleBoardBrand(browserBrand) }?.let { ref ->
+                DualBoulderBrowserFilterBar(
+                    reference = ref,
+                    filterActive = state.filter.fitBesideActiveBoulder,
+                    allowOverlap = state.dualBoulderAllowOverlap,
+                    onToggleFilter = viewModel::toggleDualBoulderFilter,
+                    onClearLocal = if (!ref.isRemote) viewModel::clearLocalActiveBoulder else null,
+                )
+            }
 
             // The list shows CruxCoach community climbs only (they come through Nostr for every
             // board); the board's catalogue is not loaded. Say so and offer it, without taking
@@ -786,6 +803,9 @@ fun BoardBrowserScreen(
                         viewModel.climbNavState.climbUuids = s.climbs.map { it.uuid }
                         viewModel.climbNavState.angle = s.filter.angle
                         viewModel.climbNavState.source = com.cruxcoach.android.ui.navigation.ClimbNavigationSource.BROWSER
+                        viewModel.climbNavState.pendingAutoPairRef =
+                            if (s.filter.fitBesideActiveBoulder) s.dualBoulderRef?.toActiveDualReference()
+                            else null
                         onNavigateToClimb(uuid, s.filter.angle)
                     }
                 }

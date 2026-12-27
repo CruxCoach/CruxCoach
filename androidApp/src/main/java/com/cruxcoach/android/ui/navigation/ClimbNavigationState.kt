@@ -1,10 +1,29 @@
 package com.cruxcoach.android.ui.navigation
 
+import com.cruxcoach.domain.board.BoardHold
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import javax.inject.Inject
 import javax.inject.Singleton
+
+/**
+ * Snapshot of a boulder currently displayed on the physical board (or pinned
+ * locally offline) so the browser filter and detail screen can pair a second
+ * boulder or offer a replace-vs-combine choice across navigation.
+ */
+data class ActiveDualReference(
+    val climbUuid: String,
+    val climbName: String,
+    val angle: Int,
+    val boardBrand: String,
+    val layoutId: Long,
+    val frames: String,
+    val holds: List<BoardHold> = emptyList(),
+    val isMirrored: Boolean = false,
+    val difficultyAverage: Double? = null,
+    val setterUsername: String? = null,
+)
 
 /**
  * Holds the current list of climb UUIDs for swipe navigation
@@ -26,6 +45,17 @@ class ClimbNavigationState @Inject constructor() {
     val changedClimbUuids: MutableSet<String> = mutableSetOf()
     /** Set by detail screen when user taps a setter name; consumed by browser on resume. */
     var pendingSetterFilter: String? = null
+    /** Set by browser when navigating while the dual-boulder compatibility filter is active;
+     *  consumed by the opened detail VM instance so the selected climb pairs automatically. */
+    var pendingAutoPairRef: ActiveDualReference? = null
+
+    private val _localDisplayedClimb = MutableStateFlow<ActiveDualReference?>(null)
+    /** Last single boulder projected (or explicitly pinned offline) from this app instance. */
+    val localDisplayedClimb: StateFlow<ActiveDualReference?> = _localDisplayedClimb.asStateFlow()
+
+    fun setLocalDisplayedClimb(ref: ActiveDualReference?) {
+        _localDisplayedClimb.value = ref
+    }
     /** Set by [ClimbEditorViewModel] after any save / update / publish / delete
      *  on a local draft; read & reset by [BoardBrowserViewModel.refreshBoardData].
      *  Without this, edit-without-count-change (e.g. rename) leaves the browser

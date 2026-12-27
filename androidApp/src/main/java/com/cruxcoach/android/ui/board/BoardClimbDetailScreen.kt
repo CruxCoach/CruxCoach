@@ -136,6 +136,7 @@ fun BoardClimbDetailScreen(
     val (tour, tourStep) = rememberBrowserTour()
     val tourTargets = remember { TourTargets() }
     val isRestTimerRunning by viewModel.isRestTimerRunning.collectAsStateWithLifecycle()
+    val localDisplayedClimb by viewModel.localDisplayedClimb.collectAsStateWithLifecycle()
     val ledEffects by viewModel.ledEffects.collectAsStateWithLifecycle(
         initialValue = com.cruxcoach.android.led.LedEffectsState(),
     )
@@ -244,6 +245,18 @@ fun BoardClimbDetailScreen(
             onSelect = viewModel::selectPairedBoulder,
             onDismiss = viewModel::dismissDualBoulderPicker,
         )
+    }
+
+    if (state.showDeliveryModeChoice) {
+        state.activeBoardReference?.let { activeRef ->
+            DualBoulderDeliveryChoiceDialog(
+                reference = activeRef,
+                conflict = state.activeBoardReferenceConflict,
+                onCombine = viewModel::combineWithActiveBoardReference,
+                onReplace = viewModel::replaceActiveBoardReference,
+                onDismiss = viewModel::dismissDeliveryModeChoice,
+            )
+        }
     }
 
     // Dialogs — driven by active-page state, only need one instance
@@ -894,6 +907,32 @@ fun BoardClimbDetailScreen(
                                             modifier = Modifier.testTag("boarddetail_dual_boulder_remove"),
                                         )
                                     }
+                                    val isCurrentPinned = localDisplayedClimb?.climbUuid == state.climb!!.uuid
+                                    DropdownMenuItem(
+                                        enabled = tourTargets.active == null,
+                                        text = {
+                                            Text(
+                                                stringResource(
+                                                    if (isCurrentPinned) R.string.dual_boulder_unpin_active
+                                                    else R.string.dual_boulder_pin_active
+                                                )
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Default.Lightbulb,
+                                                contentDescription = null,
+                                                tint = if (isCurrentPinned) OrangeAccent
+                                                       else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        },
+                                        onClick = {
+                                            moreExpanded = false
+                                            if (isCurrentPinned) viewModel.clearActiveBoulder()
+                                            else viewModel.pinCurrentAsActiveBoulder()
+                                        },
+                                        modifier = Modifier.testTag("boarddetail_dual_boulder_pin"),
+                                    )
                                 }
                                 // Ignore / un-ignore: keep "Quatsch" climbs (e.g.
                                 // the Weihnachtsbaum) out of every browse
@@ -2110,6 +2149,22 @@ private fun ClimbDetailPageContent(
                         gradeScale = state.gradeScale,
                         onChangePaired = viewModel::openDualBoulderPicker,
                         onRemovePaired = viewModel::clearPairedBoulder,
+                    )
+                }
+
+                val activeRef = state.activeBoardReference
+                if (state.pairedBoulder == null &&
+                    !state.playback.isRoute &&
+                    DualBoulderPolicy.isEligibleBoardBrand(climb.brand) &&
+                    activeRef != null &&
+                    activeRef.climbUuid != climb.uuid
+                ) {
+                    DualBoulderCoexistenceBar(
+                        reference = activeRef,
+                        isRemote = state.activeBoardReferenceIsRemote,
+                        conflict = state.activeBoardReferenceConflict,
+                        onCombine = viewModel::combineWithActiveBoardReference,
+                        onReplace = viewModel::replaceActiveBoardReference,
                     )
                 }
 
