@@ -254,6 +254,10 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
 - The app remembers up to ten boards per manufacturer instead of one, each with the layout and size you last
   used on it. If a board connects while the app is set to something else, the sheet asks "Switch" or "Keep"
   and changes nothing until you tap. A board you no longer need can be forgotten.
+- Several Kilter boards in one gym: the list shows which board is which, with the layout and size from
+  Kilter's gym list, found by serial number. If the app is set to another one, the sheet offers to switch.
+  This works only for boards whose gym has entered the number, about three quarters of the walls in that
+  list, and is not yet tried on a real board.
 - Sort the board browser by grade or by name. A newly chosen name or grade starts ascending.
 - Sort the board browser by "Not climbed for long": the climbs you never logged at the angle come first,
   the most popular leading, then the ones you climbed longest ago. Sends and attempts both count. The
