@@ -86,7 +86,9 @@ import com.cruxcoach.android.ui.board.QuantumLayerUiPolicy
 import com.cruxcoach.android.ui.board.startFinishHoldLabels
 import com.cruxcoach.android.ui.board.SessionQueueSheet
 import com.cruxcoach.android.ui.board.SessionSummarySheet
+import com.cruxcoach.android.ui.board.WrongBoardNotice
 import com.cruxcoach.android.ui.board.rememberMoonBoardAsset
+import com.cruxcoach.android.ui.board.wrongBoardLabel
 import com.cruxcoach.android.ui.common.RestTimerBannerSlot
 import com.cruxcoach.android.ui.common.LocalSessionQueueManager
 import com.cruxcoach.android.ui.navigation.ClimbNavigationSource
@@ -347,6 +349,10 @@ fun PlaylistPlayerScreen(
                             .fillMaxWidth()
                             .height(3.dp),
                     )
+                }
+                // Another brand is answered by the board mismatch above.
+                WrongBoardNotice(bleConnectionState.wrongBoardLabel().takeIf { bleConnectionState.setupMismatch != null }) {
+                    showBleSheet = true
                 }
                 // Asked to share and unable to: the session repairs itself once
                 // Bluetooth returns, but until then nobody can join and nothing

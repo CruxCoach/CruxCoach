@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.cruxcoach.android.ble.ActiveBoardSelection
 import com.cruxcoach.android.ble.BoardBleConnection
 import com.cruxcoach.android.ble.BoardBleScanner
+import com.cruxcoach.android.ble.BlePermissionHelper
 import com.cruxcoach.android.ble.BoardLayerManager
 import com.cruxcoach.android.ble.BoardLayerState
 import com.cruxcoach.android.ble.BoardSetupRecorder
@@ -55,6 +56,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /** Names and layouts of remembered boards through the connection view model. */
@@ -277,6 +279,38 @@ class BleConnectionBoardNamesTest {
         runBlocking { preferences.setRememberedBoardSetup(mirrorWall.toRemembered(), mirror) }
         val chosen = viewModel.await { it.rememberedBoards.recordOf(mirrorWall)?.setupConfirmed == true }
         assertEquals(SetupMatch.SAME, chosen.matchOf(mirrorWall))
+    }
+
+    @Test
+    fun `starting a list takes back the board that fits, not the one used last`() {
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(*BlePermissionHelper.getReconnectPermissions())
+        val viewModel = viewModel()
+        // Used last: the mirror wall. The app is set to the spray wall beside it.
+        runBlocking { preferences.applyBoardSetup(spray) }
+        val state = viewModel.await { it.rememberedBoards.size == 2 && it.activeSetup == spray }
+        assertEquals("AA:01", state.rememberedBoardsOfActiveBrand.first().address)
+        viewModel.reconnectRememberedBoard()
+        verify(exactly = 1) { connection.connect(match { it.address == "AA:02" }, any()) }
+        verify(exactly = 0) { connection.connect(match { it.address == "AA:01" }, any()) }
+    }
+
+    @Test
+    fun `starting a list connects to nothing when the only known board is another layout`() {
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(*BlePermissionHelper.getReconnectPermissions())
+        listHomewall()
+        runBlocking {
+            preferences.applyBoardSetup(original)
+            preferences.setRememberedBoardController(kilterWall.toRemembered())
+        }
+        val viewModel = viewModel()
+        val state = viewModel.await { it.activeSetup == original && it.listedSetups.isNotEmpty() && it.rememberedBoardsOfActiveBrand.size == 1 }
+        assertNull(state.boardToReconnect)
+        viewModel.reconnectRememberedBoard()
+        verify(exactly = 0) { connection.connect(any(), any()) }
+
+        // The sheet, which warns, may still take it.
+        viewModel.tryRememberedControllerFirst()
+        verify(exactly = 1) { connection.connect(match { it.address == "KK:01" }, any()) }
     }
 
     @Test

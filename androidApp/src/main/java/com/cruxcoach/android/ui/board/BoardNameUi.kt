@@ -234,8 +234,8 @@ internal fun BleConnectionState.wrongBoardLabel(): String? =
     }
 
 /**
- * Above the climb list, for as long as the wrong board is connected: a link can
- * come up without the sheet. A board that was just set right is stored a moment
+ * On every screen that lights climbs, for as long as the wrong board is
+ * connected: a link can come up without the sheet. A board that was just set right is stored a moment
  * after the app's setting changed, and the list must not jump for that moment.
  */
 @Composable
