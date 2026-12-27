@@ -269,19 +269,32 @@ class BoardNameUiTest {
     @Test fun `the bar waits until the wrong board is certain and leaves at once`() {
         var connected by mutableStateOf<String?>(null)
         compose.mainClock.autoAdvance = false
+        // With the clock stopped a change reaches the composition through the looper, then a frame shows it.
+        fun frames() = repeat(3) {
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeByFrame()
+        }
+        fun pass(ms: Long) {
+            compose.mainClock.advanceTimeBy(ms)
+            frames()
+        }
         show { WrongBoardNotice(connected) {} }
+        frames()
         connected = "Kilter Homewall"
-        compose.mainClock.advanceTimeBy(WRONG_BOARD_SETTLE_MS / 2)
+        frames()
+        pass(WRONG_BOARD_SETTLE_MS / 2)
         compose.onNodeWithTag("wrong_board_bar").assertDoesNotExist()
         // Set right meanwhile: nothing moved.
         connected = null
-        compose.mainClock.advanceTimeBy(WRONG_BOARD_SETTLE_MS * 2)
+        frames()
+        pass(WRONG_BOARD_SETTLE_MS * 2)
         compose.onNodeWithTag("wrong_board_bar").assertDoesNotExist()
         connected = "Kilter Homewall"
-        compose.mainClock.advanceTimeBy(WRONG_BOARD_SETTLE_MS + 200)
+        frames()
+        pass(WRONG_BOARD_SETTLE_MS)
         compose.onNodeWithTag("wrong_board_bar").assertIsDisplayed()
         connected = null
-        compose.mainClock.advanceTimeBy(100)
+        frames()
         compose.onNodeWithTag("wrong_board_bar").assertDoesNotExist()
     }
 
