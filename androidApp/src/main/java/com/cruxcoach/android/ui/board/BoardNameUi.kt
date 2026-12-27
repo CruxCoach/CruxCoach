@@ -150,7 +150,7 @@ internal fun RememberedBoardController.bluetoothNameBeside(setupLabel: String?):
     displayName.takeIf { customName != null && setupLabel?.startsWith(it) != true }
 
 /** What tells apart two boards with one Bluetooth name: that name once renamed, serial, layout and size. */
-internal fun RememberedBoardController.detailLine(): String? {
+internal fun RememberedBoardController.detailLine(setup: BoardSetup? = this.setup): String? {
     val setupLabel = setup?.let(::boardSetupLabel)
     return listOfNotNull(
         bluetoothNameBeside(setupLabel),
@@ -178,6 +178,7 @@ internal fun RememberedBoardRow(
     isLastUsed: Boolean,
     onConnect: () -> Unit,
     onEdit: () -> Unit,
+    setup: BoardSetup? = board.setup,
 ) {
     Card(
         onClick = onConnect,
@@ -203,7 +204,7 @@ internal fun RememberedBoardRow(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 BoardNameText(board.shownName)
-                board.detailLine()?.let { BoardDetailText(it) }
+                board.detailLine(setup)?.let { BoardDetailText(it) }
                 if (isLastUsed) LastUsedBadge()
             }
             EditBoardNameButton(board.shownName, canForget = true, onClick = onEdit)
@@ -233,18 +234,19 @@ internal fun BoardDetailText(text: String) {
 
 /**
  * The connected board was last used with another layout or size than the app is
- * set to. One tap switches; nothing changes on its own, because a wrong guess
+ * set to, or Kilter's gym list names another one for its serial ([listed]). One tap switches; nothing changes on its own, because a wrong guess
  * would light the wrong holds and swap the climb list unasked.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun RememberedSetupCard(
-    remembered: BoardSetup,
+    here: BoardSetup,
+    listed: Boolean,
     active: BoardSetup,
     onSwitch: () -> Unit,
     onKeep: () -> Unit,
 ) {
-    val here = boardSetupLabel(remembered) ?: return
+    val hereLabel = boardSetupLabel(here) ?: return
     Card(
         modifier = Modifier.fillMaxWidth().testTag("board_setup_card"),
         colors = CardDefaults.cardColors(
@@ -253,7 +255,7 @@ internal fun RememberedSetupCard(
         shape = RoundedCornerShape(12.dp),
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            SetupLine(stringResource(R.string.board_setup_here), here)
+            SetupLine(stringResource(if (listed) R.string.board_setup_listed else R.string.board_setup_here), hereLabel)
             boardSetupLabel(active)?.let { SetupLine(stringResource(R.string.board_setup_active), it) }
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),

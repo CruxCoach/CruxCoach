@@ -56,6 +56,7 @@ import com.cruxcoach.android.ble.NearbySession
 import com.cruxcoach.domain.board.BoardBrand
 import com.cruxcoach.android.ui.common.LocalBleShareManager
 import com.cruxcoach.android.ui.common.gradeAndAngle
+import com.cruxcoach.android.data.BoardSetup
 import com.cruxcoach.android.data.RememberedBoardController
 import com.cruxcoach.android.data.SessionRole
 import com.cruxcoach.android.data.isBoard
@@ -128,9 +129,9 @@ fun BleConnectionSheet(
         activeLayoutId = state.activeLayoutId,
         connectedShinyVariantHint = shinyWallVariantHint(state.connectedBoardBrand, state.connectedBoardName),
         shinyVariantSuggestionAnswered = state.connectedBoardName in state.shinyVariantHintAnswered,
-    )?.withRememberedSetup(connectedRecord?.setup)
-    val setupToOffer = state.rememberedSetupToOffer?.takeIf {
-        offerRememberedSetup && connectionMismatch == null && boardSetupLabel(it) != null
+    )?.withRememberedSetup(state.connectedBoard?.let(state::setupOf))
+    val setupToOffer = state.setupToOffer?.takeIf {
+        offerRememberedSetup && connectionMismatch == null && boardSetupLabel(it.setup) != null
     }
     val rememberedBoards = if (neutralDiscovery) emptyList() else state.rememberedBoardsOfActiveBrand
     val rememberedBoard = rememberedBoards.firstOrNull()
@@ -446,10 +447,11 @@ fun BleConnectionSheet(
                     if (setupToOffer != null) {
                         state.activeSetup?.let { active ->
                             RememberedSetupCard(
-                                remembered = setupToOffer,
+                                here = setupToOffer.setup,
+                                listed = setupToOffer.listed,
                                 active = active,
                                 onSwitch = {
-                                    viewModel.useRememberedSetup()
+                                    viewModel.useOfferedSetup()
                                     onDismiss()
                                     onBoardMismatchExit()
                                 },
@@ -568,6 +570,8 @@ fun BleConnectionSheet(
                         boards = state.discoveredBoards,
                         rememberedBoards = rememberedBoards,
                         allRememberedBoards = state.rememberedBoards,
+                        setupOf = state::setupOf,
+                        rememberedSetupOf = state::setupOf,
                         nearbySessions = state.nearbySessions,
                         lastUsedBoardAddresses = state.lastUsedBoardAddresses,
                         bleShareState = bleShareState,
@@ -1014,7 +1018,9 @@ internal fun ScanContent(
     onEditBoard: (RememberedBoardController) -> Unit,
     onSessionTapped: (NearbySession) -> Unit,
     onRequestDisconnect: () -> Unit,
-    onClimbTapped: ((uuid: String, angle: Int) -> Unit)? = null
+    onClimbTapped: ((uuid: String, angle: Int) -> Unit)? = null,
+    setupOf: (DiscoveredBoard) -> BoardSetup? = { allRememberedBoards.recordOf(it)?.setup },
+    rememberedSetupOf: (RememberedBoardController) -> BoardSetup? = { it.setup },
 ) {
     // Show on-board climb from BleShareManager (remote active climb or board occupied)
     val onBoard = bleShareState.onBoardClimb
@@ -1082,6 +1088,7 @@ internal fun ScanContent(
                 BoardItem(
                     board = board,
                     known = known,
+                    setup = setupOf(board),
                     isLastUsed = lastUsedBoardAddresses[board.boardBrand] == board.address,
                     onClick = { onConnectBoard(board) },
                     onEdit = known?.let { { onEditBoard(it) } },
@@ -1105,6 +1112,7 @@ internal fun ScanContent(
                 items(outOfSight, key = { "remembered ${it.address}" }) { board ->
                     RememberedBoardRow(
                         board = board,
+                        setup = rememberedSetupOf(board),
                         isLastUsed = board == rememberedBoards.first(),
                         onConnect = { onReconnectRemembered(board) },
                         onEdit = { onEditBoard(board) },
@@ -1333,6 +1341,7 @@ private fun BoardItem(
     board: DiscoveredBoard,
     /** What this phone remembers about the board, if it was connected before. */
     known: RememberedBoardController?,
+    setup: BoardSetup?,
     isLastUsed: Boolean,
     onClick: () -> Unit,
     onEdit: (() -> Unit)?,
@@ -1360,11 +1369,12 @@ private fun BoardItem(
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f).padding(vertical = 8.dp)) {
                 BoardNameText(known?.shownName ?: board.displayName)
-                val setupLabel = known?.setup?.let(::boardSetupLabel)
+                val setupLabel = setup?.let(::boardSetupLabel)
                 val details = listOfNotNull(
                     // A bare MoonBoard name contains no reliable setup, angle or
                     // venue information. What stands here is what the climber
-                    // chose on this board before, not controller metadata.
+                    // chose on this board before or what Kilter's gym list says
+                    // about its serial, not controller metadata.
                     known?.bluetoothNameBeside(setupLabel)?.takeIf { board.serial.isBlank() },
                     "${brandLabel(board.boardBrand)} · ${board.serial}".takeIf { board.serial.isNotBlank() },
                     setupLabel,
