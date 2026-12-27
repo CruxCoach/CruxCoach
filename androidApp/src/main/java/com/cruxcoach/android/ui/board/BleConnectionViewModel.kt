@@ -142,16 +142,23 @@ data class BleConnectionState(
         get() = rememberedBoards.filter { it.boardBrand == activeBoardBrand }
 
     /**
-     * The board to take back without asking: the one used last among those the
-     * app is not set against. In a gym with several boards of one brand the one
-     * used last may be another layout, whose holds would light wrong.
+     * The board to take back without asking: the one used last whose layout and
+     * size are what the app is set to, else one of which nothing is known. In a
+     * gym with several boards of one brand the one used last may be another
+     * layout, whose holds would light wrong.
      */
     val boardToReconnect: RememberedBoardController?
-        get() = rememberedBoardsOfActiveBrand.firstOrNull(::mayReconnectUnasked)
-
-    /** A Quantum controller reports its model itself, see [setupMismatch]. */
-    fun mayReconnectUnasked(record: RememberedBoardController): Boolean =
-        record.boardBrand == BoardBrand.QUANTUM || matchOf(record) != SetupMatch.OTHER
+        get() {
+            val possible = rememberedBoardsOfActiveBrand.filter {
+                when (matchOf(it)) {
+                    SetupMatch.SAME -> true
+                    // The layout was changed on its link: to correct it, or for the board beside it.
+                    SetupMatch.UNKNOWN -> !it.setupChanged
+                    SetupMatch.OTHER -> false
+                }
+            }
+            return possible.firstOrNull { setupOf(it) != null } ?: possible.firstOrNull()
+        }
 
     /** What to call the board on the link: the climber's name, else its layout and size, else the Bluetooth name. */
     val connectedBoardShownName: String?
@@ -190,8 +197,8 @@ data class BleConnectionState(
         return when {
             active == null -> SetupMatch.UNKNOWN
             brand != active.brand -> SetupMatch.OTHER
-            // As in [setupMismatch]: what is stored for it is about to be corrected.
-            setup == null || record?.setupChanged == true -> SetupMatch.UNKNOWN
+            // As in [setupMismatch]: what is stored for it is about to be corrected. The gym list still counts then.
+            setup == null || (record?.setupChanged == true && !listed) -> SetupMatch.UNKNOWN
             !setup.sameAs(active) -> SetupMatch.OTHER
             // What was set when it first connected is stored for it, right or wrong.
             listed || record?.setupConfirmed == true -> SetupMatch.SAME
@@ -663,15 +670,14 @@ class BleConnectionViewModel @Inject constructor(
      */
     private suspend fun awaitAutomaticTarget(): DiscoveredBoard? {
         val activeBrand = BoardBrand.fromWire(userPreferences.boardBrand.first())
-        val remembered = _state.value.let { s ->
-            s.rememberedBoards.firstOrNull { it.boardBrand == activeBrand && s.mayReconnectUnasked(it) }
-        }
+        val remembered = _state.value.boardToReconnect?.takeIf { it.boardBrand == activeBrand }
         // By serial where it has one: the address it had last time may have changed.
         fun List<DiscoveredBoard>.known() = firstOrNull { !it.isCruxRelay && remembered?.isBoard(it.boardBrand, it.serial, it.address) == true }
         if (remembered != null) {
             withTimeoutOrNull(REMEMBERED_BOARD_WAIT_MS) { bleScanner.discoveredBoards.first { it.known() != null } }
         }
-        val boards = awaitBoardsForAutoConnect()
+        // Nor the only board in sight when it is known to be another layout.
+        val boards = awaitBoardsForAutoConnect().filter { _state.value.matchOf(it) != SetupMatch.OTHER }
         return BoardConnectFlowPolicy.automaticTarget(boards, activeBrand, boards.known()?.address ?: remembered?.address)
     }
 

@@ -295,6 +295,37 @@ class BleConnectionBoardNamesTest {
     }
 
     @Test
+    fun `set for the board beside it while still connected - the fitting board is taken, not the one just left`() {
+        val viewModel = viewModel()
+        viewModel.await { it.rememberedBoards.size == 2 && it.activeSetup == mirror }
+        // As releaseLinkOnBoardSwitch does when the climber chooses the spray wall on the mirror wall's link.
+        runBlocking {
+            preferences.noteRememberedBoardSetupChanged(mirrorWall.toRemembered())
+            preferences.applyBoardSetup(spray)
+        }
+        val moved = viewModel.await { it.activeSetup == spray && it.rememberedBoards.recordOf(mirrorWall)?.setupChanged == true }
+        assertEquals("AA:02", moved.boardToReconnect?.address)
+
+        // Without the other board nobody knows whether this one was corrected or left.
+        viewModel.forgetBoard(moved.rememberedBoards.recordOf(sprayWall)!!)
+        assertNull(viewModel.await { it.rememberedBoards.size == 1 }.boardToReconnect)
+    }
+
+    @Test
+    fun `a list that starts does not search its way to a board of another layout`() {
+        listHomewall()
+        runBlocking { preferences.applyBoardSetup(original) }
+        val viewModel = viewModel()
+        searching.value = true
+        found.value = listOf(kilterWall, kilterWall.copy(serial = "99999", address = "KK:02"))
+        viewModel.await { it.activeSetup == original && it.listedSetups.isNotEmpty() && it.discoveredBoards.size == 2 }
+        // A local list makes this phone the host, and a host without a board looks for one.
+        queue.value = SessionQueueState(role = SessionRole.HOST)
+        verify(timeout = 5_000, exactly = 1) { connection.connect(match { it.address == "KK:02" }, any()) }
+        verify(exactly = 0) { connection.connect(match { it.address == "KK:01" }, any()) }
+    }
+
+    @Test
     fun `starting a list connects to nothing when the only known board is another layout`() {
         shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(*BlePermissionHelper.getReconnectPermissions())
         listHomewall()
