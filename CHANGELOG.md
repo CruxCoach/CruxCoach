@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-Built, but switched off in 0.2.5: spray walls and the wall games (Knot among them) come with 0.2.6.
+Built, but switched off since 0.2.5: spray walls and the wall games (Knot among them) come with 0.2.7.
 
 ### Added
 - Spray walls, from the main menu. Photograph your own wall (camera or photo
@@ -89,6 +89,154 @@ Built, but switched off in 0.2.5: spray walls and the wall games (Knot among the
   field as it lit. A colour's only foot hold within a climber's reach never
   gets both feet, a drawn field never lights more holds than the board takes,
   and the number of players stays adjustable when no field fits.
+
+## [0.2.6] - 2026-12-01
+
+A fix release for 0.2.5. It also changes how logs at different angles count.
+
+### Changed
+- Logs count per climb and angle, as in the board makers' apps. A climb you sent at 40° no longer
+  shows as "sent" at 25°. This applies to the board browser's status filter (New, Tried, Sent,
+  "exclude sent"), the playlist generator's projects, and the statistics: problems per grade, problem
+  counts, the session summary and the recap now all count climb and angle together, as the flash and
+  the year in review already did. MoonBoard is unchanged, because its angle is part of the problem.
+- The Try and Top buttons on a climb's page count the angle on screen first and then all angles,
+  for example "Try (0 · 3)". When both numbers are equal, they show one.
+- Strength comparisons use published data instead of our own estimate: Power Company Climbing and
+  Lattice Training, about 1,300 boulderers, for men and women separately (mixed without a gender in
+  the profile). The quick estimate shows the range of grades where a value is common ("common
+  between 5a and 7b") instead of one grade. The climber profile shows where a value sits for your
+  grade, together with the usual range in % of body weight, and how much it explains: finger strength
+  about half of the differences in grade, pull-up strength only about a third. This applies to the
+  benchmarks, the bottleneck view and the starting load for hangs too.
+
+- Quantum: one climber, one route. The lamp on a climb's page lights the climb and, once it is lit,
+  turns it off again; it then has the colour the route has on the wall. Lighting another climb
+  replaces your lit one instead of adding a second route, and swiping to the next climb, or Next in
+  a playlist, takes the lit route along. A swipe never lights a dark wall.
+- Quantum: the page no longer shows the rack with its four layers. Another route on the wall is named
+  by a small chip in the page's title row and drawn fainter than the climb on the page. A tap on it, or
+  "Routes on the wall" in the menu, opens the list of what is lit: an off switch for each of your
+  routes, "Light as well" for a second route of your own, "All mine off", and "Clear wall", which
+  also turns off other climbers' routes after a question. Planning the four layers by hand is under
+  "Plan layers" there.
+- Quantum: "Disconnect" turns your lit route off first, so its holds are free for the next climber.
+- The lamp without a board: "Connect" on a climb's page lights the climb as soon as the board is
+  connected, on every board.
+
+### Added
+- Sort the board browser by grade or by name. A newly chosen name or grade starts ascending.
+- Quantum: the board picture writes START and TOP at the start and finish holds, also when the wall
+  shows the route in one colour because a second route is lit.
+- The board browser shows what you logged on each climb (#120): a filled check "Sent" or a dot "Tried" for
+  the angle you set, and a weaker outlined check with the angles where you sent it only at other angles
+  (up to two, then "+n"). On a climb's page the angle picker marks the angles you sent or tried it at, and
+  a short line under the name lists the other angles, for example "Sent at 40°, 45° · tried at 30°". The
+  status filter is unchanged. MoonBoard shows only the angle you set, because its angle is part of the
+  problem.
+- The Waistline import reads the food diary too.
+  - From the database backup: every logged food with its meal, amount and nutrition, your Waistline
+    foods for the food search, and each recipe as one entry. A second import of the same backup adds
+    nothing twice.
+  - From the diary CSV: the nutrition day totals, as one entry per day. A later database backup for the
+    same day replaces the day total.
+  - "Import from Waistline" is now under Nutrition (⋮ menu) and in the training settings.
+- All body readings on one page: "All entries" on the body page and "All weights" under the weight
+  chart, by month, filtered by weight, composition or circumferences. Tap a reading to correct it, or
+  delete it with undo.
+- Quantum: start holds light white and finish holds red on the board when only your climb is lit,
+  as the board's own app (eWalls 2.6.5) marks them. eWalls lights starts green; CruxCoach uses
+  white, because its first layer is green by default and the climb picture shows starts white.
+  Before a second climb joins, yours or another app's, your climb is lit again in its own colour.
+  Like all Quantum support this is experimental: the frames follow a capture of eWalls, but they
+  are not yet tried on a real board.
+- Quantum: while the board shows your climb with a white start and a red top, the board picture
+  on the climb's page and in the playlist player draws them the same way. Next to a second
+  route the picture is in the layer colour again, like the wall.
+- Quantum: the app still knows after a restart that its lit climb shows a white start and a red
+  top, so it lights it in its own colour before a second climb joins. The board keeps a climb
+  lit for its play time while Android may stop the app in your pocket.
+
+### Fixed
+- Shiny Wall: CruxCoach sent the holds of a route with the wrong role codes (2/4/6/8 instead of
+  1/2/3/4), so a real wall lit starts as hands and hands as tops, and feet and tops not at all.
+  The codes now match what Shiny Wall's own app sends, checked hold by hold against it.
+- Shiny Wall: the board picture uses Shiny Wall's own colours (start red, hand cyan, foot magenta,
+  top yellow) instead of CruxCoach's, where red meant foot and green meant top.
+- Shiny Wall: the variant question after connecting no longer adds that an unknown model, layout or
+  size still needs choosing; the variant the controller's name suggests is already preselected.
+- Shiny Wall editor: a climb may have up to four start holds, because Shiny Wall routes mark start
+  feet as starts too (other boards keep two).
+- Shiny Wall: a wall that keeps advertising while connected (so another phone can take it over)
+  no longer counts as shared by several apps. Climbs light automatically again when opened or
+  swiped, and "Automatisch trennen" works, instead of waiting for the Light button.
+- Quantum: lighting the next climb replaces your own previous climb when the two share holds,
+  like Play in the board's own app, instead of refusing until you removed it by hand. A conflict
+  the app detects itself no longer claims that the board reported it.
+- Quantum: the board picture in a climb's detail also shows other apps' lit routes whose holds are
+  known, in their layer colour, not only CruxCoach's own layers.
+- Quantum playlists: the lamp replaces your own previous climb the same way, and when the board's
+  layers cannot take a climb the player says why instead of doing nothing; it also draws other apps' known
+  routes on the board picture.
+- Quantum: when the connected model differs from the climb's, the board question no longer adds that an
+  unknown model still needs choosing; the model read from the board is already preselected.
+- Quantum: the board picture draws a climb's roles in colours no layer uses: start white, hand blue,
+  top red (as the board's own app lights a top) and foot orange. Before, start magenta and top green
+  looked like layers 3 and 1. The board itself still lights each climb in its layer colour.
+- Quantum: the editor and the hold search took the nearest hold of any Quantum model, not only of
+  the model you are on. A boulder made on a Quantum M could contain holds of the S Fitness or the
+  Belay Board; it could not be lit ("no LED data") and would have been published with wrong holds.
+  Each model now offers only its own holds. Boulders already saved with foreign holds stay as they
+  are; make them again.
+- Quantum: a boulder you made in the app is recognised as your own route once it is lit. Its id
+  has no hyphens, the board reports it with hyphens, and compared as text the two never matched:
+  the layer rack showed "replacement planned, previous climb still on the board" and the start
+  and top were not marked. Catalogue boulders were not affected.
+- Quantum editor: roles are drawn in the same colours as on a climb's page (start white, hand blue,
+  top red, foot orange). Since the new picture colours, red meant the top on the page and the foot
+  in the editor.
+- Board browser: your own log badge (sent, tried, sent at another angle) has its own line under
+  setter and moves. Next to the setter it cut the name short and pushed the move count against the
+  catalogue total.
+- Quantum: when the app is set to another board and connects to a Quantum board, the board question
+  no longer adds that an unknown model still needs choosing; the model read from the board is
+  preselected (the same correction as for a differing model).
+- Quantum: when a climb shares holds with a route another app has lit, the refusal says so and no
+  longer advises removing a layer in the rack, which only works for your own layers.
+- Quantum: once the board turns your route off by itself (after its play time, 31 minutes unless
+  the gym changed it), the climb's page no longer says "Sent to board". The layer was already shown
+  as free.
+- Board picture: every hold ring has a thin dark edge, so light rings (such as Quantum's white start)
+  stay visible on light board pictures like the Quantum S Fitness and Belay Board.
+- After switching to another board, the "on the board" banner in the browser and on a climb's page
+  no longer names the climb you lit on the previous board (a Shiny Wall climb showed as "Noch
+  sichtbar" on a Quantum M, or "Dein Climb" while still connected). The last climb now remembers its
+  board (brand, and model or layout where known) and shows again when you switch back. A last climb
+  saved by an older version has no board and is shown as before.
+- Settings: screen readers call the auto-disconnect buttons by their purpose, not "rest duration".
+- Editor: the hints for a missing start or top hold no longer name a colour, which did not match
+  the colours on screen for most boards.
+- Shiny Wall: after switching to it from another board, the angle sheet offered no angles until the
+  app was restarted. Coming from an angle above 60°, the list stayed empty with no way out. The angles
+  now appear as soon as the catalogue has arrived, and the angle moves to the nearest one the wall has.
+- Swiping between climbs from the logbook opened every climb at the angle of the entry you tapped, so
+  a quick log could land at the wrong angle. Each climb now opens at the angle it was logged at, and a
+  climb opened at an angle it doesn't exist at moves to its own angle.
+- After logging, undoing or deleting, history entries under an older ID of the same climb (merged
+  duplicates) no longer disappear from the climb's page and its counts.
+- Offline sharing:
+  - Shiny Wall now also arrives when the share updates the app.
+  - A receiver keeps the gym locations of boards it didn't take. On a test phone they had dropped
+    from about 3,200 to 1,200.
+  - A second share from the same phone no longer sends the whole board database again.
+  - A Shiny Wall that didn't arrive shows an error and is loaded online.
+  - No temporary files are left behind.
+- The Shiny Wall account import waits for the Shiny Wall catalogue and offers to load it, instead of
+  skipping entries that it then never picked up.
+- The Waistline diary CSV from Waistline 3.11.1 is read. That version writes only today's row (a
+  Waistline bug); the import says so and points to the database backup.
+- Board picker: Shiny Wall says that its catalogue will be downloaded. The download question no longer
+  claims you deselected a board you never chose. The catalogue is downloaded once instead of twice.
 
 ## [0.2.5] - 2026-11-27
 

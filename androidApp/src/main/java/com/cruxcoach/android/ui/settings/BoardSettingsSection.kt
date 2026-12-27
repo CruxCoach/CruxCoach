@@ -256,6 +256,11 @@ internal fun BleAutoDisconnectSection(
                 maxSeconds = 3600,
                 minuteLabel = stringResource(R.string.settings_duration_minutes_label),
                 secondLabel = stringResource(R.string.settings_duration_seconds_label),
+                // The stepper's defaults name the playlist rest; this one is the wait time.
+                contentDescriptionDecMinute = stringResource(R.string.settings_ble_auto_disconnect_decrease_minute),
+                contentDescriptionIncMinute = stringResource(R.string.settings_ble_auto_disconnect_increase_minute),
+                contentDescriptionDecSecond = stringResource(R.string.settings_ble_auto_disconnect_decrease_second),
+                contentDescriptionIncSecond = stringResource(R.string.settings_ble_auto_disconnect_increase_second),
             )
         }
     }

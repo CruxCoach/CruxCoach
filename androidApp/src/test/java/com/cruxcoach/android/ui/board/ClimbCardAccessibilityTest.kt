@@ -60,4 +60,63 @@ class ClimbCardAccessibilityTest {
         compose.onNodeWithText(climb.name, useUnmergedTree = true).performTouchInput { click() }
         compose.runOnIdle { assertEquals(1, opened) }
     }
+
+    @Test fun `own log badge sits under the setter line at phone width`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        // The most climbed Kilter problem: a six-digit total next to setter and moves.
+        val climb = ClimbWithStats(
+            uuid = "fixture", layoutId = 1, setterUsername = "will_avelar",
+            name = "Floats Your Boat", frames = "", framesCount = 1,
+            difficultyAverage = 15.0, qualityAverage = 3.1,
+            ascensionistCount = 106819, storedMoveCount = 7,
+        )
+        compose.setContent {
+            MaterialTheme {
+                CompositionLocalProvider(LocalDensity provides Density(1f, 1f)) {
+                    Box(Modifier.width(411.dp)) {
+                        ClimbCard(climb, onClimbClick = {}, logStatus = ClimbLogStatus.Sent)
+                    }
+                }
+            }
+        }
+        val badge = compose.onNodeWithContentDescription(
+            app.getString(R.string.cd_climb_log_status_sent), useUnmergedTree = true,
+        ).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val moves = compose.onNodeWithText(app.getString(R.string.board_climb_moves, 7), useUnmergedTree = true)
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val sends = compose.onNodeWithText(
+            app.resources.getQuantityString(R.plurals.board_climb_sends_count, 106819, 106819),
+            useUnmergedTree = true,
+        ).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        // Leading the setter line, the badge took its width from setter and moves.
+        assertTrue("The badge has its own line under setter and moves", badge.top >= moves.bottom)
+        assertTrue("The badge starts where the setter line starts", badge.left < moves.left)
+        assertTrue("Moves and catalogue sends must not overlap", !moves.overlaps(sends))
+    }
+
+    @Test fun `own log badge is read out in words and stays inside a narrow card with a large font`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val climb = ClimbWithStats(
+            uuid = "fixture", layoutId = 1, setterUsername = "A setter",
+            name = "Moon girl", frames = "", framesCount = 1,
+            difficultyAverage = 15.0, qualityAverage = 5.0,
+            ascensionistCount = 56569, storedMoveCount = 8,
+        )
+        // #120: sent only at other angles, more of them than the row shows.
+        val status = ClimbLogStatus.SentElsewhere(angles = listOf(20, 35, 45), shown = listOf(35, 45))
+        compose.setContent {
+            MaterialTheme {
+                CompositionLocalProvider(LocalDensity provides Density(1f, 1.5f)) {
+                    Box(Modifier.width(288.dp)) {
+                        ClimbCard(climb, onClimbClick = {}, logStatus = status)
+                    }
+                }
+            }
+        }
+        val description = app.getString(R.string.cd_climb_log_status_sent_elsewhere, "20°, 35°, 45°")
+        val badge = compose.onNodeWithContentDescription(description, useUnmergedTree = true)
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val card = compose.onNodeWithTag("board_climb_card").fetchSemanticsNode().boundsInRoot
+        assertTrue("The badge must stay within the card", badge.left >= card.left && badge.right <= card.right)
+    }
 }

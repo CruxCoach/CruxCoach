@@ -613,7 +613,11 @@ interface BoardLayoutQueries {
      *  between the rendered holds, leaving a circle on what looks to the
      *  user like empty board space. Falls back to all placements when no
      *  board_images row exists for the (productSize, layout) combination
-     *  yet (very early sync state, mostly tests). */
+     *  yet (very early sync state, mostly tests).
+     *
+     *  Quantum keeps the holds of all its models in one set; there the result
+     *  is narrowed to the holds [productSizeId] has a diode for, which are
+     *  that model's holds. */
     fun getPlacementsForLayout(productSizeId: Int, layoutId: Int, boardBrand: String = "kilter"): List<BoardPlacement>
     fun getProductSize(id: Int, boardBrand: String = "kilter"): BoardSize?
     /** Product-sizes for a single Aurora `product_id`. The post-sync model

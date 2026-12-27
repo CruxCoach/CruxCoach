@@ -2,7 +2,10 @@ package com.cruxcoach.android.ui.playlist
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.cruxcoach.android.ble.BoardBleConnection
 import com.cruxcoach.android.ble.BoardLayerManager
+import com.cruxcoach.android.ble.QuantumMarkedRouteRef
+import com.cruxcoach.android.ble.planKey
 import com.cruxcoach.android.data.GradeScale
 import com.cruxcoach.android.data.IntensityZoneManager
 import com.cruxcoach.android.data.PlaylistPlaybackCoordinator
@@ -85,13 +88,16 @@ class PlaylistPlayerViewModel @Inject constructor(
     private val personalBoardRepo: PersonalBoardRepository,
     private val zoneManager: IntensityZoneManager,
     private val boardSessionManager: com.cruxcoach.android.data.BoardSessionManager,
-    boardLayerManager: BoardLayerManager,
+    private val boardLayerManager: BoardLayerManager,
     val climbNavState: ClimbNavigationState,
+    private val bleConnection: BoardBleConnection,
 ) : ViewModel() {
 
     val playbackState: StateFlow<PlaylistPlaybackState> = playback.state
     /** Local physical-controller rack; playlists never publish this state. */
     val boardLayerState = boardLayerManager.state
+    /** This phone's Quantum route the wall shows with start/finish hold types. */
+    val quantumMarkedRoute: StateFlow<QuantumMarkedRouteRef?> get() = bleConnection.quantumMarkedRouteRef
 
     private val _state = MutableStateFlow(PlaylistPlayerState())
     val state = _state.asStateFlow()
@@ -220,6 +226,20 @@ class PlaylistPlayerViewModel @Inject constructor(
     }
 
     fun consumeLogFeedback() = _state.update { it.copy(lastLogged = null) }
+
+    /** Quantum: the lamp of the climb this phone has lit turns it off again. */
+    fun turnOffLitClimb() {
+        val layers = boardLayerManager.state.value
+        val layer = com.cruxcoach.android.ui.board.QuantumLayerUiPolicy.litLayerFor(
+            layers, playback.state.value.currentClimb?.climbUuid,
+        ) ?: return
+        val board = layers.board ?: return
+        viewModelScope.safeLaunch(TAG) {
+            if (bleConnection.removeQuantumLayer(layer.userUuid, board)) {
+                boardLayerManager.removeOwned(layer.planKey())
+            }
+        }
+    }
 
     /** Retry publication after the host permission dialog completes.
      * BLE setup may involve a slow vendor stack during host handover, so it

@@ -1,5 +1,6 @@
 package com.cruxcoach.domain.community
 
+import com.cruxcoach.domain.board.BoardBrand
 import com.cruxcoach.domain.board.HoldRole
 
 /**
@@ -13,7 +14,7 @@ object ClimbValidation {
         data object NoFinishHold : Issue()
         data object TooFewHolds : Issue()
         data class TooManyHolds(val count: Int) : Issue()
-        data class TooManyStarts(val count: Int) : Issue()
+        data class TooManyStarts(val count: Int, val max: Int = MAX_START_HOLDS) : Issue()
         data class TooManyFinishes(val count: Int) : Issue()
         data object NameMissing : Issue()
         data class NameTooLong(val length: Int) : Issue()
@@ -41,6 +42,16 @@ object ClimbValidation {
     // mirror that "1 hand/foot in between" expectation here.
     const val MIN_HOLDS_TOTAL = 3
     const val MAX_START_HOLDS = 2
+    /**
+     * Shiny Wall marks start feet as starts too: in its catalogue (Nov 2026)
+     * 1,010 Standard routes have four starts and 356 have three, against 1,379
+     * with two. Four covers 94 % of its routes.
+     */
+    const val SHINY_WALL_MAX_START_HOLDS = 4
+
+    /** The most start holds a climb on [brand] may have. */
+    fun maxStartHolds(brand: BoardBrand?): Int =
+        if (brand == BoardBrand.SHINYWALL) SHINY_WALL_MAX_START_HOLDS else MAX_START_HOLDS
     const val MAX_FINISH_HOLDS = 2
     /**
      * Hard cap on the total number of holds in a published climb. Matches
@@ -58,6 +69,7 @@ object ClimbValidation {
         description: String,
         angle: Int? = null,
         setterGradeId: Int? = null,
+        brand: BoardBrand? = null,
     ): List<Issue> {
         val issues = mutableListOf<Issue>()
 
@@ -69,7 +81,8 @@ object ClimbValidation {
         val total = holds.size
 
         if (starts == 0) issues += Issue.NoStartHold
-        if (starts > MAX_START_HOLDS) issues += Issue.TooManyStarts(starts)
+        val maxStarts = maxStartHolds(brand)
+        if (starts > maxStarts) issues += Issue.TooManyStarts(starts, maxStarts)
         if (finishes == 0) issues += Issue.NoFinishHold
         if (finishes > MAX_FINISH_HOLDS) issues += Issue.TooManyFinishes(finishes)
         if (total < MIN_HOLDS_TOTAL) issues += Issue.TooFewHolds
@@ -91,5 +104,6 @@ object ClimbValidation {
         description: String,
         angle: Int? = null,
         setterGradeId: Int? = null,
-    ): Boolean = validate(holds, name, description, angle, setterGradeId).isEmpty()
+        brand: BoardBrand? = null,
+    ): Boolean = validate(holds, name, description, angle, setterGradeId, brand).isEmpty()
 }

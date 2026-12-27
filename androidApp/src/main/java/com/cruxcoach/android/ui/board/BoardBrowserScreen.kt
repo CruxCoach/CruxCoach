@@ -819,6 +819,7 @@ fun BoardBrowserScreen(
                         .eachCount()
                 }
                 val canAppendToRunningPlaylist = queueState.isActive && queueState.isPlaylist
+                val logLookup = state.logLookup
                 addToListClimbUuid?.let { uuid ->
                     AddToListDialogHost(
                         climbUuid = uuid,
@@ -837,6 +838,10 @@ fun BoardBrowserScreen(
                         key = { it.uuid },
                         contentType = { "climb" }
                     ) { climb ->
+                        // Own log at the browsed angle (#120): set lookups, once per row and log.
+                        val logStatus = remember(climb.uuid, climb.boardBrand, logLookup) {
+                            logLookup.statusOf(climb)
+                        }
                         Box(if (climb.uuid == state.climbs.firstOrNull()?.uuid) Modifier.tourTarget(TourTarget.CLIMB) else Modifier) {
                         ClimbCard(
                             climb = climb,
@@ -850,6 +855,7 @@ fun BoardBrowserScreen(
                             } else null,
                             boardPlaylistCount =
                                 runningPlaylistCounts[climb.uuid.lowercase()] ?: 0,
+                            logStatus = logStatus,
                         )
                         }
                     }

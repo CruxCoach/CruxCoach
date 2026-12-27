@@ -17,6 +17,13 @@ data class BoardPickerPrefill(
     val source: BoardPickerPrefillSource,
 )
 
+/** A Quantum controller proves its exact model over BLE, so a prefill from it
+ * leaves nothing to choose; the generic "unknown model, layout or size still
+ * needs your choice" hint would contradict the preselected model. */
+val BoardPickerPrefill.controllerProvedModel: Boolean
+    get() = source == BoardPickerPrefillSource.CONNECTED_CONTROLLER &&
+        brand == BoardBrand.QUANTUM && layoutId != null
+
 enum class BoardPickerPrefillSource { CONNECTED_CONTROLLER, CLIMB, CONTROLLER_AND_CLIMB }
 
 enum class BoardMismatchKind {

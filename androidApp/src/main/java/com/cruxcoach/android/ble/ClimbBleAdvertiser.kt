@@ -10,6 +10,7 @@ import android.content.Context
 import android.os.ParcelUuid
 import android.util.Log
 import androidx.annotation.VisibleForTesting
+import com.cruxcoach.android.data.ProjectedBoard
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -65,6 +66,7 @@ class ClimbBleAdvertiser(
         val uuid: String,
         val angle: Int,
         val projectionSurvivesDisconnect: Boolean,
+        val board: ProjectedBoard?,
     )
 
     private var activeClimb: ActiveClimb? = null
@@ -90,6 +92,9 @@ class ClimbBleAdvertiser(
     /** Whether the active board is expected to retain its LEDs after disconnect. */
     fun activeProjectionSurvivesDisconnect(): Boolean =
         activeClimb?.projectionSurvivesDisconnect ?: true
+
+    /** The board the active climb was lit on, or null when there is none or it is unknown. */
+    fun activeBoard(): ProjectedBoard? = activeClimb?.board
 
     /**
      * When true, [advertiseClimb] and [advertiseConnected] are suppressed and
@@ -171,17 +176,20 @@ class ClimbBleAdvertiser(
     }
 
     /** Advertises a specific climb. Highest priority — takes precedence over boardConnected.
-     *  Suppressed when a session queue is active ([suppressClimbAdvertising] = true). */
+     *  Suppressed when a session queue is active ([suppressClimbAdvertising] = true).
+     *  [board] is the board the climb was lit on (null when the caller cannot tell);
+     *  it is recorded with the last climb, not advertised. */
     @SuppressLint("MissingPermission")
     fun advertiseClimb(
         climbUuid: String,
         angle: Int,
         sharingEnabled: Boolean = true,
         projectionSurvivesDisconnect: Boolean = true,
+        board: ProjectedBoard?,
     ): String {
-        activeClimb = ActiveClimb(climbUuid, angle, projectionSurvivesDisconnect)
+        activeClimb = ActiveClimb(climbUuid, angle, projectionSurvivesDisconnect, board)
         scope.launch {
-            boardStateManager.setLastClimb(climbUuid, angle, projectionSurvivesDisconnect)
+            boardStateManager.setLastClimb(climbUuid, angle, projectionSurvivesDisconnect, board)
         }
         if (suppressClimbAdvertising) {
             Log.d(TAG, "advertiseClimb: suppressed (session active)")
@@ -291,6 +299,7 @@ class ClimbBleAdvertiser(
                     lastClimb.uuid,
                     lastClimb.angle,
                     lastClimb.projectionSurvivesDisconnect,
+                    lastClimb.board,
                 )
             }
 

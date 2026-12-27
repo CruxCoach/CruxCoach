@@ -428,7 +428,7 @@ fun ClimbEditorScreen(
                     selectedHolds = state.editor.selectedHolds.keys,
                     onHoldTapped = viewModel::toggleHold,
                     onHoldMoved = viewModel::moveHold,
-                    ledColors = state.ledColors,
+                    ledColors = state.displayColors(),
                     solidHoldFill = true,
                     allowZoom = true,
                     modifier = Modifier.fillMaxWidth(),
@@ -438,7 +438,7 @@ fun ClimbEditorScreen(
             HoldCountStatus(
                 holds = state.editor.selectedHolds,
                 activeBrush = state.editor.activeBrush,
-                ledColors = state.ledColors,
+                ledColors = state.displayColors(),
                 boardBrand = state.editor.boardBrand,
                 onBrushTap = viewModel::toggleBrush,
             )
@@ -769,7 +769,7 @@ private fun ValidationStatus(issues: List<ClimbValidation.Issue>) {
                 ClimbValidation.Issue.NoFinishHold -> stringResource(R.string.climb_creator_issue_no_finish)
                 ClimbValidation.Issue.TooFewHolds -> stringResource(R.string.climb_creator_issue_too_few_holds, ClimbValidation.MIN_HOLDS_TOTAL)
                 is ClimbValidation.Issue.TooManyHolds -> stringResource(R.string.climb_creator_issue_too_many_holds, ClimbValidation.MAX_HOLDS_TOTAL)
-                is ClimbValidation.Issue.TooManyStarts -> stringResource(R.string.climb_creator_issue_too_many_starts, issue.count)
+                is ClimbValidation.Issue.TooManyStarts -> stringResource(R.string.climb_creator_issue_too_many_starts, issue.count, issue.max)
                 is ClimbValidation.Issue.TooManyFinishes -> stringResource(R.string.climb_creator_issue_too_many_finishes, issue.count)
                 ClimbValidation.Issue.NameMissing -> stringResource(R.string.climb_creator_issue_name_missing)
                 is ClimbValidation.Issue.NameTooLong -> stringResource(R.string.climb_creator_issue_name_too_long, ClimbValidation.NAME_MAX_LENGTH)

@@ -47,13 +47,19 @@ class BoardProjectionCoordinator(
                 // second delta now that the relay resolved the real climb.
                 sessionQueueManager.markExternalBoardWrite(identified.uuid, identified.angle)
             }
+            // The identifier matched the write against the selected board's
+            // catalogue, so that is the board the climb is on.
+            val board = runCatching {
+                userPreferences.activeProjectedBoard().first()
+            }.getOrNull()
             runCatching {
-                boardStateManager.setLastClimb(identified.uuid, identified.angle)
+                boardStateManager.setLastClimb(identified.uuid, identified.angle, board = board)
             }.onFailure { Log.w(TAG, "failed to persist the identified external climb", it) }
             val result = advertiser.advertiseClimb(
                 climbUuid = identified.uuid,
                 angle = identified.angle,
                 sharingEnabled = sharingEnabled,
+                board = board,
             )
             Log.d(
                 TAG,

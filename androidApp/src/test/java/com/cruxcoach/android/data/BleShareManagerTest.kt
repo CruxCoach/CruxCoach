@@ -5,6 +5,9 @@ import com.cruxcoach.android.ble.NearbyClimb
 import com.cruxcoach.android.ble.NearbyClimbScanner
 import com.cruxcoach.android.ble.NearbySession
 import com.cruxcoach.android.ble.QueueItem
+import com.cruxcoach.domain.board.BoardBrand
+import com.cruxcoach.domain.board.QuantumBoardModel
+import com.cruxcoach.domain.board.ShinyWallVariant
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.coVerify
@@ -79,8 +82,17 @@ class BleShareManagerTest {
         every { state } returns boardSessionStateFlow
     }
     private val gradeScaleFlow = MutableStateFlow(GradeScale.FRENCH)
+    private val boardBrandFlow = MutableStateFlow(BoardBrand.KILTER.wireValue)
+    private val boardLayoutFlow = MutableStateFlow(1)
     private val userPreferences = mockk<UserPreferences>(relaxed = true) {
         every { gradeScale } returns gradeScaleFlow
+        every { boardBrand } returns boardBrandFlow
+        every { boardLayoutId } returns boardLayoutFlow
+    }
+
+    private val rackFlow = MutableStateFlow(com.cruxcoach.android.ble.BoardLayerState())
+    private val boardLayerManager = mockk<com.cruxcoach.android.ble.BoardLayerManager>(relaxed = true) {
+        every { state } returns rackFlow
     }
 
     private lateinit var manager: BleShareManager
@@ -91,8 +103,57 @@ class BleShareManagerTest {
         manager = BleShareManager(
             boardStateManager, nearbyPresenceManager, nearbyClimbScanner,
             sharingConfig, climbAdvertiser, sessionQueueManager, boardSessionManager,
-            userPreferences
+            userPreferences, boardLayerManager,
         )
+    }
+
+    private fun litLayer(climbUuid: String) = com.cruxcoach.android.ble.BoardClimbLayer(
+        slot = 0,
+        climbUuid = climbUuid,
+        routeUuid = "route-$climbUuid",
+        climbName = "Lit",
+        angle = 40,
+        userUuid = "user-0",
+        color = com.cruxcoach.android.ble.BoardLayerManager.LAYER_COLORS[0],
+        holds = emptyList(),
+        status = com.cruxcoach.android.ble.BoardLayerStatus.CONFIRMED,
+        confirmedRouteUuid = "route-$climbUuid",
+        confirmedClimbUuid = climbUuid,
+    )
+
+    @Test
+    fun `a route turned off on a live layer board takes its still-visible record along`() = runTest(testDispatcher) {
+        val live = com.cruxcoach.android.ble.BoardLayerState(
+            brand = BoardBrand.QUANTUM,
+            layers = listOf(litLayer("climb-a")),
+            quantumSyncStatus = com.cruxcoach.android.ble.QuantumControllerSyncStatus.LIVE,
+        )
+        lastClimbFlow.value = BoardStateManager.LastBoardClimb("climb-a", 40, "A")
+        rackFlow.value = live
+
+        // The lamp, "Disconnect", "Clear wall" or the board's play time.
+        rackFlow.value = live.copy(layers = emptyList())
+
+        coVerify(exactly = 1) { boardStateManager.clearLastClimb() }
+    }
+
+    @Test
+    fun `a rack that only lost its link keeps the still-visible record`() = runTest(testDispatcher) {
+        val live = com.cruxcoach.android.ble.BoardLayerState(
+            brand = BoardBrand.QUANTUM,
+            layers = listOf(litLayer("climb-a")),
+            quantumSyncStatus = com.cruxcoach.android.ble.QuantumControllerSyncStatus.LIVE,
+        )
+        lastClimbFlow.value = BoardStateManager.LastBoardClimb("climb-a", 40, "A")
+        rackFlow.value = live
+
+        // Another board is bound: the rack starts empty and is not live yet.
+        rackFlow.value = com.cruxcoach.android.ble.BoardLayerState(brand = BoardBrand.QUANTUM)
+        // Another climb's route goes off: the record names a different one.
+        rackFlow.value = live.copy(layers = listOf(litLayer("climb-b")))
+        rackFlow.value = live.copy(layers = emptyList())
+
+        coVerify(exactly = 0) { boardStateManager.clearLastClimb() }
     }
 
     @After
@@ -367,7 +428,7 @@ class BleShareManagerTest {
         nearbyClimbsFlow.value = listOf(nearbyClimb(UUID_A, angle = 40))
         advanceUntilIdle()
 
-        coVerify { boardStateManager.setLastClimb(UUID_A, 40) }
+        coVerify { boardStateManager.setLastClimb(UUID_A, 40, true, null) }
     }
 
     @Test
@@ -384,7 +445,7 @@ class BleShareManagerTest {
         nearbyClimbsFlow.value = listOf(nearbyClimb(UUID_A, isLastClimb = true))
         advanceUntilIdle()
 
-        coVerify { boardStateManager.setLastClimb(UUID_A, 40) }
+        coVerify { boardStateManager.setLastClimb(UUID_A, 40, true, null) }
     }
 
     @Test
@@ -394,7 +455,7 @@ class BleShareManagerTest {
         advanceUntilIdle()
 
         // Should NOT update boardStateManager for LastClimb when we have active
-        coVerify(exactly = 0) { boardStateManager.setLastClimb(any(), any()) }
+        coVerify(exactly = 0) { boardStateManager.setLastClimb(any(), any(), any(), any()) }
     }
 
     @Test
@@ -402,7 +463,7 @@ class BleShareManagerTest {
         nearbyClimbsFlow.value = listOf(nearbyClimb(UUID_A, connectedOnly = true))
         advanceUntilIdle()
 
-        coVerify(exactly = 0) { boardStateManager.setLastClimb(any(), any()) }
+        coVerify(exactly = 0) { boardStateManager.setLastClimb(any(), any(), any(), any()) }
     }
 
     // ===== Board occupied count =====
@@ -633,6 +694,76 @@ class BleShareManagerTest {
         assertNull("on-board suppressed for participant with queue", manager.uiState.value.onBoardClimb)
         // ownSession should be present with the session info
         assertNotNull("ownSession must be present for participant", manager.uiState.value.ownSession)
+    }
+
+    // ===== The board the local climb was lit on (0.2.6) =====
+
+    private val shinyStandard = ProjectedBoard(BoardBrand.SHINYWALL, ShinyWallVariant.ST1.layoutId)
+
+    private fun climbOn(board: ProjectedBoard?) =
+        BoardStateManager.LastBoardClimb(UUID_A, 30, "Croxi", board = board)
+
+    private fun select(brand: BoardBrand, layoutId: Long) {
+        boardBrandFlow.value = brand.wireValue
+        boardLayoutFlow.value = layoutId.toInt()
+    }
+
+    @Test
+    fun `board switch - a Shiny Wall climb is not still visible on Quantum M`() = runTest {
+        select(BoardBrand.SHINYWALL, ShinyWallVariant.ST1.layoutId)
+        lastClimbFlow.value = climbOn(shinyStandard)
+        advanceUntilIdle()
+        assertEquals(OnBoardSource.LOCAL_MANAGER, manager.uiState.value.onBoardClimb?.source)
+
+        select(BoardBrand.QUANTUM, QuantumBoardModel.M.layoutId)
+        advanceUntilIdle()
+        assertNull(manager.uiState.value.onBoardClimb)
+
+        // Back on the Shiny Wall the climb is still there.
+        select(BoardBrand.SHINYWALL, ShinyWallVariant.ST1.layoutId)
+        advanceUntilIdle()
+        assertEquals(UUID_A, manager.uiState.value.onBoardClimb?.climbUuid)
+    }
+
+    @Test
+    fun `board switch - own climb is not named while still connected to the other board`() = runTest {
+        every { climbAdvertiser.hasActiveClimb() } returns true
+        select(BoardBrand.SHINYWALL, ShinyWallVariant.ST1.layoutId)
+        lastClimbFlow.value = climbOn(shinyStandard)
+        advanceUntilIdle()
+        assertEquals(OnBoardSource.LOCAL_ACTIVE, manager.uiState.value.onBoardClimb?.source)
+
+        select(BoardBrand.QUANTUM, QuantumBoardModel.M.layoutId)
+        advanceUntilIdle()
+        assertNull(manager.uiState.value.onBoardClimb)
+    }
+
+    @Test
+    fun `board switch - another layout of the same brand hides the climb`() = runTest {
+        select(BoardBrand.SHINYWALL, ShinyWallVariant.ST2.layoutId)
+        lastClimbFlow.value = climbOn(shinyStandard)
+        advanceUntilIdle()
+
+        assertNull(manager.uiState.value.onBoardClimb)
+    }
+
+    @Test
+    fun `board switch - a record without a board stays shown`() = runTest {
+        select(BoardBrand.QUANTUM, QuantumBoardModel.M.layoutId)
+        lastClimbFlow.value = climbOn(board = null)
+        advanceUntilIdle()
+
+        assertEquals(OnBoardSource.LOCAL_MANAGER, manager.uiState.value.onBoardClimb?.source)
+    }
+
+    @Test
+    fun `climb kept after a playlist is recorded on the selected board`() = runTest {
+        select(BoardBrand.SHINYWALL, ShinyWallVariant.ST1.layoutId)
+
+        manager.setLastClimbAfterSession(UUID_A, 30)
+        advanceUntilIdle()
+
+        coVerify { boardStateManager.setLastClimb(UUID_A, 30, true, shinyStandard) }
     }
 
     companion object {

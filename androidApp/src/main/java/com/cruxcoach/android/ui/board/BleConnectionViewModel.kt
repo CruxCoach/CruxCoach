@@ -18,6 +18,7 @@ import com.cruxcoach.android.ble.BoardConnectionOwner
 import com.cruxcoach.android.ble.BoardControllerProfiles
 import com.cruxcoach.android.ble.NearbyClimbScanner
 import com.cruxcoach.android.ble.NearbySession
+import com.cruxcoach.android.ble.turnOffOwnQuantumClimbs
 import com.cruxcoach.android.data.BoardSessionManager
 import com.cruxcoach.android.data.NearbyPresenceManager
 import com.cruxcoach.android.data.RememberedBoardController
@@ -86,6 +87,11 @@ data class BleConnectionState(
      * user explicitly opened the sheet to inspect the list (false).
      */
     val isAutoConnectScan: Boolean = false,
+    /** Climbs this phone has lit on the connected Quantum board. "Disconnect"
+     *  turns them off first, and the sheet says so beforehand. */
+    val ownQuantumClimbsLit: Int = 0,
+    /** That turning off is running; the link drops when it is done. */
+    val turningOffBeforeDisconnect: Boolean = false,
     /**
      * A speculative direct connect to the remembered controller is running.
      * Only ever on Android ≤ 11, where scanning would cost a location grant —
@@ -116,10 +122,13 @@ class BleConnectionViewModel @Inject constructor(
     private val sessionGattBridge: SessionGattBridge,
     private val boardSessionManager: BoardSessionManager,
     private val capacityProbe: BoardCapacityProbe,
+    private val boardLayerManager: com.cruxcoach.android.ble.BoardLayerManager,
 ) : ViewModel() {
 
     companion object {
         private const val TAG = "BleConnectionViewModel"
+        /** Upper bound for turning this phone's Quantum climbs off before a disconnect. */
+        private const val TURN_OFF_BEFORE_DISCONNECT_MS = 5_000L
         /** Outer deadline for finding the *first* board after scan starts.
          *  If nothing's in range within this, auto-connect bails (manual
          *  pick UI stays). Used as a cap on the event-driven wait, not
@@ -154,6 +163,12 @@ class BleConnectionViewModel @Inject constructor(
     private var pendingBoard: DiscoveredBoard? = null
 
     init {
+        viewModelScope.safeLaunch(TAG) {
+            combine(boardLayerManager.state, bleConnection.connectedBoardBrand) { layers, brand ->
+                if (brand != BoardBrand.QUANTUM) 0
+                else layers.layers.count { it.ownedByThisInstallation && it.confirmedRouteUuid != null }
+            }.collect { lit -> _state.update { it.copy(ownQuantumClimbsLit = lit) } }
+        }
         viewModelScope.safeLaunch(TAG) {
             bleScanner.discoveredBoards.collect { boards ->
                 _state.update { it.copy(discoveredBoards = boards) }
@@ -680,9 +695,40 @@ class BleConnectionViewModel @Inject constructor(
         return bleScanner.isMoonBoardName(name)
     }
 
+    /**
+     * The climber's own "Disconnect". On a Quantum board the climbs this phone
+     * has lit go off first: the controller keeps a route for its whole play
+     * time (31 minutes unless the gym changed it), and one left behind holds a
+     * place and its holds against everybody still climbing. eWalls does the
+     * same. A PaintBox picture stays, and so does everything when the link
+     * drops by itself: only this button is the climber leaving.
+     */
     fun disconnect() {
-        bleConnection.disconnect()
+        if (disconnectingJob?.isActive == true) return
+        if (bleConnection.connectedBoardBrand.value != BoardBrand.QUANTUM ||
+            boardLayerManager.state.value.layers.none {
+                it.ownedByThisInstallation && it.confirmedRouteUuid != null
+            }
+        ) {
+            bleConnection.disconnect()
+            return
+        }
+        _state.update { it.copy(turningOffBeforeDisconnect = true) }
+        disconnectingJob = viewModelScope.launch {
+            try {
+                // A board that does not answer must not keep the climber connected.
+                withTimeoutOrNull(TURN_OFF_BEFORE_DISCONNECT_MS) {
+                    runCatching { bleConnection.turnOffOwnQuantumClimbs(boardLayerManager) }
+                        .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                }
+            } finally {
+                _state.update { it.copy(turningOffBeforeDisconnect = false) }
+                bleConnection.disconnect()
+            }
+        }
     }
+
+    private var disconnectingJob: Job? = null
 
     private var disconnectTimeoutJob: Job? = null
     private var autoConnectJob: Job? = null

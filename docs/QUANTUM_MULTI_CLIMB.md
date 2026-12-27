@@ -15,9 +15,11 @@ one layer and keeps its existing wire format and send semantics.
 The rack has four local staging slots. Assigning the current climb only changes
 the preview; it performs no BLE write. Each slot has its own lamp button and a
 separate **send all** lamp transmits every staged slot sequentially. For Quantum,
-opening, swiping or reconnecting on a detail page never sends; the retained wall
-always starts at an explicit lamp action. Other board families keep their
-pre-0.2.2 automatic/explicit detail-send preference unchanged.
+opening, swiping or reconnecting on a detail page never claims a place on the
+wall; the retained wall always starts at an explicit lamp action. Swiping on
+from a climb this phone has lit moves that route (see "One climber, one
+route"). Other board families keep their pre-0.2.2 automatic/explicit
+detail-send preference unchanged.
 
 Removing an unsent preview is local-only. Removing a physically active layer
 always sends `TURN_OFF_USER` for that installation-owned UUID, also when the
@@ -30,9 +32,68 @@ refused; if it did not take effect, the route stays lit until the controller's
 auto-off time. Normal switching never sends
 `TURN_OFF_ALL` and therefore cannot erase another climber's projection. `TURN_OFF_ALL` remains confined to the separate, explicitly
 named clear-entire-wall API, whose global effect is intentionally not a rack
-management operation. Generic clear and Kilter animation cleanup refuse to run
+management operation; since 0.2.6 the rack sheet offers it as "Clear the
+wall…" behind a confirmation. Generic clear and Kilter animation cleanup refuse to run
 on Quantum; every animation frame and its final clear are also fenced to the
 board brand on which the animation began.
+
+## One climber, one route
+
+Most climbers light one climb at a time. Since 0.2.6 that is what the climb
+page and the playlist player do by default; the four layers are for a climber
+who deliberately puts several routes on the wall.
+
+- **The lamp replaces.** While this phone has exactly one climb on the board
+  and no other layer, lighting another climb takes its place under the same
+  identity and colour (`QuantumLayerUiPolicy.soleOwnLiveSlot`), as on every
+  single-projection board and with eWalls' Play. A second route of the same
+  phone is a deliberate choice of a free layer in the rack. With two layers in
+  use, or a plan staged in the rack, the lamp goes to the first free place as
+  before.
+- **The lamp turns off.** On the page of a climb that is this phone's confirmed
+  route on a live roster (`litLayerFor`), the lamp is drawn in the route's
+  colour and sends `TURN_OFF_USER` for that identity, without a question. The
+  rack's remove buttons keep their confirmation.
+- **The wall follows the swipe.** Swiping to the next page, and Next/Previous
+  in a playlist, while the page being left is this phone's lit route sends the
+  new climb to the same layer once the page has rested for 600 ms
+  (`followSlotAfterLeaving`). A swipe never claims a place: with nothing of
+  this phone lit, or after the lamp turned the route off, it sends nothing;
+  neither does opening a page or reconnecting. A climb that cannot be lit (a
+  hold shared with another climber's route, more than 92 diodes) leaves the
+  lit route as it is and says why, and the next swipe still follows. This
+  holds under both send-mode preferences: the preference is about claiming a
+  wall, and the climber did that with the lamp.
+- **The wall is named in one chip, not in a rack** (`wallRoutesToName`).
+  While the wall shows more than the climb on the page, the page's title row
+  carries one chip: a dot in the colour of a lit route and its name, a person
+  for another climber's, "+2" when more are lit. Up there it covers no hold of
+  any board picture and the page does not move when it comes and goes. Routes
+  that are not the page's climb are drawn held back in the picture. A tap
+  opens the wall sheet: the lit routes as a list with an off switch for this
+  phone's, "Light as well" for a second route of this phone next to the lit
+  one, "All mine off" and "Clear wall". The four numbered layers with colours
+  and staged plans are behind "Plan layers" there, and the sheet is also in
+  the page's menu ("Routes on the wall"). The playlist player shows no chip;
+  its picture opens the climb's page.
+- **Leaving takes the route along.** The climber's own Disconnect in the
+  connection sheet first turns off every climb this phone has lit
+  (`turnOffOwnQuantumClimbs`), as eWalls does, and the sheet says so before
+  the tap. A PaintBox picture stays, and so does everything when the link
+  drops by itself or the idle timer disconnects.
+- **Clearing the wall.** The rack sheet offers "Turn off my routes"
+  (`TURN_OFF_USER` per identity) and, while another climber's route is on the
+  wall, "Clear the wall…": `TURN_OFF_ALL` through
+  `clearQuantumBoardExplicitly`, after a dialog that says how many routes of
+  others go off. It is for a route somebody left behind, which otherwise
+  blocks its holds for the controller's whole play time. The same action is
+  offered under a refusal such a route causes.
+- **Words at the holds.** The board picture writes START and TOP at the start
+  and finish holds of the climb on the page. The wall shows a route in one
+  colour as soon as a second one is lit; the picture still tells them apart.
+
+All of it is covered by tests against fakes and by BoardSimulator, not by a
+real board.
 
 ## Identity and colour
 
@@ -167,6 +228,82 @@ GATT attempt; a delayed disconnect from an older retry may close only that
 retired object and cannot cancel setup for the current attempt. Exceptions
 thrown by vendor GATT setup calls take the ordinary failed/disconnected path.
 
+### Start and finish holds (single mode)
+
+Since 0.2.6 a climb that is alone on the board shows its start holds white
+and its finish holds red. eWalls 2.6.5 does the same with green starts.
+
+Evidence. A capture of eWalls 2.6.5 against BoardSimulator (29 Nov 2026,
+Quantum XL, route "Vector 1") shows the sequence: `BOARD_SWIPE` with all 12
+diodes in the player colour, then `016500ff0003e80407da0bc43cc0`
+(`0x65` SET_START_HOLDS: RGB `00ff00`, speed 1000, diodes `07da` `0bc4`) and
+`0167ff000003e80217f3217f` (`0x67` SET_FINISH_HOLDS: `ff0000`, diode `17f3`);
+stopping sent `TURN_OFF_USER`. Static analysis of 2.6.5 (`setHoldTypeHolds`)
+gives the layout `01`, command, RGB, speed u16 BE, 2N, diodes u16 BE,
+big-endian CRC: 10+2N bytes, chunked at 92 diodes, with no route or user, so a
+hold-type frame applies to the whole board. eWalls sends them only in its single
+mode, when the roster names no other player, and repaints its own route in one
+colour once the roster shows another user. `0x66` (middle holds) is declared
+but sent by neither app. No answer to `0x65`–`0x67` is known; CruxCoach awaits
+none, and the parser reads only a refusal (`0xe5`, `0xe7`) of them.
+
+Colours. CruxCoach sends the start holds in white `ffffff`, not in eWalls'
+green `00ff00`: the first layer's default colour is green, so green starts
+would not stand out on the most common lamp, and the Quantum climb picture
+shows starts white and finishes red. The finish holds stay red `ff0000`, as in
+eWalls. The frame layout is unchanged; only the RGB bytes of `0x65` differ from
+the capture.
+
+Rule. After a lamp's `BOARD_SWIPE` is acknowledged and not refused,
+CruxCoach sends `0x65` with the climb's start-role diodes in white and then
+`0x67` with its finish-role diodes in red (role classes as on the board
+picture; an empty type is left out) only when all of these hold:
+
+- the route list read after the play names exactly one player, and it is this
+  route, identity and colour;
+- the rack knows of nothing else lit: no other own layer (also none the board
+  accepted without listing), no other app's route and no PaintBox colour;
+- the lamp lights one layer (send-all with several layers sends none).
+
+Detail and playlist lamps share this step in `BoardBleConnection.sendClimb`.
+A failed hold-type write does not fail the send: the route is lit already.
+
+Leaving single mode. The marked route is remembered per physical board and
+kept on disk (`QuantumMarkedRouteStore`), because the board keeps a route lit
+for its play time while Android may stop the app:
+
+- Before a route of another identity is played on that board while the
+  precondition list still names the marked route, the marked route is first
+  repainted with its own play frame (same route, identity, colour and diodes;
+  this restarts its play time). Its answer is read, the route list is read
+  again and must still match the caller's preflight, and only then is the new
+  route sent. A refused repaint fails the new route.
+- When a route list read by the refresh shows another player next to the
+  marked route, the route is repainted once in the same way.
+- The same identity's next route, removing the marked identity with
+  `TURN_OFF_USER` and the explicit `TURN_OFF_ALL` send nothing extra. A list
+  that no longer names the marked route forgets it; it is never lit again.
+
+Every repaint goes through the existing physical-board/model fence and the
+owned-identity check, so it cannot reach another board or another user.
+
+Assumptions (BoardSimulator's model, not hardware evidence): hold types
+belong to the route painted just before them; a fresh paint of that route, the
+same user's next route, `TURN_OFF_USER`, `TURN_OFF_ALL` and a black
+`BOARD_SWIPE` clear them; another app's route leaves them, except on the diodes
+it paints. Not known from a real board: whether it answers the hold-type
+commands, whether `TURN_OFF_USER` clears them, and the timing between the
+frames.
+
+After an app restart the stored record is read again. The first route list
+decides: a list that still names the route keeps it marked, so a second route
+repaints it as above; a list that does not name it forgets it without a write.
+
+The board picture follows the same record. While a confirmed layer's route is
+the marked one, its start holds are drawn white and its finish holds red on
+the climb's page and in the playlist player; after a repaint, and for every
+other layer, all holds are in the layer colour, as on the wall.
+
 ## Catalogue identity and offline migration
 
 Quantum's app climb UUID is not the controller route UUID. The local catalogue
@@ -224,7 +361,8 @@ that already owns another stable slot is blocked; a physically confirmed climb
 must be removed explicitly before it can move to another controller identity.
 
 For the current climb the rack offers exactly one conservative suggestion: its
-existing slot, otherwise the first free local slot and unused colour that pass
+existing slot, then the place of this phone's only lit climb (see "One climber,
+one route"), otherwise the first free local slot and unused colour that pass
 capacity, geometry, overlap, and one-frame verification. Choosing the
 recommendation only selects the slot/colour; assignment remains local and a
 lamp remains the explicit write. Send-all uses the same aggregate conservative
@@ -297,8 +435,8 @@ limits describes the earlier `ACTIVATE_WALL` evidence.
 
 Known limits:
 - An S Fitness is handled like the other models (four layers, one colour per
-  route). Single-player play with the start, middle and finish holds in their
-  own colours is not implemented.
+  route). Start and finish holds get their own colours only when one climb is
+  alone on the board (see "Start and finish holds"); middle holds never do.
 - Routes the controller does not list, and the PaintBox colours this phone lit,
   are known only while the app runs. After a restart such a route cannot be
   turned off from the app; it goes off at the controller's auto-off time.

@@ -43,6 +43,20 @@ class BoardControllerProfilesTest {
     }
 
     @Test
+    fun `Shiny Wall stays exclusive although it advertises while connected`() {
+        // It advertises only so another phone can take the wall over; the
+        // previous phone is dropped, so one phone drives it at a time.
+        val profile = BoardControllerProfiles.resolve(
+            BoardBrand.SHINYWALL,
+            advertisesWhileConnected = true,
+        )
+
+        assertEquals(BoardConnectionCapacity.SINGLE, profile.connectionCapacity)
+        assertEquals(BoardProjectionLifetime.RETAINED_AFTER_DISCONNECT, profile.projectionLifetime)
+        assertFalse(profile.relaySupported)
+    }
+
+    @Test
     fun `MoonBoard uses the same runtime capacity observation`() {
         val profile = BoardControllerProfiles.resolve(
             BoardBrand.MOONBOARD,
