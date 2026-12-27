@@ -130,7 +130,8 @@ internal object RememberedBoards {
             // not discard one that an earlier connection made.
             advertisesWhileConnected = connected.advertisesWhileConnected?.takeIf { it } ?: observed,
             customName = known?.customName ?: connected.customName,
-            setupConfirmed = corrected != null || known?.setupConfirmed == true,
+            // The change may have been meant for another wall and this one connected on its own.
+            setupConfirmed = corrected == null && known?.setupConfirmed == true,
         ).withSetupOf(corrected ?: known?.setup ?: active)
         // The layout was changed for this wall, not to correct the one before.
         val others = boards.filterNot { it.isReplacedBy(connected) }.map { it.copy(setupChanged = false) }

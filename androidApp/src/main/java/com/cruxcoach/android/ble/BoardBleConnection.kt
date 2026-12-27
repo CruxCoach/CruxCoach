@@ -931,8 +931,8 @@ class BoardBleConnection(
     }
 
     /**
-     * The layout and size the climber accepted for the connected board because they used them on
-     * it before ("Switch" in the connection sheet). Applying them corrects the selection toward
+     * The layout and size the climber accepted for the connected board ("Switch" in the connection
+     * sheet): used on it before, or named by Kilter's gym list. Applying them corrects the selection toward
      * this board, so [BoardSwitchLinkPolicy] keeps the link. Only for this link, like
      * [sizeConfirmedOnBoard].
      */

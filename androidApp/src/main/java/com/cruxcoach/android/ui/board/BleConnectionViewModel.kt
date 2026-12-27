@@ -83,6 +83,8 @@ data class BleConnectionState(
     val rememberedBoards: List<RememberedBoardController> = emptyList(),
     /** Kilter controllers in sight or remembered that Kilter's gym list knows, by [boardSerialKey]. */
     val listedSetups: Map<String, BoardSetup> = emptyMap(),
+    /** The serials [listedSetups] was looked up for, listed or not. */
+    val listLookedUp: Set<String> = emptySet(),
     /** Brand, layout and size the app is set to; null until one was chosen. */
     val activeSetup: BoardSetup? = null,
     val activeBoardBrand: BoardBrand = BoardBrand.KILTER,
@@ -160,6 +162,12 @@ data class BleConnectionState(
     private fun listedSetupOf(board: DiscoveredBoard, record: RememberedBoardController?): BoardSetup? =
         if (board.boardBrand != BoardBrand.KILTER || board.isCruxRelay || record?.setupConfirmed == true) null
         else listedSetups[boardSerialKey(board.serial)]
+
+    /** Whether the gym list knows the connected board is still being looked up. */
+    val listLookupPending: Boolean
+        get() = connectedBoard?.let {
+            it.boardBrand == BoardBrand.KILTER && !it.isCruxRelay && it.serial.isNotBlank() && boardSerialKey(it.serial) !in listLookedUp
+        } == true
 
     /**
      * The connected board's layout and size, when the app is set to something
@@ -390,11 +398,20 @@ class BleConnectionViewModel @Inject constructor(
             }
         }
         viewModelScope.safeLaunch(TAG) {
-            // Looked up as soon as a board is in sight, so the answer is there before the sheet closes after connecting.
-            _state.map { it.kilterSerials() }.distinctUntilChanged().collectLatest { serials ->
-                val listed = withContext(Dispatchers.IO) { ListedKilterSetups.of(boardLocations.getWallsBySerial(serials)) }
-                _state.update { it.copy(listedSetups = listed) }
-            }
+            // As soon as a board is in sight, so the answer is there when it connects. Again with every
+            // search and connect: on a new phone the gym list may arrive in between.
+            _state.map { Triple(it.kilterSerials(), it.connectedBoard?.serial, it.isScanning) }.distinctUntilChanged()
+                .collectLatest { (serials, _, _) ->
+                    val listed = try {
+                        withContext(Dispatchers.IO) { ListedKilterSetups.of(boardLocations.getWallsBySerial(serials)) }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Kilter's gym list could not be read", e)
+                        emptyMap()
+                    }
+                    _state.update { it.copy(listedSetups = listed, listLookedUp = serials) }
+                }
         }
         viewModelScope.safeLaunch(TAG) {
             userPreferences.shinyVariantHintAnswered.collect { answered ->

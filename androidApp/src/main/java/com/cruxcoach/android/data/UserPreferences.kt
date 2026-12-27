@@ -344,7 +344,7 @@ data class RememberedBoardController(
     val productSizeId: Int? = null,
     /** Another layout or size was chosen while this board was connected, see [RememberedBoards.used]. */
     val setupChanged: Boolean = false,
-    /** The climber chose [setup] for this board. Otherwise it is only what the app was set to at the first connect. */
+    /** The climber chose [setup] for this board. Otherwise it is only what the app was set to when it connected. */
     val setupConfirmed: Boolean = false,
 ) {
     /** Without the own name, so it cannot reach a log line by accident. */

@@ -164,9 +164,10 @@ class RememberedBoardsTest {
         assertTrue(chosen.single().setupConfirmed)
         assertTrue(RememberedBoards.used(chosen, board("AA:01"), mirror).single().setupConfirmed)
         assertEquals(chosen, RememberedBoards.decode(RememberedBoards.encode(chosen)))
-        // Corrected in the settings while connected, stored at the next connect.
-        val corrected = RememberedBoards.used(RememberedBoards.withSetupChanged(first, board("AA:01")), board("AA:01"), spray)
-        assertTrue(corrected.single().setupConfirmed)
+        // Changed in the settings, then this board connected again: perhaps on its own, the change was for another wall.
+        val again = RememberedBoards.used(RememberedBoards.withSetupChanged(chosen, board("AA:01")), board("AA:01"), mirror)
+        assertEquals(mirror, again.single().setup)
+        assertFalse(again.single().setupConfirmed)
         // Another family's layout says nothing about this board.
         assertEquals(first, RememberedBoards.withSetup(first, board("AA:01"), BoardSetup(BoardBrand.KILTER, 1, 10)))
     }

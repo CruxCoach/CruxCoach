@@ -27,6 +27,8 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -76,9 +78,10 @@ class BleConnectionBoardNamesTest {
         every { connectFailureReason } returns MutableStateFlow(null)
     }
     private val found = MutableStateFlow(emptyList<DiscoveredBoard>())
+    private val searching = MutableStateFlow(false)
     private val scanner = mockk<BoardBleScanner>(relaxed = true) {
         every { discoveredBoards } returns found
-        every { isScanning } returns MutableStateFlow(false)
+        every { isScanning } returns searching
         every { bluetoothEnabled } returns MutableStateFlow(true)
     }
     private val nearby = mockk<NearbyClimbScanner>(relaxed = true) {
@@ -308,6 +311,55 @@ class BleConnectionBoardNamesTest {
         val again = viewModel.await { it.connectedBoard != null && it.listedSetups.isNotEmpty() }
         assertNull(again.setupToOffer)
         assertEquals(original, again.setupOf(kilterWall))
+    }
+
+    @Test
+    fun `set for another wall, but the first one connected again - the list still asks`() {
+        listHomewall()
+        runBlocking { preferences.applyBoardSetup(homewall) }
+        val viewModel = viewModel()
+        viewModel.await { it.activeSetup == homewall }
+        connectedForTheFirstTime(kilterWall)
+        assertNull(viewModel.await { it.connectedBoard != null && it.listedSetups.isNotEmpty() }.setupToOffer)
+
+        // The climber sets the 12x12 beside it, which releases the link; the app finds only this board again.
+        runBlocking {
+            preferences.noteRememberedBoardSetupChanged(kilterWall.toRemembered())
+            preferences.applyBoardSetup(original)
+        }
+        link.value = ConnectionState.DISCONNECTED
+        descriptor.value = null
+        viewModel.await { it.connectedBoard == null && it.activeSetup == original }
+        connectedForTheFirstTime(kilterWall)
+        assertEquals(SetupOffer(homewall, listed = true), viewModel.await { it.setupToOffer != null }.setupToOffer)
+    }
+
+    @Test
+    fun `the sheet can tell a look-up that is not finished from a board that is not listed`() {
+        val gate = CountDownLatch(1)
+        gyms.beforeWallsBySerial = { gate.await(5, TimeUnit.SECONDS) }
+        listHomewall()
+        runBlocking { preferences.applyBoardSetup(original) }
+        val viewModel = viewModel()
+        viewModel.await { it.activeSetup == original }
+        connectedForTheFirstTime(kilterWall)
+        val waiting = viewModel.await { it.connectedBoard != null }
+        assertTrue(waiting.listLookupPending)
+        assertNull(waiting.setupToOffer)
+        gate.countDown()
+        assertEquals(homewall, viewModel.await { !it.listLookupPending }.setupToOffer?.setup)
+    }
+
+    @Test
+    fun `a gym list that arrives or fails later is read again with the next search`() {
+        gyms.beforeWallsBySerial = { error("database is busy") }
+        val viewModel = viewModel()
+        found.value = listOf(kilterWall)
+        assertNull(viewModel.await { it.listLookedUp.isNotEmpty() }.setupOf(kilterWall))
+        gyms.beforeWallsBySerial = {}
+        listHomewall()
+        searching.value = true
+        assertEquals(homewall, viewModel.await { it.listedSetups.isNotEmpty() }.setupOf(kilterWall))
     }
 
     @Test

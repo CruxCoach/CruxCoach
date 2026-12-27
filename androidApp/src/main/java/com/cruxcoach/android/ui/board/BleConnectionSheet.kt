@@ -201,12 +201,14 @@ fun BleConnectionSheet(
     // opened while already connected (user then wants the Disconnect UI).
     // Brief delay so the user catches a glimpse of the "Verbunden" state.
     val initialConnectionState = remember { state.connectionState }
-    LaunchedEffect(state.connectionState, connectionMismatch, setupToOffer, editedBoard) {
+    // A slow look-up must not lose the question: the sheet waits for it, but not for long.
+    val setupPending = offerRememberedSetup && state.listLookupPending
+    LaunchedEffect(state.connectionState, connectionMismatch, setupToOffer, editedBoard, setupPending) {
         if (state.connectionState == ConnectionState.CONNECTED &&
             initialConnectionState != ConnectionState.CONNECTED &&
             connectionMismatch == null && setupToOffer == null && editedBoard == null
         ) {
-            kotlinx.coroutines.delay(400L)
+            kotlinx.coroutines.delay(if (setupPending) 2_000L else 400L)
             onDismiss()
         }
     }
@@ -519,6 +521,7 @@ fun BleConnectionSheet(
                         boards = rememberedBoards,
                         onReconnect = reconnectBoard,
                         onEdit = { editedBoard = it },
+                        setupOf = state::setupOf,
                         onSearchOtherBoards = {
                             viewModel.stopScan()
                             discoveryRequested = true
@@ -647,6 +650,7 @@ internal fun RememberedBoardContent(
     onReconnect: (RememberedBoardController?) -> Unit,
     onEdit: (RememberedBoardController) -> Unit,
     onSearchOtherBoards: () -> Unit,
+    setupOf: (RememberedBoardController) -> BoardSetup? = { it.setup },
 ) {
     // The card carries the board's identity, so tapping it is the gesture
     // people try first — the button below stays as the explicit affordance
@@ -661,6 +665,7 @@ internal fun RememberedBoardContent(
                 isLastUsed = index == 0,
                 onConnect = { onReconnect(board) },
                 onEdit = { onEdit(board) },
+                setup = setupOf(board),
             )
         }
     }

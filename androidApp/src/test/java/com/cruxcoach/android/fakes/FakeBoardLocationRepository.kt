@@ -50,8 +50,13 @@ class FakeBoardLocationRepository : BoardLocationRepository {
     override fun getWallsMatchingBoard(layoutId: Int, productSizeId: Int): List<BoardWall> =
         walls.filter { it.layoutId == layoutId && (it.productSizeId == null || it.productSizeId == productSizeId) }
 
-    override fun getWallsBySerial(serials: Collection<String>): List<BoardWall> =
-        walls.filter { wall -> wall.serialNumber?.let(::boardSerialKey) in serials }
+    /** Lets a test hold up or fail the look-up. */
+    @Volatile var beforeWallsBySerial: () -> Unit = {}
+
+    override fun getWallsBySerial(serials: Collection<String>): List<BoardWall> {
+        beforeWallsBySerial()
+        return walls.filter { wall -> wall.serialNumber?.let(::boardSerialKey) in serials }
+    }
 
     override fun searchLocations(query: String, limit: Int): List<BoardLocation> {
         val q = query.trim().lowercase()
