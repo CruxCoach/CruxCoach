@@ -29,9 +29,9 @@ import com.cruxcoach.android.data.SessionGattBridge
 import com.cruxcoach.android.data.SessionQueueManager
 import com.cruxcoach.android.data.SessionRole
 import com.cruxcoach.android.data.UserPreferences
+import com.cruxcoach.android.data.isBoard
 import com.cruxcoach.android.data.recordOf
 import com.cruxcoach.android.data.setup
-import com.cruxcoach.android.data.shownNameOf
 import com.cruxcoach.android.data.toDiscoveredBoard
 import com.cruxcoach.android.data.toRemembered
 import com.cruxcoach.data.repository.BoardLocationRepository
@@ -141,9 +141,9 @@ data class BleConnectionState(
     val rememberedBoardsOfActiveBrand: List<RememberedBoardController>
         get() = rememberedBoards.filter { it.boardBrand == activeBoardBrand }
 
-    /** What to call the board on the link: the climber's name, else the Bluetooth name. */
+    /** What to call the board on the link: the climber's name, else its layout and size, else the Bluetooth name. */
     val connectedBoardShownName: String?
-        get() = connectedBoard?.let(rememberedBoards::shownNameOf) ?: connectedBoardName
+        get() = connectedBoard?.let { boardRowText(it, rememberedBoards.recordOf(it), setupOf(it)).title } ?: connectedBoardName
 
     /**
      * Layout and size of [board]: what the climber chose for it, else what
@@ -163,21 +163,50 @@ data class BleConnectionState(
         if (board.boardBrand != BoardBrand.KILTER || board.isCruxRelay || record?.setupConfirmed == true) null
         else listedSetups[boardSerialKey(board.serial)]
 
+    /** Whether the app is set to [board], for the mark in the list. */
+    fun matchOf(board: DiscoveredBoard): SetupMatch {
+        val record = rememberedBoards.recordOf(board)
+        return matchOf(board.boardBrand, setupOf(board), record, listed = listedSetupOf(board, record) != null)
+    }
+
+    /** For a remembered board that is out of sight. */
+    fun matchOf(record: RememberedBoardController): SetupMatch =
+        matchOf(record.boardBrand, setupOf(record), record, listed = listedSetupOf(record.toDiscoveredBoard(), record) != null)
+
+    private fun matchOf(brand: BoardBrand, setup: BoardSetup?, record: RememberedBoardController?, listed: Boolean): SetupMatch {
+        val active = activeSetup
+        return when {
+            active == null -> SetupMatch.UNKNOWN
+            brand != active.brand -> SetupMatch.OTHER
+            // As in [setupMismatch]: what is stored for it is about to be corrected.
+            setup == null || record?.setupChanged == true -> SetupMatch.UNKNOWN
+            !setup.sameAs(active) -> SetupMatch.OTHER
+            // What was set when it first connected is stored for it, right or wrong.
+            listed || record?.setupConfirmed == true -> SetupMatch.SAME
+            else -> SetupMatch.UNKNOWN
+        }
+    }
+
     /** Whether the gym list knows the connected board is still being looked up. */
     val listLookupPending: Boolean
         get() = connectedBoard?.let {
             it.boardBrand == BoardBrand.KILTER && !it.isCruxRelay && it.serial.isNotBlank() && boardSerialKey(it.serial) !in listLookedUp
         } == true
 
+    /** [setupMismatch] where one tap may also switch: not during a shared playlist. */
+    val setupToOffer: SetupOffer?
+        get() = setupMismatch.takeIf { sessionRole == SessionRole.NONE }
+
     /**
      * The connected board's layout and size, when the app is set to something
-     * else. Not during a shared playlist, and not for a Quantum board, whose
-     * controller reports its model itself.
+     * else: its holds would light wrong, so every screen that shows the
+     * connection warns. Not for a Quantum board, whose controller reports its
+     * model itself.
      */
-    val setupToOffer: SetupOffer?
+    val setupMismatch: SetupOffer?
         get() {
             if (connectionState != ConnectionState.CONNECTED && connectionState != ConnectionState.SENDING) return null
-            if (sessionRole != SessionRole.NONE || setupQuestionAnswered) return null
+            if (sessionRole == SessionRole.PARTICIPANT || setupQuestionAnswered) return null
             val board = connectedBoard ?: return null
             val record = rememberedBoards.recordOf(board)
             // A layout corrected while this board was connected is about to be stored for it.
@@ -622,16 +651,14 @@ class BleConnectionViewModel @Inject constructor(
      */
     private suspend fun awaitAutomaticTarget(): DiscoveredBoard? {
         val activeBrand = BoardBrand.fromWire(userPreferences.boardBrand.first())
-        val remembered = _state.value.rememberedBoards.firstOrNull { it.boardBrand == activeBrand }?.address
+        val remembered = _state.value.rememberedBoards.firstOrNull { it.boardBrand == activeBrand }
+        // By serial where it has one: the address it had last time may have changed.
+        fun List<DiscoveredBoard>.known() = firstOrNull { !it.isCruxRelay && remembered?.isBoard(it.boardBrand, it.serial, it.address) == true }
         if (remembered != null) {
-            withTimeoutOrNull(REMEMBERED_BOARD_WAIT_MS) {
-                bleScanner.discoveredBoards.first { boards ->
-                    boards.any { it.address.equals(remembered, ignoreCase = true) }
-                }
-            }
+            withTimeoutOrNull(REMEMBERED_BOARD_WAIT_MS) { bleScanner.discoveredBoards.first { it.known() != null } }
         }
         val boards = awaitBoardsForAutoConnect()
-        return BoardConnectFlowPolicy.automaticTarget(boards, activeBrand, remembered)
+        return BoardConnectFlowPolicy.automaticTarget(boards, activeBrand, boards.known()?.address ?: remembered?.address)
     }
 
     /**

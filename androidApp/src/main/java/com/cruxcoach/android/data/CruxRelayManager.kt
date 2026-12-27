@@ -662,10 +662,7 @@ class CruxRelayManager(
             abortStart(RelayError.ADVERTISE_FAILED, advertisingFailure)
             return
         }
-        val boardLabel = if (board.serial.isNotBlank()) {
-            "${board.displayName} #${board.serial}"
-        } else board.displayName
-        _state.update { it.copy(advertising = true, advertisedName = desired, boardName = boardLabel) }
+        _state.update { it.copy(advertising = true, advertisedName = desired, boardName = board.displayName) }
 
         // FGS keeps advertising alive (Android 12+ throttles background
         // advertising) + shows the mandatory persistent sharing notification.

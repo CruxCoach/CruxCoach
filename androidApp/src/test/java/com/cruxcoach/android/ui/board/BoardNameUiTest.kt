@@ -125,13 +125,28 @@ class BoardNameUiTest {
         compose.onNodeWithText("Tension Board 2 (Spray) · 12 high x 12 wide").assertIsDisplayed()
     }
 
-    @Test fun `a renamed board keeps its Bluetooth name in sight, but not twice`() {
+    @Test fun `a board is called by its own name, else by layout and size, else by its Bluetooth name`() {
         val layout = "Tension Board 2 (Mirror) · 12 high x 12 wide"
-        assertEquals(layout, mirror.detailLine())
-        assertEquals("751737 · $layout", long.detailLine())
-        assertEquals("Gym wall · $layout", mirror.copy(displayName = "Gym wall").detailLine())
-        assertEquals("Tension Board", mirror.copy(layoutId = null, productSizeId = null).detailLine())
-        assertNull(spray.copy(layoutId = null, productSizeId = null).detailLine())
+        val nameless = mirror.copy(customName = null)
+        assertEquals(BoardRowText("Mirror 🪞", layout), boardRowText(mirror))
+        assertEquals(BoardRowText(layout, null), boardRowText(nameless))
+        assertEquals(BoardRowText("Mirror 🪞", "Gym wall · $layout"), boardRowText(mirror.copy(displayName = "Gym wall")))
+        assertEquals(BoardRowText(layout, "Gym wall"), boardRowText(nameless.copy(displayName = "Gym wall")))
+        assertEquals(BoardRowText("Mirror 🪞", "Tension Board"), boardRowText(mirror, setup = null))
+        assertEquals(BoardRowText("Tension Board", null), boardRowText(nameless, setup = null))
+        // Their Bluetooth names are a code with the serial in it.
+        assertEquals("Quantum Board", boardRowText("QB_L_0123456789AB", BoardBrand.QUANTUM, null, null).title)
+        assertEquals("Shiny Wall", boardRowText("ShinyWall_STP_000123", BoardBrand.SHINYWALL, null, null).title)
+    }
+
+    @Test fun `the serial shows only where two boards would read the same`() {
+        val homewall = BoardRowText("Kilter Homewall · 10x12 — Full Ride", null)
+        val original = BoardRowText("Kilter Original · 12 x 12", null)
+        val twins = listOf(homewall, original, homewall).twins()
+        assertEquals("75778", homewall.toldApart(twins, "75778").detail)
+        assertNull(original.toldApart(twins, "751256").detail)
+        assertEquals("Kilter Board · 1", BoardRowText("Cave", "Kilter Board").let { it.toldApart(setOf(it), "1") }.detail)
+        assertNull(homewall.toldApart(twins, "").detail)
     }
 
     @Test fun `found boards show the own name and only remembered ones a pencil`() {
@@ -150,7 +165,8 @@ class BoardNameUiTest {
         show { Scan(found = listOf(found("BB:01")), remembered = emptyList()) }
         compose.onNodeWithTag("board_name_edit").assertDoesNotExist()
         compose.onNodeWithText(string(R.string.board_name_remembered)).assertDoesNotExist()
-        compose.onNodeWithText("-52 dBm").assertIsDisplayed()
+        compose.onNodeWithText("dBm", substring = true).assertDoesNotExist()
+        compose.onNode(hasContentDescription(string(R.string.board_signal_strong))).assertIsDisplayed()
     }
 
     @Test fun `the layout question shows both layouts and each answer acts once`() {
@@ -164,26 +180,127 @@ class BoardNameUiTest {
         assertEquals(1 to 1, switched to kept)
     }
 
-    @Test fun `Kilter boards never connected before are told apart by what the gym list says`() {
+    /** Three Kilter boards of one gym, none connected before, the app set to the first. */
+    private fun showGym() {
         val homewall = DiscoveredBoard("Kilter Board", "75778", 3, "KK:01", -50, BoardBrand.KILTER)
-        val unlisted = homewall.copy(serial = "99999", address = "KK:02")
+        val original = homewall.copy(serial = "751594", address = "KK:03", rssi = -70)
+        val unlisted = homewall.copy(serial = "99999", address = "KK:02", rssi = -82)
+        val setups = mapOf("75778" to BoardSetup(BoardBrand.KILTER, 8, 25), "751594" to BoardSetup(BoardBrand.KILTER, 1, 28))
+        val matches = mapOf("75778" to SetupMatch.SAME, "751594" to SetupMatch.OTHER)
         show {
             ScanContent(
-                isScanning = false, boards = listOf(homewall, unlisted), rememberedBoards = emptyList(), allRememberedBoards = emptyList(),
+                isScanning = false, boards = listOf(homewall, original, unlisted), rememberedBoards = emptyList(), allRememberedBoards = emptyList(),
                 nearbySessions = emptyList(), lastUsedBoardAddresses = emptyMap(), bleShareState = BleShareUiState(),
                 isRequestingDisconnect = false, climbSharingEnabled = false, onStartScan = {}, onStopScan = {}, onConnectBoard = {},
                 onReconnectRemembered = {}, onEditBoard = {}, onSessionTapped = {}, onRequestDisconnect = {},
-                setupOf = { BoardSetup(BoardBrand.KILTER, 8, 25).takeIf { _ -> it.serial == "75778" } },
+                setupOf = { setups[it.serial] },
+                matchOf = { matches[it.serial] ?: SetupMatch.UNKNOWN },
             )
         }
-        compose.onNodeWithText("75778 · Kilter Homewall · 10x12 — Full Ride", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("99999", substring = true).assertIsDisplayed()
+    }
+
+    @Test fun `Kilter boards never connected before are told apart by what the gym list says`() {
+        showGym()
+        compose.onNodeWithText("Kilter Homewall · 10x12 — Full Ride").assertIsDisplayed()
+        compose.onNodeWithText("Kilter Original", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Kilter Board").assertIsDisplayed()
+        compose.onNodeWithText(string(R.string.board_kind_unknown)).assertIsDisplayed()
+        // The serial says nothing to a climber, and here nothing reads the same.
+        for (serial in listOf("75778", "751594", "99999")) compose.onNodeWithText(serial, substring = true).assertDoesNotExist()
+        compose.onNodeWithTag("board_setup_same", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("board_setup_other", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText(string(R.string.board_setup_differs)).assertIsDisplayed()
         capture("kilter-listed-scan")
+    }
+
+    @Config(qualifiers = "de-w360dp-h800dp-xhdpi")
+    @Test fun `the boards of a gym in german`() {
+        showGym()
+        compose.onNodeWithText(string(R.string.board_setup_matches)).assertIsDisplayed()
+        capture("kilter-listed-scan-de")
+    }
+
+    @Config(qualifiers = "de-w360dp-h800dp-xhdpi")
+    @Test fun `the warning in german`() {
+        show {
+            WrongBoardBar("Kilter Original · 12x16 Super Wide, with Kickboard") {}
+            RememberedSetupCard(BoardSetup(BoardBrand.KILTER, 1, 28), listed = true, BoardSetup(BoardBrand.KILTER, 8, 25), {}, {}, {})
+        }
+        compose.onNodeWithTag("board_setup_switch").assertIsDisplayed()
+        capture("kilter-warning-de")
+    }
+
+    @Config(qualifiers = "de-w320dp-h700dp-xhdpi")
+    @Test fun `the boards of a gym on a small phone at the largest font`() {
+        RuntimeEnvironment.setFontScale(2f)
+        showGym()
+        // The kind is what the climber looks for: it must not end in an ellipsis.
+        compose.onNodeWithText("Kilter Homewall · 10x12 — Full Ride").assertIsDisplayed()
+        compose.onNodeWithTag("ble_scan_button").performScrollTo().assertIsDisplayed()
+        capture("kilter-listed-scan-de-320-2.0")
+    }
+
+    @Test fun `the signal shows as bars`() {
+        assertEquals(listOf(3, 3, 2, 2, 1, 1), listOf(-40, -60, -61, -75, -76, -95).map(::signalBars))
+    }
+
+    @Test fun `the bar above the climb list names what is connected`() {
+        var opened = 0
+        show { WrongBoardBar("Kilter Homewall · 10x12 — Full Ride") { opened++ } }
+        compose.onNodeWithText(string(R.string.board_setup_warning)).assertIsDisplayed()
+        compose.onNodeWithText("Kilter Homewall · 10x12 — Full Ride", substring = true).assertIsDisplayed()
+        compose.onNodeWithTag("wrong_board_bar").performClick()
+        assertEquals(1, opened)
+        capture("kilter-wrong-board-bar")
+    }
+
+    @Test fun `while something is edited or played the card warns without a switch`() {
+        var kept = 0
+        var closed = 0
+        show { RememberedSetupCard(BoardSetup(BoardBrand.KILTER, 8, 25), listed = true, BoardSetup(BoardBrand.KILTER, 1, 10), null, { kept++ }) { closed++ } }
+        compose.onNodeWithText(string(R.string.board_setup_warning)).assertIsDisplayed()
+        compose.onNodeWithTag("board_setup_switch").assertDoesNotExist()
+        // "Keep" as the only way on would store the wrong setting for the board.
+        compose.onNodeWithTag("board_setup_keep").assertDoesNotExist()
+        compose.onNodeWithTag("board_setup_understood").performClick()
+        assertEquals(0 to 1, kept to closed)
+    }
+
+    @Test fun `the bar waits until the wrong board is certain and leaves at once`() {
+        var connected by mutableStateOf<String?>(null)
+        compose.mainClock.autoAdvance = false
+        // With the clock stopped a change reaches the composition through the looper, then a frame shows it.
+        fun frames() = repeat(3) {
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeByFrame()
+        }
+        fun pass(ms: Long) {
+            compose.mainClock.advanceTimeBy(ms)
+            frames()
+        }
+        show { WrongBoardNotice(connected) {} }
+        frames()
+        connected = "Kilter Homewall"
+        frames()
+        pass(WRONG_BOARD_SETTLE_MS / 2)
+        compose.onNodeWithTag("wrong_board_bar").assertDoesNotExist()
+        // Set right meanwhile: nothing moved.
+        connected = null
+        frames()
+        pass(WRONG_BOARD_SETTLE_MS * 2)
+        compose.onNodeWithTag("wrong_board_bar").assertDoesNotExist()
+        connected = "Kilter Homewall"
+        frames()
+        pass(WRONG_BOARD_SETTLE_MS)
+        compose.onNodeWithTag("wrong_board_bar").assertIsDisplayed()
+        connected = null
+        frames()
+        compose.onNodeWithTag("wrong_board_bar").assertDoesNotExist()
     }
 
     @Test fun `a layout from the gym list says where it comes from`() {
         show {
-            RememberedSetupCard(BoardSetup(BoardBrand.KILTER, 8, 25), listed = true, BoardSetup(BoardBrand.KILTER, 1, 10), {}, {})
+            RememberedSetupCard(BoardSetup(BoardBrand.KILTER, 8, 25), listed = true, BoardSetup(BoardBrand.KILTER, 1, 10), {}, {}, {})
         }
         compose.onNodeWithText(string(R.string.board_setup_listed)).assertIsDisplayed()
         compose.onNodeWithText("Kilter Homewall · 10x12 — Full Ride").assertIsDisplayed()
@@ -262,7 +379,7 @@ class BoardNameUiTest {
     @Composable
     private fun Question(onSwitch: () -> Unit, onKeep: () -> Unit) = RememberedSetupCard(
         here = BoardSetup(BoardBrand.TENSION, 11, 6), listed = false, active = BoardSetup(BoardBrand.TENSION, 10, 6),
-        onSwitch = onSwitch, onKeep = onKeep,
+        onSwitch = onSwitch, onKeep = onKeep, onClose = {},
     )
 
     @Composable

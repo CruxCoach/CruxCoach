@@ -11,4 +11,12 @@
     <string name="board_setup_active">In der App eingestellt</string>
     <string name="board_setup_switch">Umstellen</string>
     <string name="board_setup_keep">Beibehalten</string>
+    <string name="board_setup_warning">In der App ist ein anderes Board eingestellt</string>
+    <string name="board_setup_connected">Verbunden: %1$s</string>
+    <string name="board_setup_matches">Passt zur Einstellung</string>
+    <string name="board_setup_differs">Passt nicht zur Einstellung</string>
+    <string name="board_kind_unknown">Art unbekannt</string>
+    <string name="board_signal_strong">Starkes Signal</string>
+    <string name="board_signal_medium">Mittleres Signal</string>
+    <string name="board_signal_weak">Schwaches Signal</string>
 </resources>

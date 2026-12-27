@@ -13,6 +13,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import com.cruxcoach.domain.board.BoardBrand
 import com.cruxcoach.domain.board.ShinyWallName
@@ -97,7 +98,7 @@ class BoardBleScanner(
     private val _bluetoothEnabled = MutableStateFlow(bluetoothAdapter?.isEnabled == true)
     val bluetoothEnabled: StateFlow<Boolean> = _bluetoothEnabled.asStateFlow()
 
-    private val boardMap = ConcurrentHashMap<String, DiscoveredBoard>()
+    private val seen = SeenBoards(SystemClock::elapsedRealtime)
 
     /** Tracks the number of consecutive errorCode=2 failures for retry logic. */
     private var registrationRetryCount = 0
@@ -139,7 +140,7 @@ class BoardBleScanner(
                     resumeScanWhenBluetoothOn = true
                     scanEnded()
                 }
-                boardMap.clear()
+                seen.clear()
                 _discoveredBoards.value = emptyList()
             }
             BluetoothAdapter.STATE_ON -> {
@@ -218,8 +219,7 @@ class BoardBleScanner(
                     isCruxRelay = isRelay,
                 )
             }
-            boardMap[device.address] = board
-            _discoveredBoards.value = boardMap.values.toList()
+            _discoveredBoards.value = seen.add(board)
         }
 
         override fun onScanFailed(errorCode: Int) {
@@ -298,7 +298,7 @@ class BoardBleScanner(
             return@synchronized
         }
         if (_isScanning.value) return@synchronized
-        boardMap.clear()
+        seen.clear()
         _discoveredBoards.value = emptyList()
         val wait = budget.waitMs()
         if (wait > 0L) startLater(wait) else beginScan(s)

@@ -43,8 +43,8 @@ class BoardNameDialogTest {
         val saved = mutableListOf<String>()
         var closed = 0
         compose.setContent { Dialog(spray, onSave = { saved += it }, onDismiss = { closed++ }) }
-        // The Bluetooth name stands in the empty field.
-        compose.onNodeWithText("Tension Board").assertExists()
+        // What the app calls the board by itself stands in the empty field.
+        compose.onNodeWithText("Tension Board 2 (Spray) · 12 high x 12 wide").assertExists()
         compose.onNodeWithTag("board_name_clear").assertDoesNotExist()
         compose.onNodeWithTag("board_name_field").performTextReplacement("Spray")
         compose.onNodeWithTag("board_name_save").performClick()

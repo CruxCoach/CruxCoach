@@ -161,7 +161,10 @@ class BleConnectionBoardNamesTest {
         assertEquals("Spray 🧗", state.connectedBoardShownName)
 
         viewModel.renameBoard(stored, "")
-        assertEquals("Tension Board", viewModel.await { s -> s.rememberedBoards.none { it.customName != null } }.connectedBoardShownName)
+        assertEquals(
+            "Tension Board 2 (Spray) · 12 high x 12 wide",
+            viewModel.await { s -> s.rememberedBoards.none { it.customName != null } }.connectedBoardShownName,
+        )
     }
 
     @Test
@@ -236,16 +239,58 @@ class BleConnectionBoardNamesTest {
     }
 
     @Test
-    fun `nothing is offered during a playlist or for a matching board`() {
+    fun `during a playlist the app warns but offers no switch, and a matching board needs neither`() {
         queue.value = SessionQueueState(role = SessionRole.HOST)
         val viewModel = viewModel()
         viewModel.await { it.rememberedBoards.size == 2 && it.activeSetup == mirror }
         connected(sprayWall)
-        assertNull(viewModel.await { it.connectedBoard != null && it.sessionRole == SessionRole.HOST }.setupToOffer)
+        val hosting = viewModel.await { it.connectedBoard != null && it.sessionRole == SessionRole.HOST }
+        assertNull(hosting.setupToOffer)
+        assertEquals(SetupOffer(spray, listed = false), hosting.setupMismatch)
+        assertEquals("Tension Board 2 (Spray) · 12 high x 12 wide", hosting.wrongBoardLabel())
 
         queue.value = SessionQueueState()
         connected(mirrorWall)
-        assertNull(viewModel.await { it.connectedBoard == mirrorWall && it.sessionRole == SessionRole.NONE }.setupToOffer)
+        val matching = viewModel.await { it.connectedBoard == mirrorWall && it.sessionRole == SessionRole.NONE }
+        assertNull(matching.setupMismatch)
+        assertNull(matching.wrongBoardLabel())
+    }
+
+    @Test
+    fun `the list marks each board against what the app is set to`() {
+        listHomewall()
+        val viewModel = viewModel()
+        found.value = listOf(kilterWall, kilterWall.copy(serial = "99999", address = "KK:02"), mirrorWall, sprayWall)
+        runBlocking { preferences.applyBoardSetup(homewall) }
+        val kilter = viewModel.await { it.activeSetup == homewall && it.listedSetups.isNotEmpty() }
+        assertEquals(
+            listOf(SetupMatch.SAME, SetupMatch.UNKNOWN, SetupMatch.OTHER, SetupMatch.OTHER),
+            kilter.discoveredBoards.map(kilter::matchOf),
+        )
+        runBlocking { preferences.applyBoardSetup(mirror) }
+        val tension = viewModel.await { it.activeSetup == mirror }
+        assertEquals(
+            // The mirror wall only carries what was set when it first connected: no proof that it is right.
+            listOf(SetupMatch.OTHER, SetupMatch.OTHER, SetupMatch.UNKNOWN, SetupMatch.OTHER),
+            tension.discoveredBoards.map(tension::matchOf),
+        )
+        runBlocking { preferences.setRememberedBoardSetup(mirrorWall.toRemembered(), mirror) }
+        val chosen = viewModel.await { it.rememberedBoards.recordOf(mirrorWall)?.setupConfirmed == true }
+        assertEquals(SetupMatch.SAME, chosen.matchOf(mirrorWall))
+    }
+
+    @Test
+    fun `keeping ends the warning everywhere`() {
+        val viewModel = viewModel()
+        viewModel.await { it.rememberedBoards.size == 2 && it.activeSetup == mirror }
+        connected(sprayWall)
+        assertEquals("Tension Board 2 (Spray) · 12 high x 12 wide", viewModel.await { it.setupMismatch != null }.wrongBoardLabel())
+        // The board list of another screen has a view model of its own.
+        val other = viewModel()
+        other.await { it.setupMismatch != null }
+        viewModel.keepActiveSetup()
+        viewModel.await { it.setupMismatch == null }
+        assertNull(other.await { it.setupMismatch == null }.wrongBoardLabel())
     }
 
     @Test
