@@ -7,6 +7,7 @@
     <string name="board_name_forget">Forget board</string>
     <string name="board_name_remembered">Remembered boards</string>
     <string name="board_setup_here">Last used on this board</string>
+    <string name="board_setup_listed">In Kilter\'s gym list</string>
     <string name="board_setup_active">Set in the app</string>
     <string name="board_setup_switch">Switch</string>
     <string name="board_setup_keep">Keep</string>

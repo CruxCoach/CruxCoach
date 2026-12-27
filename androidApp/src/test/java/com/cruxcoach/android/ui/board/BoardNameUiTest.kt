@@ -164,6 +164,32 @@ class BoardNameUiTest {
         assertEquals(1 to 1, switched to kept)
     }
 
+    @Test fun `Kilter boards never connected before are told apart by what the gym list says`() {
+        val homewall = DiscoveredBoard("Kilter Board", "75778", 3, "KK:01", -50, BoardBrand.KILTER)
+        val unlisted = homewall.copy(serial = "99999", address = "KK:02")
+        show {
+            ScanContent(
+                isScanning = false, boards = listOf(homewall, unlisted), rememberedBoards = emptyList(), allRememberedBoards = emptyList(),
+                nearbySessions = emptyList(), lastUsedBoardAddresses = emptyMap(), bleShareState = BleShareUiState(),
+                isRequestingDisconnect = false, climbSharingEnabled = false, onStartScan = {}, onStopScan = {}, onConnectBoard = {},
+                onReconnectRemembered = {}, onEditBoard = {}, onSessionTapped = {}, onRequestDisconnect = {},
+                setupOf = { BoardSetup(BoardBrand.KILTER, 8, 25).takeIf { _ -> it.serial == "75778" } },
+            )
+        }
+        compose.onNodeWithText("75778 · Kilter Homewall · 10x12 — Full Ride", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("99999", substring = true).assertIsDisplayed()
+        capture("kilter-listed-scan")
+    }
+
+    @Test fun `a layout from the gym list says where it comes from`() {
+        show {
+            RememberedSetupCard(BoardSetup(BoardBrand.KILTER, 8, 25), listed = true, BoardSetup(BoardBrand.KILTER, 1, 10), {}, {})
+        }
+        compose.onNodeWithText(string(R.string.board_setup_listed)).assertIsDisplayed()
+        compose.onNodeWithText("Kilter Homewall · 10x12 — Full Ride").assertIsDisplayed()
+        capture("kilter-listed-question")
+    }
+
     @Test fun `a relay of another phone has no pencil`() {
         show { ConnectedContent(boardName = "Kilter Board", board = found("CC:01").copy(isCruxRelay = true), isSending = false, onDisconnect = {}) }
         compose.onNodeWithTag("board_name_edit").assertDoesNotExist()
@@ -235,7 +261,7 @@ class BoardNameUiTest {
 
     @Composable
     private fun Question(onSwitch: () -> Unit, onKeep: () -> Unit) = RememberedSetupCard(
-        remembered = BoardSetup(BoardBrand.TENSION, 11, 6), active = BoardSetup(BoardBrand.TENSION, 10, 6),
+        here = BoardSetup(BoardBrand.TENSION, 11, 6), listed = false, active = BoardSetup(BoardBrand.TENSION, 10, 6),
         onSwitch = onSwitch, onKeep = onKeep,
     )
 

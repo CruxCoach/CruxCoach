@@ -37,6 +37,9 @@ interface BoardLocationRepository {
     fun getWallsForGym(gymUuid: String): List<BoardWall>
     fun getWallsMatchingBoard(layoutId: Int, productSizeId: Int): List<BoardWall>
 
+    /** Walls whose controller has one of [serials], each as [boardSerialKey]. */
+    fun getWallsBySerial(serials: Collection<String>): List<BoardWall>
+
     /** FEAT-007 gym search: case-insensitive name substring, bounded. */
     fun searchLocations(query: String, limit: Int = 60): List<BoardLocation>
 
@@ -46,6 +49,9 @@ interface BoardLocationRepository {
     /** (board_brand wire value, layout_id) → gyms; layout_id null = not known (picker shares). */
     fun boardCountByBrandAndLayout(): Map<Pair<String, Int?>, Long>
 }
+
+/** A controller serial as it is compared: gyms enter it with a '#', a blank or in small letters. */
+fun boardSerialKey(serial: String): String = serial.trim(' ', '#').lowercase()
 
 data class BoardLocation(
     val id: String,
