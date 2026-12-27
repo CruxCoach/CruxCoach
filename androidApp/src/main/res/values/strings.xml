@@ -3755,6 +3755,52 @@
     <string name="board_gym_share_rare">Rare in gyms: %1$s</string>
     <string name="board_gym_share_rare_hint">Few gyms have this board. Please check that it is really yours.</string>
     <string name="board_gym_share_rare_version_hint">Few gyms list this version, maybe because it is new. Check that it matches the holds on your board.</string>
+
+    <!-- Dual boulder simultaneous display -->
+    <string name="dual_boulder_add">Show 2nd boulder</string>
+    <string name="dual_boulder_change">Change 2nd boulder</string>
+    <string name="dual_boulder_remove">Remove 2nd boulder</string>
+    <string name="dual_boulder_picker_title">Choose 2nd boulder</string>
+    <string name="dual_boulder_picker_subtitle">%d compatible boulders without horizontal overlap</string>
+    <string name="dual_boulder_picker_subtitle_overlap">%d compatible boulders without shared holds</string>
+    <string name="dual_boulder_picker_search_placeholder">Search compatible boulders…</string>
+    <string name="dual_boulder_picker_empty">No compatible boulder fits beside this one without horizontal overlap.</string>
+    <string name="dual_boulder_picker_empty_overlap">No compatible boulder shares zero holds with this one.</string>
+    <string name="dual_boulder_picker_no_search_results">No compatible boulder matches “%s”.</string>
+    <string name="dual_boulder_side_left">Left</string>
+    <string name="dual_boulder_side_right">Right</string>
+    <string name="dual_boulder_side_overlap">Overlap</string>
+    <string name="dual_boulder_side_left_short">L</string>
+    <string name="dual_boulder_side_right_short">R</string>
+    <string name="dual_boulder_slot_first_short">1</string>
+    <string name="dual_boulder_slot_second_short">2</string>
+    <string name="settings_dual_boulder_title">2 boulders simultaneously</string>
+    <string name="settings_dual_boulder_desc">Control how a second boulder can be paired on the board and whether it uses its own hold colors.</string>
+    <string name="settings_dual_boulder_overlap_title">Allow overlapping boulders</string>
+    <string name="settings_dual_boulder_overlap_desc">Allow pairing boulders whose horizontal areas overlap. Shared holds are always excluded.</string>
+    <string name="settings_dual_boulder_colors_title">Distinct colors for 2nd boulder</string>
+    <string name="settings_dual_boulder_colors_desc">Use custom hold colors for the second boulder on screen and on Aurora/Kilter LED boards.</string>
+    <string name="settings_dual_boulder_colors_reset">Reset 2nd boulder colors</string>
+    <string name="dual_boulder_browser_active_remote">On board (other user): %s</string>
+    <string name="dual_boulder_browser_active_local">Active boulder: %s</string>
+    <string name="dual_boulder_browser_filter_chip">Fits beside</string>
+    <string name="dual_boulder_browser_clear_active">Clear active boulder</string>
+    <string name="board_filter_dual_boulder_title">2nd boulder (no hold conflict)</string>
+    <string name="board_filter_dual_boulder_chip">Only compatible boulders</string>
+    <string name="board_filter_dual_boulder_hint_active">Fits beside “%s” without overwriting holds.</string>
+    <string name="board_filter_dual_boulder_hint_active_overlap">Shares no holds with “%s” (horizontal overlap allowed).</string>
+    <string name="board_filter_dual_boulder_hint_inert">Display or pin a boulder first (or detect one on the board) to filter compatible boulders.</string>
+    <string name="dual_boulder_coexist_combine">Show together</string>
+    <string name="dual_boulder_coexist_replace">Replace</string>
+    <string name="dual_boulder_conflict_shared_holds">Shares holds with active boulder — can only replace.</string>
+    <string name="dual_boulder_conflict_horizontal_overlap">Overlaps horizontally — allow overlap in settings or replace.</string>
+    <string name="dual_boulder_conflict_invalid_geometry">Hold coordinates unavailable — can only replace.</string>
+    <string name="dual_boulder_delivery_dialog_title">Show on board</string>
+    <string name="dual_boulder_delivery_dialog_message_compatible">“%s” is currently shown. Show both boulders together or replace it?</string>
+    <string name="dual_boulder_delivery_dialog_message_incompatible">“%s” is currently shown and cannot be combined with this boulder. Replace it?</string>
+    <string name="dual_boulder_pin_active">Keep as active boulder</string>
+    <string name="dual_boulder_unpin_active">Clear active boulder</string>
+
     <!-- Own log of a climb at the angle on screen and at other angles (#120) -->
     <string name="climb_log_status_sent">Sent</string>
     <string name="climb_log_status_tried">Tried</string>

@@ -2071,6 +2071,7 @@ class BoardBleConnection(
         expectedQuantumBoard: BoardLayerBoardIdentity? = null,
         expectedBrand: BoardBrand? = null,
         climbUuid: String? = null,
+        placementColorOverrides: Map<Int, Int> = emptyMap(),
         quantumHoldTypes: Boolean = false,
     ): Boolean = writeMutex.withLock {
         if (cleaningState.value.active) return false
@@ -2255,7 +2256,8 @@ class BoardBleConnection(
                 LitLed(
                     position = led,
                     roleClass = roleClass,
-                    baseColor = byClass?.get(roleClass)
+                    baseColor = placementColorOverrides[hold.placementId]
+                        ?: byClass?.get(roleClass)
                         ?: BoardPacketEncoder.roleToColor(hold.roleId),
                 )
             }

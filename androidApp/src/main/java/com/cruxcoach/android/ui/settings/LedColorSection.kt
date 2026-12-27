@@ -103,6 +103,73 @@ internal fun LedColorSection(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun DualBoulderSettingsSection(
+    allowOverlap: Boolean,
+    customColorsEnabled: Boolean,
+    customLedColors: LedHoldColors,
+    onAllowOverlapChange: (Boolean) -> Unit,
+    onCustomColorsEnabledChange: (Boolean) -> Unit,
+    onColorChange: (roleId: Int, colorByte: Int) -> Unit,
+    onResetColors: () -> Unit,
+) {
+    SettingsInfoHeading(
+        title = stringResource(R.string.settings_dual_boulder_title),
+        description = stringResource(R.string.settings_dual_boulder_desc),
+    )
+
+    SettingsToggleRow(
+        title = stringResource(R.string.settings_dual_boulder_overlap_title),
+        description = stringResource(R.string.settings_dual_boulder_overlap_desc),
+        checked = allowOverlap,
+        onCheckedChange = onAllowOverlapChange,
+        modifier = Modifier.testTag("settings_dual_boulder_overlap_toggle"),
+    )
+
+    SettingsToggleRow(
+        title = stringResource(R.string.settings_dual_boulder_colors_title),
+        description = stringResource(R.string.settings_dual_boulder_colors_desc),
+        checked = customColorsEnabled,
+        onCheckedChange = onCustomColorsEnabledChange,
+        modifier = Modifier.testTag("settings_dual_boulder_colors_toggle"),
+    )
+
+    if (customColorsEnabled) {
+        var sheetTarget by remember { mutableStateOf<Triple<Int, String, Int>?>(null) }
+        val roles = listOf(
+            Triple(HoldRole.START, stringResource(R.string.settings_led_role_start), customLedColors.start),
+            Triple(HoldRole.HAND, stringResource(R.string.settings_led_role_hand), customLedColors.hand),
+            Triple(HoldRole.FINISH, stringResource(R.string.settings_led_role_top), customLedColors.finish),
+            Triple(HoldRole.FOOT, stringResource(R.string.settings_led_role_foot), customLedColors.foot),
+        )
+        roles.forEach { (roleId, label, currentByte) ->
+            LedColorRow(
+                label = label,
+                currentByte = currentByte,
+                onClick = { sheetTarget = Triple(roleId, label, currentByte) },
+            )
+        }
+        TextButton(
+            onClick = onResetColors,
+            modifier = Modifier.testTag("settings_dual_boulder_colors_reset"),
+        ) {
+            Text(stringResource(R.string.settings_dual_boulder_colors_reset), color = OrangeAccent)
+        }
+        sheetTarget?.let { (roleId, label, currentByte) ->
+            ColorPickerBottomSheet(
+                roleLabel = label,
+                currentByte = currentByte,
+                onColorSelected = { colorByte ->
+                    onColorChange(roleId, colorByte)
+                    sheetTarget = null
+                },
+                onDismiss = { sheetTarget = null },
+            )
+        }
+    }
+}
+
 @Composable
 private fun LedColorRow(
     label: String,

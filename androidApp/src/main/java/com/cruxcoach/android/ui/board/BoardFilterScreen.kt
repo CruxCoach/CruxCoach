@@ -62,6 +62,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cruxcoach.android.R
 import com.cruxcoach.android.ui.common.InfoText
 import com.cruxcoach.domain.board.BoardBrand
+import com.cruxcoach.domain.board.DualBoulderPolicy
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
 import com.cruxcoach.android.ui.theme.OrangeAccent
 import com.cruxcoach.android.ui.theme.WarningYellow
@@ -107,6 +108,7 @@ fun BoardFilterScreen(viewModel: BoardBrowserViewModel, onNavigateBack: () -> Un
             ))
         }
         if (state.filter.quantumOverlapFilter.active) add(stringResource(R.string.board_filter_quantum_overlap_title))
+        if (state.filter.fitBesideActiveBoulder) add(stringResource(R.string.board_filter_dual_boulder_title))
     }
     val compactReset = LocalConfiguration.current.screenWidthDp < 360 || LocalDensity.current.fontScale > 1.3f
     Scaffold(
@@ -354,6 +356,49 @@ fun BoardFilterScreen(viewModel: BoardBrowserViewModel, onNavigateBack: () -> Un
                 }
                 if (activeBrand == BoardBrand.SHINYWALL) {
                     ShinyWallTagFilter(state.filter.quantumRuleMask, viewModel::toggleShinyWallTagFilter)
+                }
+                if (DualBoulderPolicy.isEligibleBoardBrand(activeBrand)) {
+                    val dualRef = state.dualBoulderRef
+                    Text(
+                        stringResource(R.string.board_filter_dual_boulder_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    FilterChip(
+                        selected = state.filter.fitBesideActiveBoulder,
+                        onClick = { viewModel.setDualBoulderFilter(!state.filter.fitBesideActiveBoulder) },
+                        enabled = dualRef != null || state.filter.fitBesideActiveBoulder,
+                        label = {
+                            Text(
+                                stringResource(R.string.board_filter_dual_boulder_chip),
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = CruxCoachDesign.colors.brandAccentContainer,
+                            selectedLabelColor = CruxCoachDesign.colors.onBrandAccentContainer,
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("board_filter_dual_boulder_toggle"),
+                    )
+                    Text(
+                        text = if (dualRef != null) {
+                            stringResource(
+                                if (state.dualBoulderAllowOverlap) {
+                                    R.string.board_filter_dual_boulder_hint_active_overlap
+                                } else {
+                                    R.string.board_filter_dual_boulder_hint_active
+                                },
+                                dualRef.climbName,
+                            )
+                        } else {
+                            stringResource(R.string.board_filter_dual_boulder_hint_inert)
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("board_filter_dual_boulder_hint"),
+                    )
                 }
 
 

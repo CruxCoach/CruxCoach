@@ -52,6 +52,7 @@ import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.ViewColumn
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.Star
@@ -110,6 +111,7 @@ import com.cruxcoach.android.util.GradeDisplayHelper
 import com.cruxcoach.data.repository.AngleOption
 import com.cruxcoach.data.repository.brand
 import com.cruxcoach.domain.board.BoardBrand
+import com.cruxcoach.domain.board.DualBoulderPolicy
 import com.cruxcoach.domain.board.IntensityZones
 import com.cruxcoach.domain.board.MoonBoardVariant
 import androidx.compose.ui.res.pluralStringResource
@@ -145,6 +147,7 @@ fun BoardClimbDetailScreen(
     val (tour, tourStep) = rememberBrowserTour()
     val tourTargets = remember { TourTargets() }
     val isRestTimerRunning by viewModel.isRestTimerRunning.collectAsStateWithLifecycle()
+    val localDisplayedClimb by viewModel.localDisplayedClimb.collectAsStateWithLifecycle()
     val ledEffects by viewModel.ledEffects.collectAsStateWithLifecycle(
         initialValue = com.cruxcoach.android.led.LedEffectsState(),
     )
@@ -257,6 +260,29 @@ fun BoardClimbDetailScreen(
                 mismatch = mismatch,
             )
         } ?: run { showMismatchPicker = false }
+    }
+
+    if (state.dualBoulderPicker.show) {
+        DualBoulderPickerSheet(
+            pickerState = state.dualBoulderPicker,
+            allowOverlap = state.dualBoulderAllowOverlap,
+            gradeScale = state.gradeScale,
+            onQueryChange = viewModel::updateDualBoulderSearchQuery,
+            onSelect = viewModel::selectPairedBoulder,
+            onDismiss = viewModel::dismissDualBoulderPicker,
+        )
+    }
+
+    if (state.showDeliveryModeChoice) {
+        state.activeBoardReference?.let { activeRef ->
+            DualBoulderDeliveryChoiceDialog(
+                reference = activeRef,
+                conflict = state.activeBoardReferenceConflict,
+                onCombine = viewModel::combineWithActiveBoardReference,
+                onReplace = viewModel::replaceActiveBoardReference,
+                onDismiss = viewModel::dismissDeliveryModeChoice,
+            )
+        }
     }
 
     // Dialogs — driven by active-page state, only need one instance
@@ -898,6 +924,79 @@ fun BoardClimbDetailScreen(
                                             viewModel.toggleMirror()
                                         },
                                         modifier = Modifier.testTag("boarddetail_mirror_toggle"),
+                                    )
+                                }
+                                if (state.climb != null &&
+                                    DualBoulderPolicy.isEligibleBoardBrand(state.climb!!.brand) &&
+                                    !state.playback.isRoute
+                                ) {
+                                    DropdownMenuItem(
+                                        enabled = tourTargets.active == null,
+                                        text = {
+                                            Text(
+                                                stringResource(
+                                                    if (state.pairedBoulder != null) R.string.dual_boulder_change
+                                                    else R.string.dual_boulder_add
+                                                )
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Default.ViewColumn,
+                                                contentDescription = null,
+                                                tint = if (state.pairedBoulder != null) OrangeAccent
+                                                       else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        },
+                                        onClick = {
+                                            moreExpanded = false
+                                            viewModel.openDualBoulderPicker()
+                                        },
+                                        modifier = Modifier.testTag("boarddetail_dual_boulder_toggle"),
+                                    )
+                                    if (state.pairedBoulder != null) {
+                                        DropdownMenuItem(
+                                            enabled = tourTargets.active == null,
+                                            text = { Text(stringResource(R.string.dual_boulder_remove)) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    Icons.Default.Close,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            },
+                                            onClick = {
+                                                moreExpanded = false
+                                                viewModel.clearPairedBoulder()
+                                            },
+                                            modifier = Modifier.testTag("boarddetail_dual_boulder_remove"),
+                                        )
+                                    }
+                                    val isCurrentPinned = localDisplayedClimb?.climbUuid == state.climb!!.uuid
+                                    DropdownMenuItem(
+                                        enabled = tourTargets.active == null,
+                                        text = {
+                                            Text(
+                                                stringResource(
+                                                    if (isCurrentPinned) R.string.dual_boulder_unpin_active
+                                                    else R.string.dual_boulder_pin_active
+                                                )
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Default.Lightbulb,
+                                                contentDescription = null,
+                                                tint = if (isCurrentPinned) OrangeAccent
+                                                       else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        },
+                                        onClick = {
+                                            moreExpanded = false
+                                            if (isCurrentPinned) viewModel.clearActiveBoulder()
+                                            else viewModel.pinCurrentAsActiveBoulder()
+                                        },
+                                        modifier = Modifier.testTag("boarddetail_dual_boulder_pin"),
                                     )
                                 }
                                 // Ignore / un-ignore: keep "Quatsch" climbs (e.g.
@@ -2271,6 +2370,32 @@ private fun ClimbDetailPageContent(
                     )
                 }
 
+                state.pairedBoulder?.let { paired ->
+                    DualBoulderStrip(
+                        primaryClimb = climb,
+                        paired = paired,
+                        gradeScale = state.gradeScale,
+                        onChangePaired = viewModel::openDualBoulderPicker,
+                        onRemovePaired = viewModel::clearPairedBoulder,
+                    )
+                }
+
+                val activeRef = state.activeBoardReference
+                if (state.pairedBoulder == null &&
+                    !state.playback.isRoute &&
+                    DualBoulderPolicy.isEligibleBoardBrand(climb.brand) &&
+                    activeRef != null &&
+                    activeRef.climbUuid != climb.uuid
+                ) {
+                    DualBoulderCoexistenceBar(
+                        reference = activeRef,
+                        isRemote = state.activeBoardReferenceIsRemote,
+                        conflict = state.activeBoardReferenceConflict,
+                        onCombine = viewModel::combineWithActiveBoardReference,
+                        onReplace = viewModel::replaceActiveBoardReference,
+                    )
+                }
+
                 // Board visualization (Climbdex-style) with countdown overlay.
                 // FEAT-027: MoonBoard climbs render the climb's `frames` over
                 // the real board image when one is bundled for the variant,
@@ -2280,11 +2405,17 @@ private fun ClimbDetailPageContent(
                     modifier = Modifier.fillMaxWidth().weight(1f),
                     contentAlignment = Alignment.Center,
                 ) {
+                    val secondaryLedColors = if (state.dualBoulderCustomColorsEnabled) {
+                        state.dualBoulderLedColors
+                    } else null
                     if (climb.brand == BoardBrand.MOONBOARD) {
                         MoonBoardVisualization(
                             frames = climb.frames,
                             assetState = rememberMoonBoardAsset(climb.layoutId),
                             variant = MoonBoardVariant.fromLayoutId(climb.layoutId),
+                            secondaryFrames = state.pairedBoulder?.frames,
+                            secondaryLedColors = secondaryLedColors,
+                            dualDividerColumn = state.pairedBoulder?.dividerX,
                             modifier = Modifier
                                 .testTag("boarddetail_visualization")
                         )
@@ -2318,6 +2449,9 @@ private fun ClimbDetailPageContent(
                             holdLabels = if (climb.brand == BoardBrand.QUANTUM) {
                                 startFinishHoldLabels(state.holds)
                             } else emptyMap(),
+                            secondaryHolds = state.pairedBoulder?.holds.orEmpty(),
+                            secondaryLedColors = secondaryLedColors,
+                            dualDividerX = state.pairedBoulder?.dividerX,
                             modifier = Modifier
                                 .testTag("boarddetail_visualization")
                         )
