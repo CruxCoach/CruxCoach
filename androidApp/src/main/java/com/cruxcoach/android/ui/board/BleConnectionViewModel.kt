@@ -408,7 +408,8 @@ class BleConnectionViewModel @Inject constructor(
                         throw e
                     } catch (e: Exception) {
                         Log.w(TAG, "Kilter's gym list could not be read", e)
-                        emptyMap()
+                        // What the search before found still holds.
+                        _state.value.listedSetups
                     }
                     _state.update { it.copy(listedSetups = listed, listLookedUp = serials) }
                 }
