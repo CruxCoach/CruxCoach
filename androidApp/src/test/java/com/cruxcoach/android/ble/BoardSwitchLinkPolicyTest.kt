@@ -10,6 +10,7 @@ class BoardSwitchLinkPolicyTest {
     private val kilter12x12 = ActiveBoardSelection(BoardBrand.KILTER, 1, 10)
     private val homewall = ActiveBoardSelection(BoardBrand.KILTER, 8, 21)
     private val tension = ActiveBoardSelection(BoardBrand.TENSION, 9, 1)
+    private val grasshopper = ActiveBoardSelection(BoardBrand.GRASSHOPPER, 1, 4)
 
     @Test
     fun `switching to another Kilter size while connected releases the link`() {
@@ -92,8 +93,30 @@ class BoardSwitchLinkPolicyTest {
         val policy = BoardSwitchLinkPolicy()
         policy.onLinkUp(kilter12x12, BoardBrand.TENSION, onboarded = true)
         assertFalse(policy.onSelectionChanged(tension, BoardBrand.TENSION, onboarded = true))
-        // A catalogue download may rewrite the corrected selection: keep the link.
-        assertFalse(policy.onSelectionChanged(tension.copy(productSizeId = 2), BoardBrand.TENSION, onboarded = true))
+        // Also by way of a third board.
+        policy.onLinkUp(kilter12x12, BoardBrand.TENSION, onboarded = true)
+        assertFalse(policy.onSelectionChanged(grasshopper, BoardBrand.TENSION, onboarded = true))
+        assertFalse(policy.onSelectionChanged(tension, BoardBrand.TENSION, onboarded = true))
+    }
+
+    @Test
+    fun `once the mismatch is corrected another board is a switch again`() {
+        val otherLayout = tension.copy(layoutId = 11)
+        for (next in listOf(otherLayout, tension.copy(productSizeId = 2), kilter12x12)) {
+            val policy = BoardSwitchLinkPolicy()
+            policy.onLinkUp(kilter12x12, BoardBrand.TENSION, onboarded = true)
+            assertFalse(policy.onSelectionChanged(tension, BoardBrand.TENSION, onboarded = true))
+            assertTrue(policy.onSelectionChanged(next, BoardBrand.TENSION, onboarded = true), "$next")
+        }
+    }
+
+    @Test
+    fun `the size a first catalogue brings for a single-layout board keeps the corrected link`() {
+        val policy = BoardSwitchLinkPolicy()
+        policy.onLinkUp(kilter12x12, BoardBrand.GRASSHOPPER, onboarded = true)
+        assertFalse(policy.onSelectionChanged(grasshopper, BoardBrand.GRASSHOPPER, onboarded = true))
+        assertFalse(policy.onSelectionChanged(grasshopper.copy(productSizeId = 2), BoardBrand.GRASSHOPPER, onboarded = true))
+        assertTrue(policy.onSelectionChanged(kilter12x12, BoardBrand.GRASSHOPPER, onboarded = true))
     }
 
     @Test
