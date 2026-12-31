@@ -243,7 +243,7 @@ class BleConnectionBoardNamesTest {
         viewModel.await { it.setupToOffer?.setup == spray }
         viewModel.keepActiveSetup()
         assertEquals(mirror, viewModel.await { it.setupToOffer == null }.activeSetup)
-        assertEquals(mirror, viewModel.await { it.rememberedBoards.recordOf(sprayWall)?.setupConfirmed == true }.rememberedBoards.recordOf(sprayWall)?.setup)
+        assertEquals(true, viewModel.await { it.setupOf(sprayWall) == mirror }.rememberedBoards.recordOf(sprayWall)?.setupConfirmed)
     }
 
     @Test
