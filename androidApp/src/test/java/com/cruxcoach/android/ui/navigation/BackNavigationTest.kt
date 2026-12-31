@@ -10,6 +10,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
@@ -82,9 +83,12 @@ class BackNavigationTest {
         links()
         compose.runOnIdle {
             nav.navigate(detail("a"))
-            nav.openLinkedClimb(detail("b"))
         }
+        val first = compose.runOnIdle { nav.currentBackStackEntry?.id }
+        compose.runOnIdle { nav.openLinkedClimb(detail("b")) }
         assertEquals("b", compose.runOnIdle { nav.currentBackStackEntry?.arguments?.getString("climbUuid") })
+        // An entry of its own: a reused one keeps its view model, which has read the first climb.
+        assertNotEquals(first, compose.runOnIdle { nav.currentBackStackEntry?.id })
         compose.runOnIdle { nav.goBack() }
         assertEquals(BROWSER, compose.runOnIdle { nav.currentDestination?.route })
     }

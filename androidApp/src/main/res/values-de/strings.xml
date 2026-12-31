@@ -1174,8 +1174,6 @@
     <string name="board_ble_no_boards">Keine Boards gefunden. Starte einen Scan, um Boards in der Nähe zu finden.</string>
     <string name="board_ble_no_board_yet_hint">Noch kein Board gefunden. Stell dich nah ans Board und prüfe, ob es eingeschaltet ist. Ist ein anderes Handy verbunden, bleibt das Board unsichtbar, bis es getrennt wird.</string>
     <!-- FEAT-027: Board-Marken-Labels in der BLE-Kopplungs-UI -->
-    <string name="board_ble_brand_kilter">Kilter Board</string>
-    <string name="board_ble_brand_moonboard">MoonBoard</string>
     <string name="board_ble_moonboard_generation_unsupported">Dieses MoonBoard nutzt ein älteres LED-Kit (vor 2017), das noch nicht unterstützt wird.</string>
     <string name="board_ble_start_scan">Scan starten</string>
     <string name="board_ble_stop_scan">Scan stoppen</string>
@@ -1884,7 +1882,6 @@
     <string name="cd_select_all">Alle auswählen</string>
     <string name="cd_select_view">Ansicht wählen</string>
     <string name="cd_settings">Einstellungen</string>
-    <string name="cd_signal_strength">Signalstärke</string>
     <string name="cd_stars">%d Sterne</string>
     <string name="cd_stop">Beenden</string>
     <string name="cd_suggest_feature">Feature vorschlagen</string>

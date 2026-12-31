@@ -124,12 +124,15 @@ internal object RememberedBoards {
         // The observation belongs to the radio that was seen, not to a serial.
         val observed = known?.advertisesWhileConnected
             ?.takeIf { known.address.equals(connected.address, ignoreCase = true) }
+        val corrected = active?.takeIf { known?.setupChanged == true && it.brand == connected.boardBrand }
         val updated = connected.copy(
             // A connect without scan permission carries no observation and must
             // not discard one that an earlier connection made.
             advertisesWhileConnected = connected.advertisesWhileConnected?.takeIf { it } ?: observed,
             customName = known?.customName ?: connected.customName,
-        ).withSetupOf(active?.takeIf { known?.setupChanged == true && it.brand == connected.boardBrand } ?: known?.setup ?: active)
+            // The change may have been meant for another wall and this one connected on its own.
+            setupConfirmed = corrected == null && known?.setupConfirmed == true,
+        ).withSetupOf(corrected ?: known?.setup ?: active)
         // The layout was changed for this wall, not to correct the one before.
         val others = boards.filterNot { it.isReplacedBy(connected) }.map { it.copy(setupChanged = false) }
         return limited(listOf(updated) + others)
@@ -161,13 +164,15 @@ internal object RememberedBoards {
         return boards.map { if (it.isSameBoard(board)) it.copy(customName = clean) else it }
     }
 
-    /** Only for a board that is remembered: a forgotten one stays forgotten. */
+    /** The climber's choice for [board]. Only for one that is remembered: a forgotten one stays forgotten. */
     fun withSetup(
         boards: List<RememberedBoardController>,
         board: RememberedBoardController,
         setup: BoardSetup,
     ): List<RememberedBoardController> =
-        boards.map { if (it.isSameBoard(board)) it.withSetupOf(setup) else it }
+        boards.map {
+            if (it.isSameBoard(board) && it.boardBrand == setup.brand) it.withSetupOf(setup).copy(setupConfirmed = true) else it
+        }
 
     fun without(
         boards: List<RememberedBoardController>,
@@ -223,6 +228,7 @@ private data class StoredBoard(
     @SerialName("layout") val layoutId: Int? = null,
     @SerialName("size") val productSizeId: Int? = null,
     @SerialName("changed") val setupChanged: Boolean = false,
+    @SerialName("chosen") val setupConfirmed: Boolean = false,
 ) {
     constructor(board: RememberedBoardController) : this(
         brand = board.boardBrand.wireValue,
@@ -235,6 +241,7 @@ private data class StoredBoard(
         layoutId = board.layoutId,
         productSizeId = board.productSizeId,
         setupChanged = board.setupChanged,
+        setupConfirmed = board.setupConfirmed,
     )
 
     fun toRemembered(): RememberedBoardController? {
@@ -251,6 +258,7 @@ private data class StoredBoard(
             layoutId = layoutId,
             productSizeId = productSizeId,
             setupChanged = setupChanged,
+            setupConfirmed = setupConfirmed,
         )
     }
 }

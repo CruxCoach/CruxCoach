@@ -155,6 +155,24 @@ class RememberedBoardsTest {
     }
 
     @Test
+    fun `only a layout the climber chose for a board counts as chosen`() {
+        val first = RememberedBoards.used(emptyList(), board("AA:01"), mirror)
+        assertFalse(first.single().setupConfirmed)
+        assertFalse(RememberedBoards.used(first, board("AA:01"), spray).single().setupConfirmed)
+
+        val chosen = RememberedBoards.withSetup(first, board("AA:01"), spray)
+        assertTrue(chosen.single().setupConfirmed)
+        assertTrue(RememberedBoards.used(chosen, board("AA:01"), mirror).single().setupConfirmed)
+        assertEquals(chosen, RememberedBoards.decode(RememberedBoards.encode(chosen)))
+        // Changed in the settings, then this board connected again: perhaps on its own, the change was for another wall.
+        val again = RememberedBoards.used(RememberedBoards.withSetupChanged(chosen, board("AA:01")), board("AA:01"), mirror)
+        assertEquals(mirror, again.single().setup)
+        assertFalse(again.single().setupConfirmed)
+        // Another family's layout says nothing about this board.
+        assertEquals(first, RememberedBoards.withSetup(first, board("AA:01"), BoardSetup(BoardBrand.KILTER, 1, 10)))
+    }
+
+    @Test
     fun `forgetting removes one board`() {
         val boards = listOf(board("AA:01"), board("AA:02"))
         assertEquals(listOf("AA:02"), RememberedBoards.without(boards, board("aa:01")).map { it.address })

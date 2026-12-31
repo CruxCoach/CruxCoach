@@ -29,7 +29,7 @@ class RelaySharingOwnNameTest {
     @Test fun `the card says the climber's name, the advertised name stays the Bluetooth name`() {
         val relay = mockk<CruxRelayManager>(relaxed = true)
         every { relay.state } returns MutableStateFlow(
-            CruxRelayState(enabled = true, clientCount = 1, advertisedName = "Kilter Board@3", boardName = "Kilter Board #123"),
+            CruxRelayState(enabled = true, clientCount = 1, advertisedName = "Kilter Board@3", boardName = "Kilter Board"),
         )
         every { relay.disclosureSeen } returns MutableStateFlow(true)
         every { relay.manualStart } returns MutableStateFlow(false)

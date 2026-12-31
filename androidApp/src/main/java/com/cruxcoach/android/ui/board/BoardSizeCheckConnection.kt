@@ -74,6 +74,10 @@ internal class BoardSizeCheckConnection(
         if (placementToLed.isNotEmpty()) confirmedSize = selection.productSizeId to placementToLed
     }
 
+    /** The connected board of [brand]; not another phone's relay, which is not remembered. */
+    fun board(brand: BoardBrand): DiscoveredBoard? =
+        connection.connectedBoardDescriptor.value?.takeIf { it.boardBrand == brand && !it.isCruxRelay }
+
     /**
      * The app went to the background: the link is let go, and the check's board is disconnected
      * so another phone can connect to it. It stays connected when a session, the relay or an LED

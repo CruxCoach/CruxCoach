@@ -7,6 +7,7 @@ import com.cruxcoach.android.ble.BoardWrite
 import com.cruxcoach.android.ble.ConnectionState
 import com.cruxcoach.android.ble.DiscoveredBoard
 import com.cruxcoach.android.data.BoardConstants
+import com.cruxcoach.android.data.BoardSetup
 import com.cruxcoach.android.data.UserPreferences
 import com.cruxcoach.data.repository.BoardLocationRepository
 import com.cruxcoach.data.repository.BoardPlacement
@@ -340,6 +341,15 @@ class BoardSizeCheckViewModelTest {
         coVerifyOrder {
             connection.noteSizeConfirmed(ActiveBoardSelection(BoardBrand.KILTER, kilterLayout, 7))
             preferences.setBoardSelection("kilter", kilterLayout, 7, any())
+        }
+    }
+
+    @Test fun `a confirmed size counts for the board, also when the app is set to it already`() {
+        val viewModel = openLit()
+        viewModel.confirm(apply = false) {}
+        viewModel.closeAndWait(releases = 1)
+        coVerify(exactly = 1) {
+            preferences.setRememberedBoardSetup(match { it.boardBrand == BoardBrand.KILTER }, BoardSetup(BoardBrand.KILTER, kilterLayout, 10))
         }
     }
 

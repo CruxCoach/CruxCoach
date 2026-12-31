@@ -22,35 +22,45 @@ import com.cruxcoach.android.ble.NearbySession
 import com.cruxcoach.android.ble.turnOffOwnQuantumClimbs
 import com.cruxcoach.android.data.BoardSessionManager
 import com.cruxcoach.android.data.BoardSetup
+import com.cruxcoach.android.data.ListedKilterSetups
 import com.cruxcoach.android.data.NearbyPresenceManager
 import com.cruxcoach.android.data.RememberedBoardController
 import com.cruxcoach.android.data.SessionGattBridge
 import com.cruxcoach.android.data.SessionQueueManager
 import com.cruxcoach.android.data.SessionRole
 import com.cruxcoach.android.data.UserPreferences
+import com.cruxcoach.android.data.isBoard
 import com.cruxcoach.android.data.recordOf
 import com.cruxcoach.android.data.setup
-import com.cruxcoach.android.data.shownNameOf
 import com.cruxcoach.android.data.toDiscoveredBoard
 import com.cruxcoach.android.data.toRemembered
+import com.cruxcoach.data.repository.BoardLocationRepository
+import com.cruxcoach.data.repository.boardSerialKey
 import com.cruxcoach.domain.board.BoardBrand
 import com.cruxcoach.domain.board.QuantumBoardModel
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 import com.cruxcoach.android.util.safeLaunch
+
+/** [listed]: from Kilter's gym list, not from what the climber used on this board. */
+data class SetupOffer(val setup: BoardSetup, val listed: Boolean)
 
 data class BleConnectionState(
     val hasPermissions: Boolean = false,
@@ -71,6 +81,10 @@ data class BleConnectionState(
     val lastUsedBoardAddresses: Map<BoardBrand, String> = emptyMap(),
     /** Every remembered physical board, last used first. */
     val rememberedBoards: List<RememberedBoardController> = emptyList(),
+    /** Kilter controllers in sight or remembered that Kilter's gym list knows, by [boardSerialKey]. */
+    val listedSetups: Map<String, BoardSetup> = emptyMap(),
+    /** The serials [listedSetups] was looked up for, listed or not. */
+    val listLookedUp: Set<String> = emptySet(),
     /** Brand, layout and size the app is set to; null until one was chosen. */
     val activeSetup: BoardSetup? = null,
     val activeBoardBrand: BoardBrand = BoardBrand.KILTER,
@@ -85,6 +99,8 @@ data class BleConnectionState(
     /** One correction prompt per physical connection; the send fence remains
      * active even after the user deliberately dismisses it. */
     val connectionMismatchPromptDismissed: Boolean = false,
+    /** "Keep" was tapped for this connection; also ends the question for a board forgotten meanwhile. */
+    val setupQuestionAnswered: Boolean = false,
     /** Shiny Wall controller names whose variant suggestion was answered. */
     val shinyVariantHintAnswered: Set<String> = emptySet(),
     val isRequestingDisconnect: Boolean = false,
@@ -125,25 +141,104 @@ data class BleConnectionState(
     val rememberedBoardsOfActiveBrand: List<RememberedBoardController>
         get() = rememberedBoards.filter { it.boardBrand == activeBoardBrand }
 
-    /** What to call the board on the link: the climber's name, else the Bluetooth name. */
+    /**
+     * The board to take back without asking: the one used last whose layout and
+     * size are what the app is set to, else one of which nothing is known. In a
+     * gym with several boards of one brand the one used last may be another
+     * layout, whose holds would light wrong.
+     */
+    val boardToReconnect: RememberedBoardController?
+        get() {
+            val possible = rememberedBoardsOfActiveBrand.filter { mayTakeUnasked(it.boardBrand, matchOf(it), it) }
+            return possible.firstOrNull { setupOf(it) != null } ?: possible.firstOrNull()
+        }
+
+    /** Whether [board] may be connected where nobody is asked. */
+    fun mayTakeUnasked(board: DiscoveredBoard): Boolean =
+        mayTakeUnasked(board.boardBrand, matchOf(board), rememberedBoards.recordOf(board))
+
+    private fun mayTakeUnasked(brand: BoardBrand, match: SetupMatch, record: RememberedBoardController?): Boolean = when (match) {
+        SetupMatch.SAME -> true
+        // The layout was changed on its link: to correct it, or for the board beside it.
+        // A Quantum controller reports its model itself.
+        SetupMatch.UNKNOWN -> record?.setupChanged != true || brand == BoardBrand.QUANTUM
+        SetupMatch.OTHER -> false
+    }
+
+    /** What to call the board on the link: the climber's name, else its layout and size, else the Bluetooth name. */
     val connectedBoardShownName: String?
-        get() = connectedBoard?.let(rememberedBoards::shownNameOf) ?: connectedBoardName
+        get() = connectedBoard?.let { boardRowText(it, rememberedBoards.recordOf(it), setupOf(it)).title } ?: connectedBoardName
 
     /**
-     * Layout and size last used on the connected board, when the app is set to
-     * something else. Not during a shared playlist, and not for a Quantum
-     * board, whose controller reports its model itself.
+     * Layout and size of [board]: what the climber chose for it, else what
+     * Kilter's gym list says about its serial, else what was set when it was
+     * last used. Another phone's relay is not a board of its own.
      */
-    val rememberedSetupToOffer: BoardSetup?
+    fun setupOf(board: DiscoveredBoard): BoardSetup? {
+        val record = rememberedBoards.recordOf(board)
+        return listedSetupOf(board, record) ?: record?.setup
+    }
+
+    /** For a remembered board that is out of sight. */
+    fun setupOf(record: RememberedBoardController): BoardSetup? =
+        listedSetupOf(record.toDiscoveredBoard(), record) ?: record.setup
+
+    private fun listedSetupOf(board: DiscoveredBoard, record: RememberedBoardController?): BoardSetup? =
+        if (board.boardBrand != BoardBrand.KILTER || board.isCruxRelay || record?.setupConfirmed == true) null
+        else listedSetups[boardSerialKey(board.serial)]
+
+    /** Whether the app is set to [board], for the mark in the list. */
+    fun matchOf(board: DiscoveredBoard): SetupMatch {
+        val record = rememberedBoards.recordOf(board)
+        return matchOf(board.boardBrand, setupOf(board), record, listed = listedSetupOf(board, record) != null)
+    }
+
+    /** For a remembered board that is out of sight. */
+    fun matchOf(record: RememberedBoardController): SetupMatch =
+        matchOf(record.boardBrand, setupOf(record), record, listed = listedSetupOf(record.toDiscoveredBoard(), record) != null)
+
+    private fun matchOf(brand: BoardBrand, setup: BoardSetup?, record: RememberedBoardController?, listed: Boolean): SetupMatch {
+        val active = activeSetup
+        return when {
+            active == null -> SetupMatch.UNKNOWN
+            brand != active.brand -> SetupMatch.OTHER
+            // As in [setupMismatch]: what is stored for it is about to be corrected. The gym list still counts then.
+            setup == null || (record?.setupChanged == true && !listed) -> SetupMatch.UNKNOWN
+            !setup.sameAs(active) -> SetupMatch.OTHER
+            // What was set when it first connected is stored for it, right or wrong.
+            listed || record?.setupConfirmed == true -> SetupMatch.SAME
+            else -> SetupMatch.UNKNOWN
+        }
+    }
+
+    /** Whether the gym list knows the connected board is still being looked up. */
+    val listLookupPending: Boolean
+        get() = connectedBoard?.let {
+            it.boardBrand == BoardBrand.KILTER && !it.isCruxRelay && it.serial.isNotBlank() && boardSerialKey(it.serial) !in listLookedUp
+        } == true
+
+    /** [setupMismatch] where one tap may also switch: not during a shared playlist. */
+    val setupToOffer: SetupOffer?
+        get() = setupMismatch.takeIf { sessionRole == SessionRole.NONE }
+
+    /**
+     * The connected board's layout and size, when the app is set to something
+     * else: its holds would light wrong, so every screen that shows the
+     * connection warns. Not for a Quantum board, whose controller reports its
+     * model itself.
+     */
+    val setupMismatch: SetupOffer?
         get() {
             if (connectionState != ConnectionState.CONNECTED && connectionState != ConnectionState.SENDING) return null
-            if (sessionRole != SessionRole.NONE) return null
+            if (sessionRole == SessionRole.PARTICIPANT || setupQuestionAnswered) return null
+            val board = connectedBoard ?: return null
+            val record = rememberedBoards.recordOf(board)
             // A layout corrected while this board was connected is about to be stored for it.
-            val remembered = rememberedBoards.recordOf(connectedBoard)?.takeUnless { it.setupChanged }?.setup ?: return null
+            if (record?.setupChanged == true) return null
+            val setup = setupOf(board) ?: return null
             val active = activeSetup ?: return null
-            return remembered.takeIf {
-                it.brand == active.brand && it.brand != BoardBrand.QUANTUM && !it.sameAs(active)
-            }
+            if (setup.brand != active.brand || setup.brand == BoardBrand.QUANTUM || setup.sameAs(active)) return null
+            return SetupOffer(setup, listed = listedSetupOf(board, record) != null)
         }
 }
 
@@ -162,6 +257,7 @@ class BleConnectionViewModel @Inject constructor(
     private val capacityProbe: BoardCapacityProbe,
     private val boardLayerManager: com.cruxcoach.android.ble.BoardLayerManager,
     private val setupRecorder: BoardSetupRecorder,
+    private val boardLocations: BoardLocationRepository,
 ) : ViewModel() {
 
     companion object {
@@ -229,6 +325,8 @@ class BleConnectionViewModel @Inject constructor(
                             if (connState == ConnectionState.CONNECTING ||
                                 connState == ConnectionState.DISCONNECTED
                             ) false else it.connectionMismatchPromptDismissed,
+                        setupQuestionAnswered = it.setupQuestionAnswered &&
+                            connState != ConnectionState.CONNECTING && connState != ConnectionState.DISCONNECTED,
                         connectedBoard = if (connState == ConnectionState.DISCONNECTED) {
                             null
                         } else {
@@ -353,6 +451,23 @@ class BleConnectionViewModel @Inject constructor(
             }
         }
         viewModelScope.safeLaunch(TAG) {
+            // As soon as a board is in sight, so the answer is there when it connects. Again with every
+            // search and connect: on a new phone the gym list may arrive in between.
+            _state.map { Triple(it.kilterSerials(), it.connectedBoard?.serial, it.isScanning) }.distinctUntilChanged()
+                .collectLatest { (serials, _, _) ->
+                    val listed = try {
+                        withContext(Dispatchers.IO) { ListedKilterSetups.of(boardLocations.getWallsBySerial(serials)) }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Kilter's gym list could not be read", e)
+                        // What the search before found still holds.
+                        _state.value.listedSetups
+                    }
+                    _state.update { it.copy(listedSetups = listed, listLookedUp = serials) }
+                }
+        }
+        viewModelScope.safeLaunch(TAG) {
             userPreferences.shinyVariantHintAnswered.collect { answered ->
                 _state.update { it.copy(shinyVariantHintAnswered = it.shinyVariantHintAnswered + answered) }
             }
@@ -447,22 +562,26 @@ class BleConnectionViewModel @Inject constructor(
         saveBoard { forgetRememberedBoard(board) }
     }
 
-    /** "Switch": the layout and size last used on the connected board become the app's. */
-    fun useRememberedSetup() {
-        val setup = _state.value.rememberedSetupToOffer ?: return
+    /** "Switch": the layout and size offered for the connected board become the app's. */
+    fun useOfferedSetup() {
+        val s = _state.value
+        val setup = s.setupToOffer?.setup ?: return
+        val board = s.connectedBoard?.toRemembered() ?: return
         saveBoard {
             // Without this the change would count as moving to another board and drop the link.
             val sizeId = setup.productSizeId ?: activeBoardSelection.first().productSizeId
             bleConnection.noteSetupAccepted(ActiveBoardSelection(setup.brand, setup.layoutId, sizeId))
             applyBoardSetup(setup)
+            setRememberedBoardSetup(board, setup)
         }
     }
 
     /** "Keep": what the app is set to is right for the connected board from now on. */
     fun keepActiveSetup() {
         val s = _state.value
-        val board = s.rememberedBoards.recordOf(s.connectedBoard) ?: return
+        val board = s.connectedBoard?.takeUnless { it.isCruxRelay }?.toRemembered() ?: return
         val setup = s.activeSetup?.takeIf { it.brand == board.boardBrand } ?: return
+        _state.update { it.copy(setupQuestionAnswered = true) }
         saveBoard { setRememberedBoardSetup(board, setup) }
     }
 
@@ -556,16 +675,16 @@ class BleConnectionViewModel @Inject constructor(
      */
     private suspend fun awaitAutomaticTarget(): DiscoveredBoard? {
         val activeBrand = BoardBrand.fromWire(userPreferences.boardBrand.first())
-        val remembered = _state.value.rememberedBoards.firstOrNull { it.boardBrand == activeBrand }?.address
+        val remembered = _state.value.boardToReconnect?.takeIf { it.boardBrand == activeBrand }
+        // By serial where it has one: the address it had last time may have changed.
+        fun List<DiscoveredBoard>.known() = firstOrNull { !it.isCruxRelay && remembered?.isBoard(it.boardBrand, it.serial, it.address) == true }
         if (remembered != null) {
-            withTimeoutOrNull(REMEMBERED_BOARD_WAIT_MS) {
-                bleScanner.discoveredBoards.first { boards ->
-                    boards.any { it.address.equals(remembered, ignoreCase = true) }
-                }
-            }
+            withTimeoutOrNull(REMEMBERED_BOARD_WAIT_MS) { bleScanner.discoveredBoards.first { it.known() != null } }
         }
         val boards = awaitBoardsForAutoConnect()
-        return BoardConnectFlowPolicy.automaticTarget(boards, activeBrand, remembered)
+        return BoardConnectFlowPolicy.automaticTarget(boards, activeBrand, boards.known()?.address ?: remembered?.address)
+            // Being the only one in sight does not make it the right one.
+            ?.takeIf { _state.value.mayTakeUnasked(it) }
     }
 
     /**
@@ -701,7 +820,8 @@ class BleConnectionViewModel @Inject constructor(
     fun tryRememberedControllerFirst(board: RememberedBoardController? = null) {
         val s = _state.value
         if (s.directReconnectInFlight || s.connectionState != ConnectionState.DISCONNECTED) return
-        val remembered = board ?: s.rememberedBoardsOfActiveBrand.firstOrNull() ?: run {
+        // The sheet is open and warns, so a board that does not fit is still better than none.
+        val remembered = board ?: s.boardToReconnect ?: s.rememberedBoardsOfActiveBrand.firstOrNull() ?: run {
             _state.update { it.copy(directReconnectFailed = true) }
             return
         }
@@ -743,13 +863,12 @@ class BleConnectionViewModel @Inject constructor(
      * Reuses the active board family's last successful physical-controller
      * descriptor. This is a direct GATT connect and intentionally performs no
      * discovery scan; on Android 8-11 it therefore needs no location access.
+     * Nobody is asked here, so only a board that fits what the app is set to.
      */
     fun reconnectRememberedBoard() {
         checkState()
         if (!_state.value.hasConnectionPermission) return
-        val remembered = _state.value
-            .rememberedBoardsOfActiveBrand.firstOrNull()
-            ?: return
+        val remembered = _state.value.boardToReconnect ?: return
         connectToBoard(remembered.toDiscoveredBoard())
     }
 
@@ -939,6 +1058,12 @@ class BleConnectionViewModel @Inject constructor(
     }
 
 }
+
+private fun BleConnectionState.kilterSerials(): Set<String> =
+    (discoveredBoards.map { it.boardBrand to it.serial } + rememberedBoards.map { it.boardBrand to it.serial } +
+        listOfNotNull(connectedBoard?.let { it.boardBrand to it.serial }))
+        .filter { (brand, serial) -> brand == BoardBrand.KILTER && serial.isNotBlank() }
+        .mapTo(mutableSetOf()) { (_, serial) -> boardSerialKey(serial) }
 
 private data class ActiveBoardPrefs(
     val brand: BoardBrand,

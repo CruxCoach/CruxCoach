@@ -1132,8 +1132,6 @@
     <string name="board_ble_no_boards">No boards found. Start a scan to find nearby boards.</string>
     <string name="board_ble_no_board_yet_hint">No board found yet. Stand close to the board and check that it is switched on. A board connected to another phone stays hidden until that phone disconnects.</string>
     <!-- FEAT-027: board brand labels in the BLE pairing UI -->
-    <string name="board_ble_brand_kilter">Kilter Board</string>
-    <string name="board_ble_brand_moonboard">MoonBoard</string>
     <string name="board_ble_moonboard_generation_unsupported">This MoonBoard uses an older LED kit (pre-2017) that is not supported yet.</string>
     <string name="board_ble_start_scan">Start scan</string>
     <string name="board_ble_stop_scan">Stop scan</string>
@@ -1843,7 +1841,6 @@
     <string name="cd_select_all">Select all</string>
     <string name="cd_select_view">Select view</string>
     <string name="cd_settings">Settings</string>
-    <string name="cd_signal_strength">Signal strength</string>
     <string name="cd_stars">%d stars</string>
     <string name="cd_stop">Stop</string>
     <string name="cd_suggest_feature">Suggest feature</string>

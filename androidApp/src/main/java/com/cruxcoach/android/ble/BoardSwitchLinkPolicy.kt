@@ -37,8 +37,8 @@ internal data class ActiveBoardSelection(
  * stays and is bound to the corrected size. The board picker saves it only
  * after the check has closed, so the confirmation is kept with the link
  * ([BoardBleConnection.sizeConfirmedOnBoard]), not read from the open check.
- * The same holds for a layout and size used on the connected board before and
- * accepted again in the connection sheet
+ * The same holds for a layout and size accepted for the connected board in the
+ * connection sheet
  * ([BoardBleConnection.setupAcceptedForBoard]).
  */
 internal class BoardSwitchLinkPolicy {
@@ -59,8 +59,8 @@ internal class BoardSwitchLinkPolicy {
      * @param sizeConfirmedOnBoard the board, layout and size the board-size check confirmed on
      *   the connected board during this link. Only that very size keeps the link: one picked by
      *   hand was never lit, and its LED map may be wrong for the board.
-     * @param setupAcceptedForBoard what the climber used on the connected board before and just
-     *   accepted for it again. Unlike a confirmed size it may change the layout.
+     * @param setupAcceptedForBoard what the climber just accepted for the connected board in
+     *   the connection sheet. Unlike a confirmed size it may change the layout.
      * @return true when the link must be released because the user switched boards.
      */
     fun onSelectionChanged(
