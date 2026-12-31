@@ -92,13 +92,18 @@ estimates: correct them when you know better. A row marked **S** in the checklis
 
 | | Contains | Time |
 |---|---|---|
-| **Short** | All rows marked S | about 2 hours, half of it for U |
-| **Full** | Every row on one phone, the S rows on a second one | about 6 hours, better in two sessions |
+| **Short** | All rows marked S | about 3 hours, half of it for U |
+| **Full** | Every row on one phone, the S rows on a second one | about 7 hours, better in two sessions |
 | **Wall** | Checklists W and N | about 30 minutes per board type |
 
 - A release with new features, a database change or a new library: **full**.
 - A fix release: **short**, plus every row of the areas the fixes touch.
 - After the last fix on the release branch: **short**, on the final commit.
+
+**Never left out,** not even when their code did not change: the update from the last release (U1 to U5), from older
+ones (U8) and inside the app (R7), the encrypted backup (D2) and *Share app → Share offline* (D3). They carry
+everything a person has, and a new table or setting can break them from far away. If one of them was not done, the
+verdict in the record says so.
 
 ## Stop criteria
 
@@ -116,7 +121,7 @@ Also stop when the same build gives different results in the same check and nobo
 Each row has an id for the record. "Risk" says why the row exists. Texts in *italics* are the English
 labels of the app.
 
-### U. Upgrade from the last release (55 minutes: 25 to enter the data, 30 to compare)
+### U. Upgrade (55 minutes: 25 to enter the data, 30 to compare; about 10 more for each older release in U8)
 
 The most important list: everybody who has the app takes this way. The catalogues of three boards take
 about 25 minutes more to arrive; F7 fits into that time.
@@ -130,8 +135,8 @@ about 25 minutes more to arrive; F7 fits into that time.
 | U5 **S** | Go through the settings pages | Every setting is as before, new ones have the documented default | Lost preferences |
 | U6 | Playlists, favourites, notes, own climbs, training plan, food diary, body values | All there | Each has its own tables |
 | U7 | Update while a download or an import runs; update with little free storage | The app starts, the work goes on or says what to do | Interrupted migration |
-| U8 | Update from the release before the last one | As U2 to U5, with one combined or two short "What's new" windows as planned | Two migrations in a row |
-| U9 | A backup written by the last release, restored in the new one | Same counts as in U1 | Backup format |
+| U8 **S** | Update straight from older releases, at least the three before the last one, each with a logbook, lists, a draft and changed settings made in that release. The one with the most downloads first | As U2 to U5, with one combined or two short "What's new" windows as planned | Several migrations in a row; many people skip releases |
+| U9 | An exported file written by the last release, imported into the new one | Same counts as in U1 | File format |
 
 ### F. Fresh install (20 minutes, 20 more while three catalogues load)
 
@@ -212,13 +217,13 @@ Two accounts. Say in a test room that you are testing.
 | T6 | Each import into training and nutrition, twice | Nothing is there twice | |
 | T7 | The coach's suggested projects, with the long test data. Work out the first six from the exported file | Climbs tried three times or more, and not sent at that angle or a steeper one | Counting rules |
 
-### D. Data, backup and sharing (25 minutes)
+### D. Data, backup and sharing (45 minutes)
 
 | Id | Steps | Expected | Risk |
 |---|---|---|---|
 | D1 **S** | Export, delete the logbook data, import | Same counts as before | Data loss |
-| D2 | Encrypted backup with a test account: back up, restore on another phone | Same data; without the key nothing can be restored | Data loss |
-| D3 | *Sharing nearby*: a climb, a list, the app itself with its catalogues | The other phone gets all of it, an update through sharing included | |
+| D2 **S** | Encrypted backup with a test account made for this run, best against servers of your own: back up, restore on a fresh install or another phone. Then restore a backup written by the last release | Same counts, lists, own climbs and training; without the key nothing can be restored; the message names what is missing when no server answers | Data loss |
+| D3 **S** | *Share app → Share offline*, in both directions between the new release and the last one: the catalogues, and the app itself to a phone with the last release. Break the transfer off once, let the sender vanish once, then go on. Start one share with every catalogue loaded, on the phone with the least memory. Look into the shared file for a draft and a board name you made up | The other phone gets all of it, an update through sharing included, and goes on where it stopped. The app stays alive on the sender. The receiver's own logbook is as before. Keys, community data and your names for boards stay on your phone | Data loss, privacy, memory, two versions that do not understand each other |
 | D4 | Each board account: connect, import, import again, disconnect | Nothing twice; disconnecting deletes the stored login | |
 | D5 | *Delete local data*, one kind after the other | Exactly this kind is gone | |
 | D6 | No network, a network without internet, a slow network | Clear messages, no endless spinner | Missing time limits |
@@ -268,7 +273,7 @@ size last used on it. One board or a simulated one is enough for N1 to N7.
 | R4 **S** | Manifest of the last release against the new one: permissions, exported components, `debuggable`, backup rules | Every difference is wanted and is in the notes | Privacy, security |
 | R5 | New or updated libraries | Licence listed, no Google services, no trackers | |
 | R6 | Size of the APK against the last release | Every megabyte has a reason | |
-| R7 **S** | The updater of the *last* release against the planned version | It would find, verify and accept it: same package, same signing certificate | Nobody gets the update |
+| R7 **S** | The updater of the *last* release against the planned version. Best by a real update: a test build of the last release that asks an update source of your own. Then offer it an APK of another package | It finds, verifies and accepts it: same package, same signing certificate. Data and settings are unchanged after it. The foreign APK is refused | Nobody gets the update |
 | R8 | Every new or changed text, in every language | Same meaning, same placeholders, no missing text | |
 | R9 | Changelog, release notes, "What's new", README, store text, security and privacy text against the app | No promise the app does not keep, nothing important left out | |
 | R10 | Flaky tests since the last release | Cause known or fixed; a flaky test can stop the release run | |

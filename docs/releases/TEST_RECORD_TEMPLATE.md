@@ -16,6 +16,18 @@ accounts, servers or people.
 |---|---|---|---|---|
 | 0 | 0 | 0 | 0 | 0 |
 
+## Never left out
+
+Fill in every line, also with "not done". What is not done belongs into the verdict and under "Not tested".
+
+| What | Guide | Result | Checks |
+|---|---|---|---|
+| Update from the last release, with data | U1 to U5 | | |
+| Update straight from older releases: <which> | U8 | | |
+| Update inside the app, from the last release | R7 | | |
+| Encrypted backup: back up, restore, one from the last release | D2 | | |
+| Share offline, both directions with the last release | D3 | | |
+
 ## Not tested
 
 The most important part. Everything that was blocked or left out, why, and what could be wrong because of it.
