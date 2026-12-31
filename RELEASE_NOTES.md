@@ -1,4 +1,4 @@
-# CruxCoach 0.2.6 — TBD
+# CruxCoach 0.2.6 — 2026-12-31
 
 This release brings the CruxCoach community into the app and shows several routes on a Quantum wall,
 told apart by colour. It also fixes 0.2.5 and makes logs at different angles count the way the board

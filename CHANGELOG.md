@@ -103,7 +103,7 @@ once they are good enough.
   Android ends the app in the background before you save.
 - Spray walls: with the keyboard open, the search for a climb and the one for a gym show their results.
 
-## [0.2.6] - TBD
+## [0.2.6] - 2026-12-31
 
 The CruxCoach community comes into the app, and a Quantum wall shows several routes at once, told
 apart by colour. It is also a fix release for 0.2.5 and changes how logs at different angles count.
@@ -447,8 +447,9 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
 - Coach: "Why?" says which area already has most of its sets this week. When there is no finger training,
   it names your injury or the break you come back from, not a missing hangboard.
 - Exercises by text: the preview shows when an injury rules an exercise out, before you add it.
-- Coach: if you climb only in the gym or on rock, it speaks of climbing instead of the board. The comeback
-  plan says more clearly how often to train, what the pain rules are and which signs are a warning.
+- Coach: if you climb only in the gym or on rock, the title of today's card and the dots of the
+  week say climbing day, not board day. The comeback plan says more clearly how often to train, what the
+  pain rules are and which signs are a warning.
 - Training: finger strength reads the same in the tile, the chart, the exercise list and the climbing
   profile. "Starting value learned" names the value that is stored, and with pound plates planned loads
   are ones you can put on the bar.
