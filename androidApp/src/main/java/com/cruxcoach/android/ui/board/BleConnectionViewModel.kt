@@ -29,11 +29,13 @@ import com.cruxcoach.android.data.SessionGattBridge
 import com.cruxcoach.android.data.SessionQueueManager
 import com.cruxcoach.android.data.SessionRole
 import com.cruxcoach.android.data.UserPreferences
+import com.cruxcoach.android.data.advertisedSetup
 import com.cruxcoach.android.data.isBoard
 import com.cruxcoach.android.data.recordOf
 import com.cruxcoach.android.data.setup
 import com.cruxcoach.android.data.toDiscoveredBoard
 import com.cruxcoach.android.data.toRemembered
+import com.cruxcoach.android.data.withModel
 import com.cruxcoach.data.repository.BoardLocationRepository
 import com.cruxcoach.data.repository.boardSerialKey
 import com.cruxcoach.domain.board.BoardBrand
@@ -59,8 +61,19 @@ import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 import com.cruxcoach.android.util.safeLaunch
 
-/** [listed]: from Kilter's gym list, not from what the climber used on this board. */
-data class SetupOffer(val setup: BoardSetup, val listed: Boolean)
+/** Where a board's layout and size come from. */
+enum class SetupSource {
+    /** The climber's choice for this board. */
+    CHOSEN,
+
+    /** Kilter's gym list, by the serial. */
+    LISTED,
+
+    /** The board itself: its Bluetooth name, or a Quantum controller's own answer. */
+    REPORTED,
+}
+
+data class SetupOffer(val setup: BoardSetup, val source: SetupSource)
 
 data class BleConnectionState(
     val hasPermissions: Boolean = false,
@@ -88,8 +101,6 @@ data class BleConnectionState(
     /** Brand, layout and size the app is set to; null until one was chosen. */
     val activeSetup: BoardSetup? = null,
     val activeBoardBrand: BoardBrand = BoardBrand.KILTER,
-    /** The active board's layout; with a Shiny Wall it names the chosen variant. */
-    val activeLayoutId: Long? = null,
     val rememberedBoardControllersLoaded: Boolean = false,
     val connectionState: ConnectionState = ConnectionState.DISCONNECTED,
     val connectedBoardName: String? = null,
@@ -101,8 +112,6 @@ data class BleConnectionState(
     val connectionMismatchPromptDismissed: Boolean = false,
     /** "Keep" was tapped for this connection; also ends the question for a board forgotten meanwhile. */
     val setupQuestionAnswered: Boolean = false,
-    /** Shiny Wall controller names whose variant suggestion was answered. */
-    val shinyVariantHintAnswered: Set<String> = emptySet(),
     val isRequestingDisconnect: Boolean = false,
     val disconnectRequestNoResponse: Boolean = false,
     val climbSharingEnabled: Boolean = false,
@@ -160,7 +169,7 @@ data class BleConnectionState(
     private fun mayTakeUnasked(brand: BoardBrand, match: SetupMatch, record: RememberedBoardController?): Boolean = when (match) {
         SetupMatch.SAME -> true
         // The layout was changed on its link: to correct it, or for the board beside it.
-        // A Quantum controller reports its model itself.
+        // A Quantum board of which only that is known reports its model once connected.
         SetupMatch.UNKNOWN -> record?.setupChanged != true || brand == BoardBrand.QUANTUM
         SetupMatch.OTHER -> false
     }
@@ -169,44 +178,56 @@ data class BleConnectionState(
     val connectedBoardShownName: String?
         get() = connectedBoard?.let { boardRowText(it, rememberedBoards.recordOf(it), setupOf(it)).title } ?: connectedBoardName
 
-    /**
-     * Layout and size of [board]: what the climber chose for it, else what
-     * Kilter's gym list says about its serial, else what was set when it was
-     * last used. Another phone's relay is not a board of its own.
-     */
-    fun setupOf(board: DiscoveredBoard): BoardSetup? {
-        val record = rememberedBoards.recordOf(board)
-        return listedSetupOf(board, record) ?: record?.setup
-    }
+    /** Layout and size of [board]; null when nothing says what it is. */
+    fun setupOf(board: DiscoveredBoard): BoardSetup? = knownSetupOf(board, rememberedBoards.recordOf(board))?.setup
 
     /** For a remembered board that is out of sight. */
-    fun setupOf(record: RememberedBoardController): BoardSetup? =
-        listedSetupOf(record.toDiscoveredBoard(), record) ?: record.setup
+    fun setupOf(record: RememberedBoardController): BoardSetup? = knownSetupOf(record.toDiscoveredBoard(), record)?.setup
 
-    private fun listedSetupOf(board: DiscoveredBoard, record: RememberedBoardController?): BoardSetup? =
-        if (board.boardBrand != BoardBrand.KILTER || board.isCruxRelay || record?.setupConfirmed == true) null
-        else listedSetups[boardSerialKey(board.serial)]
+    /**
+     * What the climber chose for [board], else what Kilter's gym list says about
+     * its serial or its Bluetooth name about its variant. A Quantum controller's
+     * own answer needs no choice; it is remembered from the last connect. What the
+     * app happens to be set to says nothing about a board. Another phone's relay
+     * is not a board of its own.
+     */
+    private fun knownSetupOf(board: DiscoveredBoard, record: RememberedBoardController?): SetupOffer? {
+        if (board.isCruxRelay) return null
+        val advertised = advertisedSetup(board.boardBrand, board.displayName)
+        if (board.boardBrand == BoardBrand.QUANTUM) {
+            val connectedModel = connectedQuantumModel?.takeIf { connectedBoard?.address.equals(board.address, ignoreCase = true) }
+            return (connectedModel?.setup ?: record?.setup ?: advertised)?.let { SetupOffer(it, SetupSource.REPORTED) }
+        }
+        if (record?.setupConfirmed != true) {
+            if (board.boardBrand == BoardBrand.KILTER) {
+                listedSetups[boardSerialKey(board.serial)]?.let { return SetupOffer(it, SetupSource.LISTED) }
+            }
+            advertised?.let { return SetupOffer(it, SetupSource.REPORTED) }
+        }
+        return record?.setup?.let { SetupOffer(it, SetupSource.CHOSEN) }
+    }
 
     /** Whether the app is set to [board], for the mark in the list. */
     fun matchOf(board: DiscoveredBoard): SetupMatch {
         val record = rememberedBoards.recordOf(board)
-        return matchOf(board.boardBrand, setupOf(board), record, listed = listedSetupOf(board, record) != null)
+        return matchOf(board.boardBrand, knownSetupOf(board, record), record)
     }
 
     /** For a remembered board that is out of sight. */
     fun matchOf(record: RememberedBoardController): SetupMatch =
-        matchOf(record.boardBrand, setupOf(record), record, listed = listedSetupOf(record.toDiscoveredBoard(), record) != null)
+        matchOf(record.boardBrand, knownSetupOf(record.toDiscoveredBoard(), record), record)
 
-    private fun matchOf(brand: BoardBrand, setup: BoardSetup?, record: RememberedBoardController?, listed: Boolean): SetupMatch {
+    private fun matchOf(brand: BoardBrand, known: SetupOffer?, record: RememberedBoardController?): SetupMatch {
         val active = activeSetup
+        val fromElsewhere = known != null && known.source != SetupSource.CHOSEN
         return when {
             active == null -> SetupMatch.UNKNOWN
             brand != active.brand -> SetupMatch.OTHER
-            // As in [setupMismatch]: what is stored for it is about to be corrected. The gym list still counts then.
-            setup == null || (record?.setupChanged == true && !listed) -> SetupMatch.UNKNOWN
-            !setup.sameAs(active) -> SetupMatch.OTHER
-            // What was set when it first connected is stored for it, right or wrong.
-            listed || record?.setupConfirmed == true -> SetupMatch.SAME
+            // As in [setupMismatch]: what is stored for it is about to be corrected. The other sources still count then.
+            known == null || (record?.setupChanged == true && !fromElsewhere) -> SetupMatch.UNKNOWN
+            !known.setup.sameAs(active) -> SetupMatch.OTHER
+            // A change made on its link may have been meant for the wall beside it.
+            fromElsewhere || record?.setupConfirmed == true -> SetupMatch.SAME
             else -> SetupMatch.UNKNOWN
         }
     }
@@ -224,8 +245,7 @@ data class BleConnectionState(
     /**
      * The connected board's layout and size, when the app is set to something
      * else: its holds would light wrong, so every screen that shows the
-     * connection warns. Not for a Quantum board, whose controller reports its
-     * model itself.
+     * connection warns.
      */
     val setupMismatch: SetupOffer?
         get() {
@@ -235,10 +255,9 @@ data class BleConnectionState(
             val record = rememberedBoards.recordOf(board)
             // A layout corrected while this board was connected is about to be stored for it.
             if (record?.setupChanged == true) return null
-            val setup = setupOf(board) ?: return null
+            val known = knownSetupOf(board, record) ?: return null
             val active = activeSetup ?: return null
-            if (setup.brand != active.brand || setup.brand == BoardBrand.QUANTUM || setup.sameAs(active)) return null
-            return SetupOffer(setup, listed = listedSetupOf(board, record) != null)
+            return known.takeUnless { it.setup.brand != active.brand || it.setup.sameAs(active) }
         }
 }
 
@@ -338,7 +357,9 @@ class BleConnectionViewModel @Inject constructor(
                 if (connState == ConnectionState.CONNECTED) {
                     pendingBoard?.let { board ->
                         if (!board.isCruxRelay) {
-                            userPreferences.setRememberedBoardController(board.toRemembered())
+                            userPreferences.setRememberedBoardController(
+                                board.toRemembered().withModel(bleConnection.connectedQuantumModel.value),
+                            )
                         }
                         pendingBoard = null
                     }
@@ -433,15 +454,13 @@ class BleConnectionViewModel @Inject constructor(
                 userPreferences.boardBrand,
                 userPreferences.lastUsedBoardAddresses,
                 userPreferences.rememberedBoards,
-                userPreferences.boardLayoutId,
                 userPreferences.activeBoardSetup,
-            ) { brandWire, addresses, boards, layoutId, setup ->
-                ActiveBoardPrefs(BoardBrand.fromWire(brandWire), addresses, boards, layoutId.toLong(), setup)
-            }.collect { (activeBrand, addresses, boards, layoutId, setup) ->
+            ) { brandWire, addresses, boards, setup ->
+                ActiveBoardPrefs(BoardBrand.fromWire(brandWire), addresses, boards, setup)
+            }.collect { (activeBrand, addresses, boards, setup) ->
                 _state.update {
                     it.copy(
                         activeBoardBrand = activeBrand,
-                        activeLayoutId = layoutId,
                         lastUsedBoardAddresses = addresses,
                         rememberedBoards = boards,
                         activeSetup = setup,
@@ -466,11 +485,6 @@ class BleConnectionViewModel @Inject constructor(
                     }
                     _state.update { it.copy(listedSetups = listed, listLookedUp = serials) }
                 }
-        }
-        viewModelScope.safeLaunch(TAG) {
-            userPreferences.shinyVariantHintAnswered.collect { answered ->
-                _state.update { it.copy(shinyVariantHintAnswered = it.shinyVariantHintAnswered + answered) }
-            }
         }
         // Receive disconnect requests from nearby users (works on any screen)
         viewModelScope.safeLaunch(TAG) {
@@ -545,17 +559,10 @@ class BleConnectionViewModel @Inject constructor(
         _state.update { it.copy(connectionMismatchPromptDismissed = true) }
     }
 
-    /** The user chose a variant or kept theirs after the connected Shiny Wall's
-     *  name suggested another one: do not suggest it again for this controller. */
-    fun answerShinyVariantSuggestion() {
-        val name = _state.value.connectedBoardName ?: return
-        _state.update { it.copy(shinyVariantHintAnswered = it.shinyVariantHintAnswered + name) }
-        viewModelScope.safeLaunch(TAG) { userPreferences.markShinyVariantHintAnswered(name) }
-    }
-
-    /** The climber's own name for a board, on this phone only; blank = the Bluetooth name again. */
-    fun renameBoard(board: RememberedBoardController, name: String) {
-        saveBoard { renameRememberedBoard(board, name) }
+    /** The climber's own name for a board, on this phone only (blank = the Bluetooth name again), and what kind
+     *  of board it is, if they chose one. */
+    fun editBoard(board: RememberedBoardController, name: String, setup: BoardSetup? = null) {
+        saveBoard { editRememberedBoard(board, name, setup) }
     }
 
     fun forgetBoard(board: RememberedBoardController) {
@@ -1069,6 +1076,5 @@ private data class ActiveBoardPrefs(
     val brand: BoardBrand,
     val addresses: Map<BoardBrand, String>,
     val boards: List<RememberedBoardController>,
-    val layoutId: Long,
     val setup: BoardSetup?,
 )

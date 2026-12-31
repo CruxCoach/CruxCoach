@@ -1,12 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="board_name_title">Board name</string>
-    <string name="board_name_edit_cd">Rename %1$s</string>
-    <string name="board_name_edit_or_forget_cd">Rename or forget %1$s</string>
+    <string name="board_name_title">Edit board</string>
+    <string name="board_name_label">Name</string>
+    <string name="board_kind_label">Type</string>
+    <string name="board_name_edit_cd">Edit %1$s</string>
     <string name="board_name_clear_cd">Clear name</string>
     <string name="board_name_forget">Forget board</string>
     <string name="board_name_remembered">Remembered boards</string>
-    <string name="board_setup_here">Last used on this board</string>
+    <string name="board_setup_chosen">Chosen for this board</string>
+    <string name="board_setup_reported">According to the board</string>
     <string name="board_setup_listed">In Kilter\'s gym list</string>
     <string name="board_setup_active">Set in the app</string>
     <string name="board_setup_switch">Switch</string>

@@ -2,6 +2,7 @@ package com.cruxcoach.android.data
 
 import com.cruxcoach.android.ble.DiscoveredBoard
 import com.cruxcoach.domain.board.BoardBrand
+import com.cruxcoach.domain.board.QuantumBoardModel
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -103,7 +104,8 @@ class RememberedBoardsTest {
         val stored = listOf(board("AA:01").copy(layoutId = 10, productSizeId = 6))
         val changed = RememberedBoards.withSetupChanged(stored, board("AA:01"))
         val walked = RememberedBoards.used(changed, board("AA:02"), spray)
-        assertEquals(listOf(spray, mirror), walked.map { it.setup })
+        // Nothing says the second one is a Spray, only that the app is set to it.
+        assertEquals(listOf(null, mirror), walked.map { it.setup })
         // Back at the first board its own layout still counts.
         assertEquals(mirror, RememberedBoards.used(walked, board("AA:01"), spray).first().setup)
     }
@@ -126,18 +128,55 @@ class RememberedBoardsTest {
     }
 
     @Test
-    fun `a new board starts with the active layout, a foreign or Quantum layout is not stored`() {
-        assertEquals(mirror, RememberedBoards.used(emptyList(), board("AA:01"), mirror).single().setup)
-        assertNull(RememberedBoards.used(emptyList(), board("AA:01"), BoardSetup(BoardBrand.KILTER, 1, 10)).single().setup)
+    fun `a new board has no layout, whatever the app is set to`() {
+        assertNull(RememberedBoards.used(emptyList(), board("AA:01"), mirror).single().setup)
         assertNull(RememberedBoards.used(emptyList(), board("AA:01"), null).single().setup)
-        val quantum = board("AA:05", brand = BoardBrand.QUANTUM, name = "eWalls")
-        assertNull(RememberedBoards.used(emptyList(), quantum, BoardSetup(BoardBrand.QUANTUM, 9101, 9201)).single().setup)
+    }
+
+    @Test
+    fun `a Quantum board keeps the model it reported and takes no other`() {
+        val quantum = board("QQ:01", brand = BoardBrand.QUANTUM, name = "QB_020000000001")
+        val xl = QuantumBoardModel.XL.setup
+        val model = quantum.withModel(QuantumBoardModel.XL)
+        assertEquals(xl, model.setup)
+        val boards = RememberedBoards.used(emptyList(), model, QuantumBoardModel.L.setup)
+        assertEquals(xl, boards.single().setup)
+        // Connected again without the answer at hand, and with another model set in the app meanwhile.
+        val changed = RememberedBoards.withSetupChanged(boards, quantum)
+        assertEquals(xl, RememberedBoards.used(changed, quantum, QuantumBoardModel.L.setup).single().setup)
+        assertEquals(boards, RememberedBoards.withSetup(boards, quantum, QuantumBoardModel.L.setup))
+        assertEquals(boards, RememberedBoards.decode(RememberedBoards.encode(boards)))
+        // Only Quantum controllers say so.
+        assertEquals(board("AA:01"), board("AA:01").withModel(QuantumBoardModel.XL))
+    }
+
+    @Test
+    fun `a layout that an earlier build stored unasked is dropped, a chosen one stays`() {
+        val stored = """[{"brand":"tension","address":"AA:01","name":"Tension Board","own":"Cave","layout":10,"size":6},""" +
+            """{"brand":"tension","address":"AA:02","name":"Tension Board","layout":11,"size":6,"chosen":true}]"""
+        val boards = RememberedBoards.decode(stored)
+        assertEquals(listOf(null, spray), boards.map { it.setup })
+        assertEquals("Cave", boards.first().customName)
+    }
+
+    @Test
+    fun `name and layout are saved together, also for a connected board that was forgotten`() {
+        val saved = RememberedBoards.withDetails(listOf(board("AA:01"), board("AA:02")), board("AA:02"), "Cave", spray)
+        assertEquals(listOf(null, "Cave"), saved.map { it.customName })
+        assertEquals(listOf(null, spray), saved.map { it.setup })
+        assertTrue(saved.last().setupConfirmed)
+        // Only the name was touched.
+        assertEquals(spray, RememberedBoards.withDetails(saved, board("AA:02"), "", null).last().setup)
+
+        val again = RememberedBoards.withDetails(emptyList(), board("AA:03"), "", spray).single()
+        assertEquals(spray, again.setup)
+        assertNull(again.customName)
     }
 
     @Test
     fun `a MoonBoard stores no size`() {
         val moon = board("AA:07", brand = BoardBrand.MOONBOARD, name = "MoonBoard")
-        val stored = RememberedBoards.used(emptyList(), moon, BoardSetup(BoardBrand.MOONBOARD, 5, 17)).single()
+        val stored = RememberedBoards.withSetup(listOf(moon), moon, BoardSetup(BoardBrand.MOONBOARD, 5, 17)).single()
         assertEquals(BoardSetup(BoardBrand.MOONBOARD, 5, null), stored.setup)
         assertTrue(stored.setup!!.sameAs(BoardSetup(BoardBrand.MOONBOARD, 5, 99)))
         assertFalse(stored.setup!!.sameAs(BoardSetup(BoardBrand.MOONBOARD, 4, null)))
@@ -157,8 +196,8 @@ class RememberedBoardsTest {
     @Test
     fun `only a layout the climber chose for a board counts as chosen`() {
         val first = RememberedBoards.used(emptyList(), board("AA:01"), mirror)
-        assertFalse(first.single().setupConfirmed)
-        assertFalse(RememberedBoards.used(first, board("AA:01"), spray).single().setupConfirmed)
+        assertNull(first.single().setup)
+        assertNull(RememberedBoards.used(first, board("AA:01"), spray).single().setup)
 
         val chosen = RememberedBoards.withSetup(first, board("AA:01"), spray)
         assertTrue(chosen.single().setupConfirmed)

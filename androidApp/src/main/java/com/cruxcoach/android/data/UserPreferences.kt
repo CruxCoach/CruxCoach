@@ -65,17 +65,6 @@ private val boardGradeScaleMigrationV1 = object : DataMigration<Preferences> {
 internal fun remapOldGradeIndexToV1(old: Int): Int =
     (old + if (old >= 2) 2 else 1).coerceIn(0, 24)
 
-/** Bound for [PreferenceKeys.SHINY_VARIANT_HINT_ANSWERED]: past it the set starts
- *  over, which at worst asks about an old controller once more. */
-internal const val MAX_ANSWERED_SHINY_VARIANT_HINTS = 32
-
-internal fun rememberAnsweredShinyVariantHint(answered: Set<String>, controllerName: String): Set<String> =
-    when {
-        controllerName in answered -> answered
-        answered.size >= MAX_ANSWERED_SHINY_VARIANT_HINTS -> setOf(controllerName)
-        else -> answered + controllerName
-    }
-
 /**
  * Per-key DataStore keys — preferences that belong to a specific Nostr identity.
  * These are stored in a separate DataStore file per pubkey prefix.
@@ -339,12 +328,13 @@ data class RememberedBoardController(
     /** The climber's own name for this board. For display on this phone only:
      *  [displayName] stays the Bluetooth name that logic and protocol read. */
     val customName: String? = null,
-    /** Layout and size last used on this board, see [setup]. */
+    /** Layout and size of this board, see [setup]. */
     val layoutId: Int? = null,
     val productSizeId: Int? = null,
     /** Another layout or size was chosen while this board was connected, see [RememberedBoards.used]. */
     val setupChanged: Boolean = false,
-    /** The climber chose [setup] for this board. Otherwise it is only what the app was set to when it connected. */
+    /** The climber chose [setup] for this board. Otherwise its controller reported it, or the app's setting
+     *  was changed while it was connected, perhaps for another wall. */
     val setupConfirmed: Boolean = false,
 ) {
     /** Without the own name, so it cannot reach a log line by accident. */
@@ -363,9 +353,6 @@ object PreferenceKeys {
     val BOARD_LAYOUT_ID = intPreferencesKey("board_layout_id")
     /** Active board brand — "kilter" | "moonboard" (FEAT-027). */
     val BOARD_DOWNLOAD_BRANDS = stringSetPreferencesKey("board_download_brands")
-    /** Advertised names of Shiny Wall controllers whose variant suggestion the
-     *  user already answered; a name only hints a variant, so it is asked once. */
-    val SHINY_VARIANT_HINT_ANSWERED = stringSetPreferencesKey("shiny_variant_hint_answered")
     /** Years whose year-in-review card the user closed (#64); the review itself stays in the statistics. */
     val YEAR_REVIEW_HIDDEN_YEARS = stringSetPreferencesKey("year_review_hidden_years")
     val YEAR_REVIEW_CARD_YEAR = intPreferencesKey("year_review_card_year")
@@ -658,20 +645,6 @@ class UserPreferences(
             prefs[PreferenceKeys.BOARD_DOWNLOAD_BRANDS] =
                 (decodeBoardDownloadBrands(prefs[PreferenceKeys.BOARD_DOWNLOAD_BRANDS]) - brands)
                     .map { it.wireValue }.toSet()
-        }
-    }
-
-    /** Shiny Wall controllers whose variant suggestion was answered (device-wide). */
-    val shinyVariantHintAnswered: Flow<Set<String>> = dataStore.data.map { prefs ->
-        prefs[PreferenceKeys.SHINY_VARIANT_HINT_ANSWERED].orEmpty()
-    }
-
-    suspend fun markShinyVariantHintAnswered(controllerName: String) {
-        dataStore.edit { prefs ->
-            prefs[PreferenceKeys.SHINY_VARIANT_HINT_ANSWERED] = rememberAnsweredShinyVariantHint(
-                prefs[PreferenceKeys.SHINY_VARIANT_HINT_ANSWERED].orEmpty(),
-                controllerName,
-            )
         }
     }
 
@@ -1485,14 +1458,14 @@ class UserPreferences(
 
     /**
      * Stores [controller] as the board used last. A board already known keeps
-     * its name and layout; a new one starts with the active layout.
+     * its name and layout, see [RememberedBoards.used].
      */
     suspend fun setRememberedBoardController(controller: RememberedBoardController) =
         editRememberedBoards { boards, prefs -> RememberedBoards.used(boards, controller, prefs.activeSetup()) }
 
-    /** Gives [board] the climber's own name; blank = the Bluetooth name again. */
-    suspend fun renameRememberedBoard(board: RememberedBoardController, name: String?) =
-        editRememberedBoards { boards, _ -> RememberedBoards.withName(boards, board, name) }
+    /** Gives [board] the climber's own name (blank = the Bluetooth name again) and, if given, layout and size. */
+    suspend fun editRememberedBoard(board: RememberedBoardController, name: String?, setup: BoardSetup? = null) =
+        editRememberedBoards { boards, _ -> RememberedBoards.withDetails(boards, board, name, setup) }
 
     suspend fun forgetRememberedBoard(board: RememberedBoardController) =
         editRememberedBoards { boards, _ -> RememberedBoards.without(boards, board) }

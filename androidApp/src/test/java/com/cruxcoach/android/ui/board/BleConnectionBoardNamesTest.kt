@@ -24,6 +24,8 @@ import com.cruxcoach.android.fakes.FakeBoardLocationRepository
 import com.cruxcoach.android.fakes.createTestUserPreferences
 import com.cruxcoach.data.repository.BoardWall
 import com.cruxcoach.domain.board.BoardBrand
+import com.cruxcoach.domain.board.QuantumBoardModel
+import com.cruxcoach.domain.board.ShinyWallVariant
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -71,6 +73,7 @@ class BleConnectionBoardNamesTest {
     private val viewModels = mutableListOf<BleConnectionViewModel>()
     private val link = MutableStateFlow(ConnectionState.DISCONNECTED)
     private val descriptor = MutableStateFlow<DiscoveredBoard?>(null)
+    private val quantumModel = MutableStateFlow<QuantumBoardModel?>(null)
     private val queue = MutableStateFlow(SessionQueueState())
     private val connection = mockk<BoardBleConnection>(relaxed = true) {
         every { connectionState } returns link
@@ -78,7 +81,7 @@ class BleConnectionBoardNamesTest {
         every { connectedBoard } answers { descriptor.value }
         every { connectedBoardName } returns MutableStateFlow(null)
         every { connectedBoardBrand } returns MutableStateFlow(null)
-        every { connectedQuantumModel } returns MutableStateFlow(null)
+        every { connectedQuantumModel } returns quantumModel
         every { connectFailureReason } returns MutableStateFlow(null)
     }
     private val found = MutableStateFlow(emptyList<DiscoveredBoard>())
@@ -108,10 +111,11 @@ class BleConnectionBoardNamesTest {
         Dispatchers.setMain(main)
         preferences = createTestUserPreferences(scope)
         runBlocking {
-            preferences.applyBoardSetup(spray)
             preferences.setRememberedBoardController(sprayWall.toRemembered())
-            preferences.applyBoardSetup(mirror)
+            preferences.setRememberedBoardSetup(sprayWall.toRemembered(), spray)
             preferences.setRememberedBoardController(mirrorWall.toRemembered())
+            preferences.setRememberedBoardSetup(mirrorWall.toRemembered(), mirror)
+            preferences.applyBoardSetup(mirror)
         }
     }
 
@@ -153,7 +157,7 @@ class BleConnectionBoardNamesTest {
     fun `the climber's name shows for the connected board and the Bluetooth name goes to the connection`() {
         val viewModel = viewModel()
         val stored = viewModel.await { it.rememberedBoards.size == 2 }.rememberedBoards.recordOf(sprayWall)!!
-        viewModel.renameBoard(stored, "Spray 🧗")
+        viewModel.editBoard(stored, "Spray 🧗")
         viewModel.await { state -> state.rememberedBoards.any { it.customName == "Spray 🧗" } }
 
         viewModel.tryRememberedControllerFirst(viewModel.state.value.rememberedBoards.recordOf(sprayWall))
@@ -164,7 +168,7 @@ class BleConnectionBoardNamesTest {
         val state = viewModel.await { it.connectionState == ConnectionState.CONNECTED && it.connectedBoard != null }
         assertEquals("Spray 🧗", state.connectedBoardShownName)
 
-        viewModel.renameBoard(stored, "")
+        viewModel.editBoard(stored, "")
         assertEquals(
             "Tension Board 2 (Spray) · 12 high x 12 wide",
             viewModel.await { s -> s.rememberedBoards.none { it.customName != null } }.connectedBoardShownName,
@@ -207,12 +211,12 @@ class BleConnectionBoardNamesTest {
     }
 
     @Test
-    fun `a board last used with another layout offers it, and switching applies it`() {
+    fun `a board for which another layout was chosen offers it, and switching applies it`() {
         val viewModel = viewModel()
         viewModel.await { it.rememberedBoards.size == 2 && it.activeSetup == mirror }
         assertNull(viewModel.state.value.setupToOffer)
         connected(sprayWall)
-        assertEquals(SetupOffer(spray, listed = false), viewModel.await { it.connectedBoard != null }.setupToOffer)
+        assertEquals(SetupOffer(spray, SetupSource.CHOSEN), viewModel.await { it.connectedBoard != null }.setupToOffer)
         // Offering alone changes nothing.
         assertEquals(mirror, runBlocking { preferences.activeBoardSetup.first() })
 
@@ -239,7 +243,7 @@ class BleConnectionBoardNamesTest {
         viewModel.await { it.setupToOffer?.setup == spray }
         viewModel.keepActiveSetup()
         assertEquals(mirror, viewModel.await { it.setupToOffer == null }.activeSetup)
-        assertEquals(mirror, viewModel.await { it.rememberedBoards.recordOf(sprayWall)?.setupConfirmed == true }.rememberedBoards.recordOf(sprayWall)?.setup)
+        assertEquals(true, viewModel.await { it.setupOf(sprayWall) == mirror }.rememberedBoards.recordOf(sprayWall)?.setupConfirmed)
     }
 
     @Test
@@ -250,7 +254,7 @@ class BleConnectionBoardNamesTest {
         connected(sprayWall)
         val hosting = viewModel.await { it.connectedBoard != null && it.sessionRole == SessionRole.HOST }
         assertNull(hosting.setupToOffer)
-        assertEquals(SetupOffer(spray, listed = false), hosting.setupMismatch)
+        assertEquals(SetupOffer(spray, SetupSource.CHOSEN), hosting.setupMismatch)
         assertEquals("Tension Board 2 (Spray) · 12 high x 12 wide", hosting.wrongBoardLabel())
 
         queue.value = SessionQueueState()
@@ -263,24 +267,99 @@ class BleConnectionBoardNamesTest {
     @Test
     fun `the list marks each board against what the app is set to`() {
         listHomewall()
+        // Remembered without a word on its layout: what the app was set to then is no proof of it.
+        val unknownWall = mirrorWall.copy(address = "AA:03")
+        runBlocking { preferences.setRememberedBoardController(unknownWall.toRemembered()) }
         val viewModel = viewModel()
-        found.value = listOf(kilterWall, kilterWall.copy(serial = "99999", address = "KK:02"), mirrorWall, sprayWall)
+        found.value = listOf(kilterWall, kilterWall.copy(serial = "99999", address = "KK:02"), mirrorWall, sprayWall, unknownWall)
         runBlocking { preferences.applyBoardSetup(homewall) }
         val kilter = viewModel.await { it.activeSetup == homewall && it.listedSetups.isNotEmpty() }
         assertEquals(
-            listOf(SetupMatch.SAME, SetupMatch.UNKNOWN, SetupMatch.OTHER, SetupMatch.OTHER),
+            listOf(SetupMatch.SAME, SetupMatch.UNKNOWN, SetupMatch.OTHER, SetupMatch.OTHER, SetupMatch.OTHER),
             kilter.discoveredBoards.map(kilter::matchOf),
         )
         runBlocking { preferences.applyBoardSetup(mirror) }
         val tension = viewModel.await { it.activeSetup == mirror }
         assertEquals(
-            // The mirror wall only carries what was set when it first connected: no proof that it is right.
-            listOf(SetupMatch.OTHER, SetupMatch.OTHER, SetupMatch.UNKNOWN, SetupMatch.OTHER),
+            listOf(SetupMatch.OTHER, SetupMatch.OTHER, SetupMatch.SAME, SetupMatch.OTHER, SetupMatch.UNKNOWN),
             tension.discoveredBoards.map(tension::matchOf),
         )
-        runBlocking { preferences.setRememberedBoardSetup(mirrorWall.toRemembered(), mirror) }
-        val chosen = viewModel.await { it.rememberedBoards.recordOf(mirrorWall)?.setupConfirmed == true }
-        assertEquals(SetupMatch.SAME, chosen.matchOf(mirrorWall))
+        assertNull(tension.setupOf(unknownWall))
+    }
+
+    @Test
+    fun `choosing in the pencil's dialog what the connected board is warns at once`() {
+        val wall = mirrorWall.copy(address = "AA:03")
+        val viewModel = viewModel()
+        viewModel.await { it.rememberedBoards.size == 2 && it.activeSetup == mirror }
+        connectedForTheFirstTime(wall)
+        val first = viewModel.await { it.connectedBoard != null && it.rememberedBoards.size == 3 }
+        // Nothing is known about it, so nothing is claimed.
+        assertNull(first.setupMismatch)
+        assertEquals("Tension Board", first.connectedBoardShownName)
+
+        viewModel.editBoard(first.rememberedBoards.recordOf(wall)!!, "", spray)
+        assertEquals(SetupOffer(spray, SetupSource.CHOSEN), viewModel.await { it.setupMismatch != null }.setupMismatch)
+    }
+
+    @Test
+    fun `a Shiny Wall shows the variant in its name, warns, and the climber's word counts more`() {
+        val wall = DiscoveredBoard("ShinyWall_STP_000123", "000123", 0, "SW:01", -50, BoardBrand.SHINYWALL)
+        val standard = ShinyWallVariant.ST1.setup
+        val max = ShinyWallVariant.ST2.setup
+        runBlocking { preferences.applyBoardSetup(max) }
+        val viewModel = viewModel()
+        found.value = listOf(wall)
+        val inSight = viewModel.await { it.activeSetup == max && it.discoveredBoards.isNotEmpty() }
+        assertEquals(standard, inSight.setupOf(wall))
+        assertEquals(SetupMatch.OTHER, inSight.matchOf(wall))
+        assertNull(inSight.setupOf(wall.copy(isCruxRelay = true)))
+
+        connectedForTheFirstTime(wall)
+        assertEquals(SetupOffer(standard, SetupSource.REPORTED), viewModel.await { it.setupMismatch != null }.setupMismatch)
+        // Some Max walls carry the Standard code.
+        viewModel.keepActiveSetup()
+        val kept = viewModel.await { it.rememberedBoards.recordOf(wall)?.setupConfirmed == true }
+        assertNull(kept.setupMismatch)
+        assertEquals(max, kept.setupOf(wall))
+        assertEquals(SetupMatch.SAME, kept.matchOf(wall))
+    }
+
+    @Test
+    fun `a Quantum board of another model warns as soon as it is connected and is known from then on`() {
+        val board = DiscoveredBoard("QB_020000000001", "020000000001", 0, "QQ:01", -50, BoardBrand.QUANTUM)
+        val xl = QuantumBoardModel.XL.setup
+        val l = QuantumBoardModel.L.setup
+        runBlocking { preferences.applyBoardSetup(l) }
+        val viewModel = viewModel()
+        found.value = listOf(board)
+        // Its name does not say which model it is.
+        assertNull(viewModel.await { it.activeSetup == l && it.discoveredBoards.isNotEmpty() }.setupOf(board))
+
+        viewModel.connectToBoard(board)
+        quantumModel.value = QuantumBoardModel.XL
+        connected(board)
+        val wrong = viewModel.await { it.setupMismatch != null }
+        assertEquals(SetupOffer(xl, SetupSource.REPORTED), wrong.setupMismatch)
+        assertEquals("Quantum Board · XL", wrong.wrongBoardLabel())
+        viewModel.await { it.rememberedBoards.recordOf(board)?.setup == xl }
+
+        quantumModel.value = null
+        descriptor.value = null
+        link.value = ConnectionState.DISCONNECTED
+        val away = viewModel.await { it.connectedBoard == null && it.connectedQuantumModel == null }
+        assertEquals(xl, away.setupOf(board))
+        assertEquals(SetupMatch.OTHER, away.matchOf(board))
+        assertNull(away.boardToReconnect)
+    }
+
+    @Test
+    fun `a Quantum Belay Board is known by its name`() {
+        val state = BleConnectionState(activeBoardBrand = BoardBrand.QUANTUM, activeSetup = QuantumBoardModel.BELAY.setup)
+        val belay = DiscoveredBoard("QBB_020000000001", "020000000001", 0, "QQ:02", -50, BoardBrand.QUANTUM)
+        assertEquals(QuantumBoardModel.BELAY.setup, state.setupOf(belay))
+        assertEquals(SetupMatch.SAME, state.matchOf(belay))
+        assertEquals(SetupMatch.UNKNOWN, state.matchOf(belay.copy(displayName = "QB_020000000001")))
     }
 
     @Test
@@ -435,7 +514,7 @@ class BleConnectionBoardNamesTest {
         val viewModel = viewModel()
         viewModel.await { it.activeSetup == original }
         connectedForTheFirstTime(kilterWall)
-        assertEquals(SetupOffer(homewall, listed = true), viewModel.await { it.setupToOffer != null }.setupToOffer)
+        assertEquals(SetupOffer(homewall, SetupSource.LISTED), viewModel.await { it.setupToOffer != null }.setupToOffer)
         // A suggestion alone changes nothing.
         assertEquals(original, runBlocking { preferences.activeBoardSetup.first() })
 
@@ -453,7 +532,7 @@ class BleConnectionBoardNamesTest {
         val viewModel = viewModel()
         viewModel.await { it.activeSetup == original }
         connectedForTheFirstTime(kilterWall)
-        viewModel.await { it.setupToOffer?.listed == true }
+        viewModel.await { it.setupToOffer?.source == SetupSource.LISTED }
         viewModel.keepActiveSetup()
         viewModel.await { it.setupToOffer == null && it.rememberedBoards.recordOf(kilterWall)?.setupConfirmed == true }
 
@@ -484,7 +563,7 @@ class BleConnectionBoardNamesTest {
         descriptor.value = null
         viewModel.await { it.connectedBoard == null && it.activeSetup == original }
         connectedForTheFirstTime(kilterWall)
-        assertEquals(SetupOffer(homewall, listed = true), viewModel.await { it.setupToOffer != null }.setupToOffer)
+        assertEquals(SetupOffer(homewall, SetupSource.LISTED), viewModel.await { it.setupToOffer != null }.setupToOffer)
     }
 
     @Test
@@ -532,7 +611,7 @@ class BleConnectionBoardNamesTest {
         val viewModel = viewModel()
         viewModel.await { it.activeSetup == original }
         connected(kilterWall)
-        viewModel.await { it.setupToOffer?.listed == true }
+        viewModel.await { it.setupToOffer?.source == SetupSource.LISTED }
         viewModel.keepActiveSetup()
         assertNull(viewModel.state.value.setupToOffer)
         assertNull(viewModel.state.value.rememberedBoards.recordOf(kilterWall))

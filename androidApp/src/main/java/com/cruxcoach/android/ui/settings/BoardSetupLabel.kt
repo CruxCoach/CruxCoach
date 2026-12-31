@@ -4,6 +4,7 @@ import com.cruxcoach.android.data.BoardConstants
 import com.cruxcoach.android.data.BoardSetup
 import com.cruxcoach.domain.board.BoardBrand
 import com.cruxcoach.domain.board.MoonBoardVariant
+import com.cruxcoach.domain.board.QuantumBoardModel
 import com.cruxcoach.domain.board.ShinyWallVariant
 
 /**
@@ -21,8 +22,7 @@ internal fun boardSetupLabel(setup: BoardSetup): String? {
         }
         BoardBrand.MOONBOARD -> MoonBoardVariant.fromLayoutId(setup.layoutId.toLong())?.displayName ?: return null
         BoardBrand.SHINYWALL -> ShinyWallVariant.fromLayoutId(setup.layoutId.toLong())?.displayName ?: return null
-        // The controller reports its model itself.
-        BoardBrand.QUANTUM -> return null
+        BoardBrand.QUANTUM -> QuantumBoardModel.fromLayoutId(setup.layoutId.toLong())?.displayName ?: return null
         else -> {
             val variants = BoardConstants.auroraVariants(setup.brand)
             val variant = variants.firstOrNull { it.layoutId == setup.layoutId }

@@ -102,14 +102,14 @@ class BoardNameUiTest {
     }
 
     @Composable
-    private fun Dialog(board: RememberedBoardController, onSave: (String) -> Unit = {}, onForget: (() -> Unit)? = {}, onDismiss: () -> Unit = {}) =
+    private fun Dialog(board: RememberedBoardController, onSave: (String, BoardSetup?) -> Unit = { _, _ -> }, onForget: (() -> Unit)? = {}, onDismiss: () -> Unit = {}) =
         BoardNameDialog(board, onSave, onForget, onDismiss)
 
     @Test fun `the pencil names its board and is large enough to hit`() {
         var edited: RememberedBoardController? = null
         var connected: RememberedBoardController? = null
         show { RememberedBoardRow(mirror, isLastUsed = true, onConnect = { connected = mirror }, onEdit = { edited = mirror }) }
-        compose.onNode(hasContentDescription(string(R.string.board_name_edit_or_forget_cd, isolated("Mirror 🪞"))))
+        compose.onNode(hasContentDescription(string(R.string.board_name_edit_cd, isolated("Mirror 🪞"))))
             .assertTouchWidthIsEqualTo(48.dp).assertTouchHeightIsEqualTo(48.dp).performClick()
         assertEquals(mirror, edited)
         assertNull("the pencil must not connect", connected)
@@ -138,6 +138,14 @@ class BoardNameUiTest {
         // Their Bluetooth names are a code with the serial in it.
         assertEquals("Quantum Board", boardRowText("QB_L_0123456789AB", BoardBrand.QUANTUM, null, null).title)
         assertEquals("Shiny Wall", boardRowText("ShinyWall_STP_000123", BoardBrand.SHINYWALL, null, null).title)
+        assertEquals(
+            BoardRowText("Quantum Board · XL", null),
+            boardRowText("QB_0123456789AB", BoardBrand.QUANTUM, null, BoardSetup(BoardBrand.QUANTUM, 9101, 9201)),
+        )
+        assertEquals(
+            BoardRowText("Shiny Wall · Standard", null),
+            boardRowText("ShinyWall_STP_000123", BoardBrand.SHINYWALL, null, BoardSetup(BoardBrand.SHINYWALL, 9302, 9402)),
+        )
     }
 
     @Test fun `the serial shows only where two boards would read the same`() {
@@ -225,7 +233,7 @@ class BoardNameUiTest {
     @Test fun `the warning in german`() {
         show {
             WrongBoardBar("Kilter Original · 12x16 Super Wide, with Kickboard") {}
-            RememberedSetupCard(BoardSetup(BoardBrand.KILTER, 1, 28), listed = true, BoardSetup(BoardBrand.KILTER, 8, 25), {}, {}, {})
+            RememberedSetupCard(BoardSetup(BoardBrand.KILTER, 1, 28), SetupSource.LISTED, BoardSetup(BoardBrand.KILTER, 8, 25), {}, {}, {})
         }
         compose.onNodeWithTag("board_setup_switch").assertIsDisplayed()
         capture("kilter-warning-de")
@@ -258,13 +266,29 @@ class BoardNameUiTest {
     @Test fun `while something is edited or played the card warns without a switch`() {
         var kept = 0
         var closed = 0
-        show { RememberedSetupCard(BoardSetup(BoardBrand.KILTER, 8, 25), listed = true, BoardSetup(BoardBrand.KILTER, 1, 10), null, { kept++ }) { closed++ } }
+        show { RememberedSetupCard(BoardSetup(BoardBrand.KILTER, 8, 25), SetupSource.LISTED, BoardSetup(BoardBrand.KILTER, 1, 10), null, { kept++ }) { closed++ } }
         compose.onNodeWithText(string(R.string.board_setup_warning)).assertIsDisplayed()
         compose.onNodeWithTag("board_setup_switch").assertDoesNotExist()
         // "Keep" as the only way on would store the wrong setting for the board.
         compose.onNodeWithTag("board_setup_keep").assertDoesNotExist()
         compose.onNodeWithTag("board_setup_understood").performClick()
         assertEquals(0 to 1, kept to closed)
+    }
+
+    @Test fun `a board that knows what it is leaves nothing to insist on`() {
+        var switched = 0
+        show {
+            RememberedSetupCard(
+                BoardSetup(BoardBrand.QUANTUM, 9101, 9201), SetupSource.REPORTED, BoardSetup(BoardBrand.QUANTUM, 9102, 9202),
+                onSwitch = { switched++ }, onKeep = null, onClose = {},
+            )
+        }
+        compose.onNodeWithText(string(R.string.board_setup_reported)).assertIsDisplayed()
+        compose.onNodeWithText("Quantum Board · XL").assertIsDisplayed()
+        compose.onNodeWithTag("board_setup_keep").assertDoesNotExist()
+        compose.onNodeWithTag("board_setup_switch").performClick()
+        assertEquals(1, switched)
+        capture("quantum-question")
     }
 
     @Test fun `the bar waits until the wrong board is certain and leaves at once`() {
@@ -312,7 +336,7 @@ class BoardNameUiTest {
 
     @Test fun `a layout from the gym list says where it comes from`() {
         show {
-            RememberedSetupCard(BoardSetup(BoardBrand.KILTER, 8, 25), listed = true, BoardSetup(BoardBrand.KILTER, 1, 10), {}, {}, {})
+            RememberedSetupCard(BoardSetup(BoardBrand.KILTER, 8, 25), SetupSource.LISTED, BoardSetup(BoardBrand.KILTER, 1, 10), {}, {}, {})
         }
         compose.onNodeWithText(string(R.string.board_setup_listed)).assertIsDisplayed()
         compose.onNodeWithText("Kilter Homewall · 10x12 — Full Ride").assertIsDisplayed()
@@ -371,8 +395,8 @@ class BoardNameUiTest {
             listOf("ble_scan_button"),
             listOf("ble_scan_button"),
             listOf("ble_reconnect_button", "ble_search_other_boards_button"),
-            listOf("board_name_field", "board_name_forget", "board_name_save"),
-            listOf("board_name_field", "board_name_save"),
+            listOf("board_name_field", "board_kind_field", "board_name_forget", "board_name_save"),
+            listOf("board_name_field", "board_kind_field", "board_name_save"),
         )
         for (index in pages) {
             page = index
@@ -390,7 +414,7 @@ class BoardNameUiTest {
 
     @Composable
     private fun Question(onSwitch: () -> Unit, onKeep: () -> Unit) = RememberedSetupCard(
-        here = BoardSetup(BoardBrand.TENSION, 11, 6), listed = false, active = BoardSetup(BoardBrand.TENSION, 10, 6),
+        here = BoardSetup(BoardBrand.TENSION, 11, 6), source = SetupSource.CHOSEN, active = BoardSetup(BoardBrand.TENSION, 10, 6),
         onSwitch = onSwitch, onKeep = onKeep, onClose = {},
     )
 

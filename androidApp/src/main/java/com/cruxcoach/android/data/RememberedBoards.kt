@@ -2,6 +2,7 @@ package com.cruxcoach.android.data
 
 import com.cruxcoach.android.ble.DiscoveredBoard
 import com.cruxcoach.domain.board.BoardBrand
+import com.cruxcoach.domain.board.QuantumBoardModel
 import java.text.BreakIterator
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -15,9 +16,9 @@ internal const val MAX_REMEMBERED_BOARDS_PER_BRAND = 10
 internal const val MAX_BOARD_NAME_LENGTH = 40
 
 /**
- * Layout and size the climber uses on one physical board. Bluetooth does not
- * tell them apart (a Tension Board 2 Mirror and a Spray both advertise "Tension
- * Board"), so the app remembers what was chosen there.
+ * Layout and size of one physical board. Bluetooth mostly does not tell them
+ * apart (a Tension Board 2 Mirror and a Spray both advertise "Tension Board"),
+ * so the app remembers what the climber chose there.
  */
 data class BoardSetup(val brand: BoardBrand, val layoutId: Int, val productSizeId: Int?) {
     /** A size that is not known (a MoonBoard has none) is no difference. */
@@ -28,7 +29,7 @@ data class BoardSetup(val brand: BoardBrand, val layoutId: Int, val productSizeI
 /** What the app shows for this board: the climber's own name, else the Bluetooth name. */
 val RememberedBoardController.shownName: String get() = customName ?: displayName
 
-/** Null until a layout was used on this board. */
+/** Null until the climber chose a layout for this board or its controller reported one. */
 val RememberedBoardController.setup: BoardSetup?
     get() = layoutId?.let { BoardSetup(boardBrand, it, productSizeId) }
 
@@ -67,6 +68,11 @@ fun DiscoveredBoard.toRemembered() = RememberedBoardController(
     address = address,
     boardBrand = boardBrand,
 )
+
+/** A Quantum controller says over the link which model it is. */
+fun RememberedBoardController.withModel(model: QuantumBoardModel?): RememberedBoardController =
+    if (model == null || boardBrand != BoardBrand.QUANTUM) this
+    else copy(layoutId = model.setup.layoutId, productSizeId = model.setup.productSizeId)
 
 /** For a direct connect. The climber's own name deliberately does not travel along. */
 fun RememberedBoardController.toDiscoveredBoard() = DiscoveredBoard(
@@ -111,9 +117,10 @@ internal object RememberedBoards {
 
     /**
      * [connected] was just connected: it moves to the front and keeps its name,
-     * its layout and what is known about it. [active] is stored for a board that
-     * has no layout yet, and for one whose layout was corrected while it was
-     * connected ([withSetupChanged]) if no other board was used in between.
+     * its layout and what is known about it. [active], what the app is set to, says
+     * nothing about a board that connects for the first time. It is stored for one
+     * whose layout was corrected while it was connected ([withSetupChanged]), if no
+     * other board was used in between.
      */
     fun used(
         boards: List<RememberedBoardController>,
@@ -124,7 +131,9 @@ internal object RememberedBoards {
         // The observation belongs to the radio that was seen, not to a serial.
         val observed = known?.advertisesWhileConnected
             ?.takeIf { known.address.equals(connected.address, ignoreCase = true) }
-        val corrected = active?.takeIf { known?.setupChanged == true && it.brand == connected.boardBrand }
+        val corrected = active?.takeIf {
+            known?.setupChanged == true && it.brand == connected.boardBrand && it.brand != BoardBrand.QUANTUM
+        }
         val updated = connected.copy(
             // A connect without scan permission carries no observation and must
             // not discard one that an earlier connection made.
@@ -132,7 +141,7 @@ internal object RememberedBoards {
             customName = known?.customName ?: connected.customName,
             // The change may have been meant for another wall and this one connected on its own.
             setupConfirmed = corrected == null && known?.setupConfirmed == true,
-        ).withSetupOf(corrected ?: known?.setup ?: active)
+        ).withSetupOf(connected.setup ?: corrected ?: known?.setup)
         // The layout was changed for this wall, not to correct the one before.
         val others = boards.filterNot { it.isReplacedBy(connected) }.map { it.copy(setupChanged = false) }
         return limited(listOf(updated) + others)
@@ -164,14 +173,35 @@ internal object RememberedBoards {
         return boards.map { if (it.isSameBoard(board)) it.copy(customName = clean) else it }
     }
 
-    /** The climber's choice for [board]. Only for one that is remembered: a forgotten one stays forgotten. */
+    /** Name and, if one was chosen, layout and size, as the climber saved them together for [board]. */
+    fun withDetails(
+        boards: List<RememberedBoardController>,
+        board: RememberedBoardController,
+        name: String?,
+        setup: BoardSetup?,
+    ): List<RememberedBoardController> {
+        if (setup == null) return withName(boards, board, name)
+        // As in [withName]: connected, but forgotten meanwhile.
+        val known = if (boards.any { it.isSameBoard(board) }) boards
+        else limited(listOf(board) + boards.filterNot { it.isReplacedBy(board) })
+        return withSetup(withName(known, board, name), board, setup)
+    }
+
+    /**
+     * The climber's choice for [board]. Only for one that is remembered: a forgotten one stays forgotten.
+     * Not for a Quantum board, which says itself what it is.
+     */
     fun withSetup(
         boards: List<RememberedBoardController>,
         board: RememberedBoardController,
         setup: BoardSetup,
     ): List<RememberedBoardController> =
         boards.map {
-            if (it.isSameBoard(board) && it.boardBrand == setup.brand) it.withSetupOf(setup).copy(setupConfirmed = true) else it
+            if (it.isSameBoard(board) && it.boardBrand == setup.brand && setup.brand != BoardBrand.QUANTUM) {
+                it.withSetupOf(setup).copy(setupConfirmed = true)
+            } else {
+                it
+            }
         }
 
     fun without(
@@ -179,9 +209,8 @@ internal object RememberedBoards {
         board: RememberedBoardController,
     ): List<RememberedBoardController> = boards.filterNot { it.isSameBoard(board) }
 
-    /** A Quantum controller reports its own model, so nothing is stored for one. */
     private fun RememberedBoardController.withSetupOf(setup: BoardSetup?): RememberedBoardController =
-        if (setup == null || setup.brand != boardBrand || boardBrand == BoardBrand.QUANTUM) this
+        if (setup == null || setup.brand != boardBrand) this
         else copy(
             layoutId = setup.layoutId,
             productSizeId = setup.productSizeId.takeIf { boardBrand != BoardBrand.MOONBOARD },
@@ -229,6 +258,8 @@ private data class StoredBoard(
     @SerialName("size") val productSizeId: Int? = null,
     @SerialName("changed") val setupChanged: Boolean = false,
     @SerialName("chosen") val setupConfirmed: Boolean = false,
+    /** Missing in lists of earlier builds, which stored what the app was set to when a board first connected. */
+    @SerialName("known") val setupKnown: Boolean = false,
 ) {
     constructor(board: RememberedBoardController) : this(
         brand = board.boardBrand.wireValue,
@@ -242,11 +273,13 @@ private data class StoredBoard(
         productSizeId = board.productSizeId,
         setupChanged = board.setupChanged,
         setupConfirmed = board.setupConfirmed,
+        setupKnown = board.layoutId != null,
     )
 
     fun toRemembered(): RememberedBoardController? {
         val family = BoardBrand.fromWireOrNull(brand)?.takeIf { it.isInteractive } ?: return null
         if (address.isBlank() || name.isBlank() || apiLevel < 0) return null
+        val setupCounts = setupKnown || setupConfirmed
         return RememberedBoardController(
             displayName = name,
             serial = serial,
@@ -255,8 +288,8 @@ private data class StoredBoard(
             boardBrand = family,
             advertisesWhileConnected = advertisesWhileConnected,
             customName = cleanBoardName(customName),
-            layoutId = layoutId,
-            productSizeId = productSizeId,
+            layoutId = layoutId.takeIf { setupCounts },
+            productSizeId = productSizeId.takeIf { setupCounts },
             setupChanged = setupChanged,
             setupConfirmed = setupConfirmed,
         )

@@ -247,8 +247,8 @@ With a simulated board first. A real wall is the only proof for the colours and 
 
 ### N. Names and remembered boards (10 minutes, 10 more with two boards)
 
-Every board the app was connected to is remembered, can carry a name of your own and keeps the layout and
-size last used on it. One board or a simulated one is enough for N1 to N7.
+Every board the app was connected to is remembered and can carry a name and a type (layout and size) of
+your own. The app shows a type only where it knows one. One board or a simulated one is enough for N1 to N7.
 
 | Id | Steps | Expected | Risk |
 |---|---|---|---|
@@ -257,11 +257,13 @@ size last used on it. One board or a simulated one is enough for N1 to N7.
 | N3 | A name with emoji, a very long one, one written from right to left; the same with the largest font | At most 40 characters, no broken emoji, the pencil stays in reach | |
 | N4 | Empty the name; forget the board; restart the app | The Bluetooth name is back; a forgotten board stays away until the next connect | |
 | N5 | Disconnect, switch the board off, open the sheet, tap the board | It is listed under *Remembered boards*. After a little over 20 seconds "Connection failed" appears and stays while the app searches again | An attempt that ends without a word |
-| N6 **S** | Disconnect, set another layout, connect | The sheet stays open and shows both layouts. *Switch* changes the list and stays connected, *Keep* stores the current one. Nothing changes before the tap, and the next connect does not ask | Wrong holds light after a silent switch |
+| N6 **S** | With the pencil, choose the type of the board. Disconnect, set another layout, connect | The sheet stays open and shows both layouts. *Switch* changes the list and stays connected, *Keep* stores the current one. Nothing changes before the tap, and the next connect does not ask | Wrong holds light after a silent switch |
 | N7 | Change the layout while connected, connect again. Then connect from the editor, a playlist and PaintBox with another layout set | The app disconnects on the change and does not ask afterwards; in the other places there is no question and what is open stays | |
 | N8 | Two boards with the same Bluetooth name: name both, tap one, then the other. Repeat after both were without power | The board you tapped lights, and both names are still on the right board | A controller that changes its address |
 | N9 | Share the board with a second phone | The second phone never shows your name for it | Privacy |
 | N10 **S** | Update from a release that remembered one board only | The board is still remembered | Stored settings of the old format |
+| N11 | Connect a Tension, MoonBoard, Grasshopper, Decoy or So iLL board for the first time | The list shows the brand only, and there is no question about the type | A guess shown as a fact |
+| N12 | Shiny Wall and Quantum, each with another model set in the app | Shiny Wall and the Belay Board show their type before connecting, the other Quantum models from the first connect on. The list marks them, the sheet warns; Quantum offers *Switch* only | Wrong holds light |
 
 ### R. The release itself (30 minutes, without a phone)
 

@@ -55,12 +55,16 @@ makers' apps count them.
 - **Connect and light in one tap.** "Connect" on a climb's page lights the climb once the board is
   connected.
 - **Your own names for boards.** The pencil in the connection sheet names a board, so two boards with the
-  same Bluetooth name can be told apart. The app remembers up to ten boards per manufacturer with the layout
-  and size you last used, and asks before it switches. Names stay on your phone. Not yet tried on a real
+  same Bluetooth name can be told apart, and sets what type of board it is. The app remembers up to ten
+  boards per manufacturer and asks before it switches. Names stay on your phone. Not yet tried on a real
   board.
 - **Several Kilter boards in one gym.** The list calls each board by its layout and size instead of a
   number, from Kilter's gym list by serial number. Only for boards whose gym has entered the number, about
   three quarters of that list. Not yet tried on a real board.
+- **Shiny Wall and Quantum boards show their type** in the list: Shiny Wall from its Bluetooth name, a
+  Quantum Belay Board too, other Quantum models once they were connected. Other brands say nothing about
+  their type, so the list shows only the brand until you choose one with the pencil. Not yet tried on a
+  real board.
 - **A warning for the wrong board.** The list marks the boards that differ from your setting, the connection
   sheet warns, and a bar stays above the climb list, on the climb page and in the playlist player while the
   wrong board is connected. Starting a playlist no longer connects on its own to a board known not to fit.

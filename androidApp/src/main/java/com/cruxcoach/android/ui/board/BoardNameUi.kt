@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -26,6 +27,10 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -61,6 +66,7 @@ import com.cruxcoach.android.data.RememberedBoardController
 import com.cruxcoach.android.data.BoardSetup
 import com.cruxcoach.android.data.SessionRole
 import com.cruxcoach.android.data.limitBoardName
+import com.cruxcoach.android.data.selectableSetups
 import com.cruxcoach.android.data.setup
 import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.settings.boardSetupLabel
@@ -75,43 +81,51 @@ import kotlinx.coroutines.delay
 internal fun isolated(name: String): String = "\u2068$name\u2069"
 
 @Composable
-internal fun EditBoardNameButton(shownName: String, canForget: Boolean, onClick: () -> Unit) {
+internal fun EditBoardNameButton(shownName: String, onClick: () -> Unit) {
     IconButton(onClick = onClick, modifier = Modifier.testTag("board_name_edit")) {
         Icon(
             Icons.Default.Edit,
-            contentDescription = stringResource(
-                if (canForget) R.string.board_name_edit_or_forget_cd else R.string.board_name_edit_cd,
-                isolated(shownName),
-            ),
+            contentDescription = stringResource(R.string.board_name_edit_cd, isolated(shownName)),
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(20.dp),
         )
     }
 }
 
-/** One field. Empty means what the app calls the board by itself, which stands in it as the placeholder. */
+/**
+ * The name and, where the brand has several, the kind of board. An empty name means what the app calls the
+ * board by itself, which stands in the field as the placeholder. The kind is no duty: a board the app cannot
+ * place stays without one until the climber says what it is.
+ */
 @Composable
 internal fun BoardNameDialog(
     board: RememberedBoardController,
-    onSave: (String) -> Unit,
+    /** The kind only if one was picked here. */
+    onSave: (String, BoardSetup?) -> Unit,
     /** Null while the board is connected. */
     onForget: (() -> Unit)?,
     onDismiss: () -> Unit,
-    nameless: String = boardRowText(board.copy(customName = null)).title,
+    setup: BoardSetup? = board.setup,
 ) {
+    val kinds = remember(board.boardBrand) { selectableSetups(board.boardBrand) }
+    var picked by rememberSaveable(board.address) { mutableStateOf<Int?>(null) }
+    val pickedSetup = picked?.let(kinds::getOrNull)
+    val shownSetup = pickedSetup ?: setup
+    val nameless = boardRowText(board.copy(customName = null), shownSetup).title
     var value by rememberSaveable(board.address, stateSaver = TextFieldValue.Saver) {
         val name = board.customName.orEmpty()
         mutableStateOf(TextFieldValue(name, TextRange(name.length)))
     }
-    val save = { onSave(value.text); onDismiss() }
+    val save = { onSave(value.text, pickedSetup); onDismiss() }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.board_name_title), fontWeight = FontWeight.Bold) },
         text = {
             // Scrolls: with the keyboard open and a large font little height is left.
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = value,
+                    label = { Text(stringResource(R.string.board_name_label)) },
                     onValueChange = { typed ->
                         val text = limitBoardName(typed.text)
                         value = if (text == typed.text) typed else TextFieldValue(text, TextRange(text.length))
@@ -136,6 +150,7 @@ internal fun BoardNameDialog(
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth().testTag("board_name_field"),
                 )
+                if (kinds.isNotEmpty()) BoardKindField(kinds, shownSetup, onPick = { picked = it })
                 if (onForget != null) {
                     TextButton(
                         onClick = { onForget(); onDismiss() },
@@ -157,6 +172,38 @@ internal fun BoardNameDialog(
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
         },
     )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BoardKindField(kinds: List<BoardSetup>, shown: BoardSetup?, onPick: (Int) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    ExposedDropdownMenuBox(expanded = open, onExpandedChange = { open = it }) {
+        OutlinedTextField(
+            value = shown?.let(::boardSetupLabel) ?: stringResource(R.string.board_kind_unknown),
+            onValueChange = {},
+            readOnly = true,
+            label = { Text(stringResource(R.string.board_kind_label)) },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = open) },
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.menuAnchor().fillMaxWidth().testTag("board_kind_field"),
+        )
+        ExposedDropdownMenu(
+            expanded = open,
+            onDismissRequest = { open = false },
+            modifier = Modifier.heightIn(max = 280.dp).testTag("board_kind_menu"),
+        ) {
+            kinds.forEachIndexed { index, kind ->
+                DropdownMenuItem(
+                    text = { Text(boardSetupLabel(kind).orEmpty()) },
+                    onClick = {
+                        onPick(index)
+                        open = false
+                    },
+                )
+            }
+        }
+    }
 }
 
 /** What a list calls a board, and the line below it. */
@@ -373,7 +420,7 @@ internal fun RememberedBoardRow(
                 SetupMatchMark(match)
                 if (isLastUsed) LastUsedBadge()
             }
-            EditBoardNameButton(text.title, canForget = true, onClick = onEdit)
+            EditBoardNameButton(text.title, onClick = onEdit)
         }
     }
 }
@@ -400,21 +447,21 @@ internal fun BoardDetailText(text: String) {
 }
 
 /**
- * The warning that the app is set to another board than the connected one: it
- * was last used with another layout or size, or Kilter's gym list names another
- * one for its serial ([listed]). One tap switches; nothing changes on its own,
- * because a wrong guess would light the wrong holds and swap the climb list
+ * The warning that the app is set to another board than the connected one, and
+ * where that is known from ([source]). One tap switches; nothing changes on its
+ * own, because a wrong guess would light the wrong holds and swap the climb list
  * unasked.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun RememberedSetupCard(
     here: BoardSetup,
-    listed: Boolean,
+    source: SetupSource,
     active: BoardSetup,
     /** Null where the climb list must not change now: something is being edited or played. */
     onSwitch: (() -> Unit)?,
-    onKeep: () -> Unit,
+    /** Null where the board itself is sure what it is. */
+    onKeep: (() -> Unit)?,
     /** The only button without [onSwitch]. "Keep" beside nothing else would be tapped to get on,
      * and store the wrong setting for this board. */
     onClose: () -> Unit,
@@ -436,7 +483,16 @@ internal fun RememberedSetupCard(
                     fontWeight = FontWeight.Bold,
                 )
             }
-            SetupLine(stringResource(if (listed) R.string.board_setup_listed else R.string.board_setup_here), hereLabel)
+            SetupLine(
+                stringResource(
+                    when (source) {
+                        SetupSource.CHOSEN -> R.string.board_setup_chosen
+                        SetupSource.LISTED -> R.string.board_setup_listed
+                        SetupSource.REPORTED -> R.string.board_setup_reported
+                    },
+                ),
+                hereLabel,
+            )
             boardSetupLabel(active)?.let { SetupLine(stringResource(R.string.board_setup_active), it) }
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -449,11 +505,13 @@ internal fun RememberedSetupCard(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.testTag("board_setup_switch"),
                     ) { Text(stringResource(R.string.board_setup_switch), fontWeight = FontWeight.Bold) }
-                    OutlinedButton(
-                        onClick = onKeep,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.testTag("board_setup_keep"),
-                    ) { Text(stringResource(R.string.board_setup_keep)) }
+                    if (onKeep != null) {
+                        OutlinedButton(
+                            onClick = onKeep,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("board_setup_keep"),
+                        ) { Text(stringResource(R.string.board_setup_keep)) }
+                    }
                 } else {
                     OutlinedButton(
                         onClick = onClose,
