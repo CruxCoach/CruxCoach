@@ -31,6 +31,7 @@ import com.cruxcoach.domain.board.BoardBrand
 import com.cruxcoach.domain.board.BoardHold
 import com.cruxcoach.domain.board.MoonBoardLedMode
 import com.cruxcoach.domain.board.WallClimbColor
+import com.cruxcoach.util.GradeConverter
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -549,6 +550,76 @@ class BoardBrowserFilterCombinationsTest {
     private val productSize = MutableStateFlow(0)
     private val lit = MutableStateFlow<List<WallClimb>>(emptyList())
     private val wallChoice = MutableStateFlow(WallChoice())
+
+    private fun needles() = fake.addClimbs(
+        climb("easy", "Needle easy", OTHER_HOLDS, difficulty = 13.0),
+        climb("middle", "Needle middle", OTHER_HOLDS, difficulty = 18.0),
+        climb("rare", "Needle rare", OTHER_HOLDS, difficulty = 18.0).copy(ascensionistCount = 1),
+        climb("other", "Something", OTHER_HOLDS, difficulty = 18.0),
+        climb("hardest", "Needle hardest", OTHER_HOLDS, difficulty = 30.0),
+    ).also { climb("open", "Needle open", OTHER_HOLDS, difficulty = null) }
+
+    @Test
+    fun `the text search keeps the chosen grades and sends`() {
+        needles()
+        val viewModel = viewModel()
+        viewModel.setGradeRange(8, 14)
+        viewModel.commitFilterChange()
+        viewModel.awaitClimbs("middle", "rare", "other")
+        viewModel.type("needle")
+        viewModel.awaitClimbs("middle", "rare")
+        assertEquals(2L, viewModel.count())
+
+        viewModel.setMinAscensionists(5)
+        viewModel.commitFilterChange()
+        viewModel.awaitClimbs("middle")
+        assertEquals(1L, viewModel.count())
+        repeat(10) {
+            viewModel.clearRandomClimb()
+            viewModel.pickRandomClimb()
+            await("a random climb") { viewModel.randomClimbEvent.value != null }
+            assertEquals("middle", viewModel.randomClimbEvent.value?.uuid)
+        }
+        for (order in listOf(ClimbSortField.RANDOM, ClimbSortField.LAST_CLIMBED)) {
+            viewModel.updateSortField(order)
+            settle()
+            viewModel.awaitClimbs("middle")
+        }
+    }
+
+    @Test
+    fun `without chosen grades the text search finds every grade and none`() {
+        needles()
+        val viewModel = viewModel()
+        for (highest in listOf(BrowserFilterState.DEFAULT_MAX_GRADE_INDEX, GradeConverter.MAX_INDEX)) {
+            viewModel.setGradeRange(0, highest)
+            viewModel.commitFilterChange()
+            viewModel.type("needle")
+            viewModel.awaitClimbs("easy", "middle", "rare", "hardest", "open")
+            assertFalse(viewModel.state.value.filter.narrowsSearch)
+            viewModel.type("")
+        }
+    }
+
+    @Test
+    fun `a search the filters leave empty is repeated without them`() {
+        needles()
+        val viewModel = viewModel()
+        viewModel.setGradeRange(8, 14)
+        viewModel.setMinAscensionists(5)
+        viewModel.commitFilterChange()
+        viewModel.type("hardest")
+        viewModel.awaitClimbs()
+        assertTrue(viewModel.state.value.filter.narrowsSearch)
+
+        viewModel.clearAllBrowseFilters(keepText = true)
+        viewModel.awaitClimbs("hardest")
+        assertEquals("hardest", viewModel.state.value.filter.searchQuery)
+        assertFalse(viewModel.state.value.filter.narrowsSearch)
+
+        viewModel.clearAllBrowseFilters()
+        assertEquals("", viewModel.state.value.filter.searchQuery)
+    }
 
     private fun litClimb(uuid: String, vararg holds: Int) = WallClimb(
         uuid = uuid, name = uuid, angle = 40, difficultyAverage = 18.0, brand = BoardBrand.KILTER, layoutId = 1,

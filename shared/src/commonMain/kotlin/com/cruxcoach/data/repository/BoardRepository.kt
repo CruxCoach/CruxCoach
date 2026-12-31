@@ -17,6 +17,9 @@ val ClimbWithStats.brand: BoardBrand get() = BoardBrand.fromWire(boardBrand)
 val AscentWithClimb.brand: BoardBrand get() = BoardBrand.fromWire(boardBrand)
 val RawBid.brand: BoardBrand get() = BoardBrand.fromWire(boardBrand)
 
+/** The grades a list keeps. An impossible range (min above max) with [withUngraded] leaves only the climbs without a grade. */
+data class GradeRange(val min: Double, val max: Double, val withUngraded: Boolean = false)
+
 enum class ClimbSortField {
     QUALITY, DIFFICULTY, ASCENSIONISTS, NAME, HOLDS, BENCHMARK_DIFFICULTY,
     /** Quality multiplied by sends: surfaces climbs that are both popular AND well-rated. */
@@ -426,7 +429,8 @@ interface BoardClimbQueries {
     // (minDifficulty > maxDifficulty) so EXACTLY the NULL-grade rows match —
     // and unconditionally on the BoardSesh provenance pull (inherently
     // ungraded imports; the origin chip is the opt-in).
-    fun searchClimbsByName(query: String, angle: Int, layoutId: Int, boardBrand: String, sortField: ClimbSortField = ClimbSortField.QUALITY, sortDirection: SortDirection = SortDirection.DESC, limit: Int = 50, offset: Int = 0, climbType: ClimbTypeFilter = ClimbTypeFilter.BOULDER, selProductSizeId: Int = 0, hsmExcludedMask: Long = 0): List<ClimbWithStats>
+    /** Name or setter contains [query]. Without [grades] it finds climbs of any grade, and those without one. */
+    fun searchClimbsByName(query: String, angle: Int, layoutId: Int, boardBrand: String, sortField: ClimbSortField = ClimbSortField.QUALITY, sortDirection: SortDirection = SortDirection.DESC, limit: Int = 50, offset: Int = 0, climbType: ClimbTypeFilter = ClimbTypeFilter.BOULDER, selProductSizeId: Int = 0, hsmExcludedMask: Long = 0, grades: GradeRange? = null, minAscensionists: Int = 0): List<ClimbWithStats>
     fun searchClimbsSorted(angle: Int, layoutId: Int, boardBrand: String, minDifficulty: Double, maxDifficulty: Double, minAscensionists: Int, sortField: ClimbSortField, sortDirection: SortDirection, limit: Int = 50, offset: Int = 0, climbType: ClimbTypeFilter = ClimbTypeFilter.BOULDER, selProductSizeId: Int = 0, hsmExcludedMask: Long = 0, showUngraded: Boolean = false): List<ClimbWithStats>
     fun getClimbByUuid(uuid: String, angle: Int): ClimbWithStats?
 
@@ -460,8 +464,8 @@ interface BoardClimbQueries {
     fun countFilteredClimbsFast(angle: Int, layoutId: Int, boardBrand: String, minDifficulty: Double, maxDifficulty: Double, minAscensionists: Int, selProductSizeId: Int = 0, hsmExcludedMask: Long = 0, showUngraded: Boolean = false): Long
     fun countFilteredClimbs(angle: Int, layoutId: Int, boardBrand: String, minDifficulty: Double, maxDifficulty: Double, minAscensionists: Int, climbType: ClimbTypeFilter = ClimbTypeFilter.BOULDER, selProductSizeId: Int = 0, hsmExcludedMask: Long = 0, showUngraded: Boolean = false): Long
     fun countBenchmarkFilteredClimbs(angle: Int, layoutId: Int, boardBrand: String, minDifficulty: Double, maxDifficulty: Double, minAscensionists: Int, climbType: ClimbTypeFilter = ClimbTypeFilter.BOULDER, selProductSizeId: Int = 0, hsmExcludedMask: Long = 0, showUngraded: Boolean = false): Long
-    fun countSearchClimbs(query: String, angle: Int, layoutId: Int, boardBrand: String, climbType: ClimbTypeFilter = ClimbTypeFilter.BOULDER, selProductSizeId: Int = 0, hsmExcludedMask: Long = 0): Long
-    fun countBenchmarkSearchClimbs(query: String, angle: Int, layoutId: Int, boardBrand: String, climbType: ClimbTypeFilter = ClimbTypeFilter.BOULDER, selProductSizeId: Int = 0, hsmExcludedMask: Long = 0): Long
+    fun countSearchClimbs(query: String, angle: Int, layoutId: Int, boardBrand: String, climbType: ClimbTypeFilter = ClimbTypeFilter.BOULDER, selProductSizeId: Int = 0, hsmExcludedMask: Long = 0, grades: GradeRange? = null, minAscensionists: Int = 0): Long
+    fun countBenchmarkSearchClimbs(query: String, angle: Int, layoutId: Int, boardBrand: String, climbType: ClimbTypeFilter = ClimbTypeFilter.BOULDER, selProductSizeId: Int = 0, hsmExcludedMask: Long = 0, grades: GradeRange? = null, minAscensionists: Int = 0): Long
     fun getClimbCount(): Long
     /** Per-brand catalogue sizes (FEAT-031), keyed by `board_brand` wire value.
      *  Only downloadable catalogue rows count; own/peer routes are excluded. */
@@ -574,7 +578,7 @@ interface BoardClimbQueries {
      *  GROUP BY collapse never re-leaks other-board climbs. */
     fun getClimbsByUuidsForBoardAnyAngle(uuids: Collection<String>, boardBrand: String, layoutId: Int, selProductSizeId: Int): List<ClimbWithStats>
     /** UUID-only search snapshot for a stable, shuffled pagination order. */
-    fun getAllSearchMatchingUuids(query: String, angle: Int, layoutId: Int, boardBrand: String, climbType: ClimbTypeFilter, selProductSizeId: Int = 0, hsmExcludedMask: Long = 0): List<String>
+    fun getAllSearchMatchingUuids(query: String, angle: Int, layoutId: Int, boardBrand: String, climbType: ClimbTypeFilter, selProductSizeId: Int = 0, hsmExcludedMask: Long = 0, grades: GradeRange? = null, minAscensionists: Int = 0): List<String>
 
     /** UUID-only projection of the entire browse-filter match set. Backs the
      *  VM's UUID-shuffle cache for RANDOM sort — load once per filter
@@ -604,10 +608,11 @@ interface BoardClimbQueries {
     fun getSearchMatchesAmongUuids(
         uuids: Collection<String>, query: String, angle: Int, layoutId: Int, boardBrand: String,
         climbType: ClimbTypeFilter, selProductSizeId: Int = 0, hsmExcludedMask: Long = 0,
+        grades: GradeRange? = null, minAscensionists: Int = 0,
     ): List<ClimbWithStats> {
         if (uuids.isEmpty()) return emptyList()
         val matching = getAllSearchMatchingUuids(
-            query, angle, layoutId, boardBrand, climbType, selProductSizeId, hsmExcludedMask,
+            query, angle, layoutId, boardBrand, climbType, selProductSizeId, hsmExcludedMask, grades, minAscensionists,
         ).toHashSet()
         val among = uuids.filter { it in matching }
         return if (among.isEmpty()) emptyList() else getClimbsByUuids(among, angle)

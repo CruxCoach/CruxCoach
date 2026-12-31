@@ -15,16 +15,13 @@ internal class BrowseScope(
     val hsmExcludedMask: Long,
     /** The product size every climb has to fit on, null for any size. */
     val size: BoardSize?,
-    /** Null for any grade and none, as a text search wants it. */
-    val grades: Grades?,
+    /** Null for any grade and none: a text search while no grades are chosen. */
+    val grades: GradeRange?,
     val minAscensionists: Int = 0,
     val benchmarkOnly: Boolean = false,
     /** Part of the climb's name or of its setter's. */
     val text: String? = null,
-) {
-    /** A range of grades, with or without the climbs that have none. An impossible range leaves only those. */
-    class Grades(val min: Double, val max: Double, val withUngraded: Boolean)
-}
+)
 
 /**
  * The board browser's lists, counts and random order.
@@ -186,7 +183,11 @@ internal class BrowseLists(private val driver: SqlDriver) {
                     else -> append(" AND (${range.replace("cs.", "+cs.")} OR +cs.difficulty_average IS NULL)")
                 }
             }
-            if (scope.minAscensionists > 0) append(" AND cs.ascensionist_count >= ${scope.minAscensionists}")
+            if (scope.minAscensionists > 0) {
+                // The plus, in a search of all grades: SQLite would take an index for the sends that lacks the quality.
+                val sends = if (scope.grades == null) "+cs.ascensionist_count" else "cs.ascensionist_count"
+                append(" AND $sends >= ${scope.minAscensionists}")
+            }
             if (scope.benchmarkOnly) append(" AND cs.benchmark_difficulty > 0")
         }
 

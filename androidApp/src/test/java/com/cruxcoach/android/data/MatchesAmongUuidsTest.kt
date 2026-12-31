@@ -9,6 +9,7 @@ import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import com.cruxcoach.data.repository.BoardRepositoryImpl
 import com.cruxcoach.data.repository.ClimbSortField
 import com.cruxcoach.data.repository.ClimbTypeFilter
+import com.cruxcoach.data.repository.GradeRange
 import com.cruxcoach.data.repository.SortDirection
 import com.cruxcoach.db.board.BoardDatabase
 import com.cruxcoach.db.board.Climbs
@@ -285,6 +286,30 @@ class MatchesAmongUuidsTest {
             }
             assertEquals(emptyList<String>(), walks, "not by uuid, in the plan\n${plan.joinToString("\n")}\n")
             assertTrue(plan.any { it.startsWith("SEARCH ") && "(uuid=?)" in it }, "no lookup by uuid in $plan")
+        }
+    }
+
+    @Test
+    fun `a name search keeps the grades and the sends it is limited to`() {
+        // The letter is in the names of all climbs below, and not in "masked".
+        fun among(grades: GradeRange?, sends: Int = 0) = repo.getSearchMatchesAmongUuids(
+            logbook, "r", angle, layoutId, "kilter", ClimbTypeFilter.ALL, grades = grades, minAscensionists = sends,
+        ).map { it.uuid }.toSet()
+        fun all(grades: GradeRange?, sends: Int = 0) = repo.getAllSearchMatchingUuids(
+            "r", angle, layoutId, "kilter", ClimbTypeFilter.ALL, grades = grades, minAscensionists = sends,
+        ).toSet() intersect logbook.toSet()
+
+        val expected = mapOf(
+            (null to 0) to setOf("popular", "rare", "hard", "ungraded", "route"),
+            (GradeRange(10.0, 15.0) to 0) to setOf("popular", "rare", "route"),
+            (GradeRange(10.0, 15.0, withUngraded = true) to 0) to setOf("popular", "rare", "route", "ungraded"),
+            (GradeRange(9999.0, -9999.0, withUngraded = true) to 0) to setOf("ungraded"),
+            (null to 10) to setOf("popular", "hard", "route"),
+            (GradeRange(10.0, 15.0) to 10) to setOf("popular", "route"),
+        )
+        for ((limits, uuids) in expected) {
+            assertEquals(uuids, among(limits.first, limits.second), "$limits")
+            assertEquals(uuids, all(limits.first, limits.second), "$limits, held against the match set")
         }
     }
 

@@ -760,11 +760,17 @@ fun BoardBrowserScreen(
                             textAlign = TextAlign.Center,
                         )
                         Spacer(modifier = Modifier.height(16.dp))
+                        // The climb somebody typed the name of may only be hidden by a filter.
+                        val narrowed = state.filter.narrowsSearch ||
+                            (state.filter.searchQuery.isNotBlank() && state.holdSearch.holdFilterActive)
                         OutlinedButton(
-                            onClick = { viewModel.clearAllBrowseFilters() },
+                            onClick = { viewModel.clearAllBrowseFilters(keepText = narrowed) },
                             modifier = Modifier.testTag("board_empty_clear_filters")
                         ) {
-                            Text(stringResource(R.string.board_browser_empty_clear_filters))
+                            Text(stringResource(
+                                if (narrowed) R.string.board_browser_empty_search_unfiltered
+                                else R.string.board_browser_empty_clear_filters
+                            ))
                         }
                     }
                 }

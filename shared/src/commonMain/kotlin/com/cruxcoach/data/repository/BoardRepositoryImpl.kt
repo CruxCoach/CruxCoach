@@ -104,8 +104,8 @@ class BoardRepositoryImpl(
         method = row.getString(22),
     )
 
-    override fun searchClimbsByName(query: String, angle: Int, layoutId: Int, boardBrand: String, sortField: ClimbSortField, sortDirection: SortDirection, limit: Int, offset: Int, climbType: ClimbTypeFilter, selProductSizeId: Int, hsmExcludedMask: Long): List<ClimbWithStats> {
-        val scope = searchScope(query, angle, layoutId, boardBrand, climbType, selProductSizeId, hsmExcludedMask) ?: return emptyList()
+    override fun searchClimbsByName(query: String, angle: Int, layoutId: Int, boardBrand: String, sortField: ClimbSortField, sortDirection: SortDirection, limit: Int, offset: Int, climbType: ClimbTypeFilter, selProductSizeId: Int, hsmExcludedMask: Long, grades: GradeRange?, minAscensionists: Int): List<ClimbWithStats> {
+        val scope = searchScope(query, angle, layoutId, boardBrand, climbType, selProductSizeId, hsmExcludedMask, grades, minAscensionists) ?: return emptyList()
         return if (sortField == ClimbSortField.RANDOM) lists.random(scope, limit, ::mapListed)
         else lists.page(scope, sortField, sortDirection, limit, offset, ::mapListed)
     }
@@ -245,18 +245,18 @@ class BoardRepositoryImpl(
         val size = if (selProductSizeId > 0) getProductSize(selProductSizeId, boardBrand) ?: return null else null
         return BrowseScope(
             angle, layoutId, boardBrand, climbType, hsmExcludedMask, size,
-            BrowseScope.Grades(minDifficulty, maxDifficulty, showUngraded), minAscensionists, benchmarkOnly,
+            GradeRange(minDifficulty, maxDifficulty, showUngraded), minAscensionists, benchmarkOnly,
         )
     }
 
-    /** A text search finds climbs of any grade, and those without one. */
+    /** Without [grades] a text search finds climbs of any grade, and those without one. */
     private fun searchScope(
         query: String, angle: Int, layoutId: Int, boardBrand: String, climbType: ClimbTypeFilter, selProductSizeId: Int,
-        hsmExcludedMask: Long, benchmarkOnly: Boolean = false,
+        hsmExcludedMask: Long, grades: GradeRange?, minAscensionists: Int, benchmarkOnly: Boolean = false,
     ): BrowseScope? {
         val size = if (selProductSizeId > 0) getProductSize(selProductSizeId, boardBrand) ?: return null else null
         return BrowseScope(
-            angle, layoutId, boardBrand, climbType, hsmExcludedMask, size, grades = null, benchmarkOnly = benchmarkOnly, text = query,
+            angle, layoutId, boardBrand, climbType, hsmExcludedMask, size, grades, minAscensionists, benchmarkOnly, text = query,
         )
     }
 
@@ -276,11 +276,11 @@ class BoardRepositoryImpl(
             hsmExcludedMask, showUngraded, benchmarkOnly = true,
         )?.let(lists::count) ?: 0L
 
-    override fun countSearchClimbs(query: String, angle: Int, layoutId: Int, boardBrand: String, climbType: ClimbTypeFilter, selProductSizeId: Int, hsmExcludedMask: Long): Long =
-        searchScope(query, angle, layoutId, boardBrand, climbType, selProductSizeId, hsmExcludedMask)?.let(lists::count) ?: 0L
+    override fun countSearchClimbs(query: String, angle: Int, layoutId: Int, boardBrand: String, climbType: ClimbTypeFilter, selProductSizeId: Int, hsmExcludedMask: Long, grades: GradeRange?, minAscensionists: Int): Long =
+        searchScope(query, angle, layoutId, boardBrand, climbType, selProductSizeId, hsmExcludedMask, grades, minAscensionists)?.let(lists::count) ?: 0L
 
-    override fun countBenchmarkSearchClimbs(query: String, angle: Int, layoutId: Int, boardBrand: String, climbType: ClimbTypeFilter, selProductSizeId: Int, hsmExcludedMask: Long): Long =
-        searchScope(query, angle, layoutId, boardBrand, climbType, selProductSizeId, hsmExcludedMask, benchmarkOnly = true)
+    override fun countBenchmarkSearchClimbs(query: String, angle: Int, layoutId: Int, boardBrand: String, climbType: ClimbTypeFilter, selProductSizeId: Int, hsmExcludedMask: Long, grades: GradeRange?, minAscensionists: Int): Long =
+        searchScope(query, angle, layoutId, boardBrand, climbType, selProductSizeId, hsmExcludedMask, grades, minAscensionists, benchmarkOnly = true)
             ?.let(lists::count) ?: 0L
 
     override fun getClimbCount(): Long {
@@ -496,8 +496,9 @@ class BoardRepositoryImpl(
     override fun getAllSearchMatchingUuids(
         query: String, angle: Int, layoutId: Int, boardBrand: String,
         climbType: ClimbTypeFilter, selProductSizeId: Int, hsmExcludedMask: Long,
+        grades: GradeRange?, minAscensionists: Int,
     ): List<String> =
-        searchScope(query, angle, layoutId, boardBrand, climbType, selProductSizeId, hsmExcludedMask)?.let(lists::uuids).orEmpty()
+        searchScope(query, angle, layoutId, boardBrand, climbType, selProductSizeId, hsmExcludedMask, grades, minAscensionists)?.let(lists::uuids).orEmpty()
 
     override fun getAllBrowseMatchingUuids(
         angle: Int, layoutId: Int, boardBrand: String, minDifficulty: Double, maxDifficulty: Double,
@@ -532,6 +533,7 @@ class BoardRepositoryImpl(
     override fun getSearchMatchesAmongUuids(
         uuids: Collection<String>, query: String, angle: Int, layoutId: Int, boardBrand: String,
         climbType: ClimbTypeFilter, selProductSizeId: Int, hsmExcludedMask: Long,
+        grades: GradeRange?, minAscensionists: Int,
     ): List<ClimbWithStats> = uuids.distinct().chunked(500).flatMap { chunk ->
         q.searchMatchesAmongUuids(
             uuids = chunk,
@@ -541,6 +543,11 @@ class BoardRepositoryImpl(
             angle = angle.toLong(),
             minFrames = climbType.minFrames(),
             maxFrames = climbType.maxFrames(),
+            anyGrade = if (grades == null) 1L else 0L,
+            minDiff = grades?.min ?: 0.0,
+            maxDiff = grades?.max ?: 0.0,
+            showUngraded = if (grades?.withUngraded == true) 1L else 0L,
+            minAsc = minAscensionists.toLong(),
             hsmExcludedMask = hsmExcludedMask,
             selProductSizeId = selProductSizeId.toLong(),
         ).executeAsList().map { mapBrowse(it) }

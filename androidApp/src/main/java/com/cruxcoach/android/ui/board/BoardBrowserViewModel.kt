@@ -41,6 +41,7 @@ import com.cruxcoach.data.repository.BoardRepository
 import com.cruxcoach.data.repository.PersonalBoardRepository
 import com.cruxcoach.data.repository.ClimbSortField
 import com.cruxcoach.data.repository.ClimbTypeFilter
+import com.cruxcoach.data.repository.GradeRange
 import com.cruxcoach.data.repository.SortDirection
 import com.cruxcoach.android.util.GradeDisplayHelper
 import com.cruxcoach.domain.board.BoardClimbParser
@@ -314,6 +315,32 @@ data class BrowserFilterState(
 ) {
     /** What decides which climbs match: equal for two filters that differ only in the order of the list. */
     fun withoutOrder() = copy(sortField = ClimbSortField.ASCENSIONISTS, sortDirection = SortDirection.DESC)
+
+    /** Whether the climber chose grades. The range the app starts with ends at 7c, and nobody chose that. */
+    val limitsGrades: Boolean
+        get() = ungradedOnly || minGradeIndex != DEFAULT_MIN_GRADE_INDEX ||
+            (maxGradeIndex != DEFAULT_MAX_GRADE_INDEX && maxGradeIndex < GradeConverter.MAX_INDEX)
+
+    /** The same board without anything that hides climbs. The searched text stays when [keepText]. */
+    fun withoutFilters(keepText: Boolean) = withoutOrder().copy(
+        minGradeIndex = DEFAULT_MIN_GRADE_INDEX,
+        maxGradeIndex = DEFAULT_MAX_GRADE_INDEX,
+        minAscensionists = 0,
+        searchQuery = if (keepText) searchQuery else "",
+        statusFilter = emptySet(),
+        climbTypeFilter = ClimbTypeFilter.BOULDER,
+        benchmarkOnly = false,
+        originFilter = OriginFilter.ALL,
+        myClimbsOnly = false,
+        ungradedOnly = false,
+        quantumRuleMask = 0L,
+        quantumOverlapFilter = QuantumOverlapFilter.OFF,
+    )
+
+    /** Whether a text search is narrowed by something besides its text. */
+    val narrowsSearch: Boolean
+        get() = searchQuery.isNotBlank() && (limitsGrades || withoutFilters(keepText = true) !=
+            withoutOrder().copy(minGradeIndex = DEFAULT_MIN_GRADE_INDEX, maxGradeIndex = DEFAULT_MAX_GRADE_INDEX))
 
     companion object {
         /** Default (untouched) grade-slider range — single source of truth
@@ -824,6 +851,11 @@ class BoardBrowserViewModel @Inject constructor(
             false,
         )
     }
+
+    /** The grades a text search keeps. Until the climber chooses some these are all of them, and climbs
+     *  without a grade are found too: whoever types a name looks for that climb. */
+    private fun searchGrades(f: BrowserFilterState): GradeRange? =
+        if (!f.limitsGrades) null else gradeBounds(f).run { GradeRange(minDiff, maxDiff, showUngraded) }
 
     /** Counts the changes to the climbs, so that a climb set or received since is part of the next search. */
     private val climbChanges = MutableStateFlow(0)
@@ -1431,29 +1463,12 @@ class BoardBrowserViewModel @Inject constructor(
      *  empty state and the filter screen's "Zurücksetzen" action. Also
      *  resets the sort back to its default (ascensionists, descending). The
      *  hold filter is cleared via [clearHoldSelection], which also re-runs
-     *  the search. */
-    fun clearAllBrowseFilters() {
+     *  the search. [keepText] looks for the same text again without the filters. */
+    fun clearAllBrowseFilters(keepText: Boolean = false) {
         // Leaving RANDOM sort must free the dead background shuffle, exactly
         // like an explicit sort pick (see updateSortField).
         invalidateRandomCache()
-        _state.update { s ->
-            s.copy(filter = s.filter.copy(
-                minGradeIndex = BrowserFilterState.DEFAULT_MIN_GRADE_INDEX,
-                maxGradeIndex = BrowserFilterState.DEFAULT_MAX_GRADE_INDEX,
-                minAscensionists = 0,
-                searchQuery = "",
-                sortField = ClimbSortField.ASCENSIONISTS,
-                sortDirection = SortDirection.DESC,
-                statusFilter = emptySet(),
-                climbTypeFilter = ClimbTypeFilter.BOULDER,
-                benchmarkOnly = false,
-                originFilter = OriginFilter.ALL,
-                myClimbsOnly = false,
-                ungradedOnly = false,
-                quantumRuleMask = 0L,
-                quantumOverlapFilter = QuantumOverlapFilter.OFF,
-            ))
-        }
+        _state.update { it.copy(filter = it.filter.withoutFilters(keepText)) }
         persistFilters()
         clearHoldSelection()
     }
@@ -2254,6 +2269,7 @@ class BoardBrowserViewModel @Inject constructor(
                 boardRepository.getSearchMatchesAmongUuids(
                     uuids, f.searchQuery, f.angle, f.layoutId, f.boardBrand, f.climbTypeFilter,
                     selProductSizeId = selSizeId(), hsmExcludedMask = hsmMask(),
+                    grades = searchGrades(f), minAscensionists = f.minAscensionists,
                 )
             }
         } else {
@@ -2328,7 +2344,7 @@ class BoardBrowserViewModel @Inject constructor(
         }
         return if (f.searchQuery.isNotBlank()) {
             PerfLogger.traceQuery("searchClimbsByName(offset=$offset)") {
-                boardRepository.searchClimbsByName(f.searchQuery, f.angle, f.layoutId, f.boardBrand, f.sortField, f.sortDirection, pageSize, offset, f.climbTypeFilter, selProductSizeId = selSizeId(), hsmExcludedMask = hsmMask())
+                boardRepository.searchClimbsByName(f.searchQuery, f.angle, f.layoutId, f.boardBrand, f.sortField, f.sortDirection, pageSize, offset, f.climbTypeFilter, selProductSizeId = selSizeId(), hsmExcludedMask = hsmMask(), grades = searchGrades(f), minAscensionists = f.minAscensionists)
             }
         } else {
             val gb = gradeBounds(f)
@@ -2379,6 +2395,7 @@ class BoardBrowserViewModel @Inject constructor(
                         f.searchQuery, f.angle, f.layoutId, f.boardBrand,
                         ClimbSortField.RANDOM, SortDirection.DESC, PAGE_SIZE, 0,
                         f.climbTypeFilter, selProductSizeId = sel, hsmExcludedMask = hm,
+                        grades = searchGrades(f), minAscensionists = f.minAscensionists,
                     )
                 } else boardRepository.searchClimbsSorted(
                     f.angle, f.layoutId, f.boardBrand, minDiff, maxDiff, f.minAscensionists,
@@ -2409,6 +2426,7 @@ class BoardBrowserViewModel @Inject constructor(
                         boardRepository.getAllSearchMatchingUuids(
                             f.searchQuery, f.angle, f.layoutId, f.boardBrand,
                             f.climbTypeFilter, selProductSizeId = sel, hsmExcludedMask = hm,
+                            grades = searchGrades(f), minAscensionists = f.minAscensionists,
                         )
                     } else boardRepository.getAllBrowseMatchingUuids(
                         f.angle, f.layoutId, f.boardBrand, minDiff, maxDiff, f.minAscensionists,
@@ -2434,8 +2452,8 @@ class BoardBrowserViewModel @Inject constructor(
     private fun fetchDbCount(f: BrowserFilterState): Long {
         return PerfLogger.traceQuery("fetchDbCount") {
             if (f.searchQuery.isNotBlank()) {
-                if (f.benchmarkOnly) boardRepository.countBenchmarkSearchClimbs(f.searchQuery, f.angle, f.layoutId, f.boardBrand, f.climbTypeFilter, selProductSizeId = selSizeId(), hsmExcludedMask = hsmMask())
-                else boardRepository.countSearchClimbs(f.searchQuery, f.angle, f.layoutId, f.boardBrand, f.climbTypeFilter, selProductSizeId = selSizeId(), hsmExcludedMask = hsmMask())
+                if (f.benchmarkOnly) boardRepository.countBenchmarkSearchClimbs(f.searchQuery, f.angle, f.layoutId, f.boardBrand, f.climbTypeFilter, selProductSizeId = selSizeId(), hsmExcludedMask = hsmMask(), grades = searchGrades(f), minAscensionists = f.minAscensionists)
+                else boardRepository.countSearchClimbs(f.searchQuery, f.angle, f.layoutId, f.boardBrand, f.climbTypeFilter, selProductSizeId = selSizeId(), hsmExcludedMask = hsmMask(), grades = searchGrades(f), minAscensionists = f.minAscensionists)
             } else {
                 val gb = gradeBounds(f)
                 if (f.benchmarkOnly) boardRepository.countBenchmarkFilteredClimbs(f.angle, f.layoutId, f.boardBrand, gb.minDiff, gb.maxDiff, f.minAscensionists, f.climbTypeFilter, selProductSizeId = selSizeId(), hsmExcludedMask = hsmMask(), showUngraded = gb.showUngraded)
@@ -2518,7 +2536,8 @@ class BoardBrowserViewModel @Inject constructor(
             boardRepository.searchClimbsByName(
                 f.searchQuery, f.angle, f.layoutId, f.boardBrand, f.sortField, f.sortDirection,
                 limit = limit, offset = 0, climbType = f.climbTypeFilter,
-                selProductSizeId = selSizeId(), hsmExcludedMask = hsmMask()
+                selProductSizeId = selSizeId(), hsmExcludedMask = hsmMask(),
+                grades = searchGrades(f), minAscensionists = f.minAscensionists,
             )
         } else {
             val gb = gradeBounds(f)
