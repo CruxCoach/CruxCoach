@@ -39,8 +39,9 @@ internal class AmberSigner(
 
     /** What Amber's window brought back; [back]: the app is on screen again, with no such window above it. */
     fun newResponse(data: Intent, back: () -> Boolean) {
-        // An answer names its request, or brings several at once.
-        if (data.hasExtra("id") || data.hasExtra("results")) window.launcher.newResponse(data) else requests.leftWithoutAnswer(back)
+        // An answer names its request, or brings several at once. Only Amber 6 says no without naming it.
+        if (data.hasExtra("id") || data.hasExtra("results")) window.launcher.newResponse(data)
+        else requests.leftWithoutAnswer(refused = data.hasExtra("rejected"), back)
     }
 
     override fun isWriteable(): Boolean = true
@@ -85,7 +86,9 @@ internal class AmberSigner(
         silently: suspend () -> SignerResult.RequestAddressed<T>?,
         inWindow: suspend () -> SignerResult.RequestAddressed<T>,
     ): T {
-        val result = silently() ?: requests.untilLeft(inWindow) ?: SignerResult.RequestAddressed.TimedOut()
+        val result = silently()
+            ?: requests.untilLeft({ SignerResult.RequestAddressed.ManuallyRejected() }, inWindow)
+            ?: SignerResult.RequestAddressed.TimedOut()
         if (result is SignerResult.RequestAddressed.Successful<T>) return result.result
         throw quartz.convertExceptions(title, result)
     }

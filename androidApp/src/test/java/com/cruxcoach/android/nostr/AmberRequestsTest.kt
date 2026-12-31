@@ -55,6 +55,24 @@ class AmberRequestsTest {
         assertEquals("signed", later.await())
     }
 
+    /** Amber 6 answers a refusal without the request it belongs to. */
+    @Test
+    fun aRefusalThatNamesNoRequest_isARefusal_notALeftWindow() = runTest {
+        val requests = AmberRequests(backgroundScope)
+        val refused = async { requests.untilLeft({ "refused" }) { awaitCancellation() } }
+        runCurrent()
+        requests.leftWithoutAnswer(refused = true) { true }
+        advanceTimeBy(1_001)
+        assertEquals("refused", refused.await())
+
+        val left = async { requests.untilLeft({ "refused" }) { awaitCancellation() } }
+        runCurrent()
+        assertFalse(left.isCompleted, "the refusal was for the request before")
+        requests.leftWithoutAnswer { true }
+        advanceTimeBy(1_001)
+        assertNull(left.await())
+    }
+
     /** One of two Amber windows closed: the other is still there to answer in. */
     @Test
     fun whileAmberStillShows_theRequestsKeepTheirTime() = runTest {
