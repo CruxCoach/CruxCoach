@@ -76,13 +76,14 @@ import com.cruxcoach.android.ui.theme.CruxCoachDesign
 
 /**
  * Only while not connected: "Offline" with "Retry", or "Connecting…" (the list and the room screen).
+ * A sign-in Amber did not sign says so instead of "Offline": nothing goes on until "Retry".
  * "Connecting…" keeps the button's place (unseen, inert, not read), so both are as high and
  * "Retry" turning one into the other moves nothing.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ConnectionLine(problem: ConnectionProblem, onRetry: () -> Unit) {
-    val offline = problem == ConnectionProblem.OFFLINE
+    val offline = problem != ConnectionProblem.CONNECTING
     FlowRow(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).testTag("community_connection"),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -98,10 +99,20 @@ internal fun ConnectionLine(problem: ConnectionProblem, onRetry: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (offline) Icon(Icons.Outlined.CloudOff, null, Modifier.size(18.dp))
-                else CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                when (problem) {
+                    ConnectionProblem.CONNECTING -> CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    ConnectionProblem.OFFLINE -> Icon(Icons.Outlined.CloudOff, null, Modifier.size(18.dp))
+                    ConnectionProblem.SIGN_REFUSED, ConnectionProblem.SIGN_NO_ANSWER -> Icon(Icons.Outlined.ErrorOutline, null, Modifier.size(18.dp))
+                }
                 Text(
-                    stringResource(if (offline) R.string.community_client_offline else R.string.community_client_connecting),
+                    stringResource(
+                        when (problem) {
+                            ConnectionProblem.CONNECTING -> R.string.community_client_connecting
+                            ConnectionProblem.OFFLINE -> R.string.community_client_offline
+                            ConnectionProblem.SIGN_REFUSED -> R.string.community_join_sign_refused
+                            ConnectionProblem.SIGN_NO_ANSWER -> R.string.community_join_sign_no_answer
+                        },
+                    ),
                     style = MaterialTheme.typography.labelLarge,
                 )
             }
@@ -124,17 +135,8 @@ internal fun ConnectionLine(problem: ConnectionProblem, onRetry: () -> Unit) {
  */
 @Composable
 internal fun FailureLine(failure: RoomActionFailure, room: String, onRetry: () -> Unit, onDismiss: () -> Unit, dm: Boolean = false) {
-    val reason = stringResource(
-        when (failure.error) {
-            PublishError.NETWORK -> R.string.community_list_reason_network
-            PublishError.RATE_LIMITED -> R.string.community_list_reason_rate_limited
-            PublishError.SIGN_REFUSED -> R.string.community_list_reason_sign_refused
-            PublishError.NOT_ALLOWED -> R.string.community_list_reason_not_allowed
-            PublishError.ONLY_OWNER -> R.string.community_list_reason_only_owner
-            PublishError.REFUSED, PublishError.PROFILE_UNAVAILABLE -> R.string.community_list_reason_refused
-        },
-    )
-    val retryHelps = failure.error == PublishError.NETWORK || failure.error == PublishError.RATE_LIMITED || failure.error == PublishError.SIGN_REFUSED
+    val reason = shortReason(failure.error)
+    val retryHelps = failure.error.retryHelps
     // A DM is named after its people, without "#".
     val text = stringResource(if (dm) R.string.community_dm_failed else R.string.community_list_room_failed, room.ifEmpty { stringResource(R.string.community_dm_untitled) }, reason)
     // Where it does not fit, the room's name gets short before the reason does.

@@ -44,11 +44,13 @@ internal fun neverUsedSetup(prefs: SharedPreferences, vaultExists: Boolean, uses
     if (prefs.getString(PrefsAccountModeStore.KEY_OWN_MEMBER, null) != null) return null
     val mode = prefs.getString(PrefsAccountModeStore.KEY_MODE, null)
     if (mode != null && mode != CommunityAccountMode.OWN.name) return null
+    val amber = runCatching(usesAmber).getOrNull()
     return CommunitySetup(
         enabled = prefs.getBoolean(KEY_ENABLED, false),
         joined = null,
         mode = CommunityAccountMode.OWN,
-        canConnect = runCatching { !usesAmber() }.getOrDefault(false),
+        canConnect = amber == false,
+        amber = amber == true,
     )
 }
 
@@ -56,7 +58,7 @@ internal fun neverUsedSetup(prefs: SharedPreferences, vaultExists: Boolean, uses
  * The setup as stored: the feature's preferences and the community account ([accounts]). A key
  * store that does not open gives no key, so nothing counts as joined until it opens again.
  */
-internal fun storedSetup(prefs: SharedPreferences, accounts: CommunityAccounts): CommunitySetup {
+internal fun storedSetup(prefs: SharedPreferences, accounts: CommunityAccounts, usesAmber: () -> Boolean = { false }): CommunitySetup {
     val host = prefs.getString(KEY_HOST, null)
     val joinedBy = prefs.getString(KEY_JOINED_PUBKEY, null)
     val mode = runCatching { accounts.mode() }.getOrDefault(CommunityAccountMode.OWN)
@@ -79,5 +81,6 @@ internal fun storedSetup(prefs: SharedPreferences, accounts: CommunityAccounts):
         canConnect = mode == CommunityAccountMode.APP_IDENTITY ||
             runCatching { accounts.ownIsMember() || accounts.ownIsDerived() }.getOrDefault(false),
         backup = runCatching { accounts.backup() }.getOrDefault(CommunityKeyBackup.NOT_NEEDED),
+        amber = runCatching(usesAmber).getOrDefault(false),
     )
 }

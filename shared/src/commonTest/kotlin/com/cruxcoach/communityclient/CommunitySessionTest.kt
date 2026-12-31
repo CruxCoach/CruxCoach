@@ -417,4 +417,92 @@ class CommunitySessionTest {
         assertTrue(result.await().message.startsWith("offline"))
         scope.cancel()
     }
+
+    /** A signer that asks its user first, as Amber does: the test answers. */
+    private class AskingSigner(private val fake: FakeSigner = FakeSigner()) : CommunitySigner {
+        val asked = mutableListOf<kotlinx.coroutines.CompletableDeferred<Exception?>>()
+        override val pubkey: String get() = fake.pubkey
+        override suspend fun sign(event: UnsignedEvent): CommunityEvent {
+            val answer = kotlinx.coroutines.CompletableDeferred<Exception?>().also { asked += it }
+            answer.await()?.let { throw it }
+            return fake.sign(event)
+        }
+    }
+
+    private fun TestScope.askedToSignIn(factory: FakeSocketFactory, signer: AskingSigner): Pair<CommunitySession, CoroutineScope> {
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        val session = CommunitySession(endpoint, factory, signer, { true }, { 1_000 }, scope)
+        session.start()
+        runCurrent()
+        factory.last.listener.onOpen()
+        factory.last.listener.onMessage("""["AUTH","c"]""")
+        runCurrent()
+        assertEquals(1, signer.asked.size)
+        return session to scope
+    }
+
+    /** Approving the sign-in in Amber takes its time: the same connection waits, and Amber is asked once. */
+    @Test
+    fun theSignIn_waitsForTheUsersApproval_onTheSameConnection() = runTest {
+        val factory = FakeSocketFactory()
+        val signer = AskingSigner()
+        val (session, scope) = askedToSignIn(factory, signer)
+        advanceTimeBy(119_000)
+        runCurrent()
+        assertEquals(SessionState.Authenticating, session.state.value)
+        assertEquals(1, factory.sockets.size)
+        signer.asked.single().complete(null)
+        runCurrent()
+        assertEquals(1, factory.last.frames("AUTH").size)
+        // Signed: from now on the relay has its usual ten seconds.
+        advanceTimeBy(10_001)
+        runCurrent()
+        assertIs<SessionState.Offline>(session.state.value)
+        assertEquals(1, signer.asked.size)
+        scope.cancel()
+    }
+
+    /** Refused or unanswered, the sign-in is not asked for again until the user wants it, whatever the network does. */
+    @Test
+    fun aDeclinedSignIn_waitsForTheUser() = runTest {
+        for ((answer, problem) in listOf(SignerNoAnswerException() to SignerProblem.NO_ANSWER, SignerRefusedException() to SignerProblem.REFUSED)) {
+            val factory = FakeSocketFactory()
+            val signer = AskingSigner()
+            val (session, scope) = askedToSignIn(factory, signer)
+            signer.asked.single().complete(answer)
+            runCurrent()
+            val offline = assertIs<SessionState.Offline>(session.state.value)
+            assertEquals(problem, offline.signer)
+            assertEquals(null, offline.retryInSeconds)
+            session.network(PhoneNetwork.Unknown)
+            session.network(PhoneNetwork.Up(2, validated = true))
+            advanceTimeBy(300_000)
+            runCurrent()
+            assertEquals(1, factory.sockets.size)
+
+            session.retryNow()
+            runCurrent()
+            assertEquals(2, factory.sockets.size)
+            factory.last.listener.onOpen()
+            factory.last.listener.onMessage("""["AUTH","d"]""")
+            runCurrent()
+            assertEquals(2, signer.asked.size)
+            scope.cancel()
+        }
+    }
+
+    /** Not the user's answer (Amber cannot be asked while the app is off screen): the session tries again as before. */
+    @Test
+    fun aSignInThatCouldNotBeSigned_isTriedAgain() = runTest {
+        val factory = FakeSocketFactory()
+        val signer = AskingSigner()
+        val (session, scope) = askedToSignIn(factory, signer)
+        signer.asked.single().complete(IllegalStateException("no activity to launch from"))
+        runCurrent()
+        assertEquals(1L, assertIs<SessionState.Offline>(session.state.value).retryInSeconds)
+        advanceTimeBy(1_001)
+        runCurrent()
+        assertEquals(2, factory.sockets.size)
+        scope.cancel()
+    }
 }

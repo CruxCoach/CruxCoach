@@ -72,6 +72,7 @@ data class OutgoingMessage(
      */
     val waitsForConnection: Boolean = false,
 ) {
+    /** The signer refused; one that never answered says so in [error] ([SIGNER_NO_ANSWER]). */
     val signFailed: Boolean get() = state == OutgoingState.FAILED && event == null && error == null
 
     /** The timeline shows this message under one of [eventIds]: the current event or one the relay may have stored. */
@@ -373,7 +374,8 @@ class RoomOutbox(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            change(localId) { it.copy(state = OutgoingState.FAILED, error = null, waitsForConnection = false) }
+            val error = if (e is SignerNoAnswerException) SIGNER_NO_ANSWER else null
+            change(localId) { it.copy(state = OutgoingState.FAILED, error = error, waitsForConnection = false) }
             return null
         }
         change(localId) { it.copy(event = signed, createdAt = signed.createdAt) }
@@ -425,7 +427,7 @@ class RoomOutbox(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: UploadSignException) {
-                failUpload(localId, null, on)
+                failUpload(localId, if (e.noAnswer) SIGNER_NO_ANSWER else null, on)
                 return false
             } catch (e: MediaUploadException) {
                 failUpload(localId, e.reason, on)

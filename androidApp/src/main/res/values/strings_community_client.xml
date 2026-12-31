@@ -80,6 +80,7 @@
 
     <!-- Why a message, a room join or the name was not saved -->
     <string name="community_client_publish_sign_refused">Signing was refused.</string>
+    <string name="community_client_publish_sign_no_answer">No answer from Amber.</string>
     <string name="community_client_publish_not_allowed">The community does not allow this.</string>
     <string name="community_client_publish_refused">The community did not accept it.</string>
     <string name="community_client_publish_profile_unavailable">Your public profile could not be loaded. Try again.</string>
@@ -164,6 +165,7 @@
     <string name="community_list_reason_network">offline</string>
     <string name="community_list_reason_rate_limited">too many tries</string>
     <string name="community_list_reason_sign_refused">signature refused</string>
+    <string name="community_list_reason_sign_no_answer">no answer from Amber</string>
     <string name="community_list_reason_not_allowed">not allowed</string>
     <string name="community_list_reason_refused">refused</string>
     <string name="community_list_reason_only_owner">only owner</string>
@@ -258,6 +260,12 @@
     <string name="community_start_visible">Your nickname and your posts are visible to all members.</string>
     <string name="community_start_invite_chip">Invite link</string>
     <string name="community_start_not_member">Not a member.</string>
+    <string name="community_start_account_own">Community account</string>
+    <string name="community_start_with_amber">With Amber</string>
+    <string name="community_start_account_identity">CruxCoach identity</string>
+    <string name="community_start_join_amber_title">Join with Amber?</string>
+    <string name="community_start_join_identity_title">Join with your CruxCoach identity?</string>
+    <string name="community_start_join_identity_body">Links your public profile to the community. This cannot be undone.</string>
     <string name="community_start_key_imported">Key imported</string>
     <string name="community_rules_title">Rules</string>
     <string name="community_rules_point_kind">Be kind, write in English</string>
@@ -273,6 +281,7 @@
     <string name="community_join_policy_changed">Rules changed. Accept again.</string>
     <string name="community_join_invalid">Invite not valid.</string>
     <string name="community_join_sign_refused">Signature refused.</string>
+    <string name="community_join_sign_no_answer">No answer from Amber.</string>
     <string name="community_join_server">Joining did not work.</string>
     <string name="community_name_title">Your nickname</string>
     <string name="community_name_label">Nickname</string>

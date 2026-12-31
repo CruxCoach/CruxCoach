@@ -6,9 +6,10 @@ import kotlinx.coroutines.withTimeoutOrNull
 /**
  * What came of a request to leave the community. [NOT_MEMBER]: the relay did not know the key as
  * a member any more (left elsewhere, or removed), which ends in the same place as [LEFT].
- * [OWNER]: the relay keeps its owner. [SIGN_REFUSED] is set by the app when the signer refused.
+ * [OWNER]: the relay keeps its owner. [SIGN_REFUSED] is set by the app when the signer refused,
+ * [SIGN_NO_ANSWER] when it never answered.
  */
-enum class LeaveOutcome { LEFT, NOT_MEMBER, OWNER, OFFLINE, RATE_LIMITED, SIGN_REFUSED, REFUSED }
+enum class LeaveOutcome { LEFT, NOT_MEMBER, OWNER, OFFLINE, RATE_LIMITED, SIGN_REFUSED, SIGN_NO_ANSWER, REFUSED }
 
 /**
  * Leaving the community itself, not a room (NIP-43), as Buzz desktop does it

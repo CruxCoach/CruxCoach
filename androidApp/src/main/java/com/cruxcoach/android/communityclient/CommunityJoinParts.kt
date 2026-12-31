@@ -121,6 +121,7 @@ internal fun joinProblemText(problem: JoinProblem): String = when (problem) {
     JoinProblem.POLICY_CHANGED -> stringResource(R.string.community_join_policy_changed)
     JoinProblem.INVALID -> stringResource(R.string.community_join_invalid)
     JoinProblem.SIGN_REFUSED -> stringResource(R.string.community_join_sign_refused)
+    JoinProblem.SIGN_NO_ANSWER -> stringResource(R.string.community_join_sign_no_answer)
     JoinProblem.SERVER -> stringResource(R.string.community_join_server)
 }
 

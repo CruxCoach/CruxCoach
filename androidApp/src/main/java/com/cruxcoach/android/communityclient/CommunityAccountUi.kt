@@ -140,10 +140,18 @@ internal fun AccountSection(mode: CommunityAccountMode, hasOwnKey: Boolean, notB
 /**
  * Takes a key brought from the Buzz app (nsec as text or as its file, also ncryptsec or hex).
  * The key lives only in memory here, never in saved state; a pasted key leaves the clipboard
- * once it is taken. The keyboard's Done takes it as the button does.
+ * once it is taken. The keyboard's Done takes it as the button does. [amber] names the way without
+ * a key, above the field: the account in Amber.
  */
 @Composable
-internal fun ImportAccountDialog(edit: AccountEdit, onImport: (String, String?) -> Unit, onClearError: () -> Unit, onDismiss: () -> Unit) {
+internal fun ImportAccountDialog(
+    edit: AccountEdit,
+    onImport: (String, String?) -> Unit,
+    onClearError: () -> Unit,
+    onDismiss: () -> Unit,
+    amber: String? = null,
+    onAmber: () -> Unit = {},
+) {
     val context = LocalContext.current
     var input by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -177,9 +185,12 @@ internal fun ImportAccountDialog(edit: AccountEdit, onImport: (String, String?) 
     AlertDialog(
         onDismissRequest = { if (!edit.importing) onDismiss() },
         properties = SecureDialog,
-        title = { Text(stringResource(R.string.community_account_member_import)) },
+        title = { Text(stringResource(if (amber != null) R.string.community_client_already_member else R.string.community_account_member_import)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (amber != null) {
+                    OutlinedButton(onClick = onAmber, enabled = !edit.importing, modifier = Modifier.fillMaxWidth().testTag("community_member_amber")) { Text(amber) }
+                }
                 Text(stringResource(R.string.community_account_import_body), style = MaterialTheme.typography.bodyMedium)
                 OutlinedTextField(
                     value = input,

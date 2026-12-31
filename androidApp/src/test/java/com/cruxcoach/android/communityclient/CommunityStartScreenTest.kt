@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -186,5 +187,88 @@ class CommunityStartScreenTest {
         val instance = global.getMethod("getInstance").invoke(null)
         val views = global.getDeclaredField("mViews").apply { isAccessible = true }.get(instance) as List<View>
         return views.mapNotNull { it.layoutParams as? WindowManager.LayoutParams }.filter { it.type == WindowManager.LayoutParams.TYPE_APPLICATION }
+    }
+
+    // ── The account in Amber ─────────────────────────────────────────────────
+
+    /** Two chips choose the account; Amber's joins after one question, the own one at once. */
+    @Test
+    fun withAmber_theAccountIsChosenHere_andAmbersAsksBeforeItJoins() {
+        var state by mutableStateOf(CommunityHomeState(amber = true))
+        var joins = 0
+        val actions = StartActions(onJoin = { joins++ }, onUseAccount = { state = state.copy(mode = it) })
+        compose.setContent { MaterialTheme { CommunityStartScreen(state, actions) } }
+        compose.onNodeWithText("Community-Konto").assertIsSelected()
+        compose.onNodeWithTag("community_join").performClick()
+        assertEquals(1, joins, "the own account needs no question")
+
+        compose.onNodeWithText("Mit Amber").performClick()
+        compose.onNodeWithText("Mit Amber").assertIsSelected()
+        compose.onNodeWithTag("community_join").performClick()
+        assertEquals(1, joins)
+        compose.onNodeWithText("Mit Amber beitreten?").assertIsDisplayed()
+        compose.onNodeWithText("Abbrechen").performClick()
+        compose.onNodeWithTag("community_join").performClick()
+        compose.onNodeWithTag("community_join_identity").performClick()
+        assertEquals(2, joins)
+        compose.onNodeWithText("Mit Amber beitreten?").assertDoesNotExist()
+
+        compose.onNodeWithText("Community-Konto").performClick()
+        assertEquals(CommunityAccountMode.OWN, state.mode)
+    }
+
+    @Test
+    fun withoutAmber_thereIsNothingToChoose() {
+        start(CommunityHomeState())
+        compose.onNodeWithTag("community_start_account").assertDoesNotExist()
+        compose.onNodeWithTag("community_already_member").performClick()
+        compose.onNodeWithTag("community_member_amber").assertDoesNotExist()
+        compose.onNodeWithText(app.getString(R.string.community_account_member_import)).assertIsDisplayed()
+    }
+
+    @Test
+    fun alreadyAMember_offersAmber_andClosesItsDialog() {
+        var connects = 0
+        start(CommunityHomeState(amber = true), StartActions(onConnectWithAmber = { connects++ }))
+        compose.onNodeWithTag("community_already_member").performClick()
+        compose.onNodeWithTag("community_member_amber").assertTextEquals("Mit Amber").performClick()
+        assertEquals(1, connects)
+        compose.onNodeWithTag("community_account_import_field").assertDoesNotExist()
+    }
+
+    /** Amber is on the phone, CruxCoach does not sign with it yet: the way there. */
+    @Test
+    fun alreadyAMember_leadsToConnectingAmber() {
+        var opened = 0
+        start(CommunityHomeState(), StartActions(onSetUpAmber = { opened++ }))
+        compose.onNodeWithTag("community_already_member").performClick()
+        compose.onNodeWithTag("community_member_amber").assertTextEquals("Amber verbinden").performClick()
+        assertEquals(1, opened)
+    }
+
+    /** Amber's account is no member: the line's fix joins with it, after the question. */
+    @Test
+    fun ambersAccountThatIsNoMember_canJoin() {
+        var joins = 0
+        start(
+            CommunityHomeState(enabled = true, amber = true, mode = CommunityAccountMode.APP_IDENTITY, refusedProbe = true, canConnect = true),
+            StartActions(onJoin = { joins++ }),
+        )
+        compose.onNodeWithTag("community_not_member").performScrollTo()
+        compose.onAllNodesWithText("Beitreten").assertCountEquals(2)
+        compose.onAllNodesWithText("Beitreten")[0].performClick()
+        compose.onNodeWithTag("community_join_identity").performClick()
+        assertEquals(1, joins)
+    }
+
+    /** The smallest width and twice the font, with the choice in the bar: both buttons are still there to tap. */
+    @Test
+    @Config(qualifiers = "de-w320dp-h640dp", fontScale = 2.0f)
+    fun theChoice_leavesTheButtonsOnScreen_atTheSmallestWidthAndLargestFont() {
+        start(afterImport.copy(amber = true))
+        for (tag in listOf("community_start_account_OWN", "community_start_account_APP_IDENTITY", "community_join", "community_already_member")) {
+            compose.onNodeWithTag(tag).assertIsDisplayed()
+        }
+        compose.onNodeWithTag("community_key_imported").performScrollTo().assertIsDisplayed()
     }
 }

@@ -182,6 +182,37 @@ class CommunityJoinUiReviewTest(
         before = { compose.onNode(hasContentDescription(t("Beitritt", "Joining"), substring = true)).performClick() },
     ) { CommunityStartScreen(notJoined, StartActions()) }
 
+    /** CruxCoach signs with Amber: the account to join with, above the buttons. */
+    @Test
+    fun startAmber() = shoot("start-amber", waitFor = visible) { CommunityStartScreen(notJoined.copy(amber = true), StartActions()) }
+
+    @Test
+    fun startAmberConfirm() = shoot(
+        "start-amber-confirm",
+        waitFor = t("Mit Amber beitreten?", "Join with Amber?"),
+        before = { compose.onNodeWithTag("community_join").performClick() },
+    ) { CommunityStartScreen(notJoined.copy(amber = true, mode = CommunityAccountMode.APP_IDENTITY), StartActions()) }
+
+    /** Amber's account, asked for as a member: the relay does not know it, or Amber never answered. */
+    @Test
+    fun startAmberLines() = shoot("start-amber-lines", waitFor = t("Kein Mitglied", "Not a member")) {
+        CommunityStartScreen(
+            notJoined.copy(enabled = true, amber = true, mode = CommunityAccountMode.APP_IDENTITY, refusedProbe = true, problem = JoinProblem.SIGN_NO_ANSWER),
+            StartActions(),
+        )
+    }
+
+    /** "Already a member?" with Amber above the key field; at 320 dp only, as [importPassword]. */
+    @Test
+    fun memberAmber() {
+        Assume.assumeTrue(width == 320)
+        shoot(
+            "member-amber",
+            waitFor = t("Mit Amber", "With Amber"),
+            before = { compose.onNodeWithTag("community_already_member").performClick() },
+        ) { CommunityStartScreen(notJoined.copy(amber = true), StartActions()) }
+    }
+
     /** "Join" is fetching the invite and the rules. */
     @Test
     fun startBusy() = shoot("start-busy", waitFor = visible) { CommunityStartScreen(notJoined.copy(enabled = true, busy = true), StartActions()) }

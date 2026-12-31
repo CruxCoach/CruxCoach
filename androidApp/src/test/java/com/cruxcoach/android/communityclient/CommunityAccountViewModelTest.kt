@@ -106,6 +106,11 @@ class CommunityAccountViewModelTest {
         advanceUntilIdle()
         assertEquals(LeaveProblem.SIGN_REFUSED, vm.state.value.leaveProblem)
 
+        port.member.leaveError = com.cruxcoach.communityclient.SignerNoAnswerException()
+        vm.leave()
+        advanceUntilIdle()
+        assertEquals(LeaveProblem.SIGN_NO_ANSWER, vm.state.value.leaveProblem)
+
         port.member.leaveError = null
         port.member.leaveOutcome = LeaveOutcome.RATE_LIMITED
         vm.leave()

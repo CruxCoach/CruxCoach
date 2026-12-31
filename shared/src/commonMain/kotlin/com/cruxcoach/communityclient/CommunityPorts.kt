@@ -10,9 +10,24 @@ interface CommunitySigner {
     /** Hex public key of the signing identity. */
     val pubkey: String
 
-    /** Signs [event]; throws if the user or the external signer refuses. */
+    /**
+     * Signs [event]; throws if the user or the external signer refuses: [SignerDeclinedException]
+     * where that was the user's answer (or none came), anything else where asking again may work.
+     */
     suspend fun sign(event: UnsignedEvent): CommunityEvent
 }
+
+/**
+ * An external signer (Amber) asked the user and got no signature. Asking again on its own would
+ * only bring the signer up again, so the next try is the user's.
+ */
+sealed class SignerDeclinedException(message: String) : Exception(message)
+
+/** The user refused, now or for good. */
+class SignerRefusedException : SignerDeclinedException("refused in the signer")
+
+/** The signer was left without an answer, or none came in time. */
+class SignerNoAnswerException : SignerDeclinedException("no answer from the signer")
 
 /** Checks an event's id and signature. */
 fun interface EventVerifier {

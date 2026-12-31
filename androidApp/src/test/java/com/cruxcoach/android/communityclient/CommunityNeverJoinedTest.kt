@@ -95,6 +95,7 @@ class CommunityNeverJoinedTest {
         assertEquals(true, neverUsed()?.enabled)
         // With Amber the own key would be a random one, no member anywhere yet.
         assertEquals(false, neverUsed(amber = true)?.canConnect)
+        assertEquals(listOf(true, false), listOf(neverUsed(amber = true)?.amber, neverUsed()?.amber), "the start screen offers Amber's account")
         prefs.edit().putString(PrefsAccountModeStore.KEY_MODE, CommunityAccountMode.OWN.name).commit()
         assertNotNull(neverUsed(), "the own account chosen, none made yet")
     }

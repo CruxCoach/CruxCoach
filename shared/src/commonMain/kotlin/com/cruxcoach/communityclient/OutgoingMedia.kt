@@ -65,8 +65,11 @@ interface MediaUploader {
  */
 class MediaUploadException(val reason: String) : Exception(reason)
 
-/** The upload token was not signed (refused in Amber, or the key is gone): shown like a refused signature. */
-class UploadSignException : Exception("upload token not signed")
+/**
+ * The upload token was not signed (refused in Amber, or the key is gone): shown like a refused
+ * signature, or with [noAnswer] like one Amber never answered.
+ */
+class UploadSignException(val noAnswer: Boolean = false) : Exception("upload token not signed")
 
 /**
  * A Blossom upload token for one file (kind:24242, `t=upload`): `x` binds it to the file's hash,

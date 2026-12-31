@@ -5,6 +5,7 @@ import com.cruxcoach.communityclient.RoomListItem
 import com.cruxcoach.communityclient.RoomUnread
 import com.cruxcoach.communityclient.RoomsState
 import com.cruxcoach.communityclient.SessionState
+import com.cruxcoach.communityclient.SignerProblem
 import java.text.Collator
 import java.util.Locale
 
@@ -12,7 +13,7 @@ import java.util.Locale
 enum class RoomFilter { ALL, UNREAD }
 
 /** A connection problem, shown as a chip above the list; none while connected. */
-enum class ConnectionProblem { CONNECTING, OFFLINE }
+enum class ConnectionProblem { CONNECTING, OFFLINE, SIGN_REFUSED, SIGN_NO_ANSWER }
 
 /** What the user did to a room from the list: join, leave, or hide a DM. */
 enum class RoomAction { JOIN, LEAVE, HIDE }
@@ -212,7 +213,11 @@ private fun RoomListItem.toRow(unread: RoomUnread?, prefs: RoomPrefs, look: DmLo
 /** The chip above the list: none while connected (or when the key is no member, which has its own pane). */
 internal fun connectionProblem(session: SessionState): ConnectionProblem? = when (session) {
     SessionState.Ready, is SessionState.NotMember -> null
-    is SessionState.Offline -> ConnectionProblem.OFFLINE
+    is SessionState.Offline -> when (session.signer) {
+        null -> ConnectionProblem.OFFLINE
+        SignerProblem.REFUSED -> ConnectionProblem.SIGN_REFUSED
+        SignerProblem.NO_ANSWER -> ConnectionProblem.SIGN_NO_ANSWER
+    }
     SessionState.Idle, SessionState.Connecting, SessionState.Authenticating -> ConnectionProblem.CONNECTING
 }
 

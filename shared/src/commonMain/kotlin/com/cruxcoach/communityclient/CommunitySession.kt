@@ -40,10 +40,14 @@ sealed interface SessionState {
 
     /**
      * Lost or failed; at most [retryInSeconds] until the next attempt, null if none is planned:
-     * stopped, or the phone has no network ([PhoneNetwork.None]) and the session waits for one.
+     * stopped, the phone has no network ([PhoneNetwork.None]) and the session waits for one, or the
+     * user did not sign the sign-in ([signer]) and [CommunitySession.retryNow] is theirs.
      */
-    data class Offline(val reason: String, val retryInSeconds: Long?) : SessionState
+    data class Offline(val reason: String, val retryInSeconds: Long?, val signer: SignerProblem? = null) : SessionState
 }
+
+/** Why the sign-in was not signed: the user's answer in the external signer, or none. */
+enum class SignerProblem { REFUSED, NO_ANSWER }
 
 /** The phone's network for the app, as Android reports it ([CommunitySession.network]). */
 sealed interface PhoneNetwork {
@@ -78,6 +82,9 @@ data class PublishResult(val event: CommunityEvent, val accepted: Boolean, val m
  */
 const val PUBLISH_NOT_SENT = "offline: not sent"
 
+/** A message's error when the external signer (Amber) never answered: nothing was signed or sent. */
+const val SIGNER_NO_ANSWER = "signer-timeout: no answer"
+
 /**
  * The most filters the Buzz relay takes in one REQ (`MAX_FILTERS_PER_REQ`, protocol.rs at d676c7b).
  * It answers a REQ with more only with a NOTICE, never EOSE or CLOSED, so the request would hang.
@@ -96,6 +103,8 @@ class CommunityException(message: String) : Exception(message)
  *   relay names, a few times. An event is sent again only if that fits in the time its sender
  *   waits; otherwise the sender gets the reason at once, and nothing is sent after it gave up.
  * - Spreads the waits between tries at random, up to a quarter shorter.
+ * - Waits as long as the signer does for the sign-in's signature, and tries nothing on its own once
+ *   the user declined it: each try would bring the external signer up again.
  * - Follows the phone's network while the app reports it ([network]): offline at once without one,
  *   connected again moments after one is back.
  *
@@ -140,7 +149,7 @@ class CommunitySession(
         data class Text(val gen: Int, val text: String) : Msg
         data class Lost(val gen: Int, val reason: String) : Msg
         data class AuthSigned(val gen: Int, val event: CommunityEvent) : Msg
-        data class AuthSignFailed(val gen: Int, val reason: String) : Msg
+        data class AuthSignFailed(val gen: Int, val reason: String, val signer: SignerProblem?) : Msg
         data class AuthTimeout(val gen: Int) : Msg
         data class Retry(val gen: Int) : Msg
         data object RetryNow : Msg
@@ -174,6 +183,9 @@ class CommunitySession(
     private val eventRetries = HashMap<String, Int>()
     private val subRetries = HashMap<String, Int>()
     private var timerJob: Job? = null
+
+    /** The user declined the sign-in's signature: only they start the next try ([retryNow], [start]). */
+    private var declined = false
 
     // What Android reported last, the network the socket was opened on (null: not known then), the
     // try a network brought on, waiting for its moment, and when the last one began.
@@ -306,6 +318,7 @@ class CommunitySession(
         when (msg) {
             Msg.Start -> if (!running) {
                 running = true
+                declined = false
                 attempt = 0
                 connect()
             }
@@ -317,23 +330,25 @@ class CommunitySession(
             }
             is Msg.Opened -> if (msg.gen == generation) {
                 _state.value = SessionState.Authenticating
-                val gen = generation
-                timerJob?.cancel()
-                timerJob = scope.launch {
-                    delay(authChallengeTimeoutMs)
-                    inbox.trySend(Msg.AuthTimeout(gen))
-                }
+                expectAuthWithin(authChallengeTimeoutMs)
             }
             is Msg.Text -> if (msg.gen == generation) onFrame(msg.text)
             is Msg.Lost -> if (msg.gen == generation) onLost(msg.reason)
             is Msg.AuthSigned -> if (msg.gen == generation && _state.value == SessionState.Authenticating) {
                 authEventId = msg.event.id
+                // From here on the relay is asked, not the user.
+                expectAuthWithin(authChallengeTimeoutMs)
                 socket?.send(ClientFrames.auth(msg.event))
             }
             is Msg.AuthSignFailed -> if (msg.gen == generation && _state.value == SessionState.Authenticating) {
                 // Close this socket for good, so its later close is not counted as a second loss.
                 disconnect(msg.reason)
-                scheduleRetry(msg.reason)
+                if (msg.signer == null) {
+                    scheduleRetry(msg.reason)
+                } else {
+                    declined = true
+                    _state.value = SessionState.Offline(msg.reason, null, msg.signer)
+                }
             }
             is Msg.AuthTimeout -> if (msg.gen == generation && _state.value == SessionState.Authenticating) {
                 disconnect("no authentication from the relay")
@@ -344,6 +359,7 @@ class CommunitySession(
             Msg.RetryNow -> if (running && _state.value is SessionState.Offline) {
                 timerJob?.cancel()
                 attempt = 0
+                declined = false
                 connect()
             }
             is Msg.Network -> onNetwork(msg.now)
@@ -401,6 +417,16 @@ class CommunitySession(
         }
     }
 
+    /** The sign-in must get its next step within [ms], else the connection is tried anew. */
+    private fun expectAuthWithin(ms: Long) {
+        val gen = generation
+        timerJob?.cancel()
+        timerJob = scope.launch {
+            delay(ms)
+            inbox.trySend(Msg.AuthTimeout(gen))
+        }
+    }
+
     private fun disconnect(reason: String) {
         generation++
         timerJob?.cancel()
@@ -440,7 +466,7 @@ class CommunitySession(
     private fun onNetwork(now: PhoneNetwork) {
         val before = network
         network = now
-        if (!running || _state.value is SessionState.NotMember) return
+        if (!running || declined || _state.value is SessionState.NotMember) return
         when (now) {
             PhoneNetwork.None -> {
                 // The socket cannot reach the relay now, and no try can: offline at once, until a network is back.
@@ -512,10 +538,14 @@ class CommunitySession(
                 if (_state.value != SessionState.Authenticating && _state.value != SessionState.Ready) return
                 val gen = generation
                 val template = CommunityEventTemplates.auth(endpoint.relayUrl, frame.challenge, clock.nowSeconds())
+                // The user may have to approve it in Amber: the relay's time to answer starts after that.
+                expectAuthWithin(maxOf(authChallengeTimeoutMs, SIGNER_WAIT_MS))
                 scope.launch {
-                    val signed = runCatching { signer.sign(template) }.getOrNull()
-                    if (signed != null) inbox.trySend(Msg.AuthSigned(gen, signed))
-                    else inbox.trySend(Msg.AuthSignFailed(gen, "signing the sign-in was refused"))
+                    val answer = runCatching { signer.sign(template) }.fold(
+                        onSuccess = { Msg.AuthSigned(gen, it) },
+                        onFailure = { Msg.AuthSignFailed(gen, "the sign-in was not signed", signerProblemOf(it)) },
+                    )
+                    inbox.trySend(answer)
                 }
             }
             is RelayFrame.Ok -> {
@@ -634,3 +664,12 @@ internal const val NETWORK_SPREAD_MS = 750L
 
 /** A network that comes and goes brings on at most one try in this time. */
 internal const val NETWORK_TRY_GAP_MS = 5_000L
+
+/** Longer than any signer waits for its user (the app gives Amber two minutes), so the signer's own answer comes first. */
+internal const val SIGNER_WAIT_MS = 130_000L
+
+private fun signerProblemOf(e: Throwable): SignerProblem? = when (e) {
+    is SignerNoAnswerException -> SignerProblem.NO_ANSWER
+    is SignerRefusedException -> SignerProblem.REFUSED
+    else -> null
+}

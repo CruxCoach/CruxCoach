@@ -6,6 +6,7 @@ import com.cruxcoach.android.data.UserPreferences
 import com.cruxcoach.communityclient.CommunityException
 import com.cruxcoach.communityclient.CommunityProfile
 import com.cruxcoach.communityclient.LeaveOutcome
+import com.cruxcoach.communityclient.SignerNoAnswerException
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -22,7 +23,7 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /** Why leaving the community did not happen; the screen shows it as one line with "Retry". */
-enum class LeaveProblem { OFFLINE, RATE_LIMITED, SIGN_REFUSED, REFUSED }
+enum class LeaveProblem { OFFLINE, RATE_LIMITED, SIGN_REFUSED, SIGN_NO_ANSWER, REFUSED }
 
 /** The account screen: nickname, removing the community from the device, leaving it, and "Advanced". */
 data class CommunityAccountState(
@@ -128,6 +129,8 @@ class CommunityAccountViewModel internal constructor(private val port: Community
                     LeaveOutcome.OFFLINE
                 } catch (e: CommunityException) {
                     LeaveOutcome.OFFLINE
+                } catch (e: SignerNoAnswerException) {
+                    LeaveOutcome.SIGN_NO_ANSWER
                 } catch (e: Exception) {
                     // Anything else comes from the signer, e.g. a refusal in Amber.
                     LeaveOutcome.SIGN_REFUSED
@@ -143,6 +146,7 @@ class CommunityAccountViewModel internal constructor(private val port: Community
                 LeaveOutcome.OFFLINE -> fail(LeaveProblem.OFFLINE)
                 LeaveOutcome.RATE_LIMITED -> fail(LeaveProblem.RATE_LIMITED)
                 LeaveOutcome.SIGN_REFUSED -> fail(LeaveProblem.SIGN_REFUSED)
+                LeaveOutcome.SIGN_NO_ANSWER -> fail(LeaveProblem.SIGN_NO_ANSWER)
                 LeaveOutcome.REFUSED -> fail(LeaveProblem.REFUSED)
             }
         }

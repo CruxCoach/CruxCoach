@@ -11,6 +11,8 @@ import com.cruxcoach.communityclient.CommunityException
 import com.cruxcoach.communityclient.CommunityInvite
 import com.cruxcoach.communityclient.JoinRedirect
 import com.cruxcoach.communityclient.SessionState
+import com.cruxcoach.communityclient.SignerNoAnswerException
+import com.cruxcoach.communityclient.SignerProblem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.update
@@ -557,5 +559,139 @@ class CommunityHomeViewModelTest {
         assertEquals(emptyList<String>(), port.calls)
         assertTrue(vm.state.value.joined)
         assertTrue(vm.state.value.notMember)
+    }
+
+    // ── The account in Amber ─────────────────────────────────────────────────
+
+    private val identity = CommunityAccountMode.APP_IDENTITY
+
+    /** Chosen before anything is sent, so the first key the community sees is Amber's; an invite link still counts. */
+    @Test
+    fun theAccountInAmber_isChosenHere_andJoinsInOnePass() = runTest(main) {
+        port.setup.value = CommunitySetup(enabled = false, joined = null, amber = true)
+        port.outsideInvite.value = link("https://community.example/invite/$CODE_A")
+        port.claims += ClaimResult.Joined(alreadyMember = false, host = HOST.host)
+        val vm = viewModel()
+        assertTrue(vm.state.value.choosesAccount)
+        assertEquals(CommunityAccountMode.OWN, vm.state.value.mode, "the own account unless the user says otherwise")
+
+        vm.useAccount(identity)
+        runCurrent()
+        assertEquals(listOf("mode=APP_IDENTITY"), port.calls, "a choice sends nothing")
+        vm.join()
+        advanceUntilIdle()
+        vm.accept(true)
+        advanceUntilIdle()
+        assertEquals(
+            listOf("mode=APP_IDENTITY", "enabled=true", "rules", "accept AA v1 age=true", "claim AA receipt-AA", "joined askName=true"),
+            port.calls,
+        )
+    }
+
+    @Test
+    fun theChoice_goesBack_andNotWhileJoining() = runTest(main) {
+        port.setup.value = CommunitySetup(enabled = true, joined = null, amber = true)
+        val vm = viewModel()
+        vm.useAccount(identity)
+        vm.useAccount(identity)
+        vm.useAccount(CommunityAccountMode.OWN)
+        runCurrent()
+        assertEquals(listOf("mode=APP_IDENTITY", "mode=OWN"), port.calls)
+        assertEquals(CommunityAccountMode.OWN, vm.state.value.mode)
+
+        port.invites += invite(CODE_A)
+        vm.join()
+        vm.useAccount(identity)
+        advanceUntilIdle()
+        vm.useAccount(identity)
+        vm.connectWithAmber()
+        runCurrent()
+        assertNotNull(vm.state.value.rules)
+        assertEquals(CommunityAccountMode.OWN, vm.state.value.mode, "the rules on screen are for the account they were opened with")
+    }
+
+    /** The CruxCoach identity without Amber, chosen on the account page: the way back is here too. */
+    @Test
+    fun withoutAmber_thereIsAChoiceOnlyWithTheIdentityInUse() = runTest(main) {
+        val vm = viewModel()
+        assertFalse(vm.state.value.choosesAccount)
+        port.setup.value = CommunitySetup(enabled = true, joined = null, mode = identity)
+        runCurrent()
+        assertTrue(vm.state.value.choosesAccount)
+    }
+
+    @Test
+    fun alreadyAMemberWithAmber_connects_andARefusalNamesNoMember() = runTest(main) {
+        port.setup.value = CommunitySetup(enabled = false, joined = null, amber = true)
+        port.member.session.value = SessionState.Authenticating
+        val vm = viewModel()
+        vm.connectWithAmber()
+        runCurrent()
+        assertEquals(listOf("mode=APP_IDENTITY", "enabled=true", "connect"), port.calls)
+        assertTrue(vm.state.value.joined)
+        port.member.session.value = SessionState.NotMember("restricted: not a relay member")
+        runCurrent()
+        assertTrue(vm.state.value.notMember)
+        assertFalse(vm.state.value.joined)
+        // Back to the own account: the line was about Amber's.
+        vm.useAccount(CommunityAccountMode.OWN)
+        runCurrent()
+        assertFalse(vm.state.value.notMember)
+    }
+
+    @Test
+    fun aSignInAmberDidNotSign_isBackOnTheStartScreen_andRetryConnectsAgain() = runTest(main) {
+        port.setup.value = CommunitySetup(enabled = true, joined = null, amber = true)
+        port.member.session.value = SessionState.Authenticating
+        val vm = viewModel()
+        vm.connectWithAmber()
+        runCurrent()
+        port.member.session.value = SessionState.Offline("no answer", null, SignerProblem.NO_ANSWER)
+        runCurrent()
+        assertEquals(JoinProblem.SIGN_NO_ANSWER, vm.state.value.problem)
+        assertFalse(vm.state.value.joined, "nothing signs in on its own later")
+
+        port.member.session.value = SessionState.Authenticating
+        vm.retry()
+        runCurrent()
+        assertNull(vm.state.value.problem)
+        port.member.session.value = SessionState.Offline("refused", null, SignerProblem.REFUSED)
+        runCurrent()
+        assertEquals(JoinProblem.SIGN_REFUSED, vm.state.value.problem)
+        assertEquals(listOf("mode=APP_IDENTITY", "connect", "forget", "connect", "forget"), port.calls)
+
+        // "Join" is another way on: its line goes, and its "Retry" joins.
+        port.invites += JoinRedirect.Paused
+        port.invites += JoinRedirect.Paused
+        vm.join()
+        advanceUntilIdle()
+        assertEquals(JoinProblem.PAUSED, vm.state.value.problem)
+        vm.retry()
+        advanceUntilIdle()
+        assertEquals(listOf("fetch", "fetch"), port.calls.takeLast(2))
+    }
+
+    /** A connection that is only offline is no answer of the user: the probe goes on. */
+    @Test
+    fun anOfflineProbe_keepsWaiting() = runTest(main) {
+        port.setup.value = CommunitySetup(enabled = true, joined = null, amber = true)
+        port.member.session.value = SessionState.Offline("network down", 5)
+        val vm = viewModel()
+        vm.connectWithAmber()
+        runCurrent()
+        assertTrue(vm.state.value.joined)
+        assertNull(vm.state.value.problem)
+    }
+
+    @Test
+    fun aSignerThatNeverAnswers_isNamed() = runTest(main) {
+        port.invites += invite(CODE_A)
+        port.claims += SignerNoAnswerException()
+        val vm = viewModel()
+        vm.join()
+        advanceUntilIdle()
+        vm.accept(true)
+        advanceUntilIdle()
+        assertEquals(JoinProblem.SIGN_NO_ANSWER, vm.state.value.rules?.problem)
     }
 }

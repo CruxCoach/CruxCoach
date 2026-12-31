@@ -10,6 +10,8 @@ import com.cruxcoach.communityclient.CommunityInvite
 import com.cruxcoach.communityclient.JoinPolicy
 import com.cruxcoach.communityclient.JoinRedirect
 import com.cruxcoach.communityclient.SessionState
+import com.cruxcoach.communityclient.SignerNoAnswerException
+import com.cruxcoach.communityclient.SignerProblem
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -28,7 +30,7 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /** Why joining stopped; the screen shows each as one line with the button that fixes it. */
-enum class JoinProblem { FULL, PAUSED, OFFLINE, RATE_LIMITED, POLICY_CHANGED, INVALID, SIGN_REFUSED, SERVER }
+enum class JoinProblem { FULL, PAUSED, OFFLINE, RATE_LIMITED, POLICY_CHANGED, INVALID, SIGN_REFUSED, SIGN_NO_ANSWER, SERVER }
 
 /** The rules sheet: the community's policy (null when it has none), the claim running, its problem. */
 data class RulesStep(val policy: JoinPolicy?, val working: Boolean = false, val problem: JoinProblem? = null)
@@ -54,6 +56,8 @@ data class CommunityHomeState(
     val ownIsMember: Boolean = false,
     val earlierKeys: Int = 0,
     val mode: CommunityAccountMode = CommunityAccountMode.OWN,
+    /** CruxCoach signs with Amber: that account can join too. */
+    val amber: Boolean = false,
     /** This device's key may be a member: "Already a member?" connects with it before asking for a Buzz key. */
     val canConnect: Boolean = false,
     val account: AccountEdit = AccountEdit(),
@@ -65,6 +69,9 @@ data class CommunityHomeState(
 ) {
     /** The relay refused this key as no member: the start screen shows again. */
     val notMember: Boolean get() = session is SessionState.NotMember || refusedProbe
+
+    /** There are two accounts to join with. Also with the CruxCoach identity chosen before, so there is a way back. */
+    val choosesAccount: Boolean get() = amber || mode == CommunityAccountMode.APP_IDENTITY
 }
 
 /** "Already a member?" and the export, while their dialogs are open. */
@@ -104,6 +111,8 @@ private data class PassState(
     val waitSeconds: Int = 0,
     val hasInvite: Boolean = false,
     val refusedProbe: Boolean = false,
+    /** [problem] ended "Already a member?", not "Join": "Retry" connects again. */
+    val connecting: Boolean = false,
 )
 
 /**
@@ -151,6 +160,7 @@ class CommunityHomeViewModel internal constructor(private val port: CommunityHom
             ownIsMember = setup.ownIsMember,
             earlierKeys = setup.earlierKeys,
             mode = setup.mode,
+            amber = setup.amber,
             canConnect = setup.canConnect,
             askBackup = setup.backup == CommunityKeyBackup.MISSING,
         )
@@ -165,7 +175,10 @@ class CommunityHomeViewModel internal constructor(private val port: CommunityHom
         SharingStarted.WhileSubscribed(5_000),
         // Start from the stored setup, so a member does not see the start screen flash by.
         port.setup.value.let {
-            CommunityHomeState(enabled = it.enabled, joined = it.enabled && it.joined != null, askBackup = it.backup == CommunityKeyBackup.MISSING)
+            CommunityHomeState(
+                enabled = it.enabled, joined = it.enabled && it.joined != null, askBackup = it.backup == CommunityKeyBackup.MISSING,
+                mode = it.mode, amber = it.amber,
+            )
         },
     )
 
@@ -193,7 +206,8 @@ class CommunityHomeViewModel internal constructor(private val port: CommunityHom
      * earlier key) is a probe. If the relay refuses it, its joined state goes (keys, read state and
      * the identity choice stay), so nothing signs in on its own later; the "not a member" line
      * stays on this screen. A confirmed member that lost its membership keeps the joined state:
-     * that loss shows wherever Community opens.
+     * that loss shows wherever Community opens. A sign-in the user did not sign in Amber ends the
+     * probe the same way, with its own line and "Retry".
      */
     private fun watchProbe() {
         val setup = port.setup.value
@@ -201,17 +215,44 @@ class CommunityHomeViewModel internal constructor(private val port: CommunityHom
         probeJob?.cancel()
         probeJob = viewModelScope.launch {
             val member = port.member() ?: return@launch
-            val answer = member.session.first { it == SessionState.Ready || it is SessionState.NotMember }
+            val answer = member.session.first {
+                it == SessionState.Ready || it is SessionState.NotMember || (it is SessionState.Offline && it.signer != null)
+            }
             if (answer is SessionState.NotMember) {
                 pass.update { it.copy(refusedProbe = true) }
+                port.forgetCommunity()
+            } else if (answer is SessionState.Offline) {
+                val problem = if (answer.signer == SignerProblem.NO_ANSWER) JoinProblem.SIGN_NO_ANSWER else JoinProblem.SIGN_REFUSED
+                pass.update { it.copy(problem = problem, connecting = true) }
                 port.forgetCommunity()
             }
         }
     }
 
-    /** A new try with another key or an invite: the refused probe's line goes. */
+    /** A new try with another key or an invite: the line of the probe before goes. */
     private fun clearRefusedProbe() {
-        pass.update { it.copy(refusedProbe = false) }
+        pass.update { it.copy(refusedProbe = false, problem = it.problem.takeUnless { _ -> it.connecting }, connecting = false) }
+    }
+
+    /**
+     * The account to join with: the own community account, or the CruxCoach identity (Amber's
+     * account when that signs). Only the choice, here on the phone: no key is made and nothing sent.
+     */
+    fun useAccount(mode: CommunityAccountMode) {
+        if (mode == port.setup.value.mode || job?.isActive == true || pass.value.rules != null) return
+        probeJob?.cancel()
+        claimMayHaveLanded = false
+        clearRefusedProbe()
+        forgetImportedKey()
+        pass.update { if (it.waitSeconds > 0) it else it.copy(problem = null) }
+        port.setAccountMode(mode)
+    }
+
+    /** "Already a member?" → "With Amber": the member is Amber's account. */
+    fun connectWithAmber() {
+        if (job?.isActive == true || pass.value.rules != null) return
+        useAccount(CommunityAccountMode.APP_IDENTITY)
+        connectAsMember()
     }
 
     /** An invite link opened from outside: kept for "Join", which then skips fetching one. */
@@ -262,6 +303,7 @@ class CommunityHomeViewModel internal constructor(private val port: CommunityHom
         val current = pass.value
         val problem = current.rules?.problem ?: current.problem
         when {
+            current.connecting -> connectAsMember()
             // A link from outside that does not work: join with the public invite instead.
             problem == JoinProblem.INVALID -> {
                 outsideInvite = null
@@ -406,6 +448,7 @@ class CommunityHomeViewModel internal constructor(private val port: CommunityHom
     private fun problemOf(e: Exception, signing: Boolean): JoinProblem = when (e) {
         is java.io.IOException -> JoinProblem.OFFLINE
         is CommunityException -> JoinProblem.SERVER
+        is SignerNoAnswerException -> JoinProblem.SIGN_NO_ANSWER
         // Anything else while claiming comes from the signer (NIP-98), e.g. a refusal in Amber.
         else -> if (signing) JoinProblem.SIGN_REFUSED else JoinProblem.SERVER
     }

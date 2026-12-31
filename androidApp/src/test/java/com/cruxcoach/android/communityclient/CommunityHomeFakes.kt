@@ -138,6 +138,7 @@ internal class FakeHomePort : CommunityHomePort {
 
     override fun setAccountMode(mode: CommunityAccountMode) {
         calls += "mode=$mode"
+        setup.update { it.copy(mode = mode) }
     }
 
     override fun setHidden(pubkey: String, on: Boolean) {
