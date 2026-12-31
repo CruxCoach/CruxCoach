@@ -16,18 +16,13 @@ import java.io.File
  * scope outlives the test and surfaces as `UncaughtExceptionsBeforeTest` in
  * the next test that runs.
  */
-fun createTestUserPreferences(scope: CoroutineScope): UserPreferences {
+fun createTestUserPreferences(scope: CoroutineScope): UserPreferences =
+    UserPreferences(createTestDataStore(scope), createTestDataStore(scope))
+
+/** An empty, file-based DataStore; two [UserPreferences] sharing the first one are one device with two keys. */
+fun createTestDataStore(scope: CoroutineScope): DataStore<Preferences> {
     val tempFile = File.createTempFile("test_prefs_", ".preferences_pb")
     tempFile.deleteOnExit()
     tempFile.delete()
-    val dataStore: DataStore<Preferences> =
-        PreferenceDataStoreFactory.create(scope = scope) { tempFile }
-
-    val keyTempFile = File.createTempFile("test_key_prefs_", ".preferences_pb")
-    keyTempFile.deleteOnExit()
-    keyTempFile.delete()
-    val keyScopedDataStore: DataStore<Preferences> =
-        PreferenceDataStoreFactory.create(scope = scope) { keyTempFile }
-
-    return UserPreferences(dataStore, keyScopedDataStore)
+    return PreferenceDataStoreFactory.create(scope = scope) { tempFile }
 }

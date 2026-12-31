@@ -490,6 +490,8 @@ object PreferenceKeys {
     val ALLOW_REMOTE_DISCONNECT = booleanPreferencesKey("allow_remote_disconnect")
     val EASTER_ANIMATIONS_UNLOCKED = booleanPreferencesKey("easter_animations_unlocked")
     val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
+    /** Set-up was finished on this device, with whatever key. See [UserPreferences.isAppSetUp]. */
+    val APP_SET_UP = booleanPreferencesKey("app_set_up")
     val DARK_MODE = stringPreferencesKey("dark_mode")
     val SESSION_DISPLAY_NAME = stringPreferencesKey("session_display_name")
     val LAST_CLIMB_UUID = stringPreferencesKey("last_climb_uuid")
@@ -1731,6 +1733,21 @@ class UserPreferences(
 
     suspend fun setOnboardingCompleted(completed: Boolean) {
         keyScoped.edit { it[KeyScopedKeys.ONBOARDING_COMPLETED] = completed }
+        if (completed) noteAppSetUp()
+    }
+
+    /**
+     * Whether set-up was ever finished on this device. [isOnboardingCompleted] is kept per key and
+     * starts over when the user connects Amber or imports a key; what only asks "is the app still
+     * being set up?" must not start over with it.
+     */
+    suspend fun isAppSetUp(): Boolean =
+        dataStore.data.first()[PreferenceKeys.APP_SET_UP] == true || isOnboardingCompleted()
+
+    suspend fun noteAppSetUp() {
+        if (dataStore.data.first()[PreferenceKeys.APP_SET_UP] != true) {
+            dataStore.edit { it[PreferenceKeys.APP_SET_UP] = true }
+        }
     }
 
     val darkMode: Flow<DarkModeSetting> = dataStore.data.map { prefs ->

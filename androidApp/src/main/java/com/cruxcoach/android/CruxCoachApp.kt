@@ -309,7 +309,12 @@ class CruxCoachApp : Application(), Configuration.Provider {
         // A send uses the ACTIVE board's LED map. Switching to another board
         // while connected must release the old wall, or the next climb lights
         // the wrong holds there (the Kilter app does the same since 2.11.3).
-        appScope.launch(Dispatchers.Main) { releaseLinkOnBoardSwitch(boardBleConnection.get(), userPreferences) }
+        appScope.launch(Dispatchers.Main) {
+            // Set up before the flag was kept per device, and the key changed since.
+            val setUpBefore = getSharedPreferences("app_cache", MODE_PRIVATE).getBoolean("has_user_profile", false)
+            if (setUpBefore) userPreferences.noteAppSetUp()
+            releaseLinkOnBoardSwitch(boardBleConnection.get(), userPreferences)
+        }
 
         // Pre-warm board bitmap cache in background — ready before first navigation
         appScope.launch {
