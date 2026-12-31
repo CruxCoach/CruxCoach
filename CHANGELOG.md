@@ -314,6 +314,9 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
 - Shiny Wall: a wall that keeps advertising while connected (so another phone can take it over)
   no longer counts as shared by several apps. Climbs light automatically again when opened or
   swiped, and "Disconnect automatically" works, instead of waiting for the Light button.
+- Choosing another board while connected drops the link to the old wall again after you connected Amber or
+  imported a key. Before, the link stayed, and on another board of the same brand the wrong holds could light.
+  Changing the key soon after set-up no longer starts the set-up again.
 - Quantum: the next climb no longer has to wait until you removed your own previous one by hand, on a
   climb's page and in the playlist player. A conflict the app detects itself no longer claims that the
   board reported it.

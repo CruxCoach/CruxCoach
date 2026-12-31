@@ -51,9 +51,9 @@ class StartViewModel @Inject constructor(
     val keepScreenOn: Flow<Boolean> = userPreferences.keepScreenOn
 
     /**
-     * Reads the onboarding-completed flag from DataStore.
+     * Reads from DataStore whether set-up was finished on this device, also with an earlier key.
      * Prefer the cached SharedPreferences flag on the hot startup path; this
      * suspend call touches disk and should run on Dispatchers.IO.
      */
-    suspend fun isOnboardingCompleted(): Boolean = userPreferences.isOnboardingCompleted()
+    suspend fun isAppSetUp(): Boolean = userPreferences.isAppSetUp()
 }

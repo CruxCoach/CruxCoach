@@ -306,8 +306,8 @@ fun CruxCoachNavHost(
     if (startDestination == null) {
         LaunchedEffect(Unit) {
             val done = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                PerfLogger.trace("isOnboardingCompleted()") {
-                    startViewModel.isOnboardingCompleted()
+                PerfLogger.trace("isAppSetUp()") {
+                    startViewModel.isAppSetUp()
                 }
             }
             if (done) {

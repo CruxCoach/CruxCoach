@@ -98,10 +98,10 @@ internal suspend fun releaseLinkOnBoardSwitch(connection: BoardBleConnection, us
         val connectedBrand = connection.connectedBoardBrand.value
         when {
             up && !linkWasUp ->
-                policy.onLinkUp(board, connectedBrand, userPreferences.isOnboardingCompleted())
+                policy.onLinkUp(board, connectedBrand, userPreferences.isAppSetUp())
             !up && linkWasUp -> policy.onLinkDown()
             up && policy.onSelectionChanged(
-                board, connectedBrand, userPreferences.isOnboardingCompleted(),
+                board, connectedBrand, userPreferences.isAppSetUp(),
                 sizeConfirmedOnBoard = connection.sizeConfirmedOnBoard,
                 setupAcceptedForBoard = connection.setupAcceptedForBoard,
             ) -> {

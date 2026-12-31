@@ -5,6 +5,7 @@ import com.cruxcoach.android.data.UserPreferences
 import com.cruxcoach.android.data.recordOf
 import com.cruxcoach.android.data.setup
 import com.cruxcoach.android.data.toRemembered
+import com.cruxcoach.android.fakes.createTestDataStore
 import com.cruxcoach.android.fakes.createTestUserPreferences
 import com.cruxcoach.domain.board.BoardBrand
 import io.mockk.every
@@ -69,6 +70,10 @@ class ReleaseLinkOnBoardSwitchTest {
     private suspend fun TestScope.app(): UserPreferences {
         val preferences = createTestUserPreferences(backgroundScope)
         preferences.setOnboardingCompleted(true)
+        return start(preferences)
+    }
+
+    private suspend fun TestScope.start(preferences: UserPreferences): UserPreferences {
         preferences.applyBoardSetup(mirror)
         BoardSetupRecorder(connection, preferences, backgroundScope).install()
         backgroundScope.launch { releaseLinkOnBoardSwitch(connection, preferences) }
@@ -130,5 +135,29 @@ class ReleaseLinkOnBoardSwitchTest {
         assertEquals(1, releases)
         assertEquals(false, preferences.rememberedBoards.first().recordOf(mirrorWall)?.setupChanged)
         assertEquals(mirror, preferences.setupOf(mirrorWall))
+    }
+
+    @Test
+    fun `the link is released also after the key was changed`() = runTest {
+        val device = createTestDataStore(backgroundScope)
+        UserPreferences(device, createTestDataStore(backgroundScope)).setOnboardingCompleted(true)
+        // Connecting Amber or importing a key starts the app again with that key's own store.
+        val preferences = start(UserPreferences(device, createTestDataStore(backgroundScope)))
+        assertEquals(false, preferences.isOnboardingCompleted())
+        assertEquals(true, preferences.isAppSetUp())
+
+        connect(preferences, mirrorWall)
+        preferences.applyBoardSetup(spray)
+        settle()
+        assertEquals(1, releases)
+    }
+
+    @Test
+    fun `during set-up the link stays while the board is chosen`() = runTest {
+        val preferences = start(createTestUserPreferences(backgroundScope))
+        connect(preferences, mirrorWall)
+        preferences.applyBoardSetup(spray)
+        settle()
+        assertEquals(0, releases)
     }
 }
