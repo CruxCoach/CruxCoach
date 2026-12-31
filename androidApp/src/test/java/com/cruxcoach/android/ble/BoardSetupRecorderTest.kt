@@ -10,6 +10,7 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -51,7 +52,7 @@ class BoardSetupRecorderTest {
         preferences.applyBoardSetup(mirror)
         BoardSetupRecorder(connection, preferences, backgroundScope).apply { install(); install() }
         connect(preferences)
-        assertEquals(mirror, preferences.stored())
+        assertNull(preferences.stored())
 
         link.value = ConnectionState.SENDING
         descriptor.value = wall.copy(advertisesWhileConnected = true)
@@ -68,6 +69,7 @@ class BoardSetupRecorderTest {
         val preferences = createTestUserPreferences(backgroundScope)
         preferences.applyBoardSetup(mirror)
         preferences.setRememberedBoardController(wall.toRemembered())
+        preferences.setRememberedBoardSetup(wall.toRemembered(), mirror)
         preferences.applyBoardSetup(spray)
         BoardSetupRecorder(connection, preferences, backgroundScope).install()
         connect(preferences)
@@ -80,6 +82,7 @@ class BoardSetupRecorderTest {
         preferences.applyBoardSetup(mirror)
         BoardSetupRecorder(connection, preferences, backgroundScope).install()
         connect(preferences)
+        preferences.setRememberedBoardSetup(wall.toRemembered(), mirror)
 
         // As the Kilter pickers write it: layout and size first, the brand last.
         preferences.setBoardLayoutId(1)
@@ -101,6 +104,7 @@ class BoardSetupRecorderTest {
         val preferences = createTestUserPreferences(backgroundScope)
         preferences.applyBoardSetup(mirror)
         preferences.setRememberedBoardController(wall.toRemembered())
+        preferences.setRememberedBoardSetup(wall.toRemembered(), mirror)
         BoardSetupRecorder(connection, preferences, backgroundScope).install()
         connect(preferences, wall.copy(isCruxRelay = true))
         preferences.applyBoardSetup(spray)

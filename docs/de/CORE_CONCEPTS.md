@@ -19,10 +19,16 @@ bestimmt, welchen Controller das Handy tatsächlich ansteuern kann.
 
 Die App merkt sich die **einzelnen Boards**, mit denen sie verbunden war, bis zu
 zehn je Board-Familie. Viele Controller einer Familie melden sich mit demselben
-Bluetooth-Namen. Darum kann jedes gemerkte Board einen eigenen Namen tragen
-(Stift im Verbindungsblatt) und behält Layout und Größe, die zuletzt daran
-benutzt wurden. Ist beim Verbinden etwas anderes eingestellt, fragt das Blatt;
-von selbst stellt sich nichts um. Wer das Layout bei bestehender Verbindung
+Bluetooth-Namen. Darum kann jedes gemerkte Board einen eigenen Namen und eine
+eigene Art, also Layout und Größe, tragen (Stift im Verbindungsblatt). Woher die
+App die Art kennt, in dieser Reihenfolge: aus der eigenen Wahl für dieses Board,
+aus Kilters Hallenliste über die Seriennummer, aus der Variante im
+Bluetooth-Namen einer Shiny Wall. Ein Quantum-Controller meldet sein Modell nach
+dem Verbinden; das zählt vor allem anderen und wird gemerkt. Nur ein Belay Board
+ist schon vorher am Namen erkennbar. Was in der App gerade eingestellt ist, sagt
+nichts über ein Board; ist nichts davon bekannt, zeigt die Liste nur die Marke.
+Ist etwas anderes eingestellt als bekannt, markiert die Liste das Board, das
+Blatt fragt und eine Leiste warnt; von selbst stellt sich nichts um. Wer das Layout bei bestehender Verbindung
 ändert, trennt wie bisher die Verbindung; verbindet sich danach dasselbe Board,
 gilt die Änderung für dieses Board. Den eigenen Namen zeigt nur dieses Handy:
 Board-Erkennung, Board-Teilen und Warteschlange benutzen weiter den

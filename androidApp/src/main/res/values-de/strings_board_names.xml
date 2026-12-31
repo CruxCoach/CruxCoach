@@ -1,12 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="board_name_title">Name des Boards</string>
-    <string name="board_name_edit_cd">%1$s umbenennen</string>
-    <string name="board_name_edit_or_forget_cd">%1$s umbenennen oder vergessen</string>
+    <string name="board_name_title">Board bearbeiten</string>
+    <string name="board_name_label">Name</string>
+    <string name="board_kind_label">Art</string>
+    <string name="board_name_edit_cd">%1$s bearbeiten</string>
     <string name="board_name_clear_cd">Namen leeren</string>
     <string name="board_name_forget">Board vergessen</string>
     <string name="board_name_remembered">Gemerkte Boards</string>
-    <string name="board_setup_here">Zuletzt an diesem Board</string>
+    <string name="board_setup_chosen">Für dieses Board gewählt</string>
+    <string name="board_setup_reported">Laut Board</string>
     <string name="board_setup_listed">Laut Kilter-Liste</string>
     <string name="board_setup_active">In der App eingestellt</string>
     <string name="board_setup_switch">Umstellen</string>

@@ -251,13 +251,19 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
 - Give a board your own name: the pencil in the connection sheet. That helps when two boards show the same
   Bluetooth name, such as a Tension Mirror and a Tension Spray. The name stays on this phone; other phones
   and other apps see the Bluetooth name.
-- The app remembers up to ten boards per manufacturer instead of one, each with the layout and size you last
-  used on it. If a board connects while the app is set to something else, the sheet asks "Switch" or "Keep"
-  and changes nothing until you tap. A board you no longer need can be forgotten.
+- The app remembers up to ten boards per manufacturer instead of one. With the same pencil you can choose
+  what type a board is, for example a Tension Board 2 Mirror. If a board of another type connects than the
+  app is set to, the sheet asks "Switch" or "Keep" and changes nothing until you tap. The app never stores
+  its own setting as the type of a board. A board you no longer need can be forgotten.
 - Several Kilter boards in one gym: the list calls each board by its layout and size instead of a number.
   They come from Kilter's gym list, found by serial number. This works only for boards whose gym has
   entered the number, about three quarters of the walls in that list; a board the app cannot place says
   "Type unknown". Not yet tried on a real board.
+- Shiny Wall and Quantum boards show their type in the list too. Shiny Wall names the variant in its
+  Bluetooth name. A Quantum Belay Board is known by its name, the other Quantum models once they were
+  connected, because only then does the board say which one it is. Tension, MoonBoard, Grasshopper, Decoy
+  and So iLL boards say nothing about their type, so the list shows only the brand until you choose one.
+  Not yet tried on a real board.
 - A warning when the app is set to another board than the one you use: the list marks the boards that
   differ from your setting, the connection sheet warns, and a bar stays above the climb list, on the climb
   page and in the playlist player for as long as the wrong board is connected. Starting a playlist no longer
@@ -307,8 +313,6 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
   The codes now match what Shiny Wall's own app sends, checked hold by hold against it.
 - Shiny Wall: the board picture uses Shiny Wall's own colours (start red, hand cyan, foot magenta,
   top yellow) instead of CruxCoach's, where red meant foot and green meant top.
-- Shiny Wall: the variant question after connecting no longer adds that an unknown model, layout or
-  size still needs choosing; the variant the controller's name suggests is already preselected.
 - Shiny Wall editor: a climb may have up to four start holds, because Shiny Wall routes mark start
   feet as starts too (other boards keep two).
 - Shiny Wall: a wall that keeps advertising while connected (so another phone can take it over)
@@ -569,8 +573,8 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
   standard routes (no drafts, no personal data) and is downloaded only once you
   choose a Shiny Wall; offline sharing passes it on to phones with this version (older
   versions never receive it, so they cannot mix it up). If a wall's Bluetooth name
-  suggests another variant, CruxCoach asks once per wall and remembers the
-  answer. The wall shows each hold as a photo, laid out the way the Shiny Wall
+  suggests another variant, CruxCoach warns like for any other board and
+  remembers per wall if you keep yours. The wall shows each hold as a photo, laid out the way the Shiny Wall
   app draws it, instead of dots: on problem pages, in the editor and in the
   board picker.
 - Shiny Wall account (Settings → Board accounts & imports): sign in with your Shiny Wall email

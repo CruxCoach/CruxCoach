@@ -70,7 +70,6 @@ import com.cruxcoach.android.ui.theme.*
 import com.cruxcoach.android.ui.settings.BoardPickerDialog
 import com.cruxcoach.android.ui.settings.boardSetupLabel
 import com.cruxcoach.android.ui.settings.connectedBoardConfigurationMismatch
-import com.cruxcoach.android.ui.settings.isShinyWallVariantSuggestion
 import com.cruxcoach.android.ui.settings.shinyWallVariantHint
 import com.cruxcoach.android.ui.settings.withRememberedSetup
 
@@ -128,9 +127,7 @@ fun BleConnectionSheet(
         activeBrand = state.activeBoardBrand,
         connectedBrand = state.connectedBoardBrand,
         connectedQuantumModel = state.connectedQuantumModel,
-        activeLayoutId = state.activeLayoutId,
         connectedShinyVariantHint = shinyWallVariantHint(state.connectedBoardBrand, state.connectedBoardName),
-        shinyVariantSuggestionAnswered = state.connectedBoardName in state.shinyVariantHintAnswered,
     )?.withRememberedSetup(state.connectedBoard?.let(state::setupOf))
     val setupMismatch = state.setupMismatch?.takeIf {
         warnAboutSetup && !neutralDiscovery && connectionMismatch == null && boardSetupLabel(it.setup) != null
@@ -376,15 +373,10 @@ fun BleConnectionSheet(
             prefill = connectionMismatch.prefill,
             mismatch = connectionMismatch,
             onSelected = {
-                if (connectionMismatch.isShinyWallVariantSuggestion) viewModel.answerShinyVariantSuggestion()
                 onDismiss()
                 onBoardMismatchExit()
             },
             onDismiss = {
-                if (connectionMismatch.isShinyWallVariantSuggestion) {
-                    viewModel.answerShinyVariantSuggestion()
-                    viewModel.keepActiveSetup()
-                }
                 viewModel.dismissConnectionMismatchPrompt()
                 onDismiss()
                 onBoardMismatchExit()
@@ -395,13 +387,13 @@ fun BleConnectionSheet(
     editedBoard?.let { board ->
         BoardNameDialog(
             board = board,
-            onSave = { viewModel.renameBoard(board, it) },
+            setup = state.setupOf(board),
+            onSave = { name, setup -> viewModel.editBoard(board, name, setup) },
             // Forgetting the board on the link would only last until the next connect.
             onForget = if (state.connectedBoard?.let { board.isBoard(it.boardBrand, it.serial, it.address) } == true) null else {
                 { viewModel.forgetBoard(board) }
             },
             onDismiss = { editedBoard = null },
-            nameless = boardRowText(board.copy(customName = null), state.setupOf(board)).title,
         )
     }
 
@@ -453,7 +445,7 @@ fun BleConnectionSheet(
                         state.activeSetup?.let { active ->
                             RememberedSetupCard(
                                 here = setupMismatch.setup,
-                                listed = setupMismatch.listed,
+                                source = setupMismatch.source,
                                 active = active,
                                 onSwitch = if (!offerRememberedSetup || state.setupToOffer == null) null else {
                                     {
@@ -462,7 +454,8 @@ fun BleConnectionSheet(
                                         onBoardMismatchExit()
                                     }
                                 },
-                                onKeep = viewModel::keepActiveSetup,
+                                // A Quantum board knows its own model: nothing to insist on.
+                                onKeep = if (setupMismatch.setup.brand == BoardBrand.QUANTUM) null else viewModel::keepActiveSetup,
                                 onClose = onDismiss,
                             )
                         }
@@ -932,7 +925,7 @@ internal fun ConnectedContent(
                 )
             }
         }
-        if (onEditName != null) EditBoardNameButton(boardName, canForget = false, onClick = onEditName)
+        if (onEditName != null) EditBoardNameButton(boardName, onClick = onEditName)
     }
 
     if (isSending) {
@@ -1419,7 +1412,7 @@ private fun BoardItem(
             }
             Spacer(modifier = Modifier.width(8.dp))
             SignalBars(board.rssi)
-            if (onEdit != null) EditBoardNameButton(text.title, canForget = true, onClick = onEdit)
+            if (onEdit != null) EditBoardNameButton(text.title, onClick = onEdit)
         }
     }
 }

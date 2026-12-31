@@ -50,7 +50,7 @@ class UserPreferencesRememberedBoardsTest {
         assertEquals(true, taken.getValue(BoardBrand.TENSION).advertisesWhileConnected)
         assertNull(taken.getValue(BoardBrand.TENSION).customName)
 
-        preferences.renameRememberedBoard(taken.getValue(BoardBrand.TENSION), "Mirror")
+        preferences.editRememberedBoard(taken.getValue(BoardBrand.TENSION), "Mirror")
         val after = preferences.rememberedBoardControllers.first()
         assertEquals("Mirror", after.getValue(BoardBrand.TENSION).customName)
         assertEquals("Kilter Board", after.getValue(BoardBrand.KILTER).displayName)
@@ -74,7 +74,7 @@ class UserPreferencesRememberedBoardsTest {
         val store = store(backgroundScope)
         UserPreferences(store, store(backgroundScope)).apply {
             setRememberedBoardController(board("AA:01"))
-            renameRememberedBoard(board("AA:01"), "Mirror")
+            editRememberedBoard(board("AA:01"), "Mirror")
         }
         val restarted = UserPreferences(store, store(backgroundScope))
         restarted.setRememberedBoardController(board("AA:02"))
@@ -83,20 +83,21 @@ class UserPreferencesRememberedBoardsTest {
     }
 
     @Test
-    fun `a new board gets the active layout, a known one keeps its own`() = runTest {
+    fun `what the app is set to is not stored for a board, what the climber chose for it stays`() = runTest {
         val preferences = UserPreferences(store(backgroundScope), store(backgroundScope))
-        // Nobody chose a board yet: the default is not a choice for this wall.
-        preferences.setRememberedBoardController(board("KK:01", BoardBrand.KILTER, "Kilter Board"))
+        val mirror = BoardSetup(BoardBrand.TENSION, 10, 6)
+        preferences.applyBoardSetup(mirror)
+        preferences.setRememberedBoardController(board("AA:01"))
         assertNull(preferences.rememberedBoards.first().single().setup)
 
-        preferences.setBoardSelection("tension", 10, 6)
-        preferences.setRememberedBoardController(board("AA:01"))
-        preferences.setBoardSelection("tension", 11, 7)
+        preferences.editRememberedBoard(board("AA:01"), "Cave", mirror)
+        preferences.applyBoardSetup(BoardSetup(BoardBrand.TENSION, 11, 7))
         preferences.setRememberedBoardController(board("AA:02"))
         preferences.setRememberedBoardController(board("AA:01"))
         val byAddress = preferences.rememberedBoards.first().associateBy { it.address }
-        assertEquals(BoardSetup(BoardBrand.TENSION, 10, 6), byAddress.getValue("AA:01").setup)
-        assertEquals(BoardSetup(BoardBrand.TENSION, 11, 7), byAddress.getValue("AA:02").setup)
+        assertEquals(mirror, byAddress.getValue("AA:01").setup)
+        assertEquals("Cave", byAddress.getValue("AA:01").customName)
+        assertNull(byAddress.getValue("AA:02").setup)
     }
 
     @Test

@@ -29,13 +29,14 @@ class BoardSetupLabelTest {
         )
         assertNotEquals(boardSetupLabel(BoardSetup(BoardBrand.KILTER, 1, 10)), boardSetupLabel(BoardSetup(BoardBrand.KILTER, 8, 17)))
         assertNotNull(boardSetupLabel(BoardSetup(BoardBrand.SOILL, 1, 1)))
+        assertEquals("Quantum Board · XL", boardSetupLabel(BoardSetup(BoardBrand.QUANTUM, 9101, 9201)))
     }
 
     @Test
-    fun `an unknown layout and a Quantum model have no label`() {
+    fun `an unknown layout has no label`() {
         assertNull(boardSetupLabel(BoardSetup(BoardBrand.TENSION, 99, 6)))
         assertNull(boardSetupLabel(BoardSetup(BoardBrand.KILTER, 99, 10)))
-        assertNull(boardSetupLabel(BoardSetup(BoardBrand.QUANTUM, 9101, 9201)))
+        assertNull(boardSetupLabel(BoardSetup(BoardBrand.QUANTUM, 9199, 9201)))
     }
 
     @Test
@@ -48,16 +49,5 @@ class BoardSetupLabelTest {
         // Nothing remembered, or something from another family: the usual landing choice.
         assertSame(mismatch, mismatch.withRememberedSetup(null))
         assertSame(mismatch, mismatch.withRememberedSetup(BoardSetup(BoardBrand.KILTER, 1, 10)))
-    }
-
-    @Test
-    fun `a Shiny Wall name still raises its own variant suggestion`() {
-        val suggestion = assertNotNull(connectedBoardConfigurationMismatch(
-            activeBrand = BoardBrand.SHINYWALL,
-            connectedBrand = BoardBrand.SHINYWALL,
-            activeLayoutId = ShinyWallVariant.ST1.layoutId,
-            connectedShinyVariantHint = ShinyWallVariant.ST4,
-        ))
-        assertSame(suggestion, suggestion.withRememberedSetup(BoardSetup(BoardBrand.SHINYWALL, ShinyWallVariant.ST1.layoutId.toInt(), null)))
     }
 }

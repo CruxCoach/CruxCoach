@@ -11,6 +11,7 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -108,12 +109,13 @@ class ReleaseLinkOnBoardSwitchTest {
     fun `a layout changed to walk to the other board leaves the first one alone`() = runTest {
         val preferences = app()
         connect(preferences, mirrorWall)
+        preferences.setRememberedBoardSetup(mirrorWall.toRemembered(), mirror)
         preferences.applyBoardSetup(spray)
         settle()
         assertEquals(1, releases)
 
         connect(preferences, sprayWall)
-        assertEquals(spray, preferences.setupOf(sprayWall))
+        assertNull(preferences.setupOf(sprayWall))
         assertEquals(mirror, preferences.setupOf(mirrorWall))
         drop()
         settle()
@@ -125,6 +127,7 @@ class ReleaseLinkOnBoardSwitchTest {
     fun `switching to another family says nothing about the board that was connected`() = runTest {
         val preferences = app()
         connect(preferences, mirrorWall)
+        preferences.setRememberedBoardSetup(mirrorWall.toRemembered(), mirror)
         preferences.applyBoardSetup(BoardSetup(BoardBrand.KILTER, 1, 10))
         settle()
         assertEquals(1, releases)
