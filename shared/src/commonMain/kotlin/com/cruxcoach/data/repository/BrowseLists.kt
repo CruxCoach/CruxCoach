@@ -183,7 +183,11 @@ internal class BrowseLists(private val driver: SqlDriver) {
                     else -> append(" AND (${range.replace("cs.", "+cs.")} OR +cs.difficulty_average IS NULL)")
                 }
             }
-            if (scope.minAscensionists > 0) append(" AND cs.ascensionist_count >= ${scope.minAscensionists}")
+            if (scope.minAscensionists > 0) {
+                // The plus, in a search of all grades: SQLite would take an index for the sends that lacks the quality.
+                val sends = if (scope.grades == null) "+cs.ascensionist_count" else "cs.ascensionist_count"
+                append(" AND $sends >= ${scope.minAscensionists}")
+            }
             if (scope.benchmarkOnly) append(" AND cs.benchmark_difficulty > 0")
         }
 
