@@ -11,6 +11,7 @@ import com.cruxcoach.data.repository.BoardSize
 import com.cruxcoach.data.repository.ClimbFrameRow
 import com.cruxcoach.data.repository.ClimbSortField
 import com.cruxcoach.data.repository.ClimbTypeFilter
+import com.cruxcoach.data.repository.GradeRange
 import com.cruxcoach.data.repository.LedGridPoint
 import com.cruxcoach.data.repository.SortDirection
 import com.cruxcoach.domain.board.MoonBoardVariant
@@ -62,14 +63,19 @@ class FakeBoardRepository : BoardRepository {
 
     // -- BoardClimbQueries --
 
+    private fun ClimbWithStats.isSearched(query: String, grades: GradeRange?, minAscensionists: Int): Boolean =
+        (name.contains(query, ignoreCase = true) || setterUsername?.contains(query, ignoreCase = true) == true) &&
+            (ascensionistCount ?: 0) >= minAscensionists &&
+            (grades == null || (difficultyAverage?.let { it in grades.min..grades.max } ?: grades.withUngraded))
+
     override fun searchClimbsByName(
         query: String, angle: Int, layoutId: Int, boardBrand: String, sortField: ClimbSortField,
         sortDirection: SortDirection, limit: Int, offset: Int,
-        climbType: ClimbTypeFilter, selProductSizeId: Int, hsmExcludedMask: Long
+        climbType: ClimbTypeFilter, selProductSizeId: Int, hsmExcludedMask: Long,
+        grades: GradeRange?, minAscensionists: Int,
     ): List<ClimbWithStats> {
         val filtered = climbs.filter {
-            (it.name.contains(query, ignoreCase = true) ||
-                it.setterUsername?.contains(query, ignoreCase = true) == true) &&
+            it.isSearched(query, grades, minAscensionists) &&
                 it.matchesClimbType(climbType) &&
                 (it.hsm and hsmExcludedMask) == 0L
         }
@@ -156,19 +162,17 @@ class FakeBoardRepository : BoardRepository {
         }.toLong()
     }
 
-    override fun countSearchClimbs(query: String, angle: Int, layoutId: Int, boardBrand: String, climbType: ClimbTypeFilter, selProductSizeId: Int, hsmExcludedMask: Long): Long {
+    override fun countSearchClimbs(query: String, angle: Int, layoutId: Int, boardBrand: String, climbType: ClimbTypeFilter, selProductSizeId: Int, hsmExcludedMask: Long, grades: GradeRange?, minAscensionists: Int): Long {
         return climbs.count {
-            (it.name.contains(query, ignoreCase = true) ||
-                it.setterUsername?.contains(query, ignoreCase = true) == true) &&
+            it.isSearched(query, grades, minAscensionists) &&
                 it.matchesClimbType(climbType) &&
                 (it.hsm and hsmExcludedMask) == 0L
         }.toLong()
     }
 
-    override fun countBenchmarkSearchClimbs(query: String, angle: Int, layoutId: Int, boardBrand: String, climbType: ClimbTypeFilter, selProductSizeId: Int, hsmExcludedMask: Long): Long {
+    override fun countBenchmarkSearchClimbs(query: String, angle: Int, layoutId: Int, boardBrand: String, climbType: ClimbTypeFilter, selProductSizeId: Int, hsmExcludedMask: Long, grades: GradeRange?, minAscensionists: Int): Long {
         return climbs.count {
-            (it.name.contains(query, ignoreCase = true) ||
-                it.setterUsername?.contains(query, ignoreCase = true) == true) &&
+            it.isSearched(query, grades, minAscensionists) &&
                 it.benchmarkDifficulty > 0.0 &&
                 it.matchesClimbType(climbType) &&
                 (it.hsm and hsmExcludedMask) == 0L
@@ -257,8 +261,8 @@ class FakeBoardRepository : BoardRepository {
     ): List<ClimbWithStats> =
         climbs.filter { it.uuid in uuids && matchesBoardScope(it, boardBrand, layoutId) }.distinctBy { it.uuid }
 
-    override fun getAllSearchMatchingUuids(query: String, angle: Int, layoutId: Int, boardBrand: String, climbType: ClimbTypeFilter, selProductSizeId: Int, hsmExcludedMask: Long): List<String> =
-        searchClimbsByName(query, angle, layoutId, boardBrand, ClimbSortField.NAME, SortDirection.ASC, Int.MAX_VALUE, 0, climbType, selProductSizeId, hsmExcludedMask).map { it.uuid }
+    override fun getAllSearchMatchingUuids(query: String, angle: Int, layoutId: Int, boardBrand: String, climbType: ClimbTypeFilter, selProductSizeId: Int, hsmExcludedMask: Long, grades: GradeRange?, minAscensionists: Int): List<String> =
+        searchClimbsByName(query, angle, layoutId, boardBrand, ClimbSortField.NAME, SortDirection.ASC, Int.MAX_VALUE, 0, climbType, selProductSizeId, hsmExcludedMask, grades, minAscensionists).map { it.uuid }
 
     override fun getAllBrowseMatchingUuids(
         angle: Int, layoutId: Int, boardBrand: String, minDifficulty: Double, maxDifficulty: Double,

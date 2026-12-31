@@ -825,6 +825,7 @@
     <string name="board_browser_empty_no_results">Keine Climbs passen zu den aktuellen Filtern</string>
     <string name="board_browser_empty_no_results_hint">Versuch einen größeren Grad-Bereich, einen anderen Winkel oder setz die Filter zurück.</string>
     <string name="board_browser_empty_clear_filters">Filter zurücksetzen</string>
+    <string name="board_browser_empty_search_unfiltered">Ohne Filter suchen</string>
     <string name="board_browser_empty_no_catalogue">Der Katalog für dieses Board wurde noch nicht heruntergeladen</string>
     <string name="board_browser_empty_load_catalogue">Katalog laden</string>
     <string name="board_holds_need_catalogue">Die Griffpositionen kommen mit dem Katalog dieses Boards. Tippe in der Climb-Liste auf „Katalog laden“, um die Griffe zu sehen.</string>

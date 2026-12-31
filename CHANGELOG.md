@@ -386,8 +386,10 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
   community) could run while Android held the app's network back; it then found nothing and no
   notification came. The check now waits until it has a network, and starting the app no longer
   cancels the check that started it.
-- Board browser: text search and hold search work together with every other filter of the list (My climbs,
-  CruxCoach, BoardSesh, Quantum, Sent, Tried), and the random climb respects the benchmark filter. A climb
+- Board browser: text search and hold search work together with every other filter of the list (grades,
+  minimum sends, My climbs, CruxCoach, BoardSesh, Quantum, Sent, Tried), and the random climb respects the
+  benchmark filter. Until you choose grades, a text search finds climbs of any grade. If the filters leave
+  nothing, "Search without filters" looks for the same text again. A climb
   you tried under an older ID and sent under the current one is no longer listed as tried only.
 - Board browser: the status filter follows entries you delete in the logbook or in the settings, and imported
   ones, without a restart.

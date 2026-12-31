@@ -15,16 +15,13 @@ internal class BrowseScope(
     val hsmExcludedMask: Long,
     /** The product size every climb has to fit on, null for any size. */
     val size: BoardSize?,
-    /** Null for any grade and none, as a text search wants it. */
-    val grades: Grades?,
+    /** Null for any grade and none: a text search while no grades are chosen. */
+    val grades: GradeRange?,
     val minAscensionists: Int = 0,
     val benchmarkOnly: Boolean = false,
     /** Part of the climb's name or of its setter's. */
     val text: String? = null,
-) {
-    /** A range of grades, with or without the climbs that have none. An impossible range leaves only those. */
-    class Grades(val min: Double, val max: Double, val withUngraded: Boolean)
-}
+)
 
 /**
  * The board browser's lists, counts and random order.

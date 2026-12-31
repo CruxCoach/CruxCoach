@@ -10,6 +10,7 @@ import com.cruxcoach.data.repository.BoardRepositoryImpl
 import com.cruxcoach.data.repository.ClimbSortField
 import com.cruxcoach.data.repository.ClimbTypeFilter
 import com.cruxcoach.data.repository.ClimbWithStats
+import com.cruxcoach.data.repository.GradeRange
 import com.cruxcoach.data.repository.SortDirection
 import com.cruxcoach.db.board.BoardDatabase
 import com.cruxcoach.db.board.Climbs
@@ -129,8 +130,10 @@ class BrowseListsTest {
     private data class Filter(
         val brand: String = "kilter", val angle: Int = WIDE, val min: Double = 0.0, val max: Double = 100.0,
         val ungraded: Boolean = false, val minSends: Int = 0, val type: ClimbTypeFilter = ClimbTypeFilter.ALL,
-        val size: Int = 0, val mask: Long = 0, val text: String? = null,
-    )
+        val size: Int = 0, val mask: Long = 0, val text: String? = null, val anyGrade: Boolean = text != null,
+    ) {
+        val grades = if (anyGrade) null else GradeRange(min, max, ungraded)
+    }
 
     private fun matches(f: Filter, benchmark: Boolean = false): List<Row> = rows.filter { row ->
         val size = if (f.brand == "kilter") listOf(10L, 120L, 0L, 140L) else listOf(-9L, 999L, -9L, 999L)
@@ -138,16 +141,13 @@ class BrowseListsTest {
             row.frames in f.type.minFrames()..f.type.maxFrames() && (row.hsm and f.mask) == 0L &&
             (f.size == 0 || row.edges == null || row.edges.let { it[0] > size[0] && it[1] < size[1] && it[2] > size[2] && it[3] < size[3] }) &&
             (!benchmark || row.benchmark != null) &&
-            if (f.text != null) {
-                row.name.contains(f.text, ignoreCase = true) || row.setter?.contains(f.text, ignoreCase = true) == true
-            } else {
-                row.sends >= f.minSends && (row.grade?.let { it in f.min..f.max } ?: f.ungraded)
-            }
+            (f.text == null || row.name.contains(f.text, ignoreCase = true) || row.setter?.contains(f.text, ignoreCase = true) == true) &&
+            row.sends >= f.minSends && (f.anyGrade || row.grade?.let { it in f.min..f.max } ?: f.ungraded)
     }
 
     private fun page(f: Filter, sort: ClimbSortField, direction: SortDirection, limit: Int, offset: Int): List<ClimbWithStats> =
         if (f.text != null) {
-            repo.searchClimbsByName(f.text, f.angle, 1, f.brand, sort, direction, limit, offset, f.type, f.size, f.mask)
+            repo.searchClimbsByName(f.text, f.angle, 1, f.brand, sort, direction, limit, offset, f.type, f.size, f.mask, f.grades, f.minSends)
         } else {
             repo.searchClimbsSorted(
                 f.angle, 1, f.brand, f.min, f.max, f.minSends, sort, direction, limit, offset, f.type, f.size, f.mask, f.ungraded,
@@ -155,15 +155,15 @@ class BrowseListsTest {
         }
 
     private fun count(f: Filter): Long =
-        if (f.text != null) repo.countSearchClimbs(f.text, f.angle, 1, f.brand, f.type, f.size, f.mask)
+        if (f.text != null) repo.countSearchClimbs(f.text, f.angle, 1, f.brand, f.type, f.size, f.mask, f.grades, f.minSends)
         else repo.countFilteredClimbs(f.angle, 1, f.brand, f.min, f.max, f.minSends, f.type, f.size, f.mask, f.ungraded)
 
     private fun countBenchmarks(f: Filter): Long =
-        if (f.text != null) repo.countBenchmarkSearchClimbs(f.text, f.angle, 1, f.brand, f.type, f.size, f.mask)
+        if (f.text != null) repo.countBenchmarkSearchClimbs(f.text, f.angle, 1, f.brand, f.type, f.size, f.mask, f.grades, f.minSends)
         else repo.countBenchmarkFilteredClimbs(f.angle, 1, f.brand, f.min, f.max, f.minSends, f.type, f.size, f.mask, f.ungraded)
 
     private fun uuids(f: Filter): List<String> =
-        if (f.text != null) repo.getAllSearchMatchingUuids(f.text, f.angle, 1, f.brand, f.type, f.size, f.mask)
+        if (f.text != null) repo.getAllSearchMatchingUuids(f.text, f.angle, 1, f.brand, f.type, f.size, f.mask, f.grades, f.minSends)
         else repo.getAllBrowseMatchingUuids(f.angle, 1, f.brand, f.min, f.max, f.minSends, f.type, f.size, f.mask, f.ungraded)
 
     private val filters: List<Filter> = listOf(WIDE, NARROW).flatMap { angle ->
@@ -176,6 +176,10 @@ class BrowseListsTest {
             Filter(angle = angle, text = "GRANITE"),
             Filter(angle = angle, text = "50% off_", size = 7, mask = 8),
             Filter(angle = angle, text = "no such climb"),
+            Filter(angle = angle, text = "a", min = 14.0, max = 22.5, minSends = 5, anyGrade = false),
+            Filter(angle = angle, text = "granite", min = 14.0, max = 22.5, anyGrade = false),
+            Filter(angle = angle, text = "a", min = 9999.0, max = -9999.0, ungraded = true, anyGrade = false),
+            Filter(angle = angle, text = "granite", minSends = 1_500),
         )
     } + Filter(brand = "grasshopper") + Filter(brand = "grasshopper", text = "e", size = 7)
 
