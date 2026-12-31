@@ -347,7 +347,17 @@ fun BleConnectionSheet(
     val enableBluetoothPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
-        if (permissions.values.all { it }) launchEnableDialog()
+        if (onPermissionResult(permissions)) launchEnableDialog()
+    }
+    val openAppSettings: () -> Unit = {
+        runCatching {
+            sheetContext.startActivity(
+                Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.fromParts("package", sheetContext.packageName, null),
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }
     }
     val requestBluetoothEnable: () -> Unit = {
         if (BlePermissionHelper.canRequestBluetoothEnable(state.hasConnectionPermission)) {
@@ -499,9 +509,21 @@ fun BleConnectionSheet(
                     LaunchedEffect(state.hasConnectionPermission) {
                         requestBluetoothEnable()
                     }
-                    BluetoothDisabledContent(
-                        onRequestEnable = requestBluetoothEnable
-                    )
+                    if (permissionBlocked && !state.hasConnectionPermission) {
+                        // Android answers the request without showing anything, so a button that only
+                        // asks again would do nothing. After the grant this turns Bluetooth on.
+                        PermissionContent(
+                            isLegacyAndroid = false,
+                            blocked = true,
+                            onRequestPermissions = requestBluetoothEnable,
+                            onOpenAppSettings = openAppSettings,
+                            onUseRememberedBoard = null,
+                        )
+                    } else {
+                        BluetoothDisabledContent(
+                            onRequestEnable = requestBluetoothEnable
+                        )
+                    }
                 }
 
                 !state.rememberedBoardControllersLoaded -> {
@@ -540,16 +562,7 @@ fun BleConnectionSheet(
                         onRequestPermissions = {
                             permissionLauncher.launch(BlePermissionHelper.getRequiredPermissions())
                         },
-                        onOpenAppSettings = {
-                            runCatching {
-                                sheetContext.startActivity(
-                                    Intent(
-                                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                        Uri.fromParts("package", sheetContext.packageName, null),
-                                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                )
-                            }
-                        },
+                        onOpenAppSettings = openAppSettings,
                         onUseRememberedBoard = rememberedBoard?.let {
                             reconnectRememberedBoard
                         },

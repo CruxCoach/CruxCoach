@@ -308,6 +308,8 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
   lit for its play time while Android may stop the app in your pocket.
 
 ### Fixed
+- Connecting with Bluetooth off: once the permission had been refused for good, "Turn on Bluetooth" did
+  nothing. The sheet now says so and opens the app settings; after the grant it turns Bluetooth on.
 - Shiny Wall: CruxCoach sent the holds of a route with the wrong role codes (2/4/6/8 instead of
   1/2/3/4), so a real wall lit starts as hands and hands as tops, and feet and tops not at all.
   The codes now match what Shiny Wall's own app sends, checked hold by hold against it.
