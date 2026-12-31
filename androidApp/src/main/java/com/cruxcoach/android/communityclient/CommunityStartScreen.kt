@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -20,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.automirrored.outlined.Login
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Forum
@@ -33,6 +35,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -54,6 +57,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.cruxcoach.android.R
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.common.InfoButton
 
 /** What the start screen and the rules sheet do; the defaults do nothing (design review). */
@@ -67,19 +71,28 @@ internal class StartActions(
     val onImport: (String, String?) -> Unit = { _, _ -> },
     val onClearImportError: () -> Unit = {},
     val onTryEarlier: () -> Unit = {},
+    val onUseAccount: (CommunityAccountMode) -> Unit = {},
+    /** "Already a member?" with the account in Amber. */
+    val onConnectWithAmber: () -> Unit = {},
+    /** To the place where CruxCoach connects with Amber; null where Amber is not installed. */
+    val onSetUpAmber: (() -> Unit)? = null,
 )
 
 /**
  * Start, not a member yet: three symbol points, the one consent that must stay visible right at
  * the button, "Join" and "Already a member?". Those three stay at the bottom, always on screen;
- * the rest scrolls above them. The facts behind joining are at the info button. Nothing is sent
- * before a tap. Problems of the join pass show as one line with their fix; the rules open as a
+ * the rest scrolls above them. Where CruxCoach signs with Amber, two chips there choose the account
+ * both buttons use; the one in Amber joins after one more question, as it links the public profile.
+ * The facts behind joining are at the info button. Nothing is sent before a tap. Problems of the join pass show as one line with their fix; the rules open as a
  * sheet ([RulesSheet]).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun CommunityStartScreen(state: CommunityHomeState, actions: StartActions, rulesExpanded: Boolean = false) {
     var importing by rememberSaveable { mutableStateOf(false) }
+    var confirming by rememberSaveable { mutableStateOf(false) }
+    val withIdentity = state.mode == CommunityAccountMode.APP_IDENTITY
+    val onJoin: () -> Unit = { if (withIdentity) confirming = true else actions.onJoin() }
     // This device's key first (it may be the member); if the relay does not know it, the
     // "not a member" line offers the Buzz key and earlier keys.
     val onAlreadyMember: () -> Unit = {
@@ -95,7 +108,7 @@ internal fun CommunityStartScreen(state: CommunityHomeState, actions: StartActio
                 actions = { InfoButton(stringResource(R.string.community_start_info_title), stringResource(R.string.community_start_info)) },
             )
         },
-        bottomBar = { JoinBottomBar(state, onJoin = actions.onJoin, onAlreadyMember = onAlreadyMember) },
+        bottomBar = { JoinBottomBar(state, onJoin = onJoin, onAlreadyMember = onAlreadyMember, onUseAccount = actions.onUseAccount) },
     ) { padding ->
         Column(
             Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 24.dp)
@@ -113,20 +126,45 @@ internal fun CommunityStartScreen(state: CommunityHomeState, actions: StartActio
                 PointRow(Icons.Outlined.Forum, stringResource(R.string.community_start_point_talk))
                 PointRow(Icons.AutoMirrored.Outlined.HelpOutline, stringResource(R.string.community_start_point_ask))
             }
-            StartLines(state, actions, onImport = { importing = true })
+            StartLines(state, actions, onImport = { importing = true }, onJoin = onJoin)
         }
     }
     state.rules?.let { step ->
         RulesSheet(step, state.waitSeconds, actions.onAccept, actions.onRetry, actions.onCloseRules, startExpanded = rulesExpanded)
     }
+    if (confirming) {
+        JoinWithIdentityDialog(state.amber, onJoin = { confirming = false; actions.onJoin() }, onDismiss = { confirming = false })
+    }
     if (importing) {
+        // The member may be the account in Amber: that needs no key here.
+        val amber = when {
+            withIdentity -> null
+            state.amber -> stringResource(R.string.community_start_with_amber) to actions.onConnectWithAmber
+            else -> actions.onSetUpAmber?.let { stringResource(R.string.account_amber_connect) to it }
+        }
         ImportAccountDialog(
             edit = state.account,
             onImport = actions.onImport,
             onClearError = actions.onClearImportError,
             onDismiss = { importing = false; actions.onClearImportError() },
+            amber = amber?.first,
+            onAmber = { importing = false; actions.onClearImportError(); amber?.second?.invoke() },
         )
     }
+}
+
+/** Joining with the CruxCoach identity ([amber]: the account in Amber) links the public profile: asked once more. */
+@Composable
+private fun JoinWithIdentityDialog(amber: Boolean, onJoin: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(if (amber) R.string.community_start_join_amber_title else R.string.community_start_join_identity_title)) },
+        text = { Text(stringResource(R.string.community_start_join_identity_body)) },
+        confirmButton = {
+            Button(onClick = onJoin, modifier = Modifier.testTag("community_join_identity")) { Text(stringResource(R.string.community_client_join)) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
+    )
 }
 
 /**
@@ -135,7 +173,7 @@ internal fun CommunityStartScreen(state: CommunityHomeState, actions: StartActio
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun StartLines(state: CommunityHomeState, actions: StartActions, onImport: () -> Unit) {
+private fun StartLines(state: CommunityHomeState, actions: StartActions, onImport: () -> Unit, onJoin: () -> Unit) {
     val imported = state.account.importedKey
     if (state.hasInvite || imported != null) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -145,10 +183,15 @@ private fun StartLines(state: CommunityHomeState, actions: StartActions, onImpor
     }
     if (state.notMember) {
         // The member may be the key from the Buzz app, or (after the app key changed) an earlier one.
+        // The CruxCoach identity is the user's own choice: it joins.
         val earlier = state.earlierKeys > 0 && state.mode == CommunityAccountMode.OWN && !state.ownIsMember
         StatusLine(
             stringResource(R.string.community_start_not_member),
-            LineFix(stringResource(R.string.community_account_member_import), Icons.Outlined.ContentPaste, onImport),
+            if (state.mode == CommunityAccountMode.APP_IDENTITY) {
+                LineFix(stringResource(R.string.community_client_join), Icons.AutoMirrored.Outlined.Login, onJoin, enabled = !state.busy && state.waitSeconds == 0)
+            } else {
+                LineFix(stringResource(R.string.community_account_member_import), Icons.Outlined.ContentPaste, onImport)
+            },
             tag = "community_not_member",
             also = if (earlier) LineFix(stringResource(R.string.community_account_try_earlier), Icons.Outlined.Key, actions.onTryEarlier) else null,
         )
@@ -197,19 +240,25 @@ private fun ImportedKeyChip(pubkey: String) {
 }
 
 /**
- * The bar at the bottom, above the navigation bar: the consent line right at the buttons, then
- * "Join" and "Already a member?" side by side (one below the other where they do not fit). After
+ * The bar at the bottom, above the navigation bar: the consent line right at the buttons, the
+ * account they use where there is a choice, then "Join" and "Already a member?" side by side (one below the other where they do not fit). After
  * "Already a member" in the bug-report hint the second comes first.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun JoinBottomBar(state: CommunityHomeState, onJoin: () -> Unit, onAlreadyMember: () -> Unit) {
+private fun JoinBottomBar(
+    state: CommunityHomeState,
+    onJoin: () -> Unit,
+    onAlreadyMember: () -> Unit,
+    onUseAccount: (CommunityAccountMode) -> Unit,
+) {
     Surface(tonalElevation = 2.dp) {
         Column(
             Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp).testTag("community_start_bar"),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             FactLine(Icons.Outlined.Visibility, stringResource(R.string.community_start_visible))
+            if (state.choosesAccount) AccountChoice(state, onUseAccount)
             val joinLabel = stringResource(R.string.community_client_join)
             val memberLabel = stringResource(R.string.community_client_already_member)
             val waiting = state.busy || state.waitSeconds > 0
@@ -232,6 +281,26 @@ private fun JoinBottomBar(state: CommunityHomeState, onJoin: () -> Unit, onAlrea
                     TextButton(onClick = onAlreadyMember, modifier = Modifier.testTag("community_already_member")) { Text(memberLabel) }
                 }
             }
+        }
+    }
+}
+
+/** The account to join with: the community's own one, or the CruxCoach identity (named after Amber where that signs). */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AccountChoice(state: CommunityHomeState, onUse: (CommunityAccountMode) -> Unit) {
+    val identity = if (state.amber) R.string.community_start_with_amber else R.string.community_start_account_identity
+    FlowRow(Modifier.selectableGroup().testTag("community_start_account"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for ((mode, label) in listOf(CommunityAccountMode.OWN to R.string.community_start_account_own, CommunityAccountMode.APP_IDENTITY to identity)) {
+            val selected = state.mode == mode
+            FilterChip(
+                selected = selected,
+                onClick = { onUse(mode) },
+                enabled = !state.busy,
+                label = { Text(stringResource(label)) },
+                leadingIcon = if (selected) { { Icon(Icons.Outlined.Check, null, Modifier.size(18.dp)) } } else null,
+                modifier = Modifier.testTag("community_start_account_${mode.name}"),
+            )
         }
     }
 }

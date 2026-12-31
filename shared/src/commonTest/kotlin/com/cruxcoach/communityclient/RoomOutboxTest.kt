@@ -470,4 +470,26 @@ class RoomOutboxTest {
             assertEquals(mapOf(tries[1] to kept, tries[0] to kept), box.shownAs, "shown: $shown")
         }
     }
+
+    /** Amber never answered: its own reason, kept as no refusal and no lost connection, and "Retry" signs anew. */
+    @Test
+    fun noAnswerFromTheSigner_isAFailureOfItsOwn_andResendSignsAgain() = runTest {
+        val relay = Relay()
+        var silent = true
+        val signer = FakeSigner()
+        val box = RoomOutbox(this, { if (silent) throw SignerNoAnswerException() else signer.sign(it) }, relay::publish, { now }, connection = { connected })
+        val id = box.send(CHANNEL, "x", emptyList())
+        runCurrent()
+        val failed = box.items.value.single()
+        assertEquals(OutgoingState.FAILED, failed.state)
+        assertEquals(SIGNER_NO_ANSWER, failed.error)
+        assertTrue(!failed.signFailed && !failed.waitsForConnection)
+        assertTrue(relay.sent.isEmpty())
+
+        silent = false
+        relay.next().complete(true to "")
+        box.resend(id)
+        runCurrent()
+        assertEquals(OutgoingState.SENT, box.items.value.single().state)
+    }
 }

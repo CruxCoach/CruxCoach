@@ -80,6 +80,7 @@
 
     <!-- Warum eine Nachricht, ein Raumbeitritt oder der Name nicht gespeichert wurde -->
     <string name="community_client_publish_sign_refused">Die Unterschrift wurde abgelehnt.</string>
+    <string name="community_client_publish_sign_no_answer">Keine Antwort von Amber.</string>
     <string name="community_client_publish_not_allowed">Die Community erlaubt das nicht.</string>
     <string name="community_client_publish_refused">Die Community hat es nicht angenommen.</string>
     <string name="community_client_publish_profile_unavailable">Dein öffentliches Profil konnte nicht geladen werden. Versuch es noch einmal.</string>
@@ -164,6 +165,7 @@
     <string name="community_list_reason_network">offline</string>
     <string name="community_list_reason_rate_limited">zu viele Versuche</string>
     <string name="community_list_reason_sign_refused">Unterschrift abgelehnt</string>
+    <string name="community_list_reason_sign_no_answer">Keine Antwort von Amber</string>
     <string name="community_list_reason_not_allowed">nicht erlaubt</string>
     <string name="community_list_reason_refused">abgelehnt</string>
     <string name="community_list_reason_only_owner">alleinige Inhaberschaft</string>
@@ -258,6 +260,12 @@
     <string name="community_start_visible">Dein Spitzname und deine Beiträge sind für alle Mitglieder sichtbar.</string>
     <string name="community_start_invite_chip">Einladungslink</string>
     <string name="community_start_not_member">Kein Mitglied.</string>
+    <string name="community_start_account_own">Community-Konto</string>
+    <string name="community_start_with_amber">Mit Amber</string>
+    <string name="community_start_account_identity">CruxCoach-Identität</string>
+    <string name="community_start_join_amber_title">Mit Amber beitreten?</string>
+    <string name="community_start_join_identity_title">Mit CruxCoach-Identität beitreten?</string>
+    <string name="community_start_join_identity_body">Verknüpft dein öffentliches Profil mit der Community. Das lässt sich nicht zurücknehmen.</string>
     <string name="community_start_key_imported">Schlüssel übernommen</string>
     <string name="community_rules_title">Regeln</string>
     <string name="community_rules_point_kind">Freundlich bleiben, auf Englisch schreiben</string>
@@ -273,6 +281,7 @@
     <string name="community_join_policy_changed">Regeln geändert. Neu annehmen.</string>
     <string name="community_join_invalid">Einladung ungültig.</string>
     <string name="community_join_sign_refused">Unterschrift abgelehnt.</string>
+    <string name="community_join_sign_no_answer">Keine Antwort von Amber.</string>
     <string name="community_join_server">Beitritt hat nicht geklappt.</string>
     <string name="community_name_title">Dein Spitzname</string>
     <string name="community_name_label">Spitzname</string>

@@ -1134,6 +1134,7 @@ fun CruxCoachNavHost(
                     onNavigateBack = { navController.goBack() },
                     onOpenRoom = { id, type -> navController.navigate(Routes.communityRoom(id, type)) },
                     onOpenSearch = { navController.navigate(Routes.communitySearch()) },
+                    onSetUpAmber = { navController.navigate(Routes.KEY_MANAGEMENT) },
                 )
             }
             composable(

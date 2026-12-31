@@ -38,9 +38,9 @@ internal class RetryShown(private val scope: CoroutineScope, private val minMs: 
         combine(problems, retrying, ::shownProblem).distinctUntilChanged()
 }
 
-/** What the connection line shows for [problem]: "Connecting…" instead of "Offline" while a tap on "Retry" is [retrying]. */
+/** What the connection line shows for [problem]: "Connecting…" instead of why it is not connected while a tap on "Retry" is [retrying]. */
 internal fun shownProblem(problem: ConnectionProblem?, retrying: Boolean): ConnectionProblem? =
-    if (retrying && problem == ConnectionProblem.OFFLINE) ConnectionProblem.CONNECTING else problem
+    if (retrying && problem != null) ConnectionProblem.CONNECTING else problem
 
 /** How long "Connecting…" shows at least after a tap on "Retry". */
 internal const val RETRY_SHOWN_MS = 600L

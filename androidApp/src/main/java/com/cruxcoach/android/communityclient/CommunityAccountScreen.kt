@@ -313,6 +313,7 @@ private fun leaveProblemText(problem: LeaveProblem): String = stringResource(
         LeaveProblem.OFFLINE -> R.string.community_list_reason_network
         LeaveProblem.RATE_LIMITED -> R.string.community_list_reason_rate_limited
         LeaveProblem.SIGN_REFUSED -> R.string.community_list_reason_sign_refused
+        LeaveProblem.SIGN_NO_ANSWER -> R.string.community_list_reason_sign_no_answer
         LeaveProblem.REFUSED -> R.string.community_list_reason_refused
     },
 )

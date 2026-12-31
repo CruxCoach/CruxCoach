@@ -289,7 +289,7 @@ internal fun PersonSheet(person: PersonResult, names: RoomPeople, actions: Searc
  */
 @Composable
 private fun MessageFailedLine(error: PublishError, onRetry: () -> Unit, onDismiss: () -> Unit) {
-    val retryHelps = error == PublishError.NETWORK || error == PublishError.RATE_LIMITED || error == PublishError.SIGN_REFUSED
+    val retryHelps = error.retryHelps
     Row(
         Modifier.fillMaxWidth().semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }.testTag("community_person_message_failed"),
         verticalAlignment = Alignment.CenterVertically,

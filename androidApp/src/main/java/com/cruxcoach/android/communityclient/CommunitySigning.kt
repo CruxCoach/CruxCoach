@@ -5,12 +5,15 @@ import com.cruxcoach.communityclient.CommunitySigner
 import com.cruxcoach.communityclient.EventVerifier
 import com.cruxcoach.communityclient.SchnorrVerifier
 import com.cruxcoach.communityclient.SelfCipher
+import com.cruxcoach.communityclient.SignerNoAnswerException
+import com.cruxcoach.communityclient.SignerRefusedException
 import com.cruxcoach.communityclient.UnsignedEvent
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import com.vitorpamplona.quartz.nip01Core.crypto.verifyId
 import com.vitorpamplona.quartz.nip01Core.crypto.verifySignature
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSigner as QuartzSigner
+import com.vitorpamplona.quartz.nip01Core.signers.SignerExceptions
 import com.vitorpamplona.quartz.utils.Secp256k1Instance
 
 /**
@@ -25,14 +28,27 @@ internal class QuartzCommunitySigner(
     override val pubkey: String get() = publicKey()
 
     override suspend fun sign(event: UnsignedEvent): CommunityEvent {
-        val signed: Event = signer().sign(
-            event.createdAt,
-            event.kind,
-            event.tags.map { it.toTypedArray() }.toTypedArray(),
-            event.content,
-        )
+        val signed: Event = answered {
+            signer().sign(
+                event.createdAt,
+                event.kind,
+                event.tags.map { it.toTypedArray() }.toTypedArray(),
+                event.content,
+            )
+        }
         return signed.toCommunityEvent()
     }
+}
+
+/** Amber's refusal and its silence in the community's own words; every other failure stays as it is. */
+private suspend fun <T> answered(ask: suspend () -> T): T = try {
+    ask()
+} catch (e: SignerExceptions.TimedOutException) {
+    throw SignerNoAnswerException()
+} catch (e: SignerExceptions.ManuallyUnauthorizedException) {
+    throw SignerRefusedException()
+} catch (e: SignerExceptions.AutomaticallyUnauthorizedException) {
+    throw SignerRefusedException()
 }
 
 /** NIP-44 to the user's own key, through the local key or Amber, as the backup does it. */

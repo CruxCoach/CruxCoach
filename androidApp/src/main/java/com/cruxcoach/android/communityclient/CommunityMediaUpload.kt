@@ -11,6 +11,7 @@ import com.cruxcoach.communityclient.OutgoingAttachment
 import com.cruxcoach.communityclient.OutgoingMedia
 import com.cruxcoach.communityclient.PUBLISH_NOT_SENT
 import com.cruxcoach.communityclient.UnixClock
+import com.cruxcoach.communityclient.SignerNoAnswerException
 import com.cruxcoach.communityclient.UploadSignException
 import com.cruxcoach.communityclient.UploadedBlob
 import com.cruxcoach.communityclient.uploadToken
@@ -118,7 +119,7 @@ internal class CommunityMediaUpload(
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        throw UploadSignException()
+        throw UploadSignException(noAnswer = e is SignerNoAnswerException)
     }
 
     private suspend fun put(file: File, attachment: OutgoingAttachment, token: CommunityEvent, progress: (Float) -> Unit): UploadedBlob {

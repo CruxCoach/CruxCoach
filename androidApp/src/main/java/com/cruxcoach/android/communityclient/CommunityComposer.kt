@@ -284,6 +284,7 @@ internal fun shortReason(error: PublishError): String = stringResource(
         PublishError.NETWORK -> R.string.community_list_reason_network
         PublishError.RATE_LIMITED -> R.string.community_list_reason_rate_limited
         PublishError.SIGN_REFUSED -> R.string.community_list_reason_sign_refused
+        PublishError.SIGN_NO_ANSWER -> R.string.community_list_reason_sign_no_answer
         PublishError.NOT_ALLOWED -> R.string.community_list_reason_not_allowed
         PublishError.ONLY_OWNER -> R.string.community_list_reason_only_owner
         PublishError.REFUSED, PublishError.PROFILE_UNAVAILABLE -> R.string.community_list_reason_refused
@@ -294,6 +295,7 @@ internal fun shortReason(error: PublishError): String = stringResource(
 internal fun publishErrorText(error: PublishError): String = stringResource(
     when (error) {
         PublishError.SIGN_REFUSED -> R.string.community_client_publish_sign_refused
+        PublishError.SIGN_NO_ANSWER -> R.string.community_client_publish_sign_no_answer
         PublishError.NETWORK -> R.string.community_client_error_network
         PublishError.RATE_LIMITED -> R.string.community_client_error_rate_limited
         PublishError.NOT_ALLOWED -> R.string.community_client_publish_not_allowed

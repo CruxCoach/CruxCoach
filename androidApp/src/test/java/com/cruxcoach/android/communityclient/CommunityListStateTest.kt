@@ -6,6 +6,7 @@ import com.cruxcoach.communityclient.RoomListItem
 import com.cruxcoach.communityclient.RoomUnread
 import com.cruxcoach.communityclient.RoomsState
 import com.cruxcoach.communityclient.SessionState
+import com.cruxcoach.communityclient.SignerProblem
 import org.junit.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -173,6 +174,8 @@ class CommunityListStateTest {
         assertNull(connectionProblem(SessionState.Ready))
         assertNull(connectionProblem(SessionState.NotMember("restricted: not a relay member")))
         assertEquals(ConnectionProblem.OFFLINE, connectionProblem(SessionState.Offline("network down", 5)))
+        assertEquals(ConnectionProblem.SIGN_REFUSED, connectionProblem(SessionState.Offline("refused", null, SignerProblem.REFUSED)))
+        assertEquals(ConnectionProblem.SIGN_NO_ANSWER, connectionProblem(SessionState.Offline("no answer", null, SignerProblem.NO_ANSWER)))
         assertEquals(ConnectionProblem.CONNECTING, connectionProblem(SessionState.Connecting))
         assertEquals(ConnectionProblem.CONNECTING, connectionProblem(SessionState.Authenticating))
         assertEquals(ConnectionProblem.CONNECTING, connectionProblem(SessionState.Idle))

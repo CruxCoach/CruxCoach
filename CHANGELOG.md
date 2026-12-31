@@ -230,6 +230,11 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
   not move the list.
 - Community: with Amber, a card reminds you to back up your community account; without a backup it is gone
   with the phone.
+- Community: join with your account in Amber. Where CruxCoach signs with Amber, the start page offers
+  "With Amber" next to the community's own account, which stays the default. It asks first, as this
+  links your public profile for good. On a new phone "Already a member?" signs in with Amber, without a
+  key to paste. You have two minutes to approve in Amber, not 30 seconds; after that, or when you leave
+  Amber without a choice, the community says "No answer from Amber" instead of "refused".
 - Community: direct messages show their newest message and its time under the name, and the one
   written in last is on top.
 - Community: the room list opens with its rooms instead of a spinner once the app has been open for

@@ -20,4 +20,16 @@ class PublishErrorTest {
         assertEquals(PublishError.ONLY_OWNER, publishErrorOf("invalid: cannot remove the last owner"))
         assertEquals(PublishError.NOT_ALLOWED, publishErrorOf("blocked: cannot remove the last owner"))
     }
+
+    /** Amber's silence is told from a refusal, thrown now or kept on a message, and both can be tried again. */
+    @Test
+    fun noAnswerFromAmber_isNoRefusal() = kotlinx.coroutines.runBlocking {
+        assertEquals(PublishError.SIGN_NO_ANSWER, publishErrorOf(com.cruxcoach.communityclient.SIGNER_NO_ANSWER))
+        assertEquals(PublishError.SIGN_NO_ANSWER, publishError { throw com.cruxcoach.communityclient.SignerNoAnswerException() })
+        assertEquals(PublishError.SIGN_REFUSED, publishError { throw com.cruxcoach.communityclient.SignerRefusedException() })
+        assertEquals(
+            setOf(PublishError.SIGN_NO_ANSWER, PublishError.SIGN_REFUSED, PublishError.NETWORK, PublishError.RATE_LIMITED),
+            PublishError.entries.filter { it.retryHelps }.toSet(),
+        )
+    }
 }

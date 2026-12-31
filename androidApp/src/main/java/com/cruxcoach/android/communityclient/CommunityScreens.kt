@@ -9,8 +9,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.cruxcoach.android.nostr.AmberIntegration
 
 // ── Home: start, join, nickname, room list, account ─────────────────────────
 
@@ -24,6 +26,7 @@ fun CommunityHomeScreen(
     onNavigateBack: () -> Unit,
     onOpenRoom: (channelId: String, type: String) -> Unit,
     onOpenSearch: () -> Unit = {},
+    onSetUpAmber: () -> Unit = {},
     viewModel: CommunityHomeViewModel = hiltViewModel(),
     listViewModel: CommunityListViewModel = hiltViewModel(),
 ) {
@@ -82,12 +85,19 @@ fun CommunityHomeScreen(
             }
         }
         member -> CommunityNameScreen(state.name, onSave = viewModel::saveName, onSkip = viewModel::skipName, onBack = onNavigateBack)
-        else -> CommunityStartScreen(state, rememberStartActions(viewModel, onNavigateBack))
+        else -> CommunityStartScreen(state, rememberStartActions(viewModel, onNavigateBack, onSetUpAmber))
     }
 }
 
 @Composable
-private fun rememberStartActions(viewModel: CommunityHomeViewModel, onBack: () -> Unit): StartActions = remember(viewModel, onBack) {
+private fun rememberStartActions(viewModel: CommunityHomeViewModel, onBack: () -> Unit, onSetUpAmber: () -> Unit): StartActions {
+    val context = LocalContext.current
+    return remember(viewModel, onBack, onSetUpAmber) {
+        startActions(viewModel, onBack, onSetUpAmber.takeIf { AmberIntegration.isInstalled(context) })
+    }
+}
+
+private fun startActions(viewModel: CommunityHomeViewModel, onBack: () -> Unit, onSetUpAmber: (() -> Unit)?) =
     StartActions(
         onBack = onBack,
         onJoin = viewModel::join,
@@ -98,8 +108,10 @@ private fun rememberStartActions(viewModel: CommunityHomeViewModel, onBack: () -
         onImport = viewModel::importAccount,
         onClearImportError = viewModel::clearImportError,
         onTryEarlier = viewModel::useEarlierAccount,
+        onUseAccount = viewModel::useAccount,
+        onConnectWithAmber = viewModel::connectWithAmber,
+        onSetUpAmber = onSetUpAmber,
     )
-}
 
 @Composable
 private fun rememberAccountActions(viewModel: CommunityAccountViewModel, onBack: () -> Unit): AccountActions {

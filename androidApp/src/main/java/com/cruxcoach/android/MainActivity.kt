@@ -111,29 +111,28 @@ class MainActivity : AppCompatActivity() {
     // StartActivityForResult contract up-front; wired into NostrSigner at
     // onStart / unwired at onStop so background Amber-signing attempts
     // fail fast instead of silently losing the response. The callback
-    // pipes every result Intent back to Quartz's signer, which resumes
-    // the suspended sign/encrypt/decrypt call.
+    // pipes every result Intent back to the signer, which resumes the
+    // suspended sign/encrypt/decrypt call. Without a result (the user
+    // left Amber), the calls that waited end once the app is back.
     private val amberSignerLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        nostrSigner.get().deliverAmberResponse(result.data ?: Intent())
+        deliverAmberResponse(result.data ?: Intent())
     }
+
+    private fun deliverAmberResponse(intent: Intent) =
+        nostrSigner.get().deliverAmberResponse(intent) { lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) }
 
     private val amberForegroundCallback: (Intent) -> Unit = { intent ->
         runCatching { amberSignerLauncher.launch(intent) }
             .onFailure {
                 android.util.Log.w("MainActivity", "amberSignerLauncher.launch failed", it)
-                // Critical: must still call deliverAmberResponse with an
-                // empty Intent. Without this, the suspended Quartz
-                // sign/encrypt/decrypt call inside NostrSignerExternal
-                // never gets a response and the coroutine awaiting it
-                // hangs forever — the user sees a frozen "signing…"
-                // state with no recovery short of force-stop. Empty
-                // Intent surfaces inside Quartz as "no result" → the
-                // sign call propagates a normal failure that the caller
-                // (e.g. BackupRepository) can then surface as a
-                // BackupException retry.
-                nostrSigner.get().deliverAmberResponse(Intent())
+                // The window never opened, so no answer will come: the
+                // empty Intent ends the waiting sign/encrypt/decrypt call
+                // a moment later, as when the user leaves Amber. Without
+                // it the caller (e.g. BackupRepository) would wait the
+                // whole time Amber's window is given.
+                deliverAmberResponse(Intent())
             }
     }
 

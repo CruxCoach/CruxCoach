@@ -369,4 +369,14 @@ class RoomOutboxMediaTest {
         assertEquals("![image](${origin}${photo.sha256}.jpg)", comment.content)
         assertTrue(comment.tags.any { it[0] == "e" && it[1] == root })
     }
+
+    @Test
+    fun anUploadTokenAmberNeverAnswered_saysSo() = runTest {
+        val uploader = FakeUploader()
+        uploader.outcomes += { _, _ -> throw UploadSignException(noAnswer = true) }
+        val box = outbox(FakeSigner(), Relay(), uploader)
+        box.send(CHANNEL, "Foto", emptyList(), attachments = listOf(photo))
+        runCurrent()
+        assertEquals(SIGNER_NO_ANSWER, box.items.value.single().error)
+    }
 }

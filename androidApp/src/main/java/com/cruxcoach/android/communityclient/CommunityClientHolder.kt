@@ -98,6 +98,8 @@ data class CommunitySetup(
     val canConnect: Boolean = false,
     /** Whether a member still has to back up the key in use. */
     val backup: CommunityKeyBackup = CommunityKeyBackup.NOT_NEEDED,
+    /** CruxCoach signs with Amber (whichever account the community sees): joining offers that account too. */
+    val amber: Boolean = false,
 )
 
 /**
@@ -297,7 +299,8 @@ class CommunityClientHolder @Inject constructor(
 
     /**
      * The app is on screen. A minute after it left the screen the session disconnects (the
-     * background check brings notifications). The minute covers a trip to Amber for a signature.
+     * background check brings notifications). With Amber it stays as long as Amber's window waits
+     * for the user, so a signature given there still finds the connection it was asked on.
      */
     private var foreground = true
     private var pauseJob: Job? = null
@@ -331,7 +334,7 @@ class CommunityClientHolder @Inject constructor(
 
     private fun schedulePause(target: CommunityClient) {
         pauseJob = scope.launch {
-            delay(BACKGROUND_GRACE_MS)
+            delay(if (usesAmber) AMBER_GRACE_MS else BACKGROUND_GRACE_MS)
             synchronized(this@CommunityClientHolder) { if (!foreground && client === target) target.pause() }
         }
     }
@@ -835,10 +838,9 @@ class CommunityClientHolder @Inject constructor(
 
     private fun storedSetupNow(): CommunitySetup {
         // Never used on this phone: nothing more to read, and nothing is made by reading.
-        neverUsedSetup(prefs, EncryptedCommunityKeyVault.exists(context)) {
-            nostrSigner.getStoredSignerMode() == SignerMode.AMBER
-        }?.let { return it }
-        val setup = storedSetup(prefs, accounts)
+        val amber = { nostrSigner.getStoredSignerMode() == SignerMode.AMBER }
+        neverUsedSetup(prefs, EncryptedCommunityKeyVault.exists(context), amber)?.let { return it }
+        val setup = storedSetup(prefs, accounts, amber)
         if (vault.failing()) retrySetupOnce() else setupRetried = false
         return setup
     }
@@ -865,6 +867,7 @@ class CommunityClientHolder @Inject constructor(
         private const val TAG = "CommunityClient"
         private const val CLOSE_GRACE_MS = 2_000L
         private const val BACKGROUND_GRACE_MS = 60_000L
+        private const val AMBER_GRACE_MS = 150_000L
         /** The feature's preferences file, excluded from backup and device transfer. */
         internal const val PREFS = "community_client"
         // Read without the holder too ([CommunityPresence], [neverUsedSetup], [storedSetup]).
