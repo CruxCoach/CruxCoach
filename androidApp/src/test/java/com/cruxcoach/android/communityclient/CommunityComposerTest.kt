@@ -146,7 +146,7 @@ class CommunityComposerTest {
         assertEquals(emptyList(), drafts.changes, "an empty field reports nothing as it shows")
         compose.onNodeWithTag("community_composer").performTextInput("Hi @An")
         assertEquals("Hi @An" to emptyList<MentionCandidate>(), drafts.changes.last())
-        compose.onNodeWithText("@Anna").performClick()
+        compose.onNodeWithText("Anna").performClick()
         assertEquals("Hi @Anna " to listOf(anna), drafts.changes.last())
         compose.onNodeWithTag("community_composer").performTextClearance()
         assertEquals("", drafts.changes.last().first)

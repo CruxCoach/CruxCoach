@@ -22,6 +22,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
@@ -46,6 +47,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
@@ -56,6 +58,7 @@ import kotlin.test.assertTrue
  * the field its place above the keyboard, and the member chip lists who is there. Invented people.
  */
 @RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE) // Real text layout: a tap has to find the name in the line.
 @Config(application = Application::class, qualifiers = "en-w411dp-h891dp-xhdpi")
 class CommunityMentionsTest {
     @get:Rule val compose = createComposeRule()
@@ -209,8 +212,11 @@ class CommunityMentionsTest {
         compose.onNodeWithTag("community_members_list").performScrollToNode(hasText(shortNpubOf(nameless)))
         compose.onNodeWithText(shortNpubOf(nameless)).assertIsDisplayed()
         compose.onNodeWithTag("community_members_list").performScrollToNode(hasText("Mira Stein"))
-        compose.onNodeWithText("Mira Stein").performClick()
-        compose.onNodeWithTag("community_person_message").performClick()
+        // Sheets live in a window of their own: their clicks go through the semantics action.
+        compose.onNodeWithTag("community_member_${mira.take(8)}").performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        assertEquals(mira, sheets.person)
+        compose.onNodeWithTag("community_person_message").performSemanticsAction(SemanticsActions.OnClick)
         compose.waitForIdle()
         assertEquals(listOf(mira), asked)
         assertFalse(sheets.membersOpen)
