@@ -20,6 +20,7 @@ import com.halilibo.richtext.ui.RichTextStyle
 import com.halilibo.richtext.ui.string.RichTextString
 import com.halilibo.richtext.ui.string.RichTextStringStyle
 import com.halilibo.richtext.ui.string.richTextString
+import com.halilibo.richtext.ui.string.withFormat
 
 /** Opens the sheet of a person whose name is tapped in a message; null where there is none (a preview). */
 internal val LocalOpenPerson = staticCompositionLocalOf<((String) -> Unit)?> { null }
