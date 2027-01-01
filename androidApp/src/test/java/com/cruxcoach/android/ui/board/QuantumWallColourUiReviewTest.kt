@@ -8,21 +8,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
-import androidx.compose.material.icons.filled.Bluetooth
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.Timer
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,9 +34,8 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowLooper
 
 /**
- * Design review of "colour instead of layers": the dots in the title row (next
- * to the page's real five icons), every state of the lamp seat in the dock, and
- * the wall overview, into `CRUXCOACH_UI_REVIEW_DIR`, one folder per language,
+ * Design review of "colour instead of layers": the dots and the plus above the
+ * dock in every state of its lamp seat, and the wall overview, into `CRUXCOACH_UI_REVIEW_DIR`, one folder per language,
  * width and font size, dark and light. Skipped unless that variable is set.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -120,62 +106,38 @@ class QuantumWallColourUiReviewTest {
         frames(2)
     }
 
-    /** The climb page's title row as it is: back, the strip, and the page's five icons. */
-    @OptIn(ExperimentalMaterial3Api::class)
+    /** The bottom of the climb page as it is: what is lit and the plus, and under them the three buttons. */
     @Composable
-    private fun TitleRow(dots: List<QuantumWallDot>, ghost: QuantumWallGhost? = null, live: Boolean = true, waiting: Boolean = false) {
-        TopAppBar(
-            title = {
-                QuantumWallDotStrip(dots, playSeconds = 1860, ghost = ghost, live = live, waitingOnPage = waiting, onOpen = {})
-            },
-            navigationIcon = { IconButton(onClick = {}) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null) } },
-            actions = {
-                listOf(Icons.Default.Star, Icons.AutoMirrored.Filled.PlaylistAdd, Icons.Default.Bluetooth, Icons.Default.Timer, Icons.Default.MoreVert)
-                    .forEach { icon -> IconButton(onClick = {}) { Icon(icon, null) } }
-            },
+    private fun Dock(
+        plan: QuantumLampPlan,
+        dots: List<QuantumWallDot> = emptyList(),
+        plus: Int? = null,
+        armed: Boolean = false,
+        waiting: WaitingDot? = null,
+        live: Boolean = true,
+        sending: Boolean = false,
+    ) {
+        val row = WallRow(
+            dots = dots, onOpen = {}, plus = plus?.let { WallPlus(armed, it) {} }, waiting = waiting,
+            playSeconds = 1860, live = live, waitingOnPage = waiting != null,
         )
-    }
-
-    @Composable
-    private fun TitleRows() {
-        Column {
-            TitleRow(listOf(own(0, "Vector 1", onPage = true)))
-            HorizontalDivider()
-            TitleRow(listOf(own(0, "Vector 1"), own(1, "First Easy", seconds = 900, target = true)))
-            HorizontalDivider()
-            TitleRow(listOf(own(0, "Vector 1"), other(yellow, "Overhang Dyno"), other(magenta, null, seconds = 1200)))
-            HorizontalDivider()
-            TitleRow(listOf(own(0, "Vector 1", seconds = 80)), ghost = QuantumWallGhost(cyan, waiting = false))
-            HorizontalDivider()
-            TitleRow(
-                listOf(own(0, "Vector 1"), other(yellow, "Overhang Dyno", blocking = true)),
-                ghost = QuantumWallGhost(green, waiting = true),
-                waiting = true,
-            )
-            HorizontalDivider()
-            TitleRow(
-                listOf(own(0, "A"), own(1, "B", target = true), other(magenta, "C", onPage = true), other(yellow, null)),
-                ghost = QuantumWallGhost(null, waiting = true),
-            )
-            HorizontalDivider()
-            TitleRow(listOf(own(0, "Vector 1"), other(yellow, "Overhang Dyno")), live = false)
+        Surface(tonalElevation = 8.dp) {
+            Column(Modifier.padding(start = 14.dp, end = 14.dp, top = if (row.isEmpty) 10.dp else 0.dp, bottom = 10.dp)) {
+                if (!row.isEmpty) WallDotRow(row, plusEnabled = true)
+                BoardDetailActionDock(
+                    loggingEnabled = true,
+                    counts = ClimbLogCounts(triesAtAngle = 2, topsAtAngle = 0, tries = 5, tops = 1),
+                    lamp = BoardDetailLampMode.LIGHT,
+                    lightEnabled = true,
+                    lightInProgress = sending,
+                    onAttempt = {},
+                    onLight = {},
+                    onConnectBoard = {},
+                    onSend = {},
+                    quantum = QuantumDockLamp(plan, onStopWaiting = {}),
+                )
+            }
         }
-    }
-
-    @Composable
-    private fun Dock(plan: QuantumLampPlan, plus: Boolean = false, armed: Boolean = false, plusColor: Int? = cyan, sending: Boolean = false) {
-        BoardDetailActionDock(
-            loggingEnabled = true,
-            counts = ClimbLogCounts(triesAtAngle = 2, topsAtAngle = 0, tries = 5, tops = 1),
-            lamp = BoardDetailLampMode.LIGHT,
-            lightEnabled = true,
-            lightInProgress = sending,
-            onAttempt = {},
-            onLight = {},
-            onConnectBoard = {},
-            onSend = {},
-            quantum = QuantumDockLamp(plan, plusOffered = plus, plusArmed = armed, plusColor = plusColor, onPlus = {}, onStopWaiting = {}),
-        )
     }
 
     private fun light(color: Int?, move: Boolean = false, later: Boolean = false, noRoom: Boolean = false) = QuantumLampPlan.Light(
@@ -186,17 +148,35 @@ class QuantumWallColourUiReviewTest {
 
     @Composable
     private fun Docks() {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("dark wall · route lit elsewhere + plus · plus armed", style = MaterialTheme.typography.labelSmall)
+        val vector = own(0, "Vector 1")
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Dock(light(green))
-            Dock(light(green, move = true), plus = true)
-            Dock(light(cyan), plus = true, armed = true)
-            Text("will wait · wall full · waits · lit here · lit by someone else", style = MaterialTheme.typography.labelSmall)
-            Dock(light(green, move = true, later = true), plus = true)
-            Dock(light(null, noRoom = true))
-            Dock(QuantumLampPlan.Waiting(green, emptyList(), etaSeconds = 754))
-            Dock(QuantumLampPlan.Off(2, magenta), plus = true, plusColor = yellow)
-            Dock(QuantumLampPlan.Theirs(yellow))
+            Dock(QuantumLampPlan.Off(0, green), listOf(own(0, "Vector 1", onPage = true)), plus = cyan)
+            Dock(light(cyan), listOf(own(0, "Vector 1", seconds = 80)), plus = cyan, armed = true)
+            Dock(light(green, move = true), listOf(vector, own(1, "First Easy", seconds = 900, target = true)), plus = magenta)
+            Dock(
+                QuantumLampPlan.Off(2, magenta),
+                listOf(vector, own(1, "B"), own(2, "C", onPage = true), other(yellow, null)),
+            )
+        }
+    }
+
+    @Composable
+    private fun MoreDocks() {
+        val vector = own(0, "Vector 1")
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            // Will wait, waits, wall full, lit by someone else, last known wall.
+            Dock(light(green, move = true, later = true), listOf(vector, other(yellow, "Overhang Dyno", blocking = true)), plus = magenta)
+            Dock(
+                QuantumLampPlan.Waiting(green, emptyList(), etaSeconds = 754),
+                listOf(vector, other(yellow, "Overhang Dyno", blocking = true)), waiting = WaitingDot(cyan),
+            )
+            Dock(
+                light(null, noRoom = true),
+                listOf(own(0, "A"), own(1, "B", target = true), other(magenta, "C"), other(yellow, null)), waiting = WaitingDot(null),
+            )
+            Dock(QuantumLampPlan.Theirs(yellow), listOf(vector, other(yellow, "Overhang Dyno", onPage = true)))
+            Dock(light(green), listOf(vector, other(yellow, "Overhang Dyno")), live = false)
         }
     }
 
@@ -225,8 +205,8 @@ class QuantumWallColourUiReviewTest {
         folder = "$language-$width-${if (fontScale > 1f) "large" else "normal"}"
         start(fontScale)
         for (dark in listOf(true, false)) {
-            shoot("wall-01-title-rows", dark) { TitleRows() }
-            shoot("wall-02-docks", dark) { Docks() }
+            shoot("wall-01-docks", dark) { Docks() }
+            shoot("wall-02-more-docks", dark) { MoreDocks() }
             shoot("wall-03-overview", dark) { Overview(focus = null, waiting = false) }
             shoot("wall-04-overview-open", dark) { Overview(focus = 1, waiting = true) }
         }

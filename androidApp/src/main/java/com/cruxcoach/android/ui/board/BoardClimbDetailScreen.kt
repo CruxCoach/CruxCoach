@@ -271,7 +271,7 @@ fun BoardClimbDetailScreen(
                     waiting = waiting?.let {
                         QuantumWaitingRow(
                             name = it.climbName,
-                            color = quantumWall.ghostColor,
+                            color = quantumWall.waitingColor,
                             etaSeconds = quantumWall.waitingEtaSeconds,
                             onPage = it.climbUuid == state.climb?.uuid,
                         )
@@ -771,22 +771,34 @@ fun BoardClimbDetailScreen(
                             QuantumDockLamp(
                                 asOfElapsedMs = wall.asOfElapsedMs,
                                 plan = plan,
-                                plusOffered = wall.plusOffered,
-                                plusArmed = state.quantumNewColour,
-                                plusColor = wall.plusColor,
-                                onPlus = viewModel::toggleQuantumNewColour,
                                 onStopWaiting = viewModel::stopQuantumWaiting,
                             )
                         }
                     } ?: wall?.let { shown ->
                         QuantumDockLamp(
                             plan = shown.lamp,
-                            plusOffered = shown.plusOffered,
-                            plusArmed = shown.plusArmed,
-                            plusColor = shown.plusColor,
-                            onPlus = viewModel::toggleWallPlus,
                             onStopWaiting = {},
                             swapsFor = shown.leaving?.name,
+                        )
+                    },
+                    wallRow = quantumWall?.let { wall ->
+                        WallRow(
+                            dots = wall.dots,
+                            onOpen = { showLayers = true },
+                            plus = WallPlus(state.quantumNewColour, wall.plusColor, viewModel::toggleQuantumNewColour)
+                                .takeIf { wall.plusOffered },
+                            waiting = WaitingDot(wall.waitingColor).takeIf { state.quantumWaiting != null },
+                            playSeconds = state.quantumPlaySeconds,
+                            live = wall.live,
+                            waitingOnPage = wall.waitingOnPage,
+                            asOfElapsedMs = wall.asOfElapsedMs,
+                        )
+                    } ?: wall?.let { shown ->
+                        WallRow(
+                            dots = shown.dots,
+                            onOpen = { showLayers = true },
+                            plus = WallPlus(shown.plusArmed, shown.plusColor, viewModel::toggleWallPlus)
+                                .takeIf { shown.plusOffered },
                         )
                     },
                 )
@@ -796,34 +808,7 @@ fun BoardClimbDetailScreen(
         topBar = {
             Column {
                 TopAppBar(
-                    // What else is lit on a board with several layers: a dot in
-                    // the route's colour and its name. Up here it covers no hold
-                    // of any board picture, and the page below does not move
-                    // when it comes and goes while a swipe is on its way.
-                    title = {
-                        quantumWall?.let { wall ->
-                            QuantumWallDotStrip(
-                                asOfElapsedMs = wall.asOfElapsedMs,
-                                dots = wall.dots,
-                                playSeconds = state.quantumPlaySeconds,
-                                ghost = if (wall.ghostShown) QuantumWallGhost(wall.ghostColor, wall.ghostWaiting) else null,
-                                live = wall.live,
-                                waitingOnPage = wall.waitingOnPage,
-                                onOpen = { showLayers = true },
-                                modifier = Modifier.testTag("board_wall_dots"),
-                            )
-                        } ?: wall?.let { shown ->
-                            QuantumWallDotStrip(
-                                dots = shown.dots,
-                                playSeconds = 1,
-                                ghost = shown.ghostColor?.let { QuantumWallGhost(it, waiting = false) },
-                                live = true,
-                                waitingOnPage = false,
-                                onOpen = { showLayers = true },
-                                modifier = Modifier.testTag("board_wall_dots"),
-                            )
-                        }
-                    },
+                    title = {},
                     navigationIcon = {
                         IconButton(
                             onClick = onNavigateBack,
@@ -1404,7 +1389,6 @@ fun BoardClimbDetailScreen(
                     wallPicture = remember(wall, pageState.climb, pageState.holds) {
                         wall?.picture(pageState.climb, pageState.holds, UnlitWallHold)
                     },
-                    wallSaysSent = wall?.oneColour == true,
                     quantumColourModel = pageState.climb?.brand?.supportsIndependentClimbLayers == true &&
                         state.boardLayers.quantumSyncStatus ==
                         com.cruxcoach.android.ble.QuantumControllerSyncStatus.LIVE,
@@ -1430,7 +1414,6 @@ fun BoardClimbDetailScreen(
                 quantumBlocked = quantumWall?.blocked.orEmpty(),
                 quantumColourModel = quantumWall?.live == true,
                 wallPicture = remember(wall, state.climb, state.holds) { wall?.picture(state.climb, state.holds, UnlitWallHold) },
-                wallSaysSent = wall?.oneColour == true,
                 onFixBoardMismatch = { showMismatchPicker = true },
                 onBetaOpenFailed = {
                     shareScope.launch {
@@ -2308,8 +2291,6 @@ private fun ClimbDetailPageContent(
     quantumColourModel: Boolean = false,
     /** Several climbs are lit, or the plus is on: this climb and the others, each in one colour. */
     wallPicture: WallPicture? = null,
-    /** The lamp and the dots say what is lit; the line "sent" would only move the picture. */
-    wallSaysSent: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val climbBugReportTitle = stringResource(R.string.error_bug_report_climb_title)
@@ -2570,44 +2551,16 @@ private fun ClimbDetailPageContent(
                     RoutePlaybackControls(state = state, viewModel = viewModel)
                 }
 
-                // Compact BLE send status. On a board with several layers the
-                // lamp itself says "sending" and "lit" (it turns into the off
-                // switch in the route's colour), so only a refusal gets a line
-                // there: a line that came and went with every swipe made the
-                // wall jump.
-                val lampShowsSendState = climb.brand.supportsIndependentClimbLayers || wallSaysSent
-                if (state.ble.error != null ||
-                    (!lampShowsSendState && (state.ble.isSending || state.ble.success))
-                ) {
+                // Only what the climber has to know gets a line: a refusal, or holds that stay
+                // dark. The lamp says "sending" and the wall says "sent"; a line for those came
+                // and went with every climb and took its room from the picture.
+                val warning = state.ble.warning.takeIf { state.ble.success }
+                if (state.ble.error != null || warning != null) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         when {
-                            state.ble.isSending -> {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(14.dp),
-                                    color = OrangeAccent,
-                                    strokeWidth = 2.dp
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(stringResource(R.string.board_detail_sending), style = MaterialTheme.typography.bodySmall, color = OrangeAccent)
-                            }
-                            state.ble.success -> {
-                                Icon(Icons.Default.BluetoothConnected, contentDescription = null, modifier = Modifier.size(14.dp), tint = SuccessGreen)
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(stringResource(R.string.board_detail_sent), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, color = SuccessGreen)
-                                // Non-blocking warning: send went through, but some
-                                // holds had no LED on the configured board size.
-                                state.ble.warning?.let { warningRes ->
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        stringResource(warningRes),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = WarningYellow
-                                    )
-                                }
-                            }
                             state.ble.error != null -> {
                                 val bleErrorText = stringResource(state.ble.error)
                                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -2643,6 +2596,11 @@ private fun ClimbDetailPageContent(
                                     }
                                 }
                             }
+                            warning != null -> Text(
+                                stringResource(warning),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = WarningYellow,
+                            )
                         }
                     }
                 }
@@ -2699,8 +2657,18 @@ private fun BoardDetailBottomActions(
     onSend: () -> Unit,
     /** A board with several colours: what its lamp shows and does. */
     quantum: QuantumDockLamp? = null,
+    /** What is lit on the wall, when this phone knows it. */
+    wallRow: WallRow? = null,
 ) {
     val climb = state.climb ?: return
+    val lamp = BoardDeliveryPolicy.lampMode(
+        decision = decision,
+        hasDirectPayload = hasDirectPayload,
+        boardConnected = state.ble.connectionState == ConnectionState.CONNECTED ||
+            state.ble.connectionState == ConnectionState.SENDING,
+        boardOwnedByOthers = boardOwnedByOthers,
+        countdownRunning = state.playback.countdownSeconds > 0,
+    )
     // This phone's route on the wall is the climb on the page: its lamp turns it off.
     val litLayer = if (climb.brand.supportsIndependentClimbLayers) {
         QuantumLayerUiPolicy.litLayerFor(state.boardLayers, climb.uuid)
@@ -2710,24 +2678,25 @@ private fun BoardDetailBottomActions(
         tonalElevation = 8.dp,
         shadowElevation = 12.dp,
     ) {
+        val shownRow = wallRow?.takeUnless { it.isEmpty }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                // The row brings its own air: its tap targets are taller than its dots.
+                .padding(start = 14.dp, end = 14.dp, top = if (shownRow == null) 10.dp else 0.dp, bottom = 10.dp),
         ) {
+            shownRow?.let { row ->
+                WallDotRow(
+                    // The plus belongs to the lamp: without one there is nothing it could add.
+                    row = if (lamp == BoardDetailLampMode.LIGHT) row else row.copy(plus = null),
+                    plusEnabled = !state.isLoading && !state.ble.isSending,
+                )
+            }
             BoardDetailActionDock(
                 loggingEnabled = !state.isLoading && !state.isQuickLogging,
                 counts = remember(state.userAscents, state.angle) { climbLogCounts(state.userAscents, state.angle) },
-                lamp = BoardDeliveryPolicy.lampMode(
-                    decision = decision,
-                    hasDirectPayload = hasDirectPayload,
-                    boardConnected = state.ble.connectionState == ConnectionState.CONNECTED ||
-                        state.ble.connectionState == ConnectionState.SENDING,
-                    boardOwnedByOthers = boardOwnedByOthers,
-                    countdownRunning = state.playback.countdownSeconds > 0,
-                ),
+                lamp = lamp,
                 lightEnabled = !state.isLoading,
                 lightInProgress = state.ble.isSending,
                 litColor = litLayer?.let { it.confirmedColor ?: it.color },
@@ -2827,8 +2796,7 @@ internal fun BoardDetailActionDock(
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        // The plus takes its room from the gaps, not from the two logging buttons.
-        horizontalArrangement = Arrangement.spacedBy(if (quantum?.plusOffered == true) 8.dp else 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Surface(
             onClick = onAttempt,

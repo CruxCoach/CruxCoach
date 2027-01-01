@@ -1,4 +1,4 @@
-# CruxCoach 0.2.6 — 2026-12-31
+# CruxCoach 0.2.6 — 2027-01-01
 
 This release brings the CruxCoach community into the app and shows several routes on a Quantum wall,
 told apart by colour. It also fixes 0.2.5 and makes logs at different angles count the way the board
@@ -25,13 +25,13 @@ makers' apps count them.
   read everything, private rooms and direct messages included. Any member with the link to a picture
   or file can open it. Deleting only hides a message. Message and people search runs on the server,
   so it sees what you search for.
-- **Quantum: several routes by colour.** Every route on the wall is a dot in its colour at the top
-  of a climb's page; a tap lists them with the time they stay lit. The lamp shows the colour your
+- **Quantum: several routes by colour.** Every route on the wall is a dot in its colour above
+  the buttons of a climb's page; a tap lists them with the time they stay lit. The lamp shows the colour your
   climb will get, and the plus lights it next to the others, up to four routes. When another route
   holds a hold your climb needs, or the wall is full, the climb waits and lights by itself once the
   holds are free, also after you left the page, for up to 30 minutes. Experimental, not yet tried on
   a real board.
-- **Several climbs at once on the other boards.** The plus next to the lamp lights the next climb beside
+- **Several climbs at once on the other boards.** The plus above the lamp lights the next climb beside
   the one on the wall if they share no hold, each in one colour. Tried with a simulated board, not yet
   on a real wall.
 

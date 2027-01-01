@@ -101,8 +101,6 @@ internal data class WallClimbPage(
     /** One of several lit climbs, which this page's climb would take the place of. */
     val leaving: WallClimb?,
 ) {
-    val ghostColor: Int? get() = plusColor.takeIf { plusArmed }
-
     /** The picture of [climb], this page's or its neighbour in a swipe; null: role colours as ever.
      *  A list can mix boards: another board's climb has nothing to do with this wall. */
     fun picture(climb: ClimbWithStats?, holds: List<BoardHold>, unlit: Color): WallPicture? {

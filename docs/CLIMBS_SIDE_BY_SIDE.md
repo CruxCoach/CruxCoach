@@ -19,7 +19,8 @@ its own layers in the controller ([QUANTUM_MULTI_CLIMB.md](QUANTUM_MULTI_CLIMB.m
   to one, the role colours return.
 - **Without the plus** the next climb replaces the one that is lit, sent by itself or
   by the lamp as set. New is only that the lamp of the lit climb turns it off, and
-  the dot and the plus beside it.
+  the row with the dot and the plus above the three buttons. The buttons keep their
+  places and widths whether the row is there or not.
 - With the plus on, or several climbs lit, nothing is sent by itself: opening a
   climb, swiping and logging leave the wall alone.
 - **Several lit, plus off:** the lamp says "Swap" with the colour that changes hands, and

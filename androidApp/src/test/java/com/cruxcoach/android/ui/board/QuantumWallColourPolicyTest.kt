@@ -211,16 +211,15 @@ class QuantumWallColourPolicyTest {
         assertFalse(QuantumWallColourPolicy.plusOffered(both, plan(both)))
     }
 
-    @Test fun `the page - plus armed shows the next colour as a dashed dot and marks no route`() {
+    @Test fun `the page - plus armed shows the next colour and marks no route`() {
         val two = wall(own(0, 10), own(1, 20))
         val armed = QuantumWallColourPolicy.page(two, "page", setOf(50), newColour = true, lampSlot = 1, waiting = null, nowElapsedMs = 0)
-        assertTrue(armed.ghostShown)
-        assertFalse(armed.ghostWaiting)
-        assertEquals(magenta, armed.ghostColor)
+        assertTrue(armed.plusOffered)
+        assertEquals(magenta, armed.plusColor)
+        assertNull("nothing waits", armed.waitingColor)
         assertTrue(armed.dots.none { it.lampTarget })
         assertEquals(magenta, (armed.plan as QuantumLampPlan.Light).color)
         val plain = QuantumWallColourPolicy.page(two, "page", setOf(50), newColour = false, lampSlot = 1, waiting = null, nowElapsedMs = 0)
-        assertFalse(plain.ghostShown)
         assertEquals(listOf(false, true), plain.dots.map { it.lampTarget })
         assertEquals(listOf(magenta, yellow), plain.freeColors)
     }
@@ -360,7 +359,7 @@ class QuantumWallColourPolicyTest {
         assertEquals(magenta, added.color)
         val page = QuantumWallColourPolicy.page(state, "elsewhere", setOf(70), newColour = false, lampSlot = null, waiting = waiting, nowElapsedMs = 0)
         assertEquals(magenta, page.plusColor)
-        assertEquals(cyan, page.ghostColor)
+        assertEquals(cyan, page.waitingColor)
         assertEquals(listOf(magenta, yellow), page.freeColors)
         // The waiting climb itself still gets cyan.
         assertEquals(cyan, (plan(state, climb = "waits", placements = setOf(10, 20), waiting = waiting) as QuantumLampPlan.Waiting).color)
