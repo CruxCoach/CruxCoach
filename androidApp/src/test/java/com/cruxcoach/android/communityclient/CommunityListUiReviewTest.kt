@@ -71,7 +71,7 @@ class CommunityListUiReviewTest(
         ) =
             RoomListItem(
                 CommunityChannel(
-                    id = id, name = name, type = type, about = "", topic = null, isPrivate = private, isHidden = false,
+                    id = id, name = name, type = type, about = if (member) "" else "Discuss it: ideas, questions and what you would use it for.", topic = null, isPrivate = private, isHidden = false,
                     isArchived = false, joinRole = null, labels = emptyList(), creator = null, createdAt = null, revisionAt = 1,
                 ),
                 isMember = member,

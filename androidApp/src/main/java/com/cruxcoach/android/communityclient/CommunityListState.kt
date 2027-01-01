@@ -43,6 +43,8 @@ data class RoomRow(
     val dm: DmLook? = null,
     /** The room's or DM's composer has text the user has not sent ([CommunityDrafts]). */
     val draft: Boolean = false,
+    /** What the room is about, its lines as paragraphs; empty without a description, and for a DM. */
+    val about: String = "",
 ) {
     /** What the room notifies for, as its menu ticks it. */
     val notifyLevel: RoomNotifyLevel
@@ -207,6 +209,7 @@ private fun RoomListItem.toRow(unread: RoomUnread?, prefs: RoomPrefs, look: DmLo
         dm = dm,
         // Only where the user can write; a room left takes its drafts along (CommunityDrafts).
         draft = isMember && drafted,
+        about = if (dm == null) channel.about.lines().map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n\n") else "",
     )
 }
 

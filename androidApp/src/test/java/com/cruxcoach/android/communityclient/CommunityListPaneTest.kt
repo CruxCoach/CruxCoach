@@ -78,6 +78,23 @@ class CommunityListPaneTest {
     private fun state(rooms: RoomsState, session: SessionState = SessionState.Ready, choices: RoomListChoices = RoomListChoices()) =
         buildListState(rooms, emptyMap(), RoomPrefs(), session, choices)
 
+    /** "More rooms": names alone say little, so an "i" next to the name has the room's description; it neither opens nor joins. */
+    @Test
+    fun aRoomNotJoined_hasItsDescriptionBehindTheI() {
+        val calls = mutableListOf<String>()
+        fun open(id: String, name: String, about: String) = room(id, name).let { it.copy(isMember = false, channel = it.channel.copy(about = about)) }
+        val rooms = RoomsState(loading = false, firstListAfterSeconds = 1.0, rooms = listOf(open("knot", "feat-knot", "A party game for the wall"), open("bare", "leer", "")))
+        val state = state(rooms, choices = RoomListChoices(moreOpen = true))
+        val actions = CommunityListActions(onOpenRoom = { id, _ -> calls += "open $id" }, onJoin = { calls += "join $it" })
+        compose.setContent { MaterialTheme { CommunityListScreen(state, actions, onNavigateBack = {}) } }
+        compose.onNodeWithTag("community_room_about").assert(hasContentDescription("Informationen zu feat-knot anzeigen")).performClick()
+        compose.onNodeWithText("A party game for the wall").assertIsDisplayed()
+        assertEquals(emptyList(), calls)
+        compose.onNodeWithText("Schließen").performClick()
+        compose.onNodeWithText("feat-knot").performClick()
+        assertEquals(listOf("open knot"), calls)
+    }
+
     @Test
     fun offlineBeforeTheFirstList_showsTheChipOnly() {
         show(state(RoomsState(loading = false, error = "the community server did not name its key; trying again"), SessionState.Offline("down", 2)))

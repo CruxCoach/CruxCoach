@@ -188,6 +188,8 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
   name with a space, and someone without a name by their npub. In messages the names of the people
   mentioned stand out, and a tap on one opens the person: write to them, copy their npub or hide
   them. The number of members under a room's title opens the list of who is there.
+- Community: under "More rooms" an "i" next to a room's name says what the room is about before you
+  join it.
 - Community: direct messages with up to eight others. A direct message can be hidden but not left,
   and each one shows "Server can read".
 - Community: pictures, videos, voice notes and files open in the app. Send pictures and files from
