@@ -1,4 +1,4 @@
-# CruxCoach 0.2.6 — 2027-01-01
+# CruxCoach 0.2.6 — 2027-01-02
 
 This release brings the CruxCoach community into the app and shows several routes on a Quantum wall,
 told apart by colour. It also fixes 0.2.5 and makes logs at different angles count the way the board
@@ -49,9 +49,9 @@ makers' apps count them.
 - **All body readings.** "All entries" on the body page lists every reading by month, to correct or
   delete.
 - **Quantum: one route follows you.** The lamp lights your climb and turns it off again. Lighting
-  another climb replaces it, and swiping to the next climb takes the lit route along. Other routes
-  on the wall are dots at the top of the page; a tap lists them, with "Clear wall" for one somebody
-  left behind. Disconnecting turns your route off. START and TOP are written at the holds.
+  another climb replaces it unless the plus is on, and swiping to the next climb takes the lit route
+  along. "Clear wall" in the list of routes also turns off one somebody left behind. Disconnecting
+  turns your route off. START and TOP are written at the holds.
 - **Connect and light in one tap.** "Connect" on a climb's page lights the climb once the board is
   connected.
 - **Your own names for boards.** The pencil in the connection sheet names a board, so two boards with the
@@ -122,8 +122,8 @@ makers' apps count them.
   editor, and is no longer lost.
 - After an export the message says how many entries the file holds. Training, body and nutrition data are
   in the JSON backup only.
-- A climb counts as sent only once the board has answered. After a failed connection the next search
-  starts at once.
+- A climb counts as sent only once the board has confirmed it over Bluetooth. After a failed connection
+  the next search starts at once.
 - The climb list and the logbook keep their place, and your own and community climbs show the same grade
   in the list and on their page.
 - The coach plans no hangs with an injured wrist or elbow and no pull-ups with an injured elbow, and says
