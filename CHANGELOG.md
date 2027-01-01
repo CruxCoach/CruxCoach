@@ -103,7 +103,7 @@ once they are good enough.
   Android ends the app in the background before you save.
 - Spray walls: with the keyboard open, the search for a climb and the one for a gym show their results.
 
-## [0.2.6] - 2027-01-01
+## [0.2.6] - 2027-01-02
 
 The CruxCoach community comes into the app, and a Quantum wall shows several routes at once, told
 apart by colour. It is also a fix release for 0.2.5 and changes how logs at different angles count.
@@ -434,8 +434,8 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
   wall showed the original side.
 - More than half of the Kilter routes opened without holds and without the play buttons, and the app said
   that they do not fit your board. They now show their holds and play.
-- A climb counts as sent only once the board has answered. Before, the app could say "connected" and
-  "sent" although the board was gone, for example after a phone stopped sharing it.
+- A climb counts as sent only once the board has confirmed it over Bluetooth. Before, the app could say
+  "connected" and "sent" although the board was gone, for example after a phone stopped sharing it.
 - After a connection that failed or was cancelled the next search starts at once. It took about six
   seconds and said "No boards found" meanwhile.
 - After the hold check of the board size the climb that was lit before is lit again.
