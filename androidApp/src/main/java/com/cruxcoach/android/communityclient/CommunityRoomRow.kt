@@ -54,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.cruxcoach.android.R
 import com.cruxcoach.android.ui.common.AlertDialog
+import com.cruxcoach.android.ui.common.InfoButton
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
 import com.cruxcoach.android.ui.theme.OrangeAccent
 
@@ -61,7 +62,8 @@ import com.cruxcoach.android.ui.theme.OrangeAccent
  * One room: symbol (a lock for a private room, which TalkBack names; a pen on it while the composer
  * keeps unsent text), name, and on the right
  * what is new (count, `@`) and whether it is muted or notifies for everything. A room the user is
- * not in has "Join" there instead. Long press opens Favourite, the notification level, Leave.
+ * not in has an "i" with what it is about next to its name, and "Join" on the right instead. Long
+ * press opens Favourite, the notification level, Leave.
  * A DM has its newest message under its name ([RoomRowFrame]).
  */
 @Composable
@@ -90,19 +92,23 @@ internal fun RoomRowItem(row: RoomRow, busy: Boolean, menuOpen: Boolean, actions
             }
             val name = row.name.ifEmpty { stringResource(R.string.community_dm_untitled) }
             val draft = stringResource(R.string.community_list_draft)
-            Text(
-                name,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = if (lively) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (row.isMember && !row.muted) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                // At large font sizes a long name gets a second line, so similar names stay apart.
-                maxLines = if (large) 2 else 1,
-                overflow = TextOverflow.Ellipsis,
-                // The pen is heard right after the name, on the name: it is always laid out, where the
-                // marks give way to a spinner while the row is busy and take no room without any.
-                modifier = Modifier.weight(1f)
-                    .then(if (row.draft) Modifier.semantics { contentDescription = "$name, $draft" } else Modifier),
-            )
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    name,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = if (lively) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (row.isMember && !row.muted) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    // At large font sizes a long name gets a second line, so similar names stay apart.
+                    maxLines = if (large) 2 else 1,
+                    overflow = TextOverflow.Ellipsis,
+                    // The pen is heard right after the name, on the name: it is always laid out, where the
+                    // marks give way to a spinner while the row is busy and take no room without any.
+                    modifier = Modifier.weight(1f, fill = false)
+                        .then(if (row.draft) Modifier.semantics { contentDescription = "$name, $draft" } else Modifier),
+                )
+                // What a room is about, before joining it; inside, the room's own info says it.
+                if (!row.isMember && row.about.isNotEmpty()) InfoButton(name, row.about, Modifier.testTag("community_room_about"))
+            }
             when {
                 busy -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                 !row.isMember -> JoinChip(compact = large, onClick = { actions.onJoin(row.id) })

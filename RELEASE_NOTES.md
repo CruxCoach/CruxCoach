@@ -7,10 +7,12 @@ makers' apps count them.
 ## Highlights
 - **The community in the app.** Settings → Community: "Join" leads through the rules and a nickname
   to the rooms, without a second app. Rooms, forums and threads with reactions, mentions and unread
-  counts, pictures and files, and direct messages with up to eight others. The room list and recent
-  messages are kept on the phone and show offline too. The community gets an account of its own,
-  separate from your public CruxCoach profile; if CruxCoach signs with Amber, you can join with that
-  account instead. "Already a member?" takes it too, or the key you exported from the Buzz app.
+  counts, pictures and files, and direct messages with up to eight others. An `@` suggests who is in
+  the room, a tap on a name in a message opens that person, and the number of members lists
+  everyone. The room list and recent messages are kept on the phone and show offline too. The
+  community gets an account of its own, separate from your public CruxCoach profile; if CruxCoach
+  signs with Amber, you can join with that account instead. "Already a member?" takes it too, or the
+  key you exported from the Buzz app.
 - **Search and notifications.** Search finds messages, rooms and people. Notifications work without
   Google services, for mentions, replies and direct messages: in the background the app asks about
   every 15 minutes, so they can be late, and there are none with Amber. Each room has a level (all

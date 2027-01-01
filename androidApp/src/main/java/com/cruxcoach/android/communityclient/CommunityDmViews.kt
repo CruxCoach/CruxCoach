@@ -73,11 +73,11 @@ internal fun dmTitle(look: DmLook): String = look.title.ifEmpty { stringResource
 
 /**
  * Under a DM's title, always: "Server can read" with an open lock (a tap says what that means);
- * a group DM also shows how many are in it.
+ * a group DM also shows how many are in it, and a tap on that who they are.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun DmChips(info: DmInfo, members: Int?, onHonesty: () -> Unit) {
+internal fun DmChips(info: DmInfo, members: Int?, onHonesty: () -> Unit, onMembers: () -> Unit = onHonesty) {
     FlowRow(
         Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 6.dp).testTag("community_room_chips"),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -86,7 +86,7 @@ internal fun DmChips(info: DmInfo, members: Int?, onHonesty: () -> Unit) {
         val reads = stringResource(R.string.community_dm_server_reads)
         HeaderChip(Icons.Outlined.LockOpen, reads, reads, onHonesty, "community_dm_server_reads", caution = true)
         if (info.look.group && members != null) {
-            HeaderChip(Icons.Outlined.Group, members.toString(), pluralStringResource(R.plurals.community_room_members, members, members), onHonesty, "community_chip_members")
+            HeaderChip(Icons.Outlined.Group, members.toString(), pluralStringResource(R.plurals.community_room_members, members, members), onMembers, "community_chip_members")
         }
     }
 }

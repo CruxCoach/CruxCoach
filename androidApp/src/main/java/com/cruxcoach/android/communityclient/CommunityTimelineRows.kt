@@ -165,7 +165,11 @@ internal fun MessageRow(
                 val shown = remember(media, content, message.carriedTags) { media?.store?.media(content, message.carriedTags) }
                 val text = shown?.text ?: content
                 val attachments = shown?.attachments.orEmpty()
-                if (text.isNotBlank() || (attachments.isEmpty() && onTheWay == null)) RichText(style = linkStyle()) { CommunityMarkdown(text) }
+                if (text.isNotBlank() || (attachments.isEmpty() && onTheWay == null)) {
+                    val named = remember(message.displayContent, message.mentions, people) { mentionNames(message, people) }
+                    val style = if (named.isNotEmpty() && remember(text) { onlyMentionsAreLinks(text) }) mentionStyle() else linkStyle()
+                    RichText(style = style) { CommunityMarkdown(text, named) }
+                }
                 if (media != null && attachments.isNotEmpty()) MessageAttachments(attachments, media, onLongPress = onMenu)
                 onTheWay?.invoke()
                 ReactionChips(message, me, onToggleReaction, onShowReactors)

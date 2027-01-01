@@ -61,6 +61,15 @@ class CommunityListStateTest {
 
     private fun ids(rows: List<RoomRow>) = rows.map { it.id }
 
+    /** The "i" in "More rooms" shows it; its lines are paragraphs, as the explanation dialog takes them. */
+    @Test
+    fun aRoomSaysWhatItIsAbout() {
+        fun about(text: String) = RoomsState(rooms = listOf(room("o", "knot", member = false).let { it.copy(channel = it.channel.copy(about = text)) }))
+            .let { buildListState(it, emptyMap(), RoomPrefs(), SessionState.Ready).more.single().about }
+        assertEquals("Discuss Knot.\n\nA party game.", about(" Discuss Knot.\n\n\n A party game. \n"))
+        assertEquals("", about(" \n "))
+    }
+
     @Test
     fun sections_favouritesFirst_thenRoomsAndForumsByName_thenTheOpenRooms() {
         val state = buildListState(rooms, unread, prefs, SessionState.Ready)

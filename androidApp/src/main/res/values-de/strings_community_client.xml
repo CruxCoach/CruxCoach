@@ -235,6 +235,8 @@
     <string name="community_agent_info_owner">KI-Agent von %1$s – Nachrichten an ihn verarbeitet ein externer KI-Dienst</string>
     <string name="community_agent_name_of_owner">%2$s von %1$s</string>
     <string name="community_agent_name_marked">%1$s (Agent)</string>
+    <string name="community_person_copy">npub kopieren</string>
+    <string name="community_person_show">Person wieder anzeigen</string>
     <string name="community_hidden_run">Ausgeblendet</string>
     <string name="community_hidden_show">Zeigen</string>
     <string name="community_hidden_people">Ausgeblendete Personen</string>
