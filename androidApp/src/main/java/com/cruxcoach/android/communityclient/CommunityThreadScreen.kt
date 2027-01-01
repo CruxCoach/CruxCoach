@@ -75,6 +75,9 @@ fun CommunityThreadScreen(
     DmEffects(viewModel.dm, gone = false, snackbar, onNavigateBack) { id -> onOpenRoom(id, ChannelType.DM.wire, null) }
     CommunityMediaHost(viewModel.media, privateRoom = timeline.room.keepsMediaInMemory()) {
         val sheets = rememberMessageSheets()
+        val people = rememberPeopleSheets()
+        // Not in a 1:1 DM: that is the DM with this person.
+        val onMessage = viewModel.dm::message.takeIf { timeline.dm?.look?.group != false }
         MessageSheetsHost(
             sheets,
             { id ->
@@ -88,10 +91,10 @@ fun CommunityThreadScreen(
             },
             timeline.me, timeline.room?.myRole, canReact = timeline.room?.canWrite == true, timeline.people, viewModel.actions,
             onReply = null, onHide = { viewModel.setHidden(it, true) }, onWording = viewModel::setWording,
-            // Not in a 1:1 DM: that is the DM with this person.
-            onMessage = viewModel.dm::message.takeIf { timeline.dm?.look?.group != false },
+            onMessage = onMessage,
         )
-        val actions = remember(viewModel, onNavigateBack, onOpenThread, onOpenRoom, scroll) {
+        PeopleSheetsHost(people, timeline, onMessage, viewModel::setHidden)
+        val actions = remember(viewModel, onNavigateBack, onOpenThread, onOpenRoom, scroll, people) {
             RoomActions(
                 onBack = onNavigateBack,
                 onLoadOlder = viewModel::loadOlder,
@@ -113,6 +116,7 @@ fun CommunityThreadScreen(
                         LinkTarget.Unsupported -> Toast.makeText(context, R.string.community_room_link_unsupported, Toast.LENGTH_SHORT).show()
                     }
                 },
+                onOpenPerson = people::openPerson,
                 onMenu = sheets::openMenu,
                 onToggleReaction = { message, emoji -> viewModel.actions.toggleReaction(message, emoji) },
                 onShowReactors = sheets::openReactors,
@@ -151,7 +155,7 @@ fun CommunityThreadContent(
 ) {
     val timeline = state.timeline
     val handler = remember(timeline.roomNames, actions.onLink) { BuzzLinkHandler(timeline.roomNames, actions.onLink) }
-    CompositionLocalProvider(LocalBuzzLinks provides handler) {
+    CompositionLocalProvider(LocalBuzzLinks provides handler, LocalOpenPerson provides actions.onOpenPerson) {
         val room = timeline.room
         // The composer, or the read-only bar for a member who cannot write; nothing before the room is known.
         val bar = room != null && (room.canWrite || room.isMember)
@@ -172,7 +176,7 @@ fun CommunityThreadContent(
                     actions = { state.following?.let { FollowButton(it, actions.onFollowThread) } },
                 )
                 // A DM's thread is the DM too: "Server can read", always.
-                timeline.dm?.let { dm -> DmChips(dm, members = null) { actions.dm.onHonesty(true) } }
+                timeline.dm?.let { dm -> DmChips(dm, members = null, onHonesty = { actions.dm.onHonesty(true) }) }
                 // Not connected (the replies may come from the offline cache, or not yet at all): as in the room.
                 timeline.connection?.let { ConnectionLine(it, actions.onRetryConnection) }
             },

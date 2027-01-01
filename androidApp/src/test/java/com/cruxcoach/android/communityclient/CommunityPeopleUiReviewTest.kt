@@ -2,7 +2,10 @@ package com.cruxcoach.android.communityclient
 
 import android.app.Application
 import android.view.WindowManager
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -40,8 +43,9 @@ import java.time.ZoneId
 /**
  * Design review of people and the action sheet (slice 6b): the sheet on an own message and on
  * someone else's as an admin, the honest delete confirmation, who reacted, two members with one
- * name (rows and the mention picker), role and agent chips with the agent line, a hidden
- * person's placeholder, and the list of hidden people. Every screen dark and light, English and
+ * name (rows and the mention picker), names in messages and the suggestions for them, the member
+ * list and a person's sheet, role and agent chips with the agent line, a hidden person's
+ * placeholder, and the list of hidden people. Every screen dark and light, English and
  * German, at 320 and 411 dp and font scale 1.0 and 2.0 into `CRUXCOACH_UI_REVIEW_DIR`. Skipped
  * unless that variable is set. Invented names, initials only.
  */
@@ -250,6 +254,41 @@ class CommunityPeopleUiReviewTest(
     @Test
     fun sameName() = shoot("same-name", waitFor = "04hu", before = { compose.onNodeWithTag("community_composer").performTextInput("@Tom") }) {
         Room(evening)
+    }
+
+    /** Names in messages: on a line of plain words, in Markdown next to a link, and of the user. */
+    @Test
+    fun mentions() = shoot("mentions", waitFor = "example.org") {
+        fun to(author: String, minute: Int, text: String, vararg keys: String) = msg(author, at(18, minute), text).copy(mentions = keys.toList())
+        Room(
+            listOf(
+                to(MIRA, 2, t("@Jonas Berg bringst du die Bürsten mit?", "@Jonas Berg will you bring the brushes?"), JONAS),
+                to(JONAS, 5, t("Klar. **Treffpunkt** mit @Lena Kraft und @Tobi: https://example.org/halle", "Sure. **Meet** @Lena Kraft and @Tobi: https://example.org/gym"), LENA, TOBI),
+                to(LENA, 9, t("@Kai Weber kommst du auch?", "@Kai Weber are you coming too?"), ME),
+                to(ME, 12, t("Ja, mit @Mira Stein", "Yes, with @Mira Stein"), MIRA),
+            ),
+        )
+    }
+
+    /** "@" above the keyboard (half the height): a few people, the list scrolls, the field keeps its height. */
+    @Test
+    fun suggestions() = shoot("suggestions", waitFor = "Jonas Berg", before = { compose.onNodeWithTag("community_composer").performTextInput("Hi @Lena Kraft @") }) {
+        Box(Modifier.fillMaxWidth().fillMaxHeight(0.55f)) { Room(evening) }
+    }
+
+    /** The member chip: everyone by name or short npub, roles first, bots last. */
+    @Test
+    fun members() = shoot("members", waitFor = "Jonas Berg") {
+        val all = members + ChannelMember(NAMELESS, "member")
+        Room(evening)
+        MembersSheet(all.map { it.pubkey }, roomPeople(PROFILES, all, emptyList(), ME, rememberPeopleWording()), ME, onOpen = {}, onDismiss = {})
+    }
+
+    /** A person, from the list or a name in a message. */
+    @Test
+    fun person() = shoot("person", waitFor = "npub") {
+        Room(evening)
+        PersonSheet(MIRA, roomPeople(PROFILES, members, emptyList(), ME, rememberPeopleWording()), ME, hidden = false, onMessage = {}, onSetHidden = {}, onDismiss = {})
     }
 
     private val roles by lazy {

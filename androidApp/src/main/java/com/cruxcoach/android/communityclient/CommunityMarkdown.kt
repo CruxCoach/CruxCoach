@@ -7,6 +7,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalContext
@@ -14,6 +15,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import com.cruxcoach.android.R
 import com.cruxcoach.android.ui.common.openUriOrToast
 import com.cruxcoach.communityclient.BuzzLinks
+import com.cruxcoach.communityclient.Mentions
 import com.cruxcoach.communityclient.SafeMarkdown
 import com.halilibo.richtext.markdown.Markdown
 import com.halilibo.richtext.ui.RichTextScope
@@ -32,16 +34,26 @@ import com.halilibo.richtext.ui.string.richTextString
  * same as Markdown draws a paragraph. The frame Markdown first shows in, and the frame a changed
  * text's Markdown shows in, is told to [LocalMarkdownGrows] before its layout. A text the renderer
  * cannot take ([isTooMuchMarkdown]) is drawn as it was written, too.
+ *
+ * [people]: whom the message tags and the names they go by ([mentionNames]); a tap on such a name
+ * opens the person ([LocalOpenPerson]).
  */
 @Composable
-internal fun RichTextScope.CommunityMarkdown(content: String) {
+internal fun RichTextScope.CommunityMarkdown(content: String, people: Map<String, List<String>> = emptyMap()) {
     val uriHandler = LocalUriHandler.current
     val context = LocalContext.current
     val links = LocalBuzzLinks.current
     val names = links?.roomNames.orEmpty()
     val tooMuch = remember(content) { isTooMuchMarkdown(content) }
-    val safe = remember(content, names) { if (tooMuch) content else communityMarkdownSource(content, names) }
-    val plain = remember(safe) { if (tooMuch || isPlainParagraph(safe)) richTextString { append(safe) } else null }
+    val openPerson by rememberUpdatedState(LocalOpenPerson.current)
+    val safe = remember(content, names, people) { if (tooMuch) content else communityMarkdownSource(content, names, people) }
+    val plain = remember(content, safe) {
+        when {
+            tooMuch -> richTextString { append(content) }
+            isPlainParagraph(content) -> plainWithMentions(content, Mentions.spans(content, people)) { openPerson?.invoke(it) }
+            else -> null
+        }
+    }
     if (plain != null) {
         Text(plain)
     } else {
@@ -61,7 +73,10 @@ internal fun RichTextScope.CommunityMarkdown(content: String) {
         Markdown(
             content = safe,
             onLinkClicked = { url ->
+                val person = Mentions.personIn(url)
                 when {
+                    // Only someone the message tags: a link of this kind written by hand opens nobody.
+                    person != null && person in people -> openPerson?.invoke(person)
                     BuzzLinks.isBuzz(url) && links != null -> links.onLink(BuzzLinks.parse(url))
                     BuzzLinks.isBuzz(url) -> Toast.makeText(context, R.string.community_room_link_unsupported, Toast.LENGTH_SHORT).show()
                     SafeMarkdown.isOpenable(url) -> uriHandler.openUriOrToast(context, url)
@@ -104,12 +119,12 @@ private const val BLOCK_STARTS = "#-+="
 private val ORDERED_ITEM = Regex("""^\d+[.)]""")
 
 /**
- * The Markdown [CommunityMarkdown] hands to the renderer: bare buzz:// addresses as links named
- * after their room, then every image turned into a link. Images go last, so nothing the link
- * step writes can open one.
+ * The Markdown [CommunityMarkdown] hands to the renderer: the names of the [people] the message
+ * tags as links to them, bare buzz:// addresses as links named after their room, then every image
+ * turned into a link. Images go last, so nothing the link steps write can open one.
  */
-internal fun communityMarkdownSource(content: String, roomNames: Map<String, String>): String =
-    SafeMarkdown.withoutImages(BuzzLinks.linkify(content) { buzzLinkLabel(it, roomNames) })
+internal fun communityMarkdownSource(content: String, roomNames: Map<String, String>, people: Map<String, List<String>> = emptyMap()): String =
+    SafeMarkdown.withoutImages(BuzzLinks.linkify(Mentions.link(content, people)) { buzzLinkLabel(it, roomNames) })
 
 /** The most characters of a message its row shows; "Copy" in its menu takes all of it. */
 internal const val MAX_SHOWN_CHARS = 20_000

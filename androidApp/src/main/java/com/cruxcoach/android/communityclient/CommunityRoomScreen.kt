@@ -86,6 +86,10 @@ data class RoomActions(
     val onToggleJoins: (String) -> Unit = {},
     val onOpenInfo: () -> Unit = {},
     val onCloseInfo: () -> Unit = {},
+    /** The member chip under the title: who is in the room. */
+    val onOpenMembers: () -> Unit = {},
+    /** A tap on someone's name in a message. */
+    val onOpenPerson: (String) -> Unit = {},
     val onLink: (BuzzLink) -> Unit = {},
     val onMenu: (CommunityMessage) -> Unit = {},
     val onToggleReaction: (CommunityMessage, String) -> Unit = { _, _ -> },
@@ -147,15 +151,18 @@ fun CommunityRoomScreen(
     // Images, videos, voice notes and files of this community; a private room's stay in memory.
     CommunityMediaHost(viewModel.media, privateRoom = state.room.keepsMediaInMemory()) {
         val sheets = rememberMessageSheets()
+        val people = rememberPeopleSheets()
+        // Not in a 1:1 DM: that is the DM with this person.
+        val onMessage = viewModel.dm::message.takeIf { state.dm?.look?.group != false }
         MessageSheetsHost(
             sheets, { id -> state.items.firstNotNullOfOrNull { (it as? TimelineItem.Message)?.message?.takeIf { m -> m.id == id } } },
             state.me, state.room?.myRole, canReact = state.room?.canWrite == true, state.people, viewModel.actions,
             onReply = { m: CommunityMessage -> onOpenThread(viewModel.channelId, type, m.thread?.rootId ?: m.id) }.takeIf { !state.isForum },
             onHide = { viewModel.setHidden(it, true) }, onWording = viewModel::setWording,
-            // Not in a 1:1 DM: that is the DM with this person.
-            onMessage = viewModel.dm::message.takeIf { state.dm?.look?.group != false },
+            onMessage = onMessage,
         )
-        val actions = remember(viewModel, onNavigateBack, onOpenThread, onOpenRoom, onOpenSearch, type, scroll) {
+        PeopleSheetsHost(people, state, onMessage, viewModel::setHidden)
+        val actions = remember(viewModel, onNavigateBack, onOpenThread, onOpenRoom, onOpenSearch, type, scroll, people) {
             RoomActions(
                 onBack = onNavigateBack,
                 onOpenThread = { root ->
@@ -171,6 +178,8 @@ fun CommunityRoomScreen(
                 onToggleJoins = viewModel::toggleJoins,
                 onOpenInfo = viewModel::openInfo,
                 onCloseInfo = viewModel::closeInfo,
+                onOpenMembers = people::openMembers,
+                onOpenPerson = people::openPerson,
                 onNotifyLevel = viewModel::setNotifyLevel,
                 onLink = { link ->
                     viewModel.closeInfo()
@@ -234,7 +243,7 @@ fun CommunityRoomContent(
     // An empty forum offers "New topic" in its middle: no second button then.
     val emptyForum = state.topics.isEmpty() && state.pendingTopics.isEmpty() && !state.loading
     if (state.isForum) TopicDraftEffects(topicDraft, state.restored, state.sentCount, limitReached = attach?.state?.notice == AttachNotice.LIMIT)
-    CompositionLocalProvider(LocalBuzzLinks provides handler) {
+    CompositionLocalProvider(LocalBuzzLinks provides handler, LocalOpenPerson provides actions.onOpenPerson) {
         if (state.isForum) {
             Scaffold(
                 snackbarHost = { SnackbarHost(snackbar) },
@@ -304,8 +313,8 @@ private fun ColumnScope.RoomTop(state: RoomScreenState, actions: RoomActions) {
             }
         },
     )
-    if (dm != null) DmChips(dm, state.header.members) { actions.dm.onHonesty(true) }
-    else RoomChips(state.header, state.notifyLevel, actions.onOpenInfo, actions.onNotifyLevel)
+    if (dm != null) DmChips(dm, state.header.members, onHonesty = { actions.dm.onHonesty(true) }, onMembers = actions.onOpenMembers)
+    else RoomChips(state.header, state.notifyLevel, actions.onOpenInfo, actions.onOpenMembers, actions.onNotifyLevel)
     // Not connected (the rows may come from the offline cache): the list's chip, nothing more.
     state.connection?.let { ConnectionLine(it, actions.onRetryConnection) }
     dm?.stranger?.let { StrangerLine(it, state.people, state.me, dm.busy, actions.dm) }
@@ -336,12 +345,12 @@ private fun BottomBar(state: RoomScreenState, actions: RoomActions, attach: Atta
 }
 
 /**
- * Members, "Read only" and the cleanup timer, as chips under the title; a tap opens the room's
- * info. Last the bell with what the room notifies for ([level], for a member); a tap opens its levels.
+ * Members, "Read only" and the cleanup timer, as chips under the title; a tap opens the member
+ * list, or the room's info. Last the bell with what the room notifies for ([level], for a member); a tap opens its levels.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun RoomChips(header: RoomHeader, level: RoomNotifyLevel?, onOpen: () -> Unit, onLevel: (RoomNotifyLevel) -> Unit) {
+private fun RoomChips(header: RoomHeader, level: RoomNotifyLevel?, onOpen: () -> Unit, onMembers: () -> Unit, onLevel: (RoomNotifyLevel) -> Unit) {
     if (header.members == null && !header.readOnly && header.timer == null && level == null) return
     FlowRow(
         Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 6.dp).testTag("community_room_chips"),
@@ -349,7 +358,7 @@ private fun RoomChips(header: RoomHeader, level: RoomNotifyLevel?, onOpen: () ->
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         header.members?.let { count ->
-            HeaderChip(Icons.Outlined.Group, count.toString(), pluralStringResource(R.plurals.community_room_members, count, count), onOpen, "community_chip_members")
+            HeaderChip(Icons.Outlined.Group, count.toString(), pluralStringResource(R.plurals.community_room_members, count, count), onMembers, "community_chip_members")
         }
         if (header.readOnly) {
             val text = stringResource(R.string.community_room_read_only)

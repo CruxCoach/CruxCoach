@@ -166,6 +166,11 @@ class CommunityRoomViewModel internal constructor(
     private var catchUpAskedAt: Int? = null
     private var latestStream = StreamTimeline()
 
+    /** Counts who came or went since the room opened, and the user's own join: the member list is read again then. */
+    private val memberChanges = MutableStateFlow(0)
+    private var memberNotice: String? = null
+    private var memberNoticeKnown = false
+
     init {
         client?.let { c ->
             mirror?.start(viewModelScope)
@@ -175,9 +180,10 @@ class CommunityRoomViewModel internal constructor(
                 local.update { it.copy(listCame = true) }
             }
             viewModelScope.launch {
-                val members = runCatchingNotCancelled { c.roomMembers(channelId) }.orEmpty()
-                c.requestProfiles(members.map { it.pubkey })
-                local.update { it.copy(members = members) }
+                c.memberLists(channelId, memberChanges).collect { members ->
+                    c.requestProfiles(members.map { it.pubkey })
+                    local.update { it.copy(members = members) }
+                }
             }
             if (!isForum) {
                 viewModelScope.launch {
@@ -315,6 +321,13 @@ class CommunityRoomViewModel internal constructor(
         }
         if (isForum) return
         latestStream = stream
+        if (firstPageIn(stream)) {
+            val newest = newestMemberChange(stream)
+            // What the first page has is no change: the list is read as the room opens anyway.
+            if (memberNoticeKnown && newest != memberNotice) memberChanges.update { it + 1 }
+            memberNotice = newest
+            memberNoticeKnown = true
+        }
         catchUp(stream)
     }
 
@@ -428,10 +441,12 @@ class CommunityRoomViewModel internal constructor(
         // More than a message takes (the line about the limit shows): nothing goes, the text stays.
         val attachments = if (attach == null) emptyList() else attach.take() ?: return false
         if (text.isBlank() && attachments.isEmpty()) return false
-        val mentions = Mentions.recipients(text, chosen, state.value.members.toSet())
+        val now = state.value
+        val offered = mentionCandidates(now.members, now.people, now.me)
+        val mentions = Mentions.recipients(text, chosen, now.members.toSet(), offered)
         val localId = c.outbox.send(channelId, text, mentions, kind = outgoingKind, attachments = attachments)
         composerDraft.sent()
-        mirror?.sent(localId, chosen, mentions)
+        mirror?.sent(localId, chosen + offered, mentions)
         local.update { it.copy(sendError = null, sentCount = it.sentCount + 1) }
         // The user wrote: the room opens at the newest next time, also if the screen goes before it followed.
         place.sent()
@@ -462,6 +477,7 @@ class CommunityRoomViewModel internal constructor(
         local.update { it.copy(joining = true, sendError = null) }
         viewModelScope.launch {
             val error = publishError { c.joinRoom(channelId) }
+            if (error == null) memberChanges.update { it + 1 }
             local.update { it.copy(joining = false, sendError = error) }
         }
     }

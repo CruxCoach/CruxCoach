@@ -7,9 +7,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -135,14 +139,16 @@ internal fun Composer(
         val text = if (value.text.isBlank()) back.text else value.text.trimEnd() + "\n\n" + back.text
         change(TextFieldValue(text, selection = TextRange(text.length)), (chosen + back.mentions).distinct())
     }
-    val query = if (settled && value.selection.collapsed) Mentions.queryAt(value.text, value.selection.start) else null
+    val labels = remember(mentionable) { mentionable.map { it.label } }
+    val query = if (settled && value.selection.collapsed) Mentions.queryAt(value.text, value.selection.start, labels) else null
     val suggestions = query?.let { Mentions.candidates(mentionable, it.query) }.orEmpty()
     Surface(tonalElevation = 2.dp, modifier = Modifier.fillMaxWidth().imePadding()) {
         Column(Modifier.fillMaxWidth()) {
             error?.let { ErrorLine(stringResource(R.string.community_client_send_failed, shortReason(it))) }
             attach?.let { AttachStrip(it) }
             if (query != null && suggestions.isNotEmpty()) {
-                MentionSuggestions(suggestions) { picked ->
+                // What the field and the strip leave of the space above the keyboard, so the field never shrinks for them.
+                MentionSuggestions(suggestions, query.query, Modifier.weight(1f, fill = false)) { picked ->
                     val before = value.text.substring(0, query.start)
                     val after = value.text.substring(value.selection.start)
                     val inserted = "@${picked.label} "
@@ -162,6 +168,7 @@ internal fun Composer(
                     // Read-only, not disabled, while sending or until the drafts were read: disabling would
                     // drop the focus and close the keyboard (a tap before the drafts keeps it for them).
                     readOnly = sending || !settled,
+                    visualTransformation = rememberMentionHighlight(chosen, mentionable),
                     placeholder = { Text(hint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     shape = RoundedCornerShape(24.dp),
                     colors = TextFieldDefaults.colors(
@@ -205,32 +212,43 @@ private val mentionsSaver = androidx.compose.runtime.saveable.listSaver<List<Men
     restore = { flat -> flat.chunked(2).map { (pubkey, label) -> MentionCandidate(pubkey, label) } },
 )
 
-/** Members matching the `@` the user is typing; tapping one puts the name into the text. */
+/**
+ * Members matching the `@` [query] the user is typing, in a list that scrolls and is at most a few
+ * rows high; tapping one puts the name into the text. Two with one name show the short key in it.
+ */
 @Composable
-internal fun MentionSuggestions(suggestions: List<MentionCandidate>, onPick: (MentionCandidate) -> Unit) {
+internal fun MentionSuggestions(suggestions: List<MentionCandidate>, query: String, modifier: Modifier = Modifier, onPick: (MentionCandidate) -> Unit) {
+    val list = rememberLazyListState()
+    // Another letter: the best match is on top again.
+    LaunchedEffect(query) { list.scrollToItem(0) }
     Card(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).testTag("community_mention_suggestions"),
+        modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).testTag("community_mention_suggestions"),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
     ) {
-        suggestions.forEach { candidate ->
-            Row(
-                Modifier.fillMaxWidth().clickable { onPick(candidate) }.padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                // Two with one name show the short key in the name, as in the timeline; the text gets the plain name.
-                val key = candidate.pickerLabel.removePrefix(candidate.label + " \u00b7 ").takeIf { it != candidate.pickerLabel }
-                NameText(
-                    "@" + candidate.pickerLabel, key, MaterialTheme.typography.bodyMedium, MaterialTheme.colorScheme.onSurfaceVariant,
-                    Modifier.weight(1f), FontWeight.SemiBold,
-                )
-                if (candidate.pickerLabel == candidate.label) {
-                    Text(shortNpubOf(candidate.pubkey), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        LazyColumn(Modifier.fillMaxWidth().heightIn(max = SUGGESTIONS_HEIGHT), state = list) {
+            items(suggestions, key = { it.pubkey }) { candidate ->
+                Row(
+                    Modifier.fillMaxWidth().clickable { onPick(candidate) }.heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    // Initials only for a name: someone without one shows the person symbol, as in the timeline.
+                    val named = candidate.label != shortNpubOf(candidate.pubkey)
+                    Avatar(candidate.pubkey, candidate.label.takeIf { named }, size = 28.dp)
+                    // The text gets the plain name.
+                    val key = candidate.pickerLabel.removePrefix(candidate.label + " \u00b7 ").takeIf { it != candidate.pickerLabel }
+                    NameText(
+                        candidate.pickerLabel, key, MaterialTheme.typography.bodyMedium, MaterialTheme.colorScheme.onSurface,
+                        Modifier.weight(1f), FontWeight.SemiBold,
+                    )
                 }
             }
         }
     }
 }
+
+/** Four and a half rows: the half one says that there are more. */
+private val SUGGESTIONS_HEIGHT = 216.dp
 
 /** Not a member of an open room: one button to join and write. */
 @Composable

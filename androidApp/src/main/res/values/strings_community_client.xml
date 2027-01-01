@@ -235,6 +235,8 @@
     <string name="community_agent_info_owner">AI agent of %1$s – an external AI service processes messages to it</string>
     <string name="community_agent_name_of_owner">%1$s’s %2$s</string>
     <string name="community_agent_name_marked">%1$s (agent)</string>
+    <string name="community_person_copy">Copy npub</string>
+    <string name="community_person_show">Show person</string>
     <string name="community_hidden_run">Hidden</string>
     <string name="community_hidden_show">Show</string>
     <string name="community_hidden_people">Hidden people</string>

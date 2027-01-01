@@ -80,8 +80,14 @@ object BuzzLinks {
      * (the phone app shows such links as a pill with the room's name), else `<url>`. Code the line
      * scanner recognises (fences, indented lines, code spans) and links already written stay as they are.
      */
-    fun linkify(markdown: String, label: (BuzzLink) -> String? = { null }): String {
-        if (!markdown.contains(SCHEME, ignoreCase = true)) return markdown
+    fun linkify(markdown: String, label: (BuzzLink) -> String? = { null }): String = outsideCode(markdown, SCHEME) { linkifyText(it, label) }
+
+    /**
+     * [markdown] with [change] on its text outside the code the line scanner recognises, in pieces
+     * of at most a line; only lines with [mark] (in any case) are looked at.
+     */
+    internal fun outsideCode(markdown: String, mark: String, change: (String) -> String): String {
+        if (!markdown.contains(mark, ignoreCase = true)) return markdown
         val out = StringBuilder(markdown.length + 32)
         var fence: String? = null
         markdown.split('\n').forEachIndexed { index, line ->
@@ -98,8 +104,8 @@ object BuzzLinks {
                     }
                 }
                 marker != null -> { out.append(line); fence = marker }
-                line.startsWith("    ") || line.startsWith("\t") -> out.append(line)
-                else -> linkifyLine(line, out, label)
+                line.startsWith("    ") || line.startsWith("\t") || !line.contains(mark, ignoreCase = true) -> out.append(line)
+                else -> changeLine(line, out, change)
             }
         }
         return out.toString()
@@ -109,11 +115,7 @@ object BuzzLinks {
      * One line, in time linear in its length (a message may be one long line): the closing run of
      * each code span comes from one pass over the line, as in SafeMarkdown.
      */
-    private fun linkifyLine(line: String, out: StringBuilder, label: (BuzzLink) -> String?) {
-        if (!line.contains(SCHEME, ignoreCase = true)) {
-            out.append(line)
-            return
-        }
+    private fun changeLine(line: String, out: StringBuilder, change: (String) -> String) {
         val runs = backtickRuns(line)
         var i = 0
         var textStart = 0
@@ -131,12 +133,12 @@ object BuzzLinks {
                 i = j
                 continue
             }
-            out.append(linkifyText(line.substring(textStart, tick), label))
+            out.append(change(line.substring(textStart, tick)))
             out.append(line, tick, close + length)
             i = close + length
             textStart = i
         }
-        out.append(linkifyText(line.substring(textStart), label))
+        out.append(change(line.substring(textStart)))
     }
 
     /** Maximal backtick runs by length, their starts ascending. */
@@ -170,7 +172,7 @@ object BuzzLinks {
     private val TRAILING = charArrayOf('.', ',', ';', ':', '!', '?', '\'', '"')
 
     /** Backslash before every ASCII punctuation mark: a room name reads as written inside `[...]`. */
-    private fun escape(text: String): String = buildString {
+    internal fun escape(text: String): String = buildString {
         text.forEach { c ->
             if (c in '!'..'/' || c in ':'..'@' || c in '['..'`' || c in '{'..'~') append('\\')
             append(c)

@@ -24,6 +24,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -163,10 +164,12 @@ internal fun TopicSheet(draft: TopicDraft, mentionable: List<MentionCandidate>, 
                 modifier = Modifier.fillMaxWidth().testTag("community_topic_title"),
             )
             val body = draft.body
-            val query = if (body.selection.collapsed) Mentions.queryAt(body.text, body.selection.start) else null
+            val labels = remember(mentionable) { mentionable.map { it.label } }
+            val query = if (body.selection.collapsed) Mentions.queryAt(body.text, body.selection.start, labels) else null
             val suggestions = query?.let { Mentions.candidates(mentionable, it.query) }.orEmpty()
             if (query != null && suggestions.isNotEmpty()) {
-                MentionSuggestions(suggestions) { picked ->
+                // What the fields leave, as in the composer.
+                MentionSuggestions(suggestions, query.query, Modifier.weight(1f, fill = false)) { picked ->
                     val before = body.text.substring(0, query.start)
                     val after = body.text.substring(body.selection.start)
                     val inserted = "@${picked.label} "
@@ -177,6 +180,7 @@ internal fun TopicSheet(draft: TopicDraft, mentionable: List<MentionCandidate>, 
             OutlinedTextField(
                 value = body,
                 onValueChange = { draft.body = it },
+                visualTransformation = rememberMentionHighlight(draft.mentions, mentionable),
                 placeholder = { Text(stringResource(R.string.community_forum_topic_body_hint), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 minLines = 3,
                 maxLines = 8,

@@ -56,6 +56,84 @@ class MentionsTest {
         assertEquals(MAX_MENTIONS, Mentions.recipients(text, many, many.map { it.pubkey }.toSet()).size)
     }
 
+    /** "@Kai W" stays open while it is the start of a name; a whole name and a space is ordinary text. */
+    @Test
+    fun queryAt_followsANameWithASpace() {
+        val names = listOf("Kai Weber", "Mira")
+        assertEquals(MentionQuery(3, "Kai "), Mentions.queryAt("hi @Kai ", 8, names))
+        assertEquals(MentionQuery(3, "kai we"), Mentions.queryAt("hi @kai we", 10, names))
+        assertNull(Mentions.queryAt("hi @Kai wo", 10, names), "no name starts like that")
+        assertNull(Mentions.queryAt("hi @Mira ", 9, names), "a whole name and a space")
+        assertNull(Mentions.queryAt("hi @Kai Weber ", 14, names))
+        assertEquals(MentionQuery(0, "Mira"), Mentions.queryAt("@Mira", 5, names))
+        assertNull(Mentions.queryAt("@ ", 2, names), "an @ on its own")
+        assertNull(Mentions.queryAt("@Kai\nWeber", 10, names), "not over two lines")
+        assertEquals(MentionQuery(1, "Mi"), Mentions.queryAt("(@Mi", 4, names))
+        assertNull(Mentions.queryAt("x".repeat(500), 500, names))
+    }
+
+    /** Words of a name count, people without a name come last and are found by their npub. */
+    @Test
+    fun candidates_findLaterWordsAndNpubs() {
+        val npub = Npub.of(BOB)
+        val nameless = MentionCandidate(BOB, npub.take(12) + "…" + npub.takeLast(6))
+        val members = listOf(nameless, MentionCandidate(ALICE, "Kai Weber"), MentionCandidate("c".repeat(64), "Schweber"))
+        assertEquals(listOf("Kai Weber", "Schweber"), Mentions.candidates(members, "we").map { it.label })
+        assertEquals(listOf("Kai Weber", "Schweber", nameless.label), Mentions.candidates(members, "").map { it.label })
+        assertEquals(listOf(BOB), Mentions.candidates(members, npub.take(30)).map { it.pubkey })
+        assertEquals(listOf(ALICE), Mentions.candidates(members, Npub.of(ALICE)).map { it.pubkey }, "also someone with a name")
+    }
+
+    /** A name typed in full without picking it tags its one owner; the longest name wins. */
+    @Test
+    fun recipients_takeANameTypedInFull() {
+        val alice = MentionCandidate(ALICE, "Crux")
+        val bob = MentionCandidate(BOB, "Crux Bot")
+        val carl = MentionCandidate("c".repeat(64), "Tom")
+        val dora = MentionCandidate("d".repeat(64), "Tom")
+        val all = listOf(alice, bob, carl, dora)
+        val members = all.mapTo(HashSet()) { it.pubkey }
+        assertEquals(listOf(BOB), Mentions.recipients("hi @crux bot!", emptyList(), members, all))
+        assertEquals(listOf(ALICE), Mentions.recipients("hi @Crux, hello", emptyList(), members, all))
+        assertEquals(listOf(BOB), Mentions.recipients("@Crux Bot", listOf(alice, bob), members, all), "not the shorter name in it")
+        assertEquals(emptyList(), Mentions.recipients("@Tom", emptyList(), members, all), "two people of one name: nobody is guessed")
+        assertEquals(listOf(dora.pubkey), Mentions.recipients("@Tom", listOf(dora), members, all), "unless one was picked")
+        assertEquals(emptyList(), Mentions.recipients("@Crux", emptyList(), setOf(BOB), all), "only room members")
+        assertEquals(emptyList(), Mentions.recipients("@Crux-Team x@Crux /@Crux", emptyList(), members, all))
+        assertEquals(listOf(MentionSpan(3, 12, listOf(BOB))), Mentions.named("hi @Crux Bot's", emptyList(), members, all))
+    }
+
+    /** Where a received message names the people its tags mention. */
+    @Test
+    fun spans_findTaggedPeopleByTheirNames() {
+        val people = mapOf(ALICE to listOf("Kai Weber"), BOB to listOf("Mira"))
+        assertEquals(listOf(MentionSpan(0, 10, listOf(ALICE)), MentionSpan(15, 20, listOf(BOB))), Mentions.spans("@Kai Weber und @mira!", people))
+        assertEquals(listOf(MentionSpan(0, 4, listOf(ALICE))), Mentions.spans("@Kai kommst du?", people), "the first name, as in the Buzz apps")
+        assertEquals(emptyList(), Mentions.spans("@Miranda, mail an x@mira.de", people))
+        assertEquals(emptyList(), Mentions.spans("@Jonas", people), "someone the message does not tag")
+        val toms = linkedMapOf(ALICE to listOf("Tom"), BOB to listOf("Tom"))
+        assertEquals(listOf(listOf(ALICE), listOf(BOB), listOf(BOB)), Mentions.spans("@Tom @Tom @Tom", toms).map { it.pubkeys })
+        assertEquals(MAX_MENTIONS, Mentions.spans("@Mira ".repeat(500), people).size)
+    }
+
+    /** In Markdown a name becomes a link to its person; code, links and images around it stay. */
+    @Test
+    fun link_makesNamesLinks_outsideCodeAndLinks() {
+        val people = mapOf(BOB to listOf("Mira S."))
+        val link = "[**\\@Mira S\\.**](cruxcoach-person:$BOB)"
+        assertEquals("**Hi** $link!", Mentions.link("**Hi** @Mira S.!", people))
+        assertEquals("- $link\n- **$link**", Mentions.link("- @Mira S.\n- **@Mira S.**", people))
+        for (same in listOf("`@Mira S.`", "```\n@Mira S.\n```", "    @Mira S.", "[an @Mira S.](https://x.example)", "[x](@Mira S.)", "!@Mira S.", "\\@Mira S.")) {
+            assertEquals(same, Mentions.link(same, people))
+        }
+        assertEquals(BOB, Mentions.personIn("cruxcoach-person:$BOB"))
+        assertNull(Mentions.personIn("cruxcoach-person:x"))
+        assertNull(Mentions.personIn(BOB))
+        // Two of one name on two lines: each place its own person.
+        val toms = linkedMapOf(ALICE to listOf("Tom"), BOB to listOf("Tom"))
+        assertEquals("[**\\@Tom**](cruxcoach-person:$ALICE)\n[**\\@Tom**](cruxcoach-person:$BOB)", Mentions.link("@Tom\n@Tom", toms))
+    }
+
     /** A display name is inserted as plain words: no link, no formatting, no second line, no `@`. */
     @Test
     fun safeLabel_dropsWhatMarkdownOrAutolinksWouldRead() {

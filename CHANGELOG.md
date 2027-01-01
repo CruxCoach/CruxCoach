@@ -184,6 +184,10 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
   mark favourites. Reply in threads, react, mention people, edit and delete what you wrote, report a
   message, hide a person and load older messages. What you have read counts as read in the Buzz apps
   too. Favourites, mutes and hidden people stay on this phone.
+- Community: mentions and members. An `@` suggests the people in the room by name, also further into a
+  name with a space, and someone without a name by their npub. In messages the names of the people
+  mentioned stand out, and a tap on one opens the person: write to them, copy their npub or hide
+  them. The number of members under a room's title opens the list of who is there.
 - Community: direct messages with up to eight others. A direct message can be hidden but not left,
   and each one shows "Server can read".
 - Community: pictures, videos, voice notes and files open in the app. Send pictures and files from

@@ -147,15 +147,10 @@ class CommunityThreadViewModel internal constructor(
                 local.update { it.copy(listCame = true) }
             }
             viewModelScope.launch {
-                val members = try {
-                    c.roomMembers(channelId)
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    emptyList()
+                c.memberLists(channelId).collect { members ->
+                    c.requestProfiles(members.map { it.pubkey })
+                    local.update { it.copy(members = members) }
                 }
-                c.requestProfiles(members.map { it.pubkey })
-                local.update { it.copy(members = members) }
             }
         }
     }
@@ -315,10 +310,12 @@ class CommunityThreadViewModel internal constructor(
         // More than a message takes (the line about the limit shows): nothing goes, the text stays.
         val attachments = if (attach == null) emptyList() else attach.take() ?: return false
         if (text.isBlank() && attachments.isEmpty()) return false
-        val mentions = Mentions.recipients(text, chosen, state.value.timeline.members.toSet())
+        val now = state.value.timeline
+        val offered = mentionCandidates(now.members, now.people, now.me)
+        val mentions = Mentions.recipients(text, chosen, now.members.toSet(), offered)
         val localId = c.outbox.send(channelId, text, mentions, replyTo = replyTo, kind = replyKind, attachments = attachments)
         composerDraft.sent()
-        mirror?.sent(localId, chosen, mentions)
+        mirror?.sent(localId, chosen + offered, mentions)
         // The user wrote: the thread opens at the newest next time, also if the screen goes before it followed.
         place.sent()
         return true
