@@ -647,6 +647,71 @@ class BoardClimbDetailViewModel @Inject constructor(
         }
     }
 
+    /** The list this page was opened from, for [wallSwipe]; empty where a swipe keeps to its list (a playlist). */
+    private data class SwipeList(val climbs: List<String> = emptyList(), val fromBrowser: Boolean = false)
+
+    private val swipeList = MutableStateFlow(SwipeList())
+
+    fun setSwipeList(climbs: List<String>, fromBrowser: Boolean) {
+        swipeList.value = SwipeList(climbs, fromBrowser)
+    }
+
+    private val _wallSwipe = MutableStateFlow<WallSwipe?>(null)
+
+    /** While several climbs are wanted on the wall: a swipe goes only to those that fit. Null: to all. */
+    internal val wallSwipe: StateFlow<WallSwipe?> = _wallSwipe.asStateFlow()
+
+    /** The pages the pager has; kept here because its page number outlives the screen's own memory. */
+    internal var swipePages: SwipePages? = null
+
+    private data class SwipeInput(val list: SwipeList, val lit: List<WallClimb>, val choice: WallChoice, val found: List<String>)
+
+    private fun observeWallSwipe() {
+        viewModelScope.launch {
+            // What the browser's list has found since, in the order found: pages do not change places.
+            var more = emptyList<String>()
+            combine(
+                swipeList,
+                bleConnection.wallClimbs,
+                bleConnection.wallChoice,
+                sessionQueueManager.state.map { it.isActive || it.isConnecting }.distinctUntilChanged(),
+                climbNavState.climbsThatFit,
+            ) { list, lit, choice, session, found ->
+                SwipeInput(list, lit, choice, found.takeIf { list.fromBrowser }.orEmpty()).takeIf {
+                    !session && list.climbs.size > 1 && choice.fitsOnly && WallClimbPages.several(lit, choice)
+                }
+            }.distinctUntilChanged().collectLatest { input ->
+                if (input == null) {
+                    more = emptyList()
+                    _wallSwipe.value = null
+                    return@collectLatest
+                }
+                _wallSwipe.value = try {
+                    withContext(Dispatchers.IO) {
+                        delay(WALL_SETTLE_MS)
+                        more = (more + input.found).distinct() - input.list.climbs.toSet()
+                        swipeThrough(input.list.climbs + more, input.lit, input.choice)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "the climbs that fit could not be read", e)
+                    null
+                }
+            }
+        }
+    }
+
+    private suspend fun swipeThrough(climbs: List<String>, lit: List<WallClimb>, choice: WallChoice): WallSwipe {
+        val fit = WallFit(lit, choice, wallBoards.board(lit.first().brand))
+        val rows = climbs.chunked(SWIPE_QUERY_SIZE).flatMap { boardRepository.getClimbsByUuidsAnyAngle(it) }
+        return WallSwipe(
+            climbs = climbs,
+            shown = (fit.filter(rows, boardRepository).map { it.uuid } + lit.map { it.uuid }).toSet(),
+            angle = fit.angle,
+        )
+    }
+
     /** Something that is no climb of this phone took the page's climb off the wall: the page must not go on
      *  saying it was sent. A route's next picture names no climb and leaves the line alone. */
     private fun observeReplacedClimb() {
@@ -666,6 +731,7 @@ class BoardClimbDetailViewModel @Inject constructor(
     init {
         PerfLogger.navMilestone("BoardClimbDetailVM.init start")
         observeWallClimbs()
+        observeWallSwipe()
         observeReplacedClimb()
         quantumWaitingClimbs.attachPage(quantumPageBusy)
         viewModelScope.launch {
@@ -1782,12 +1848,15 @@ class BoardClimbDetailViewModel @Inject constructor(
 
     /** The plus: the next climb the lamp lights joins the lit ones. */
     fun toggleWallPlus() = bleConnection.chooseOnWall(
-        bleConnection.wallChoice.value.let { it.copy(plus = !it.plus) },
+        // Who turns it on wants a climb that fits.
+        bleConnection.wallChoice.value.let { it.copy(plus = !it.plus, fitsOnly = !it.plus || it.fitsOnly) },
     )
 
     /** Overview: the lit climb the lamp replaces next. With one lit there is nothing to choose, the plus stays. */
     fun chooseWallClimb(uuid: String) {
-        if (bleConnection.wallClimbs.value.size > 1) bleConnection.chooseOnWall(WallChoice(replaces = uuid))
+        if (bleConnection.wallClimbs.value.size > 1) bleConnection.chooseOnWall(
+            bleConnection.wallChoice.value.copy(plus = false, replaces = uuid),
+        )
     }
 
     fun turnOffWallClimb(uuid: String) {
@@ -2618,6 +2687,9 @@ class BoardClimbDetailViewModel @Inject constructor(
 
     companion object {
         private const val TAG = "BoardClimbDetailVM"
+
+        /** Climbs read at once for a swipe; some Android SQLite builds take 999 variables. */
+        private const val SWIPE_QUERY_SIZE = 500
         /** How long a page has to stay before a swipe sends it to a Quantum board. */
         private const val QUANTUM_FOLLOW_SETTLE_MS = 600L
         /** How long a lamp pressed without a board waits for one: finding and

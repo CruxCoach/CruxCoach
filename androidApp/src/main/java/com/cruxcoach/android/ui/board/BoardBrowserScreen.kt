@@ -613,7 +613,7 @@ fun BoardBrowserScreen(
             }
 
 
-            // The plus of the climb page is on: only climbs that fit beside the lit ones.
+            // Several climbs are wanted on the wall: only those that fit beside the lit ones.
             state.wallFit?.let { fit ->
                 androidx.compose.material3.FilterChip(
                     selected = fit.on,

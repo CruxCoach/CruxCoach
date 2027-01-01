@@ -75,7 +75,7 @@ internal class WallClimbBoard(
         /** The colour byte of every hold in a picture of several climbs. */
         fun holdColors(climbs: List<WallClimb>, apiLevel: Int): Map<Int, Int> = buildMap {
             climbs.forEach { climb ->
-                climb.holds.forEach { put(it.placementId, WallClimbPolicy.ledColor(climb.color, it.roleId, apiLevel)) }
+                climb.holds.forEach { put(it.placementId, WallClimbPolicy.ledColor(climb.brand, climb.color, it.roleId, apiLevel)) }
             }
         }
     }

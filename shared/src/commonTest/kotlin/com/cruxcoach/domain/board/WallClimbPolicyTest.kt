@@ -51,11 +51,31 @@ class WallClimbPolicyTest {
     @Test
     fun footHoldsAreDarkerOnlyWhereTheControllerCanShowIt() {
         WallClimbPolicy.palette(BoardBrand.KILTER).forEach { color ->
-            assertEquals(color.led, WallClimbPolicy.ledColor(color, HoldRole.HAND, apiLevel = 3))
-            assertEquals(color.footLed, WallClimbPolicy.ledColor(color, HoldRole.FOOT, apiLevel = 3))
-            assertEquals(color.footLed, WallClimbPolicy.ledColor(color, 4, apiLevel = 3), "a Tension foot")
-            assertEquals(color.led, WallClimbPolicy.ledColor(color, HoldRole.FOOT, apiLevel = 2))
+            fun led(roleId: Int, apiLevel: Int, brand: BoardBrand = BoardBrand.KILTER) =
+                WallClimbPolicy.ledColor(brand, color, roleId, apiLevel)
+            assertEquals(color.led, led(HoldRole.HAND, apiLevel = 3))
+            assertEquals(color.footLed, led(HoldRole.FOOT, apiLevel = 3))
+            assertEquals(color.footLed, led(4, apiLevel = 3, BoardBrand.TENSION), "a Tension foot")
+            assertEquals(color.led, led(HoldRole.FOOT, apiLevel = 2))
             assertTrue(color.footLed in 1 until color.led)
+        }
+    }
+
+    @Test
+    fun startAndTopStandOutInEveryClimb() {
+        BoardBrand.entries.filter { it.isInteractive && it != BoardBrand.QUANTUM }.forEach { brand ->
+            val marks = listOf(HoldRole.START, HoldRole.FINISH, HoldRole.ROUTE_START, HoldRole.ROUTE_FINISH)
+                .map { requireNotNull(WallClimbPolicy.holdMark(brand, it)) { "$brand" } }
+            assertEquals(marks.take(2), marks.drop(2), "$brand: a role reads the same in a route")
+            listOf(HoldRole.HAND, HoldRole.FOOT).forEach { assertNull(WallClimbPolicy.holdMark(brand, it), "$brand") }
+            marks.forEach { mark -> WallClimbPolicy.palette(brand).forEach { assertTrue(it.led != mark.led, "$brand: $it") } }
+        }
+        assertNull(WallClimbPolicy.holdMark(BoardBrand.QUANTUM, HoldRole.START), "its controller marks them itself")
+        WallClimbPolicy.palette(BoardBrand.TENSION).forEach { color ->
+            for (api in 2..3) {
+                assertEquals(0xFF, WallClimbPolicy.ledColor(BoardBrand.TENSION, color, 1, api), "a Tension start")
+                assertEquals(0xE0, WallClimbPolicy.ledColor(BoardBrand.TENSION, color, 3, api), "a Tension top")
+            }
         }
     }
 
@@ -91,14 +111,15 @@ class WallClimbPolicyTest {
         val variant = MoonBoardVariant.MOONBOARD_2024
         val frames = "p5r42p27r43p60r43p190r44"
         MoonBoardLedMode.entries.forEach { mode ->
-            fun leds(frame: ByteArray) = frame.decodeToString().removePrefix("l#").removeSuffix("#")
-                .split(',').map { it.drop(1).toInt() }
+            fun tokens(frame: ByteArray) = frame.decodeToString().removePrefix("l#").removeSuffix("#").split(',')
             val alone = MoonBoardFrameEncoder.encode(frames, variant, mode)
             val colored = requireNotNull(
                 MoonBoardFrameEncoder.encodeClimbs(listOf(frames to WallClimbColor.RED), variant, mode),
             )
-            assertContentEquals(leds(alone), leds(colored), "$mode")
-            assertTrue(colored.decodeToString().removePrefix("l#").split(',').all { it.startsWith("E") })
+            // Start and top green, the climb in its red; alone a hand is blue and the top red.
+            val expected = tokens(alone).map { (if (it.startsWith("P")) "E" else "S") + it.drop(1) }
+            assertContentEquals(expected, tokens(colored), "$mode")
+            assertEquals(setOf('S', 'E'), tokens(colored).map { it.first() }.toSet())
         }
         assertNull(MoonBoardFrameEncoder.encodeClimbs(listOf(frames to WallClimbColor.CYAN), variant))
     }
@@ -106,13 +127,16 @@ class WallClimbPolicyTest {
     @Test
     fun aShinyWallShowsAClimbInOneOfItsFixedColours() {
         val variant = ShinyWallVariant.ST1
-        val holds = listOf(BoardHold(variant.placementId(0), HoldRole.START), BoardHold(variant.placementId(3), HoldRole.FINISH))
+        val holds = listOf(
+            BoardHold(variant.placementId(0), HoldRole.START), BoardHold(variant.placementId(1), HoldRole.HAND),
+            BoardHold(variant.placementId(2), HoldRole.FOOT), BoardHold(variant.placementId(3), HoldRole.FINISH),
+        )
         val codes = listOf(WallClimbColor.CYAN to 2, WallClimbColor.MAGENTA to 3, WallClimbColor.YELLOW to 4)
         codes.forEach { (color, code) ->
             val vector = ShinyWallFrameEncoder.stateVector(
                 requireNotNull(WallClimbPolicy.shinyWallHolds(holds, color)), variant,
             )
-            assertEquals(listOf(code, 0, 0, code), requireNotNull(vector).take(4))
+            assertEquals(listOf(1, code, code, 1), requireNotNull(vector).take(4), "start and top in the start's colour")
         }
         assertNull(WallClimbPolicy.shinyWallHolds(holds, WallClimbColor.RED))
     }

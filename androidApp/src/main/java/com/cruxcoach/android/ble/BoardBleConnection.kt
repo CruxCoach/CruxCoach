@@ -1125,7 +1125,8 @@ class BoardBleConnection(
             climbs.isEmpty() -> _wallChoice.value = WallChoice()
             // One of several went off: its place is free for the next one. Without the plus
             // the next climb would take the place of somebody else's, by itself even.
-            climbs.size < before.size && before.containsAll(climbs) -> _wallChoice.value = WallChoice(plus = true)
+            climbs.size < before.size && before.containsAll(climbs) ->
+                _wallChoice.value = _wallChoice.value.copy(plus = true, replaces = null)
         }
     }
 

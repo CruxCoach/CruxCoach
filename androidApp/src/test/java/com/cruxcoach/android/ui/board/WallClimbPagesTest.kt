@@ -90,6 +90,40 @@ class WallClimbPagesTest {
         assertEquals(WallClimbColor.CYAN.argb, page(listOf(a), c, plus = true)?.dots?.single()?.color)
     }
 
+    @Test fun `start and top have the colour they have on the wall, for every lit climb`() {
+        fun startAndTop(climb: WallClimb) = climb.copy(
+            holds = climb.holds.mapIndexed { i, hold -> hold.copy(roleId = if (i == 0) HoldRole.START else HoldRole.FINISH) },
+        )
+        val first = startAndTop(a)
+        val second = startAndTop(b)
+        val white = Color(0xFFFFFFFF)
+        val red = Color(0xFFFF3B3B)
+        val lit = requireNotNull(page(listOf(first, second), first)?.picture(stats(first), first.holds, unlit))
+        assertEquals(mapOf(1 to white, 2 to red, 3 to white, 4 to red), lit.marks)
+        assertEquals("whose they are", setOf(3, 4), lit.otherHolds.keys)
+        // Not lit yet, this climb has no marks. A hold it shares with a lit one is drawn as its own.
+        val next = climb("c", 4, 6)
+        val picture = requireNotNull(page(listOf(first, second), next)?.picture(stats(next), startAndTop(next).holds, unlit))
+        assertEquals(mapOf(1 to white, 2 to red, 3 to white), picture.marks)
+        val alone = requireNotNull(page(listOf(first), c, plus = true)?.picture(stats(c), c.holds, unlit))
+        assertEquals("one is lit: the next send colours both", mapOf(1 to white, 2 to red), alone.marks)
+    }
+
+    @Test fun `a MoonBoard shows start and top green`() {
+        fun moon(uuid: String, frames: String, color: WallClimbColor) = WallClimb(
+            uuid = uuid, name = uuid, angle = 40, difficultyAverage = 16.0, brand = BoardBrand.MOONBOARD, layoutId = 2,
+            productSizeId = null, holds = emptyList(), frames = frames, color = color, leds = setOf(uuid.hashCode()),
+        )
+        val one = moon("one", "p5r42p27r43p190r44", WallClimbColor.BLUE)
+        val two = moon("two", "p7r42p29r43p192r44", WallClimbColor.RED)
+        val page = requireNotNull(
+            WallClimbPages.page(listOf(one, two), WallChoice(), WallCandidate(one, mapOf(5 to setOf(1)), true), WallLimits(2, true)),
+        )
+        val picture = requireNotNull(page.picture(stats(one).copy(boardBrand = "moonboard"), emptyList(), unlit))
+        assertEquals(setOf(5, 190, 7, 192), picture.marks.keys)
+        assertEquals(setOf(Color(0xFF00FF00)), picture.marks.values.toSet())
+    }
+
     @Test fun `the feet of the other climbs are told apart in the picture`() {
         val withFoot = a.copy(holds = listOf(BoardHold(1, HoldRole.HAND), BoardHold(2, HoldRole.FOOT)))
         val picture = page(listOf(withFoot, b), c)?.picture(stats(c), c.holds, unlit)
@@ -198,8 +232,29 @@ class WallClimbPagesTest {
 
     @Test fun `a list climb fits by the same rule as the lamp`() {
         val limits = WallLimits(3, true)
-        assertTrue(WallClimbPages.fits(listOf(a, b), candidate(c), limits))
-        assertFalse(WallClimbPages.fits(listOf(a, b), candidate(climb("d", 4)), limits))
-        assertFalse(WallClimbPages.fits(listOf(a, b), candidate(c), limits.copy(maxClimbs = 2)))
+        val plus = WallChoice(plus = true)
+        assertTrue(WallClimbPages.fits(listOf(a, b), plus, candidate(c), limits))
+        assertFalse(WallClimbPages.fits(listOf(a, b), plus, candidate(climb("d", 4)), limits))
+        assertFalse(WallClimbPages.fits(listOf(a, b), plus, candidate(c), limits.copy(maxClimbs = 2)))
+        assertEquals(WallClimbColor.YELLOW, WallClimbPages.nextColor(listOf(a, b), plus))
+    }
+
+    @Test fun `with the plus off and several lit a climb fits that can take the place of the last one`() {
+        val limits = WallLimits(2, true)
+        val onB = climb("d", 4, 7)
+        assertTrue(WallClimbPages.fits(listOf(a, b), WallChoice(replaces = "b"), candidate(onB), limits))
+        assertFalse(WallClimbPages.fits(listOf(a, b), WallChoice(replaces = "a"), candidate(onB), limits))
+        assertEquals(WallClimbColor.MAGENTA, WallClimbPages.nextColor(listOf(a, b), WallChoice(replaces = "b")))
+        assertFalse("one lit, no plus: every climb replaces it", WallClimbPages.several(listOf(a), WallChoice()))
+        assertTrue(WallClimbPages.several(listOf(a), WallChoice(plus = true)))
+        assertTrue(WallClimbPages.several(listOf(a, b), WallChoice()))
+        assertFalse(WallClimbPages.several(emptyList(), WallChoice(plus = true)))
+    }
+
+    @Test fun `a swipe keeps the order of the list and the page on screen`() {
+        val swipe = WallSwipe(listOf("a", "b", "c", "d", "e"), shown = setOf("b", "e"), angle = 40)
+        assertEquals(listOf("b", "e"), swipe.pages(null))
+        assertEquals(listOf("b", "d", "e"), swipe.pages("d"))
+        assertEquals("opened from elsewhere", listOf("b", "e", "x"), swipe.pages("x"))
     }
 }

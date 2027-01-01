@@ -167,8 +167,9 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
 ### Added
 - Several climbs lit at once on Kilter, Tension, Grasshopper, Decoy, So iLL, Touchstone, MoonBoard and
   Shiny Wall. With the plus above the lamp on, the next climb joins the one on the wall if they share
-  no hold, and the list shows only climbs that fit. From two on each climb has one colour, on the wall
-  and in the app, and the picture names start and top. Up to two, three or four by the width of the wall;
+  no hold. The list and a swipe on the climb page then go only to climbs that fit; "Fits beside" above
+  the list turns that off. From two on each climb has one colour, on the wall and in the app, with its
+  start white and its top red (both green on a MoonBoard). Up to two, three or four by the width of the wall;
   two on MoonBoards and older Aurora boxes. A climb alone lights as before; its lamp now turns it off, except
   on boards that take several phones at once, where it sends the climb again as before.
   Tried with a simulated board, not yet on a real wall. Idea and first version by floriprg (#229).

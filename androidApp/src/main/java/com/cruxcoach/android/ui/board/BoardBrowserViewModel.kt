@@ -2,8 +2,6 @@ package com.cruxcoach.android.ui.board
 
 import kotlinx.coroutines.flow.collectLatest
 import com.cruxcoach.data.repository.brand
-import com.cruxcoach.domain.board.WallClimbPolicy
-import com.cruxcoach.android.ble.WallClimb
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.cruxcoach.android.ble.BoardBleConnection
@@ -725,9 +723,7 @@ class BoardBrowserViewModel @Inject constructor(
     /** When each climb was last logged at one wall [angle], by canonical uuid: see [ensureLastClimbedLoaded]. */
     private class LastClimbed(val angle: Int, val byClimb: Map<String, String>)
 
-    /** The lit climbs and their board while the plus is on; see [observeWallFit]. */
-    private class WallFit(val lit: List<WallClimb>, val board: WallClimbBoard)
-
+    /** While several climbs are wanted on the wall; see [observeWallFit]. */
     @Volatile
     private var wallFit: WallFit? = null
 
@@ -1738,7 +1734,7 @@ class BoardBrowserViewModel @Inject constructor(
         } else null
     }
 
-    private val wallFitActive: Boolean get() = wallFit != null && _state.value.wallFit?.on == true
+    private val wallFitActive: Boolean get() = wallFit?.choice?.fitsOnly == true
 
     private fun observeWallFit() {
         viewModelScope.safeLaunch(TAG) {
@@ -1746,66 +1742,77 @@ class BoardBrowserViewModel @Inject constructor(
             _state.first { filtersLoaded }
             combine(
                 bleConnection.wallClimbs,
-                bleConnection.wallChoice.map { it.plus }.distinctUntilChanged(),
+                bleConnection.wallChoice,
                 _state.map { it.filter.boardBrand to it.filter.layoutId }.distinctUntilChanged(),
                 // Which LEDs a climb takes hangs on both, so a change reads the wall again.
                 combine(userPreferences.boardProductSizeId, userPreferences.moonBoardLedMode, ::Pair),
-            ) { lit, plus, (brand, layoutId), wall ->
-                lit.takeIf {
-                    val first = it.firstOrNull()
-                    plus && first != null && first.brand.wireValue == brand && first.layoutId == layoutId.toLong() &&
-                        (first.productSizeId == null || first.productSizeId == wall.first.toLong())
-                } to wall
-            }.distinctUntilChanged().collectLatest { (lit, _) ->
+            ) { lit, choice, (brand, layoutId), wall ->
+                val first = lit.firstOrNull()
+                val here = first != null && WallClimbPages.several(lit, choice) &&
+                    first.brand.wireValue == brand && first.layoutId == layoutId.toLong() &&
+                    (first.productSizeId == null || first.productSizeId == wall.first.toLong())
+                (if (here) lit to choice else null) to wall
+            }.distinctUntilChanged().collectLatest { (shown, _) ->
                 val before = wallFitActive
-                val started = lit != null && wallFit == null
                 // The wall has one angle, and what is added is climbed at it. The list follows
                 // when the wall is tilted; a pick of the climber in the list stays until then.
-                val angle = lit?.first()?.angle?.takeIf {
-                    it != wallFit?.lit?.first()?.angle && it != _state.value.filter.angle
-                }
+                val angle = shown?.first?.first()?.angle?.takeIf { it != wallFit?.angle && it != _state.value.filter.angle }
                 // The search that found the lit climb would leave the list empty.
                 val query = _state.value.filter.searchQuery.trim()
-                if (started && query.isNotEmpty() && lit.orEmpty().any { it.name.contains(query, ignoreCase = true) }) {
+                if (shown != null && wallFit == null && query.isNotEmpty() &&
+                    shown.first.any { it.name.contains(query, ignoreCase = true) }
+                ) {
                     _state.update { it.copy(filter = it.filter.copy(searchQuery = "")) }
                 }
-                wallFit = lit?.let { WallFit(it, wallBoards.board(it.first().brand)) }
                 _state.update {
                     it.copy(
-                        wallFit = lit?.let { climbs ->
-                            BrowserWallFit(on = true, color = WallClimbPolicy.nextColor(climbs.first().brand, climbs.map { c -> c.color })?.argb)
+                        wallFit = shown?.let { (lit, choice) ->
+                            BrowserWallFit(on = choice.fitsOnly, color = WallClimbPages.nextColor(lit, choice)?.argb)
                         },
                     )
                 }
+                // A lamp changes the lit climbs and right after that the choice: one search for both.
+                if (before && shown?.second?.fitsOnly == true) withContext(Dispatchers.IO) { delay(WALL_SETTLE_MS) }
+                wallFit = shown?.let { (lit, choice) -> WallFit(lit, choice, wallBoards.board(lit.first().brand)) }
+                showRowsAtOnce(before)
                 if (angle != null) {
                     setAngleExact(angle)
                     commitFilterChange()
-                } else if (before || wallFitActive) searchClimbs()
+                } else if (before || wallFitActive) {
+                    searchClimbs(preserveDepth = before && wallFitActive)
+                }
             }
         }
     }
 
-    fun toggleWallFit() {
-        _state.update { it.copy(wallFit = it.wallFit?.let { fit -> fit.copy(on = !fit.on) }) }
-        searchClimbs()
+    /** The list from before the filter, for the moment it is taken away again. */
+    private var rowsBeforeWallFit: Pair<BrowserFilterState, List<ClimbWithStats>>? = null
+
+    /** "Fits beside" goes off: the list from before is there at once, the search brings it up to date. */
+    private fun showRowsAtOnce(before: Boolean) {
+        val s = _state.value
+        when {
+            before == wallFitActive -> Unit
+            wallFitActive -> rowsBeforeWallFit = (s.filter to s.climbs).takeUnless { s.isLoading || s.isUpdating }
+            else -> {
+                rowsBeforeWallFit?.takeIf { it.first == s.filter }?.let { (_, rows) -> _state.update { it.copy(climbs = rows) } }
+                rowsBeforeWallFit = null
+            }
+        }
     }
 
-    /** Only climbs the lamp would add to the lit ones, by the lamp's own rule. The plus sets the
+    fun toggleWallFit() = bleConnection.chooseOnWall(
+        bleConnection.wallChoice.value.let { it.copy(fitsOnly = !it.fitsOnly) },
+    )
+
+    /** Only climbs the lamp would light beside the ones that stay, by the lamp's own rule. The plus sets the
      *  list to the wall's angle; if the climber picks another one, the lamp says why nothing fits. */
-    private fun applyWallFit(climbs: List<ClimbWithStats>): List<ClimbWithStats> {
-        val fit = wallFit?.takeIf { _state.value.wallFit?.on == true } ?: return climbs
-        val limits = fit.board.limits(fit.lit.first().layoutId)
-        val angle = fit.lit.first().angle
-        val stored = boardRepository.getClimbFramesByUuids(climbs.filter { it.frames.isBlank() }.map { it.uuid })
-        return climbs.filter { climb ->
-            val frames = climb.frames.ifBlank { stored[climb.uuid].orEmpty() }
-            if (frames.isBlank() || fit.lit.any { it.uuid == climb.uuid }) return@filter false
-            val holds = wallHolds(climb.brand, frames)
-            val leds = fit.board.ledsByHold(holds, frames, climb.layoutId)
-            val candidate = ClimbDetailState(climb = climb.copy(frames = frames), holds = holds, angle = angle)
-                .toWallClimb(fit.board.productSizeId, leds.values.flatten().toSet()) ?: return@filter false
-            WallClimbPages.fits(fit.lit, WallCandidate(candidate, leds, isOnePicture(climb.brand, frames)), limits)
-        }
+    private fun applyWallFit(climbs: List<ClimbWithStats>): List<ClimbWithStats> =
+        wallFit?.takeIf { it.choice.fitsOnly }?.filter(climbs, boardRepository) ?: climbs
+
+    /** The climb page swipes through what this list found. */
+    private fun shareClimbsThatFit() {
+        climbNavState.climbsThatFit.value = if (wallFitActive) _state.value.climbs.map { it.uuid } else emptyList()
     }
 
     private suspend fun applyQuantumOverlapFilter(
@@ -1873,6 +1880,13 @@ class BoardBrowserViewModel @Inject constructor(
                 error = null
             ) }
             try {
+                // The rows of the search before stay until the new ones are here. None of them may be one
+                // that does not fit: it would be tapped.
+                if (hasExisting && wallFitActive) {
+                    val fitting = withContext(Dispatchers.IO) { applyWallFit(_state.value.climbs) }
+                    if (!browseRequestGate.accepts(requestGeneration)) return@safeLaunch
+                    _state.update { it.copy(climbs = fitting, isLoading = fitting.isEmpty(), isUpdating = fitting.isNotEmpty()) }
+                }
                 val filter = _state.value.filter
                 val (rowLog, page) = withContext(Dispatchers.IO) {
                     // The rows show the climber's own log at this angle with or without a status
@@ -1895,6 +1909,7 @@ class BoardBrowserViewModel @Inject constructor(
                     canLoadMore = !dbExhausted,
                     logLookup = rowLog ?: ClimbLogLookup.EMPTY,
                 ) }
+                shareClimbsThatFit()
                 // Signal first meaningful content
                 if (!firstContentReported && results.isNotEmpty()) {
                     firstContentReported = true
@@ -1981,6 +1996,7 @@ class BoardBrowserViewModel @Inject constructor(
                     dbOffset = newDbOffset,
                     canLoadMore = !dbExhausted
                 ) }
+                shareClimbsThatFit()
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 if (browseRequestGate.accepts(requestGeneration)) {

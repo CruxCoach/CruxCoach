@@ -63,6 +63,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
@@ -210,17 +211,23 @@ fun BoardClimbDetailScreen(
     val fallbackNavAngle = remember { viewModel.climbNavState.angle }
     // Per-climb angles of the source list (logbook entries); empty for sources with one angle.
     val navClimbAngles = remember { viewModel.climbNavState.climbAngles }
-    val navAngleFor: (String) -> Int = { uuid ->
-        if (navigatedFromQueue && detailQueueState.isActive) {
+    val wallSwipe by viewModel.wallSwipe.collectAsStateWithLifecycle()
+    val navAngleFor by rememberUpdatedState<(String) -> Int> { uuid ->
+        // Beside lit climbs the next one is climbed at the angle the wall has.
+        wallSwipe?.angle ?: if (navigatedFromQueue && detailQueueState.isActive) {
             if (uuid == viewModel.initialClimbUuid) fallbackNavAngle
             else detailQueueState.queue.firstOrNull { it.climbUuid == uuid }?.angle ?: fallbackNavAngle
         } else navClimbAngles[uuid] ?: fallbackNavAngle
     }
-    val initialIndex = remember(navUuids) {
-        val idx = navUuids.indexOf(viewModel.initialClimbUuid)
-        if (idx >= 0) idx else 0
-    }
     val hasPager = navUuids.size > 1
+    // What a swipe goes through: the whole list, or what of it fits beside the lit climbs.
+    val pages = remember { viewModel.swipePages ?: SwipePages(navUuids).also { viewModel.swipePages = it } }
+    LaunchedEffect(navUuids, navigatedFromQueue) {
+        viewModel.setSwipeList(
+            climbs = if (navigatedFromQueue) emptyList() else navUuids,
+            fromBrowser = viewModel.climbNavState.source == com.cruxcoach.android.ui.navigation.ClimbNavigationSource.BROWSER,
+        )
+    }
     // A board with several colours: everything this page shows of the wall
     // (dots, lamp, plus, rings) is decided in one place.
     val quantumWall = if (state.climb?.brand?.supportsIndependentClimbLayers == true) {
@@ -256,7 +263,7 @@ fun BoardClimbDetailScreen(
         val waiting = state.quantumWaiting
         val openClimb: (String, Int) -> Unit = { uuid, angle ->
             showLayers = false
-            if (uuid in navUuids) jumpToClimb = uuid else onNavigateToClimb?.invoke(uuid, angle)
+            if (hasPager && uuid in pages.list) jumpToClimb = uuid else onNavigateToClimb?.invoke(uuid, angle)
         }
         ModalBottomSheet(onDismissRequest = { showLayers = false }) {
             Column(
@@ -333,7 +340,7 @@ fun BoardClimbDetailScreen(
                         onOpenClimb = { uuid ->
                             showLayers = false
                             val angle = shown.lit.first { it.uuid == uuid }.angle
-                            if (uuid in navUuids) jumpToClimb = uuid else onNavigateToClimb?.invoke(uuid, angle)
+                            if (hasPager && uuid in pages.list) jumpToClimb = uuid else onNavigateToClimb?.invoke(uuid, angle)
                         },
                         onFocus = { slot ->
                             val uuid = shown.lit[slot].uuid
@@ -1312,15 +1319,22 @@ fun BoardClimbDetailScreen(
     ) { padding ->
         if (hasPager) {
             val pagerState = rememberPagerState(
-                initialPage = initialIndex,
-                pageCount = { navUuids.size }
+                initialPage = remember {
+                    pages.list.indexOf(state.climb?.uuid).takeIf { it >= 0 }
+                        ?: pages.list.indexOf(viewModel.initialClimbUuid).coerceAtLeast(0)
+                },
+                pageCount = { pages.list.size }
             )
+
+            LaunchedEffect(navUuids, wallSwipe) {
+                pages.change(pagerState) { current -> wallSwipe?.pages(current) ?: navUuids.keeping(current) }
+            }
 
             // The wall overview opens a climb of this list: a jump, not a swipe,
             // so no lit route is taken along.
             LaunchedEffect(jumpToClimb) {
                 val uuid = jumpToClimb ?: return@LaunchedEffect
-                val index = navUuids.indexOf(uuid)
+                val index = pages.list.indexOf(uuid)
                 if (index >= 0 && index != pagerState.settledPage) {
                     viewModel.skipNextQuantumFollow()
                     pagerState.scrollToPage(index)
@@ -1330,14 +1344,14 @@ fun BoardClimbDetailScreen(
 
             // Switch active climb when user settles on a new page
             LaunchedEffect(pagerState, detailQueueState.queue, fallbackNavAngle) {
-                snapshotFlow { pagerState.settledPage }.collect { page ->
-                    val uuid = navUuids.getOrNull(page) ?: return@collect
-                    viewModel.switchClimb(uuid, navAngleFor(uuid))
+                snapshotFlow { pages.at(pagerState.settledPage) }.collect { uuid ->
+                    if (uuid != null) viewModel.switchClimb(uuid, navAngleFor(uuid))
                 }
             }
 
             // Preload adjacent pages for smooth swiping (wait until current page is loaded)
             LaunchedEffect(
+                pages.list,
                 pagerState.settledPage,
                 state.isLoading,
                 detailQueueState.queue,
@@ -1345,12 +1359,8 @@ fun BoardClimbDetailScreen(
             ) {
                 if (state.isLoading) return@LaunchedEffect
                 val settled = pagerState.settledPage
-                listOf(settled - 1, settled + 1)
-                    .filter { it in navUuids.indices }
-                    .forEach { index ->
-                        val uuid = navUuids[index]
-                        viewModel.preloadClimb(uuid, navAngleFor(uuid))
-                    }
+                listOfNotNull(pages.at(settled - 1), pages.at(settled + 1))
+                    .forEach { uuid -> viewModel.preloadClimb(uuid, navAngleFor(uuid)) }
             }
 
             HorizontalPager(
@@ -1359,10 +1369,10 @@ fun BoardClimbDetailScreen(
                     .fillMaxSize()
                     .padding(padding),
                 beyondViewportPageCount = 1,
-                key = { navUuids[it] }
+                key = { pages.list[it] }
             ) { pageIndex ->
-                val pageUuid = navUuids[pageIndex]
-                val isActivePage = pagerState.settledPage == pageIndex
+                val pageUuid = pages.at(pageIndex) ?: return@HorizontalPager
+                val isActivePage = pageUuid == pages.at(pagerState.settledPage)
                 val pageState = if (isActivePage) {
                     state
                 } else {
@@ -2524,6 +2534,7 @@ private fun ClimbDetailPageContent(
                             unlitHoldColor = wallPicture?.ownColor ?: UnlitWallHold.takeIf { quantumColourModel },
                             litHolds = wallPicture?.otherHolds.orEmpty(),
                             litFeet = wallPicture?.otherFeet.orEmpty(),
+                            litMarks = wallPicture?.marks.orEmpty(),
                             modifier = Modifier
                                 .testTag("boarddetail_visualization")
                         )

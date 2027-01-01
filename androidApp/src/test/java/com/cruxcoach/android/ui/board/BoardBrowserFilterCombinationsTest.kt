@@ -483,6 +483,38 @@ class BoardBrowserFilterCombinationsTest {
     }
 
     @Test
+    fun `with two lit the list keeps to climbs that can take the place of the last one`() {
+        fake.addClimbs(
+            climb("first", "A", "p1010r12p1011r14"),
+            climb("second", "B", "p1020r12p1021r14"),
+            climb("on the second", "C", "p1030r12p1021r14"),
+            climb("on the first", "D", "p1040r12p1011r14"),
+            climb("free", "E", "p1050r12p1051r14"),
+        )
+        val viewModel = viewModel()
+        lit.value = listOf(litClimb("first", 1010, 1011))
+        wallChoice.value = WallChoice(plus = true)
+        viewModel.awaitClimbs("second", "on the second", "free")
+        assertEquals(listOf("second", "on the second", "free"), navigation.climbsThatFit.value)
+
+        lit.value = lit.value + litClimb("second", 1020, 1021).copy(color = WallClimbColor.MAGENTA)
+        wallChoice.value = WallChoice(replaces = "second")
+        viewModel.awaitClimbs("on the second", "free")
+        assertEquals(BrowserWallFit(on = true, color = WallClimbColor.MAGENTA.argb), viewModel.state.value.wallFit)
+
+        // All climbs are the climber's choice, and another lit climb does not take it back.
+        viewModel.toggleWallFit()
+        viewModel.awaitClimbs("first", "second", "on the second", "on the first", "free")
+        await("no climbs for the swipe") { navigation.climbsThatFit.value.isEmpty() }
+        wallChoice.value = wallChoice.value.copy(replaces = "first")
+        settle()
+        assertEquals(false, viewModel.state.value.wallFit?.on)
+        assertEquals(5, viewModel.state.value.climbs.size)
+        viewModel.toggleWallFit()
+        viewModel.awaitClimbs("on the first", "free")
+    }
+
+    @Test
     fun `with the plus on the list reads past pages without a climb that fits`() {
         // Sorted by name, the first 120 share a hold with the lit climb: two pages and more.
         val shares = (100 until 220).map { climb("shares $it", "A $it", "p${1100 + it}r12p1011r14") }
@@ -548,6 +580,7 @@ class BoardBrowserFilterCombinationsTest {
     }
 
     private val productSize = MutableStateFlow(0)
+    private val navigation = ClimbNavigationState()
     private val lit = MutableStateFlow<List<WallClimb>>(emptyList())
     private val wallChoice = MutableStateFlow(WallChoice())
 
@@ -717,6 +750,7 @@ class BoardBrowserFilterCombinationsTest {
                 every { connectedBoardName } returns MutableStateFlow(null)
                 every { wallClimbs } returns lit
                 every { wallChoice } returns this@BoardBrowserFilterCombinationsTest.wallChoice
+                every { chooseOnWall(any()) } answers { this@BoardBrowserFilterCombinationsTest.wallChoice.value = firstArg() }
             },
             boardLayerManager = mockk<BoardLayerManager>(relaxed = true) {
                 every { state } returns MutableStateFlow(BoardLayerState())
@@ -737,7 +771,7 @@ class BoardBrowserFilterCombinationsTest {
                 every { getPublicKeyHex() } returns "a".repeat(64)
             },
             playbackCoordinator = mockk(relaxed = true),
-            climbNavState = ClimbNavigationState(),
+            climbNavState = navigation,
             ledAnimationEngine = mockk(relaxed = true),
         ).also { built += it }
     }

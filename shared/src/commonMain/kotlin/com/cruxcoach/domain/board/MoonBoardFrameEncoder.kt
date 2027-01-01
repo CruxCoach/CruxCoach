@@ -210,7 +210,12 @@ object MoonBoardFrameEncoder {
                 WallClimbColor.RED -> 'E'
                 else -> return null
             }
-            ledsByHold(frames, variant, ledMode).values.flatten().map { "$token$it" }
+            val roles = parseHolds(frames).toMap()
+            ledsByHold(frames, variant, ledMode).flatMap { (hold, leds) ->
+                // Start and top in the green of a start, whatever the climb's colour is.
+                val marked = roles[hold]?.let { WallClimbPolicy.holdMark(BoardBrand.MOONBOARD, it) } != null
+                leds.map { "${if (marked) roleToken(ROLE_START) else token}$it" }
+            }
         }
         return (FRAME_PREFIX + tokens.joinToString(",") + FRAME_SUFFIX).encodeToByteArray()
     }
