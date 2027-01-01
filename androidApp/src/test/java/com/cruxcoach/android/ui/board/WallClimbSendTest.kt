@@ -176,7 +176,8 @@ class WallClimbSendTest {
         advanceUntilIdle()
         coVerify(exactly = 1) {
             run.ble.sendShinyWallClimb(
-                listOf(BoardHold(1, HoldRole.HAND), BoardHold(2, HoldRole.HAND), BoardHold(3, HoldRole.FOOT), BoardHold(4, HoldRole.FOOT)),
+                // Each start has the start's colour, the foot beside it the climb's.
+                listOf(BoardHold(1, HoldRole.START), BoardHold(2, HoldRole.HAND), BoardHold(3, HoldRole.START), BoardHold(4, HoldRole.FOOT)),
                 any(), shows = listOf(a, b), onWall = listOf(a),
             )
         }
