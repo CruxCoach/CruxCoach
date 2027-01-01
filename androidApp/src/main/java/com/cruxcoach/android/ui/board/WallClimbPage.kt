@@ -6,6 +6,7 @@ import com.cruxcoach.android.R
 import com.cruxcoach.android.ble.WallChoice
 import com.cruxcoach.android.ble.WallClimb
 import com.cruxcoach.data.repository.ClimbWithStats
+import com.cruxcoach.domain.board.BoardBrand
 import com.cruxcoach.domain.board.BoardHold
 import com.cruxcoach.domain.board.HoldRole
 import com.cruxcoach.data.repository.brand
@@ -112,16 +113,25 @@ internal data class WallClimbPage(
         val here = lit.firstOrNull { it.uuid == uuid && it.holds.toSet() == holds.toSet() }
             ?: lit.firstOrNull { it.uuid == uuid && it.holds.isEmpty() }
         val onPage = uuid == candidate.uuid
+        val others = lit.filterNot { it == here }
+        // A hold this climb needs too is drawn as this climb's.
+        val own = pictureHolds(climb.brand, holds, climb.frames).mapTo(HashSet()) { it.placementId }
         return WallPicture(
             ownColor = here?.let { Color(it.color.argb) } ?: unlit,
             otherHolds = buildMap {
-                lit.filterNot { it == here }.forEach { other ->
+                others.forEach { other ->
                     val color = Color(other.color.argb).copy(alpha = if (onPage && other == leaving) LEAVING_ALPHA else 1f)
-                    other.holdIds().forEach { put(it, color) }
+                    other.pictureHolds().forEach { put(it.placementId, color) }
                 }
             },
-            otherFeet = lit.filterNot { it == here }.flatMap { it.holds }
+            otherFeet = others.flatMap { it.holds }
                 .filter { HoldRole.roleClass(it.roleId) == HoldRole.FOOT }.map { it.placementId }.toSet(),
+            marks = buildMap {
+                fun mark(climb: WallClimb, hold: BoardHold) =
+                    WallClimbPolicy.holdMark(climb.brand, hold.roleId)?.let { put(hold.placementId, Color(it.argb)) }
+                others.forEach { other -> other.pictureHolds().filter { it.placementId !in own }.forEach { mark(other, it) } }
+                here?.let { shown -> shown.pictureHolds().forEach { mark(shown, it) } }
+            },
             blocked = if (onPage) blocked else emptyMap(),
         )
     }
@@ -136,13 +146,17 @@ internal data class WallPicture(
     val otherHolds: Map<Int, Color>,
     /** Those of [otherHolds] that are feet only: smaller rings, as on the climb's own page. */
     val otherFeet: Set<Int>,
+    /** Start and top holds of the lit climbs, this one's too once it is lit, in the colour they have on the wall. */
+    val marks: Map<Int, Color>,
     /** This climb's holds another one needs, with that one's colour. */
     val blocked: Map<Int, Int>,
 )
 
 /** The holds of a climb as the picture knows them. */
-private fun WallClimb.holdIds(): Collection<Int> =
-    if (holds.isNotEmpty()) holds.map { it.placementId } else MoonBoardFrameEncoder.parseHolds(frames).map { it.first }
+private fun WallClimb.pictureHolds(): List<BoardHold> = pictureHolds(brand, holds, frames)
+
+private fun pictureHolds(brand: BoardBrand, holds: List<BoardHold>, frames: String): List<BoardHold> =
+    if (brand != BoardBrand.MOONBOARD) holds else MoonBoardFrameEncoder.parseHolds(frames).map { (id, role) -> BoardHold(id, role) }
 
 /**
  * Several climbs on boards that show one picture: what the page offers. Pure.
@@ -155,6 +169,18 @@ internal object WallClimbPages {
 
     /** The dot of a climb that is lit alone: it has its role colours, not one of its own. */
     const val ALONE = 0xFFFFFFFF.toInt()
+
+    /** Several climbs are what this is about: the plus is on, or several are lit. With one lit and no
+     *  plus the next climb replaces it, and every climb can. */
+    fun several(lit: List<WallClimb>, choice: WallChoice): Boolean = lit.isNotEmpty() && (choice.plus || lit.size > 1)
+
+    /** The lit climb the next one takes the place of; null when it joins them. */
+    private fun replacedNext(lit: List<WallClimb>, choice: WallChoice): WallClimb? =
+        if (choice.plus) null else lit.firstOrNull { it.uuid == choice.replaces } ?: lit.first()
+
+    /** The colour the next climb gets; null when the wall is full. */
+    fun nextColor(lit: List<WallClimb>, choice: WallChoice): WallClimbColor? =
+        replacedNext(lit, choice)?.color ?: WallClimbPolicy.nextColor(lit.first().brand, lit.map { it.color })
 
     /** Null when this phone has nothing lit: the page is then the ordinary one. */
     fun page(
@@ -169,7 +195,7 @@ internal object WallClimbPages {
         val here = lit.firstOrNull { it.uuid == climb.uuid }
         val showsPage = here != null && here.frames == climb.frames && here.holds.toSet() == climb.holds.toSet()
         // The lit climb this one takes the place of: itself in another form, else the marked one.
-        val replaced = here ?: if (armed) null else lit.firstOrNull { it.uuid == choice.replaces } ?: lit.first()
+        val replaced = here ?: replacedNext(lit, choice)
         val others = lit.filterNot { it == replaced }
         val color = replaced?.color ?: WallClimbPolicy.nextColor(climb.brand, lit.map { it.color })
         val action = when {
@@ -234,10 +260,9 @@ internal object WallClimbPages {
         )
     }
 
-    /** Whether the plus would add this climb to [lit]: the rule of the list and of the lamp. */
-    fun fits(lit: List<WallClimb>, candidate: WallCandidate, limits: WallLimits): Boolean = misfit(
-        lit, candidate, WallClimbPolicy.nextColor(candidate.climb.brand, lit.map { it.color }), limits,
-    ) == null
+    /** Whether the lamp would light this climb beside others of [lit], while [several] are wanted. */
+    fun fits(lit: List<WallClimb>, choice: WallChoice, candidate: WallCandidate, limits: WallLimits): Boolean =
+        misfit(lit - setOfNotNull(replacedNext(lit, choice)), candidate, nextColor(lit, choice), limits) == null
 
     private fun misfit(
         others: List<WallClimb>,

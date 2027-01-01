@@ -80,6 +80,7 @@ class WallClimbSendTest {
             every { connectedBoardBrand } returns MutableStateFlow(brand)
             every { connectedBoard } returns DiscoveredBoard("Board", "1", apiLevel, "00:11:22:33:44:55", -40, brand)
             every { wallClimbs } returns MutableStateFlow(lit)
+            every { wallChoice } returns MutableStateFlow(WallChoice(plus = true, fitsOnly = false))
             coEvery { sendClimb(any(), any(), any(), climbUuid = any(), expectedBrand = any(), shows = any(), onWall = any(), holdColors = any()) } returns true
             coEvery { sendMoonBoardClimb(any(), any(), any(), shows = any(), onWall = any()) } returns true
             coEvery { sendShinyWallClimb(any(), any(), shows = any(), onWall = any()) } returns true
@@ -115,7 +116,7 @@ class WallClimbSendTest {
     }
 
     @Test
-    fun `a Kilter pair is one picture with a colour per hold, feet darker`() = runTest(UnconfinedTestDispatcher()) {
+    fun `a Kilter pair is one picture with a colour per hold, starts white, feet darker`() = runTest(UnconfinedTestDispatcher()) {
         val a = wall("a", BoardBrand.KILTER, 1, 1, WallClimbColor.CYAN)
         val b = wall("b", BoardBrand.KILTER, 1, 3, WallClimbColor.MAGENTA)
         val run = run(BoardBrand.KILTER, 1, listOf(a, b))
@@ -125,7 +126,7 @@ class WallClimbSendTest {
             run.ble.sendClimb(
                 b.holds + a.holds, any(), any(), climbUuid = any(), expectedBrand = BoardBrand.KILTER,
                 shows = listOf(b, a), onWall = listOf(a, b),
-                holdColors = mapOf(1 to 0x1F, 2 to 0x0D, 3 to 0xE3, 4 to 0x61),
+                holdColors = mapOf(1 to 0xFF, 2 to 0x0D, 3 to 0xFF, 4 to 0x61),
             )
         }
         run.scope.cancel()
@@ -201,7 +202,8 @@ class WallClimbSendTest {
         val run = run(BoardBrand.KILTER, 1, listOf(a))
         run.controller.showOnWall(listOf(a, page), listOf(a), added = page)
         advanceUntilIdle()
-        verify(exactly = 1) { run.ble.chooseOnWall(WallChoice(replaces = "page")) }
+        // Whether the list shows only climbs that fit is the climber's choice, and it stays.
+        verify(exactly = 1) { run.ble.chooseOnWall(WallChoice(replaces = "page", fitsOnly = false)) }
         run.scope.cancel()
     }
 

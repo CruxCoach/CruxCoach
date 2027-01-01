@@ -16,7 +16,6 @@ import com.cruxcoach.android.ble.BoardProjectionPolicy
 import com.cruxcoach.android.ble.ClimbBleAdvertiser
 import com.cruxcoach.android.ble.ConnectionState
 import com.cruxcoach.android.ble.PhysicalBoardIdentity
-import com.cruxcoach.android.ble.WallChoice
 import com.cruxcoach.android.ble.WallClimb
 import com.cruxcoach.android.ble.reservedLayerColors
 import com.cruxcoach.android.ble.hasCompleteQuantumLedMapping
@@ -1470,7 +1469,7 @@ internal class BoardSendController(
     private suspend fun afterWallWrite(target: List<WallClimb>, added: WallClimb?, page: ClimbDetailState) {
         if (added != null) {
             // The plus has done its work; the next lamp replaces the climb this climber just lit.
-            bleConnection.chooseOnWall(WallChoice(replaces = added.uuid))
+            bleConnection.chooseOnWall(bleConnection.wallChoice.value.copy(plus = false, replaces = added.uuid))
             recordSentToHistory(page)
         }
         // One climb is named nearby: the one just lit, or what is left after it went off.

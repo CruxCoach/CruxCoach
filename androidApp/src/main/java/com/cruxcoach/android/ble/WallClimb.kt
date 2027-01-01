@@ -52,4 +52,7 @@ data class WallChoice(
     val plus: Boolean = false,
     /** The lit climb the lamp replaces next while several are lit; null is the first. */
     val replaces: String? = null,
+    /** The list and a swipe go only to climbs that fit beside the lit ones. On with the plus;
+     *  the climber can take it away, and then it stays away until the plus is pressed again. */
+    val fitsOnly: Boolean = true,
 )

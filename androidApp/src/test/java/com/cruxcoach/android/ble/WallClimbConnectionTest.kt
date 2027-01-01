@@ -172,6 +172,16 @@ class WallClimbConnectionTest {
         assertFalse(link.connection.wallChoice.value.plus)
     }
 
+    @Test fun `the list of all climbs stays when one goes off, a dark wall ends it`() = runTest {
+        val link = FakeBoardLink()
+        link.lightPair()
+        link.connection.chooseOnWall(WallChoice(replaces = "b", fitsOnly = false))
+        assertTrue(link.connection.sendClimb(holdsA, ledMap, shows = listOf(a), onWall = listOf(a, b)))
+        assertEquals(WallChoice(plus = true, fitsOnly = false), link.connection.wallChoice.value)
+        link.connection.clearBoardWrite()
+        assertEquals(WallChoice(), link.connection.wallChoice.value)
+    }
+
     @Test fun `another angle holds for every lit climb, the last pick wins`() = runTest {
         val link = FakeBoardLink()
         link.lightPair()
@@ -206,20 +216,20 @@ class WallClimbConnectionTest {
         assertEquals(emptyList<String>(), link.lit)
     }
 
-    @Test fun `a MoonBoard shows two climbs in blue and red`() = runTest {
+    @Test fun `a MoonBoard shows two climbs in blue and red, start and top green`() = runTest {
         val link = FakeBoardLink(BoardBrand.MOONBOARD)
         val variant = MoonBoardVariant.MOONBOARD_2016
-        val left = climb("left", WallClimbColor.BLUE, frames = "p1r42p12r44", brand = BoardBrand.MOONBOARD)
-        val right = climb("right", WallClimbColor.RED, frames = "p3r42p14r44", brand = BoardBrand.MOONBOARD)
+        val left = climb("left", WallClimbColor.BLUE, frames = "p1r42p12r43p23r44", brand = BoardBrand.MOONBOARD)
+        val right = climb("right", WallClimbColor.RED, frames = "p3r42p14r43p25r44", brand = BoardBrand.MOONBOARD)
         assertTrue(link.connection.sendMoonBoardClimb(left.frames, variant, shows = listOf(left)))
-        assertEquals("alone in its role colours", "l#S0,E1#", link.bytes().decodeToString())
+        assertEquals("alone in its role colours", "l#S0,P1,E2#", link.bytes().decodeToString())
         link.writes.clear()
         assertTrue(
             link.connection.sendMoonBoardClimb(
                 left.frames + right.frames, variant, shows = listOf(left, right), onWall = listOf(left),
             ),
         )
-        assertEquals("l#P0,P1,E36,E37#", link.bytes().decodeToString())
+        assertEquals("l#S0,P1,S2,S36,E37,S38#", link.bytes().decodeToString())
         assertEquals(listOf("left", "right"), link.lit)
     }
 }

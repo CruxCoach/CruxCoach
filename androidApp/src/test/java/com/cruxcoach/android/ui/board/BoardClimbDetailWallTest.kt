@@ -4,6 +4,7 @@ import com.cruxcoach.android.ble.ConnectionState
 import com.cruxcoach.android.ble.WallChoice
 import com.cruxcoach.android.ble.WallClimb
 import com.cruxcoach.android.ble.WallContent
+import com.cruxcoach.android.ui.navigation.ClimbNavigationState
 import com.cruxcoach.domain.board.BoardBrand
 import com.cruxcoach.domain.board.BoardHold
 import com.cruxcoach.domain.board.WallClimbColor
@@ -37,6 +38,68 @@ class BoardClimbDetailWallTest : BoardClimbDetailTestBase() {
     private val other = wall("lit elsewhere", WallClimbColor.MAGENTA, 2, 4)
 
     private fun settle() = Thread.sleep(400)
+
+    override val climbNavState = ClimbNavigationState()
+
+    private fun listOfClimbs(vararg frames: Pair<String, String>) {
+        val rows = frames.associate { (uuid, holds) -> uuid to climb(uuid).copy(frames = holds) }
+        every { boardRepository.getClimbsByUuidsAnyAngle(any()) } answers { firstArg<Collection<String>>().mapNotNull(rows::get) }
+        every { boardRepository.getClimbFramesByUuids(any()) } returns emptyMap()
+    }
+
+    private suspend fun BoardClimbDetailViewModel.awaitSwipe(vararg pages: String) = withTimeout(5_000) {
+        wallSwipe.first { it?.pages(null) == pages.toList() }
+    }
+
+    @Test
+    fun whileSeveralAreWanted_aSwipeGoesOnlyToClimbsThatFit() = runBlocking<Unit> {
+        listOfClimbs(climbUuid to "p1r12p3r14", "on it" to "p1r12p4r14", otherUuid to "p2r12p4r14", "found" to "p4r12")
+        lit.value = listOf(here)
+        val vm = buildViewModel()
+        vm.setSwipeList(listOf(climbUuid, "on it", otherUuid), fromBrowser = true)
+        settle()
+        assertEquals("one climb replaces the other: a swipe goes to all", null, vm.wallSwipe.value)
+
+        wallChoice.value = WallChoice(plus = true)
+        vm.awaitSwipe(climbUuid, otherUuid)
+        assertEquals("climbed at the wall's angle", 40, vm.wallSwipe.value?.angle)
+        // What the list finds beside the lit climb follows, and keeps its place when it is lit itself.
+        climbNavState.climbsThatFit.value = listOf(otherUuid, "found")
+        vm.awaitSwipe(climbUuid, otherUuid, "found")
+        lit.value = listOf(here, wall("found", WallClimbColor.MAGENTA, 4))
+        wallChoice.value = WallChoice(replaces = climbUuid)
+        climbNavState.climbsThatFit.value = emptyList()
+        vm.awaitSwipe(climbUuid, "found")
+
+        wallChoice.value = WallChoice(replaces = climbUuid, fitsOnly = false)
+        withTimeout(5_000) { vm.wallSwipe.first { it == null } }
+    }
+
+    @Test
+    fun aPlaylistAndAnotherListKeepTheirClimbs() = runBlocking<Unit> {
+        listOfClimbs(climbUuid to "p1r12p3r14", otherUuid to "p2r12p4r14", "found" to "p4r12")
+        lit.value = listOf(here)
+        wallChoice.value = WallChoice(plus = true)
+        climbNavState.climbsThatFit.value = listOf("found")
+        val vm = buildViewModel()
+        vm.setSwipeList(emptyList(), fromBrowser = false)
+        settle()
+        assertEquals(null, vm.wallSwipe.value)
+        vm.setSwipeList(listOf(climbUuid, otherUuid), fromBrowser = false)
+        vm.awaitSwipe(climbUuid, otherUuid)
+    }
+
+    @Test
+    fun thePlus_bringsBackTheClimbsThatFit() = runBlocking<Unit> {
+        lit.value = listOf(here)
+        wallChoice.value = WallChoice(fitsOnly = false)
+        val vm = buildViewModel()
+        vm.toggleWallPlus()
+        verify { bleConnection.chooseOnWall(WallChoice(plus = true)) }
+        wallChoice.value = WallChoice(plus = true, fitsOnly = false)
+        vm.toggleWallPlus()
+        verify { bleConnection.chooseOnWall(WallChoice(fitsOnly = false)) }
+    }
 
     private suspend fun BoardClimbDetailViewModel.awaitWall(): WallClimbPage =
         withTimeout(5_000) { wall.first { it?.candidate?.uuid == state.value.climb?.uuid && it?.lit == lit.value } }!!

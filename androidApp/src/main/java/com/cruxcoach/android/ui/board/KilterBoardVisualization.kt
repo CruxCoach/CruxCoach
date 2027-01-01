@@ -198,6 +198,9 @@ internal fun KilterBoardVisualization(
     litHolds: Map<Int, Color> = emptyMap(),
     /** Those of [litHolds] that are feet only: smaller rings. */
     litFeet: Set<Int> = emptySet(),
+    /** Start and top holds of lit climbs, this one's too: the ring has the colour the hold has on the
+     *  wall, the climb's own colour is inside it. */
+    litMarks: Map<Int, Color> = emptyMap(),
     // Heatmap support
     heatmapData: Map<Int, Float>? = null,
     // Interactive hold selection
@@ -693,7 +696,9 @@ internal fun KilterBoardVisualization(
                     // picture's climb; the ring of [blockedPlacements] names the other.
                     litHolds[pid]?.takeIf { pid !in activeHoldMap }?.let { color ->
                         val radius = markerScale * 4f * if (pid in litFeet) FOOT_RING_SCALE else 1f
-                        drawHoldRing(Offset(px, py), color, radius, markerScale * 1.2f)
+                        val mark = litMarks[pid]?.copy(alpha = color.alpha)
+                        drawHoldRing(Offset(px, py), mark ?: color, radius, markerScale * 1.2f)
+                        if (mark != null) drawMarkedClimb(Offset(px, py), color, markerScale)
                     }
                     // Layer 4: Active hold circles (existing behavior — colored ring).
                     if (holds.isNotEmpty() && !(quantumModel != null && currentClimbIsLayered)) {
@@ -704,6 +709,7 @@ internal fun KilterBoardVisualization(
                             } else 1.0f
                             // Drag origin hold is hidden during a long-press move.
                             val skip = solidHoldFill && pid == dragOriginHoldId
+                            val mark = litMarks[pid].takeIf { unlitHoldColor != null }
                             if (!skip) drawActiveHold(
                                 px,
                                 py,
@@ -716,8 +722,11 @@ internal fun KilterBoardVisualization(
                                 } else {
                                     markerScale * 1.2f
                                 },
-                                oneColor = unlitHoldColor,
+                                oneColor = mark ?: unlitHoldColor,
                             )
+                            if (!skip && mark != null && unlitHoldColor != null) {
+                                drawMarkedClimb(Offset(px, py), unlitHoldColor.copy(alpha = alpha), markerScale)
+                            }
                         }
                     }
 
@@ -872,6 +881,12 @@ internal fun KilterBoardVisualization(
         }
     }
 }
+
+/** Whose start or top it is: the climb's colour inside the ring that has the wall's. */
+private fun DrawScope.drawMarkedClimb(center: Offset, color: Color, xScale: Float) =
+    drawHoldRing(center, color, xScale * 4f * MARKED_CLIMB_SCALE, xScale * 0.8f)
+
+internal const val MARKED_CLIMB_SCALE = 0.6f
 
 /** A foot hold where the ring's colour does not say so. */
 private const val FOOT_RING_SCALE = 0.68f

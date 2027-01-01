@@ -15,8 +15,12 @@ its own layers in the controller ([QUANTUM_MULTI_CLIMB.md](QUANTUM_MULTI_CLIMB.m
 - Same board, layout, size and angle, and an LED for every hold of the climb that joins. Routes with
   several frames stay alone; while climbs are lit side by side a route plays on the screen only.
 - **One climb looks as it always did**, in its role colours. From two on each has
-  one colour, on the wall and in the app; the picture names START and TOP. Back
-  to one, the role colours return.
+  one colour, on the wall and in the app, and only its start and top stand out (see
+  Colours). Back to one, the role colours return.
+- **The picture shows what the wall shows.** A start or top of any lit climb has the
+  ring colour it has on the wall, with a thin ring in the climb's own colour inside, so
+  it stays clear whose it is. START and TOP are written at the holds of the climb on
+  the page.
 - **Without the plus** the next climb replaces the one that is lit, sent by itself or
   by the lamp as set. New is only that the lamp of the lit climb turns it off, and
   the row with the dot and the plus above the three buttons. The buttons keep their
@@ -30,18 +34,28 @@ its own layers in the controller ([QUANTUM_MULTI_CLIMB.md](QUANTUM_MULTI_CLIMB.m
   taken holds have a ring. Nothing is sent and nothing waits.
 - The lamp of a lit climb turns that one off. The others are sent again without it,
   and the plus goes on: the free place is for the next climb, nobody else's is taken.
-- With the plus on, the list shows only climbs that fit beside the lit ones. The plus
-  ends a search that found the lit climb, and sets the list to the angle of the wall, again
-  when the wall is tilted.
+- **With the plus on, or several climbs lit, the list and a swipe on the climb page go only
+  to climbs the lamp would light**: beside all lit ones with the plus, else beside the ones
+  that stay. The chip "Fits beside" above the list takes that away for both. It then stays
+  away until the plus is pressed again or the wall goes dark.
+- The climbs on the list that do not fit go at once, before the search that fills it up is
+  done: otherwise one of them is tapped. Without the chip the list from before is back at once.
+- A swipe keeps the page on screen and the order of the list. It goes on through what
+  the list has found beside the lit climbs, since few of the list a page was opened from
+  may fit. Climbs reached that way open at the wall's angle. Playlists keep their climbs.
+- The plus ends a search that found the lit climb, and sets the list to the angle of the
+  wall, again when the wall is tilted.
 
 ## Colours
 
-| Controller | Order | Foot holds |
-|---|---|---|
-| Aurora, API 3 | cyan, magenta, yellow, green | same hue, darker |
-| Aurora, API 2 | cyan, magenta | same colour (a darker one would go out) |
-| MoonBoard | blue, red: the box only knows its three role colours | none |
-| Shiny Wall | cyan, magenta, yellow: the fixed colours of hand, foot and top | same colour |
+| Controller | Order | Start and top, of every climb | Foot holds |
+|---|---|---|---|
+| Aurora, API 3 | cyan, magenta, yellow, green | white and red, as on a Quantum board | same hue, darker |
+| Aurora, API 2 | cyan, magenta | white and red | same colour (a darker one would go out) |
+| MoonBoard | blue, red: the box only knows its three role colours | both green | none |
+| Shiny Wall | cyan, magenta, yellow: the fixed colours of hand, foot and top | both in the colour of a start | same colour |
+
+Where start and top share a colour the upper one is the top.
 
 ## How many
 

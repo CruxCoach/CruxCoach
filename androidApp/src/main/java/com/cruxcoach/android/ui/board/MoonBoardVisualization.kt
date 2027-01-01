@@ -359,15 +359,21 @@ private fun DrawScope.drawWallPicture(
 ) {
     val own = holds.map { it.first }.toSet()
     wall.otherHolds.forEach { (id, color) ->
-        if (id !in own) centre(id)?.let { drawMoonBoardHoldMarker(it, color, radius) }
+        if (id !in own) centre(id)?.let { drawWallHold(it, color, wall.marks[id], radius) }
     }
     own.forEach { id ->
         val at = centre(id) ?: return@forEach
         wall.blocked[id]?.let { drawMoonBoardHoldMarker(at, Color(it), radius * 1.55f) }
-        drawMoonBoardHoldMarker(at, wall.ownColor, radius)
+        drawWallHold(at, wall.ownColor, wall.marks[id], radius)
     }
     val rings = (own + wall.otherHolds.keys).mapNotNull { id -> centre(id)?.let { id to it } }.toMap()
     drawHoldLabels(labels, rings, radius * 1.36f)
+}
+
+/** A start or top has the colour it has on the wall, with the climb's own inside. */
+private fun DrawScope.drawWallHold(at: Offset, color: Color, mark: Color?, radius: Float) {
+    drawMoonBoardHoldMarker(at, mark?.copy(alpha = color.alpha) ?: color, radius)
+    if (mark != null) drawMoonBoardHoldMarker(at, color, radius * MARKED_CLIMB_SCALE * 0.8f)
 }
 
 /** Role-coloured ring at each climb hold — generic raster (linear grid). */

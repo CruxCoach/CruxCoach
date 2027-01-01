@@ -23,11 +23,26 @@ enum class WallClimbColor(
 }
 
 /**
+ * A start or a top hold while several climbs are lit: the same colour for every
+ * climb, and never the colour of one.
+ */
+enum class WallHoldMark(
+    val argb: Int,
+    /** RGB332 for boards that take a colour per LED. */
+    val led: Int,
+) {
+    WHITE(0xFFFFFFFF.toInt(), 0xFF),
+    GREEN(0xFF00FF00.toInt(), 0x1C),
+    RED(0xFFFF3B3B.toInt(), 0xE0),
+}
+
+/**
  * Several climbs lit at once on boards that show one picture (every family but
  * Quantum, whose controller keeps its own layers).
  *
  * - Two climbs fit when no LED belongs to both.
- * - One climb alone keeps its role colours; from two on each has one colour.
+ * - One climb alone keeps its role colours; from two on each has one colour, and
+ *   only its start and top stand out ([holdMark]).
  */
 object WallClimbPolicy {
 
@@ -73,13 +88,32 @@ object WallClimbPolicy {
     fun nextColor(brand: BoardBrand, taken: Collection<WallClimbColor>): WallClimbColor? =
         palette(brand).firstOrNull { it !in taken }
 
+    /**
+     * What a start or top hold shows beside other climbs; null for every other hold.
+     *
+     * Boards with a colour per LED: start white, top red, as on a Quantum board. A
+     * MoonBoard box and a Shiny Wall have few fixed colours and the climbs need the
+     * others, so start and top share the start colour; the top is the upper one.
+     */
+    fun holdMark(brand: BoardBrand, roleId: Int): WallHoldMark? {
+        val role = HoldRole.roleClass(roleId)
+        if (role != HoldRole.START && role != HoldRole.FINISH) return null
+        return when {
+            brand.usesAuroraProtocol -> if (role == HoldRole.START) WallHoldMark.WHITE else WallHoldMark.RED
+            brand == BoardBrand.MOONBOARD -> WallHoldMark.GREEN
+            brand == BoardBrand.SHINYWALL -> WallHoldMark.RED
+            else -> null
+        }
+    }
+
     /** The colour byte of one hold on a board that takes a colour per LED. An
      *  API-2 box has two bits per channel, a darker foot hold would go out. */
-    fun ledColor(color: WallClimbColor, roleId: Int, apiLevel: Int): Int =
-        if (apiLevel >= 3 && HoldRole.roleClass(roleId) == HoldRole.FOOT) color.footLed else color.led
+    fun ledColor(brand: BoardBrand, color: WallClimbColor, roleId: Int, apiLevel: Int): Int =
+        holdMark(brand, roleId)?.led
+            ?: if (apiLevel >= 3 && HoldRole.roleClass(roleId) == HoldRole.FOOT) color.footLed else color.led
 
-    /** [holds] with the role whose fixed colour on a Shiny Wall is [color]; null
-     *  when the controller has no such colour. */
+    /** [holds] with the role whose fixed colour on a Shiny Wall is [color], start and
+     *  top with the role of a start; null when the controller has no such colour. */
     fun shinyWallHolds(holds: List<BoardHold>, color: WallClimbColor): List<BoardHold>? {
         val role = when (color) {
             WallClimbColor.CYAN -> HoldRole.HAND
@@ -87,7 +121,7 @@ object WallClimbPolicy {
             WallClimbColor.YELLOW -> HoldRole.FINISH
             else -> return null
         }
-        return holds.map { it.copy(roleId = role) }
+        return holds.map { it.copy(roleId = if (holdMark(BoardBrand.SHINYWALL, it.roleId) != null) HoldRole.START else role) }
     }
 
     /**
