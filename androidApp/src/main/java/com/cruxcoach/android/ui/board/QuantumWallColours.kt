@@ -84,7 +84,7 @@ internal sealed interface QuantumLampPlan {
     data class NoFit(@ColorInt val color: Int?) : QuantumLampPlan
 }
 
-/** One route the wall shows, as a dot in the climb page's title row and a row in the overview. */
+/** One route the wall shows, as a dot above the climb page's buttons and a row in the overview. */
 internal data class QuantumWallDot(
     @ColorInt val color: Int,
     val own: Boolean,
@@ -117,9 +117,8 @@ internal data class QuantumWallPage(
     val live: Boolean,
     val plan: QuantumLampPlan?,
     val dots: List<QuantumWallDot>,
-    @ColorInt val ghostColor: Int?,
-    val ghostWaiting: Boolean,
-    val ghostShown: Boolean,
+    /** The colour the waiting climb will get; null while none waits or none is free. */
+    @ColorInt val waitingColor: Int?,
     val plusOffered: Boolean,
     @ColorInt val plusColor: Int?,
     /** Holds of the page's climb another lit route holds, with that route's colour. */
@@ -465,14 +464,7 @@ internal object QuantumWallColourPolicy {
             // With the plus armed the lamp replaces no route: none is marked.
             dots = dots(state, climbUuid, lampSlot, blockers, nowElapsedMs)
                 .let { all -> if (newColour) all.map { it.copy(lampTarget = false) } else all },
-            // One dashed dot at most: the climb that waits, else the colour the plus has ready.
-            ghostColor = when {
-                waiting != null -> waitingLight?.color
-                newColour && plus -> freeColor(state)
-                else -> null
-            },
-            ghostWaiting = waiting != null,
-            ghostShown = waiting != null || (newColour && plus),
+            waitingColor = waitingLight?.color,
             plusOffered = plus,
             plusColor = freeColor(state, reserved = promised),
             blocked = blockedPlacements(blockers),

@@ -69,11 +69,10 @@ who deliberately puts several routes on the wall.
   holds under both send-mode preferences: the preference is about claiming a
   wall, and the climber did that with the lamp.
 - **The wall is named in dots, not in a rack.** While the route list is read
-  live, the page's title row carries one dot per lit route in its wall
-  colour: this phone's first, then other climbers'; a route that is not in
-  the catalogue shows "?". Where the title row is too narrow, the dots fold
-  into one with a segment per route. Up there they cover no hold of any
-  board picture and the page does not move when they come and go. A tap
+  live, a centred row above the page's three buttons carries one dot per lit
+  route in its wall colour: this phone's first, then other climbers'; a route
+  that is not in the catalogue shows "?". The row is there only while
+  something is lit: the picture gets its room back on a dark wall. A tap
   opens the wall overview: every route with its colour and remaining time; a
   row opens the climb, and a row of this phone unfolds its other colours,
   "restart the play time" and off. "Clear wall" is there too. See "Colour
@@ -113,8 +112,9 @@ known wall and the lamp is the ordinary one.
   button.
 - **The plus adds a route.** It is offered next to a route this phone has
   lit, while a layer, a place on the wall and a colour are left
-  (`roomForNewColour`). Armed, it shows the colour it has ready as a dashed
-  dot, and the next lamp lights next to the lit routes. It ends by itself
+  (`roomForNewColour`). It is the next free place after the dots, a dashed
+  ring; armed, it is filled with the colour it has ready, and the next lamp
+  lights next to the lit routes. It ends by itself
   when the wall has no room any more.
 - **The lamp never refuses.** When a lit route holds a hold the climb needs,
   or the wall has four routes, the lamp shows a clock and, where the times

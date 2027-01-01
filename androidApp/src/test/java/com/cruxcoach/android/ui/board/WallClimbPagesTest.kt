@@ -68,7 +68,8 @@ class WallClimbPagesTest {
         assertEquals(listOf("a", "c"), light.target.map { it.uuid })
         assertEquals(listOf(WallClimbColor.CYAN, WallClimbColor.MAGENTA), light.target.map { it.color })
         assertEquals(WallClimbColor.MAGENTA.argb, (page.lamp as QuantumLampPlan.Light).color)
-        assertEquals(WallClimbColor.MAGENTA.argb, page.ghostColor)
+        assertTrue(page.plusArmed)
+        assertEquals(WallClimbColor.MAGENTA.argb, page.plusColor)
         assertTrue(page.oneColour)
     }
 

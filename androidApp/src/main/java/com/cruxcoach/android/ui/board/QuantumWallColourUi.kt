@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -83,9 +84,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.zIndex
 import com.cruxcoach.android.R
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
 import com.cruxcoach.android.ui.theme.OrangeAccent
@@ -100,15 +99,40 @@ private val WallColourRim = Color.Black.copy(alpha = 0.45f)
 /** Below this many seconds a route's dot blinks: it is about to go off. */
 private const val LOW_SECONDS = 120
 
-/** Smaller than this a dot no longer shows its ring and its mark. */
-private val MIN_DOT = 16.dp
+/** The side of a dot in the row above the dock's buttons, with the ring for its play time. */
+private val DOT = 28.dp
 
-/** The dashed dot after the lit ones: a colour the plus has ready, or a climb that waits. */
-internal data class QuantumWallGhost(
-    /** Null while no colour is free (a climb waiting for a place). */
+/** A climb that waits for its holds or for a place: the dashed dot with a clock after the lit ones. */
+internal data class WaitingDot(
+    /** Null while no colour is free. */
     @ColorInt val color: Int?,
-    val waiting: Boolean,
 )
+
+/** The switch after the dots: the next climb joins the lit ones instead of replacing one. */
+internal data class WallPlus(
+    val armed: Boolean,
+    /** The colour the next climb would get. */
+    @ColorInt val color: Int?,
+    val onToggle: () -> Unit,
+)
+
+/** What is on the wall, as the row above the dock's three buttons shows it. */
+internal data class WallRow(
+    val dots: List<QuantumWallDot>,
+    val onOpen: () -> Unit,
+    /** Null while no further climb can join. */
+    val plus: WallPlus?,
+    val waiting: WaitingDot? = null,
+    val playSeconds: Int = 1,
+    /** The route list is read live; otherwise the dots are the last known wall. */
+    val live: Boolean = true,
+    /** The climb on the page waits: the routes in its way pulse. */
+    val waitingOnPage: Boolean = false,
+    /** When the dots' times were true, see [rememberQuantumCountdown]. */
+    val asOfElapsedMs: Long? = null,
+) {
+    val isEmpty: Boolean get() = dots.isEmpty() && waiting == null
+}
 
 /** "12:05" for a countdown; hours are not expected on a wall that plays 31 minutes. */
 internal fun quantumWallTime(seconds: Int): String {
@@ -146,81 +170,99 @@ internal fun rememberQuantumCountdown(seconds: Int?, asOfElapsedMs: Long? = null
 }
 
 /**
- * Every lit route as a dot in its wall colour, in the climb page's title row.
+ * Every lit route as a dot in its wall colour, and after them the plus: one
+ * centred row above the dock's three buttons, which keep their places and
+ * widths whether it is there or not.
  *
  * The ring around a dot is its remaining play time. A person marks another
  * climber's route, a question mark one that is not in the catalogue, a larger
  * dot the climb on the page, a bar under a dot the route the lamp replaces
- * next. The whole strip is one tap target and opens the overview: single dots
- * are too small to aim at with chalky fingers.
+ * next. The dots are one tap target and open the overview: single dots are too
+ * small to aim at with chalky fingers.
  */
 @Composable
-internal fun QuantumWallDotStrip(
-    dots: List<QuantumWallDot>,
-    playSeconds: Int,
-    ghost: QuantumWallGhost?,
-    /** The route list is read live; otherwise the dots are the last known wall. */
-    live: Boolean,
-    /** The climb on the page waits: the routes in its way pulse. */
-    waitingOnPage: Boolean,
-    onOpen: () -> Unit,
-    modifier: Modifier = Modifier,
-    /** When the dots' times were true, see [rememberQuantumCountdown]. */
-    asOfElapsedMs: Long? = null,
-) {
-    if (dots.isEmpty() && ghost == null) return
+internal fun WallDotRow(row: WallRow, plusEnabled: Boolean, modifier: Modifier = Modifier) {
     val unknown = stringResource(R.string.quantum_wall_unknown_route)
     val others = stringResource(R.string.cd_quantum_wall_other)
     val waitingLabel = stringResource(R.string.quantum_wall_row_waiting)
-    val newColour = stringResource(R.string.cd_quantum_wall_new_colour)
     val description = buildList {
         add(stringResource(R.string.quantum_wall_title_short))
-        dots.forEach { add((it.name ?: unknown) + if (it.own) "" else " ($others)") }
-        ghost?.let { add(if (it.waiting) waitingLabel else newColour) }
+        row.dots.forEach { add((it.name ?: unknown) + if (it.own) "" else " ($others)") }
+        row.waiting?.let { add(waitingLabel) }
     }.joinToString(", ")
-    BoxWithConstraints(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(40.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onOpen)
-            .clearAndSetSemantics {
-                contentDescription = description
-                role = Role.Button
-            },
-        contentAlignment = Alignment.CenterStart,
+    Row(
+        modifier = modifier.fillMaxWidth().height(48.dp),
+        // Both tap targets have 10 dp of air around what they show. They share it between
+        // them, so the plus stands with the dots and the whole stays in the middle.
+        horizontalArrangement = Arrangement.spacedBy((-10).dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        val count = dots.size + if (ghost != null) 1 else 0
-        val gap = 4.dp
-        val room = (maxWidth - 4.dp).coerceAtLeast(0.dp)
-        // Never wider than the row has: a dot the layout has to squeeze is drawn as an oval.
-        val widest = min(26.dp, room)
-        val dotSize = ((room - gap * (count - 1)) / count).coerceIn(min(MIN_DOT, widest), widest)
-        // A narrow phone leaves the title little room. The dots first move
-        // together until they touch; where even that does not fit they become
-        // one dot with a slice per route. Which routes they are is one tap away.
-        val step = if (count > 1) min(dotSize + gap, (room - dotSize).coerceAtLeast(0.dp) / (count - 1)) else dotSize
-        if (count > 1 && step < dotSize * 0.7f) {
-            WallPie(
-                colors = dots.map { Color(it.color) },
-                ghost = ghost,
-                size = widest,
-                modifier = Modifier.padding(horizontal = 2.dp).alpha(if (live) 1f else 0.5f),
-            )
-            return@BoxWithConstraints
-        }
         Row(
-            modifier = Modifier.padding(horizontal = 2.dp).alpha(if (live) 1f else 0.5f),
-            horizontalArrangement = Arrangement.spacedBy(step - dotSize),
+            modifier = Modifier
+                .fillMaxHeight()
+                .widthIn(min = 48.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .testTag("board_wall_dots")
+                .clickable(onClick = row.onOpen)
+                .clearAndSetSemantics {
+                    contentDescription = description
+                    role = Role.Button
+                }
+                .padding(horizontal = 10.dp)
+                .alpha(if (row.live) 1f else 0.5f),
+            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            dots.forEachIndexed { index, dot ->
-                Box(Modifier.zIndex((count - index).toFloat())) {
-                    WallDot(dot, playSeconds, dotSize, pulse = waitingOnPage && dot.blocking, asOfElapsedMs = asOfElapsedMs)
-                }
+            row.dots.forEach { dot ->
+                WallDot(dot, row.playSeconds, DOT, pulse = row.waitingOnPage && dot.blocking, asOfElapsedMs = row.asOfElapsedMs)
             }
-            ghost?.let { WallGhostDot(it, dotSize) }
+            row.waiting?.let { WaitingWallDot(it, DOT) }
         }
+        row.plus?.let { WallPlusButton(it, enabled = plusEnabled) }
+    }
+}
+
+/** The next free place on the wall: a dashed ring, filled with the colour the next climb gets once it is on. */
+@Composable
+private fun WallPlusButton(plus: WallPlus, enabled: Boolean) {
+    val newColour = stringResource(R.string.cd_quantum_wall_new_colour)
+    val state = stringResource(if (plus.armed) R.string.quantum_wall_plus_on else R.string.quantum_wall_plus_off)
+    val fill = plus.color?.let(::Color)?.takeIf { plus.armed }
+    val ring = MaterialTheme.colorScheme.onSurfaceVariant
+    Box(
+        modifier = Modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .clickable(enabled = enabled, onClick = plus.onToggle)
+            .testTag("boarddetail_new_colour_toggle")
+            .semantics {
+                contentDescription = newColour
+                stateDescription = state
+                selected = plus.armed
+                role = Role.Switch
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.size(DOT)) {
+            val radius = size.minDimension / 2
+            if (fill != null) {
+                drawCircle(WallColourRim, radius)
+                drawCircle(fill, radius - 1.dp.toPx())
+            } else {
+                val stroke = 2.dp.toPx()
+                drawCircle(
+                    ring,
+                    radius - stroke / 2,
+                    style = Stroke(stroke, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))),
+                )
+            }
+        }
+        Icon(
+            Icons.Default.Add,
+            contentDescription = null,
+            tint = if (fill != null) OnWallColour else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.size(18.dp),
+        )
     }
 }
 
@@ -297,8 +339,8 @@ private fun WallDot(dot: QuantumWallDot, playSeconds: Int, size: Dp, pulse: Bool
 }
 
 @Composable
-private fun WallGhostDot(ghost: QuantumWallGhost, size: Dp) {
-    val color = ghost.color?.let(::Color) ?: MaterialTheme.colorScheme.onSurfaceVariant
+private fun WaitingWallDot(waiting: WaitingDot, size: Dp) {
+    val color = waiting.color?.let(::Color) ?: MaterialTheme.colorScheme.onSurfaceVariant
     val icon = MaterialTheme.colorScheme.onSurface
     Box(Modifier.size(size), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
@@ -309,53 +351,11 @@ private fun WallGhostDot(ghost: QuantumWallGhost, size: Dp) {
             drawCircle(color, radius, style = Stroke(stroke, pathEffect = dash))
         }
         Icon(
-            if (ghost.waiting) Icons.Default.Schedule else Icons.Default.Add,
+            Icons.Default.Schedule,
             contentDescription = null,
             tint = icon,
             modifier = Modifier.size(size * 0.56f),
         )
-    }
-}
-
-/** Every lit route as a slice of one dot, for a title row too narrow for a dot each. */
-@Composable
-private fun WallPie(colors: List<Color>, ghost: QuantumWallGhost?, size: Dp, modifier: Modifier = Modifier) {
-    val glyph = MaterialTheme.colorScheme.onSurface
-    val hub = MaterialTheme.colorScheme.surface
-    Box(modifier.size(size), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.fillMaxSize()) {
-            val rim = 1.dp.toPx()
-            drawCircle(WallColourRim, this.size.minDimension / 2)
-            val inner = Size(this.size.width - 2 * rim, this.size.height - 2 * rim)
-            if (colors.isEmpty()) {
-                drawCircle(hub, this.size.minDimension / 2 - rim)
-            } else {
-                val sweep = 360f / colors.size
-                colors.forEachIndexed { index, color ->
-                    drawArc(color, -90f + index * sweep, sweep, useCenter = true, topLeft = Offset(rim, rim), size = inner)
-                }
-                // Dark lines between the slices, so two bright colours do not run together.
-                if (colors.size > 1) colors.indices.forEach { index ->
-                    val angle = Math.toRadians((-90.0 + index * sweep))
-                    val radius = this.size.minDimension / 2
-                    drawLine(
-                        WallColourRim.copy(alpha = 0.8f),
-                        center,
-                        Offset(center.x + radius * kotlin.math.cos(angle).toFloat(), center.y + radius * kotlin.math.sin(angle).toFloat()),
-                        strokeWidth = 1.5.dp.toPx(),
-                    )
-                }
-            }
-            if (ghost != null) drawCircle(hub, this.size.minDimension * 0.29f)
-        }
-        ghost?.let {
-            Icon(
-                if (it.waiting) Icons.Default.Schedule else Icons.Default.Add,
-                contentDescription = null,
-                tint = glyph,
-                modifier = Modifier.size(size * 0.5f),
-            )
-        }
     }
 }
 
@@ -374,11 +374,6 @@ internal fun QuantumColourPip(@ColorInt color: Int, size: Dp, modifier: Modifier
 /** What the Quantum lamp seat of the dock shows and does; see [QuantumLampPlan]. */
 internal data class QuantumDockLamp(
     val plan: QuantumLampPlan,
-    val plusOffered: Boolean,
-    val plusArmed: Boolean,
-    /** The colour a second route of this phone would get. */
-    @ColorInt val plusColor: Int?,
-    val onPlus: () -> Unit,
     val onStopWaiting: () -> Unit,
     /** When the plan's times were true, see [rememberQuantumCountdown]. */
     val asOfElapsedMs: Long? = null,
@@ -387,8 +382,7 @@ internal data class QuantumDockLamp(
 )
 
 /**
- * The lamp seat on a board with several colours: the lamp, and beside it the
- * plus while a second colour is on offer.
+ * The lamp seat on a board with several colours.
  *
  * The lamp says what a press does before it is pressed: a dot in the colour
  * the climb will have; a clock instead of the bulb when it cannot light now
@@ -405,145 +399,103 @@ internal fun RowScope.QuantumDockLampSeat(
     lampModifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(18.dp)
-    Row(
-        modifier = Modifier.weight(if (lamp.plusOffered) 1.5f else 1.12f).height(64.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        val seat = lampModifier.weight(1f).fillMaxHeight()
-        when (val plan = lamp.plan) {
-            is QuantumLampPlan.Theirs -> Surface(
-                // A dark hairline outside the colour: yellow and cyan fade on a light surface.
-                modifier = seat.testTag("boarddetail_lit_by_other").border(1.dp, WallColourRim, shape),
-                shape = shape,
-                color = Color.Transparent,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                border = BorderStroke(3.5.dp, Color(plan.color)),
-            ) {
-                LampContent(
-                    icon = Icons.Default.Person,
-                    label = stringResource(R.string.quantum_wall_lamp_theirs),
-                    description = stringResource(R.string.cd_quantum_wall_lamp_theirs),
-                    pip = plan.color,
-                )
-            }
-            is QuantumLampPlan.Waiting -> {
-                val eta = rememberQuantumCountdown(plan.etaSeconds, lamp.asOfElapsedMs)
-                val waits = stringResource(R.string.quantum_wall_lamp_waiting)
-                Surface(
-                    onClick = lamp.onStopWaiting,
-                    enabled = enabled,
-                    modifier = seat.testTag("boarddetail_waiting_climb_button"),
-                    shape = shape,
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                ) {
-                    LampContent(
-                        icon = Icons.Default.Schedule,
-                        label = if (eta != null) "$waits ${quantumWallTime(eta)}" else waits,
-                        shortLabel = eta?.let(::quantumWallTime),
-                        description = stringResource(R.string.cd_quantum_wall_stop_waiting),
-                        pip = plan.color,
-                    )
-                }
-            }
-            is QuantumLampPlan.Off -> Surface(
-                onClick = onTurnOff,
-                enabled = enabled && !inProgress,
-                modifier = seat.testTag("boarddetail_turn_off_climb_button"),
-                shape = shape,
-                color = Color(plan.color),
-                contentColor = OnWallColour,
-                border = BorderStroke(1.dp, WallColourRim),
-                shadowElevation = 4.dp,
-            ) {
-                if (inProgress) LampSpinner(OnWallColour) else LampContent(
-                    icon = Icons.Default.Lightbulb,
-                    label = stringResource(R.string.board_dock_turn_off),
-                    description = stringResource(R.string.cd_turn_off_climb_on_board),
-                    pip = null,
-                )
-            }
-            is QuantumLampPlan.Light -> Surface(
-                onClick = onLight,
-                enabled = enabled && !inProgress,
-                modifier = seat.testTag(
-                    if (plan.later) "boarddetail_light_later_button" else "boarddetail_light_climb_button",
-                ),
-                shape = shape,
-                color = OrangeAccent,
-                contentColor = CruxCoachDesign.colors.onBrandAccent,
-                shadowElevation = 4.dp,
-            ) {
-                if (inProgress) LampSpinner(CruxCoachDesign.colors.onBrandAccent) else LampContent(
-                    icon = when {
-                        plan.later -> Icons.Default.Schedule
-                        lamp.swapsFor != null -> Icons.Default.SwapHoriz
-                        else -> Icons.Default.Lightbulb
-                    },
-                    label = stringResource(if (lamp.swapsFor != null) R.string.wall_climb_swap else R.string.board_dock_light),
-                    description = when {
-                        plan.later -> stringResource(R.string.cd_quantum_wall_light_later)
-                        lamp.swapsFor != null -> stringResource(R.string.cd_wall_climb_swap, lamp.swapsFor)
-                        else -> stringResource(R.string.cd_light_climb_on_board)
-                    },
-                    pip = plan.color,
-                )
-            }
-            // Nothing to wait for: only another climb or turning one off helps.
-            is QuantumLampPlan.NoFit -> Surface(
-                onClick = onLight,
-                enabled = enabled && !inProgress,
-                modifier = seat.testTag("boarddetail_no_fit_button"),
+    val seat = lampModifier.weight(1.12f).height(64.dp)
+    when (val plan = lamp.plan) {
+        is QuantumLampPlan.Theirs -> Surface(
+            // A dark hairline outside the colour: yellow and cyan fade on a light surface.
+            modifier = seat.testTag("boarddetail_lit_by_other").border(1.dp, WallColourRim, shape),
+            shape = shape,
+            color = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            border = BorderStroke(3.5.dp, Color(plan.color)),
+        ) {
+            LampContent(
+                icon = Icons.Default.Person,
+                label = stringResource(R.string.quantum_wall_lamp_theirs),
+                description = stringResource(R.string.cd_quantum_wall_lamp_theirs),
+                pip = plan.color,
+            )
+        }
+        is QuantumLampPlan.Waiting -> {
+            val eta = rememberQuantumCountdown(plan.etaSeconds, lamp.asOfElapsedMs)
+            val waits = stringResource(R.string.quantum_wall_lamp_waiting)
+            Surface(
+                onClick = lamp.onStopWaiting,
+                enabled = enabled,
+                modifier = seat.testTag("boarddetail_waiting_climb_button"),
                 shape = shape,
                 color = MaterialTheme.colorScheme.surfaceVariant,
                 contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             ) {
                 LampContent(
-                    icon = Icons.Default.Block,
-                    label = stringResource(R.string.wall_climb_no_fit),
-                    description = stringResource(R.string.cd_wall_climb_no_fit),
-                    pip = null,
+                    icon = Icons.Default.Schedule,
+                    label = if (eta != null) "$waits ${quantumWallTime(eta)}" else waits,
+                    shortLabel = eta?.let(::quantumWallTime),
+                    description = stringResource(R.string.cd_quantum_wall_stop_waiting),
+                    pip = plan.color,
                 )
             }
         }
-        if (lamp.plusOffered) {
-            val armed = lamp.plusArmed
-            val newColour = stringResource(R.string.cd_quantum_wall_new_colour)
-            val on = stringResource(R.string.quantum_wall_plus_on)
-            val off = stringResource(R.string.quantum_wall_plus_off)
-            Surface(
-                onClick = lamp.onPlus,
-                enabled = enabled && !inProgress,
-                modifier = Modifier
-                    .width(46.dp)
-                    .fillMaxHeight()
-                    .testTag("boarddetail_new_colour_toggle")
-                    .then(if (armed) Modifier.border(1.dp, WallColourRim, shape) else Modifier)
-                    .semantics {
-                        contentDescription = newColour
-                        stateDescription = if (armed) on else off
-                        selected = armed
-                        role = Role.Switch
-                    },
-                shape = shape,
-                color = if (armed) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                border = if (armed && lamp.plusColor != null) {
-                    BorderStroke(3.5.dp, Color(lamp.plusColor))
-                } else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxSize(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(24.dp))
-                    Spacer(Modifier.height(3.dp))
-                    lamp.plusColor?.let { QuantumColourPip(it, 11.dp) }
-                }
-            }
+        is QuantumLampPlan.Off -> Surface(
+            onClick = onTurnOff,
+            enabled = enabled && !inProgress,
+            modifier = seat.testTag("boarddetail_turn_off_climb_button"),
+            shape = shape,
+            color = Color(plan.color),
+            contentColor = OnWallColour,
+            border = BorderStroke(1.dp, WallColourRim),
+            shadowElevation = 4.dp,
+        ) {
+            if (inProgress) LampSpinner(OnWallColour) else LampContent(
+                icon = Icons.Default.Lightbulb,
+                label = stringResource(R.string.board_dock_turn_off),
+                description = stringResource(R.string.cd_turn_off_climb_on_board),
+                pip = null,
+            )
+        }
+        is QuantumLampPlan.Light -> Surface(
+            onClick = onLight,
+            enabled = enabled && !inProgress,
+            modifier = seat.testTag(
+                if (plan.later) "boarddetail_light_later_button" else "boarddetail_light_climb_button",
+            ),
+            shape = shape,
+            color = OrangeAccent,
+            contentColor = CruxCoachDesign.colors.onBrandAccent,
+            shadowElevation = 4.dp,
+        ) {
+            if (inProgress) LampSpinner(CruxCoachDesign.colors.onBrandAccent) else LampContent(
+                icon = when {
+                    plan.later -> Icons.Default.Schedule
+                    lamp.swapsFor != null -> Icons.Default.SwapHoriz
+                    else -> Icons.Default.Lightbulb
+                },
+                label = stringResource(if (lamp.swapsFor != null) R.string.wall_climb_swap else R.string.board_dock_light),
+                description = when {
+                    plan.later -> stringResource(R.string.cd_quantum_wall_light_later)
+                    lamp.swapsFor != null -> stringResource(R.string.cd_wall_climb_swap, lamp.swapsFor)
+                    else -> stringResource(R.string.cd_light_climb_on_board)
+                },
+                pip = plan.color,
+            )
+        }
+        // Nothing to wait for: only another climb or turning one off helps.
+        is QuantumLampPlan.NoFit -> Surface(
+            onClick = onLight,
+            enabled = enabled && !inProgress,
+            modifier = seat.testTag("boarddetail_no_fit_button"),
+            shape = shape,
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        ) {
+            LampContent(
+                icon = Icons.Default.Block,
+                label = stringResource(R.string.wall_climb_no_fit),
+                description = stringResource(R.string.cd_wall_climb_no_fit),
+                pip = null,
+            )
         }
     }
 }
@@ -804,7 +756,7 @@ internal fun QuantumWallOverview(
                     .testTag("quantum_wall_row_waiting"),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(Modifier.size(22.dp)) { WallGhostDot(QuantumWallGhost(wait.color, waiting = true), 22.dp) }
+                Box(Modifier.size(22.dp)) { WaitingWallDot(WaitingDot(wait.color), 22.dp) }
                 Spacer(Modifier.width(12.dp))
                 Text(
                     wait.name,

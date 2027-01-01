@@ -103,7 +103,7 @@ once they are good enough.
   Android ends the app in the background before you save.
 - Spray walls: with the keyboard open, the search for a climb and the one for a gym show their results.
 
-## [0.2.6] - 2026-12-31
+## [0.2.6] - 2027-01-01
 
 The CruxCoach community comes into the app, and a Quantum wall shows several routes at once, told
 apart by colour. It is also a fix release for 0.2.5 and changes how logs at different angles count.
@@ -128,10 +128,10 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
   replaces your lit one instead of adding a second route, and swiping to the next climb, or Next in
   a playlist, takes the lit route along. A swipe never lights a dark wall.
 - Quantum: colour instead of layers. The page no longer shows the rack with its four layers. Every
-  route on the wall is a dot in its wall colour in the page's title row: yours first, then other
+  route on the wall is a dot in its wall colour above the page's three buttons: yours first, then other
   climbers', marked with a person, and "?" for a route the app does not know. The lamp shows the
   colour your climb will get before you press it. Once a route of yours is lit, a plus appears
-  beside the lamp: with it, the next lamp takes the next free colour and lights the climb next to
+  beside the dots: with it, the next lamp takes the next free colour and lights the climb next to
   the others instead of replacing your route. A wall shows up to four routes. A climb somebody else
   has lit says "Lit" and has no lamp. The app cannot see the holds of a route it does not know: your
   climb is sent next to it and waits if the wall refuses it. Like all Quantum support this is
@@ -160,10 +160,13 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
   pictures no longer loaded. The app no longer asks picture servers for them and deletes the ones it had
   kept (up to 64 MB). About 4,000 new links for Kilter climbs come with the catalogue, also in older
   versions.
+- A climb's page no longer writes "Sending to board" and "Sent to board" under the board picture. The
+  lamp shows that a climb is being sent, and the picture keeps the room. What went wrong, and holds
+  without a light, are still said there.
 
 ### Added
 - Several climbs lit at once on Kilter, Tension, Grasshopper, Decoy, So iLL, Touchstone, MoonBoard and
-  Shiny Wall. With the plus next to the lamp on, the next climb joins the one on the wall if they share
+  Shiny Wall. With the plus above the lamp on, the next climb joins the one on the wall if they share
   no hold, and the list shows only climbs that fit. From two on each climb has one colour, on the wall
   and in the app, and the picture names start and top. Up to two, three or four by the width of the wall;
   two on MoonBoards and older Aurora boxes. A climb alone lights as before; its lamp now turns it off, except
@@ -358,7 +361,7 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
   no longer adds that an unknown model still needs choosing; the model read from the board is
   preselected (the same correction as for a differing model).
 - Quantum: once the board turns your route off by itself (after its play time, 31 minutes unless
-  the gym changed it), the climb's page no longer says "Sent to board".
+  the gym changed it), the climb's page no longer shows it as lit.
 - Board picture: every hold ring has a thin dark edge, so light rings (such as Quantum's white start)
   stay visible on light board pictures like the Quantum S Fitness and Belay Board.
 - After switching to another board, the "on the board" banner in the browser and on a climb's page

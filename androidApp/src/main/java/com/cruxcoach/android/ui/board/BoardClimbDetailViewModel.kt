@@ -694,7 +694,7 @@ class BoardClimbDetailViewModel @Inject constructor(
                 _state.update { current ->
                     // The controller turned the route off by itself (its play
                     // time is over) or it was removed: the wall no longer shows
-                    // what the green "sent" line claims.
+                    // what this page sent.
                     val gone = current.ble.success && QuantumLayerUiPolicy.controllerStoppedShowing(
                         before = current.boardLayers,
                         after = layers,
