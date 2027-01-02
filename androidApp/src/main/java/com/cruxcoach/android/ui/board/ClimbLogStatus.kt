@@ -11,6 +11,7 @@ import kotlin.math.abs
  * What the climber has logged on one climb, as its browse row shows it (#120). The angle on screen comes first, as
  * in the browser's status filter: a climb sent at 40° is [Sent] at 40° and [SentElsewhere] at 25°. A climb tried at
  * the angle on screen is [Attempted] there even when it was sent at another angle; its climb page names those.
+ * Nothing logged here: a send at another angle ([SentElsewhere]) says more than a try there ([TriedElsewhere]).
  * Nothing logged at any angle: no status at all (null).
  */
 @Immutable
@@ -22,13 +23,22 @@ sealed interface ClimbLogStatus {
     data object Attempted : ClimbLogStatus
 
     /**
-     * Neither sent nor tried at the angle on screen, but sent at [angles] (ascending, never the angle on screen).
+     * Neither sent nor tried at the angle on screen, but logged at [angles] (ascending, never the angle on screen).
      * A row has room for [shown]: the [MAX_SHOWN_LOG_ANGLES] nearest the angle on screen, ascending.
      */
-    data class SentElsewhere(val angles: List<Int>, val shown: List<Int>) : ClimbLogStatus {
+    sealed interface Elsewhere : ClimbLogStatus {
+        val angles: List<Int>
+        val shown: List<Int>
+
         /** How many of [angles] the row leaves out ("+n"). */
         val more: Int get() = angles.size - shown.size
     }
+
+    /** Sent at [angles], whatever was only tried at others. */
+    data class SentElsewhere(override val angles: List<Int>, override val shown: List<Int>) : Elsewhere
+
+    /** Tried at [angles] and sent nowhere. */
+    data class TriedElsewhere(override val angles: List<Int>, override val shown: List<Int>) : Elsewhere
 }
 
 /** At most this many other angles appear on a browse row; the rest become "+n". */
@@ -43,8 +53,8 @@ internal fun showsLogsAtOtherAngles(brand: BoardBrand): Boolean = brand != Board
 
 /**
  * The status of the climb [uuid] at [angle]. [sentAtAngle] and [attemptedAtAngle] are the browser's status sets of
- * that angle (disjoint: attempted excludes sent); [sentAngles] holds every angle each climb was sent at. All three
- * use canonical climb uuids.
+ * that angle (disjoint: attempted excludes sent); [sentAngles] and [triedAngles] hold every angle each climb was sent
+ * and tried at. All four use canonical climb uuids.
  */
 internal fun resolveClimbLogStatus(
     uuid: String,
@@ -52,34 +62,42 @@ internal fun resolveClimbLogStatus(
     sentAtAngle: Set<String>,
     attemptedAtAngle: Set<String>,
     sentAngles: Map<String, Set<Int>>,
+    triedAngles: Map<String, Set<Int>>,
 ): ClimbLogStatus? {
     if (uuid in sentAtAngle) return ClimbLogStatus.Sent
     if (uuid in attemptedAtAngle) return ClimbLogStatus.Attempted
-    val others = sentAngles[uuid].orEmpty().filter { it != angle }.sorted()
-    if (others.isEmpty()) return null
-    val shown = others
-        .sortedWith(compareBy<Int>({ abs(it - angle) }, { it }))
-        .take(MAX_SHOWN_LOG_ANGLES)
-        .sorted()
-    return ClimbLogStatus.SentElsewhere(angles = others, shown = shown)
+    val sent = sentAngles[uuid].otherThan(angle)
+    if (sent.isNotEmpty()) return ClimbLogStatus.SentElsewhere(angles = sent, shown = nearest(sent, angle))
+    val tried = triedAngles[uuid].otherThan(angle)
+    if (tried.isNotEmpty()) return ClimbLogStatus.TriedElsewhere(angles = tried, shown = nearest(tried, angle))
+    return null
 }
 
+private fun Set<Int>?.otherThan(angle: Int): List<Int> = orEmpty().filter { it != angle }.sorted()
+
+private fun nearest(angles: List<Int>, angle: Int): List<Int> = angles
+    .sortedWith(compareBy<Int>({ abs(it - angle) }, { it }))
+    .take(MAX_SHOWN_LOG_ANGLES)
+    .sorted()
+
 /**
- * The angles each climb was sent at under its canonical uuid. [sentAngles] names the climbs as the logbook stores
- * them, so a MoonBoard legacy alias and its canonical uuid are two keys; [canonicalize] maps a set of logbook uuids
- * to their canonical uuids (as `BoardRepository.canonicalizeClimbUuids` does). Climbs whose keys canonicalise to
- * the same uuid are merged into one entry with the union of their angles.
+ * The angles each climb was sent (or tried) at under its canonical uuid. [angles] names the climbs as the logbook
+ * stores them, so a MoonBoard legacy alias and its canonical uuid are two keys; [canonicalize] maps a set of logbook
+ * uuids to their canonical uuids (as `BoardRepository.canonicalizeClimbUuids` does). Climbs whose keys canonicalise
+ * to the same uuid are merged into one entry with the union of their angles.
  */
-internal fun sentAnglesByCanonicalClimb(
-    sentAngles: Map<String, Set<Int>>,
+internal fun logAnglesByCanonicalClimb(
+    angles: Map<String, Set<Int>>,
     canonicalize: (Collection<String>) -> Set<String>,
 ): Map<String, Set<Int>> {
-    if (sentAngles.isEmpty()) return emptyMap()
+    if (angles.isEmpty()) return emptyMap()
+    // Most logbooks hold no alias: one question then, instead of one per angle.
+    if (canonicalize(angles.keys) == angles.keys) return angles
     // canonicalize answers a set, not a mapping: ask once per angle, then every canonical uuid of that answer
-    // was sent at that angle.
+    // was logged at that angle.
     val climbsByAngle = HashMap<Int, MutableSet<String>>()
-    sentAngles.forEach { (uuid, angles) ->
-        angles.forEach { angle -> climbsByAngle.getOrPut(angle) { HashSet() }.add(uuid) }
+    angles.forEach { (uuid, climbAngles) ->
+        climbAngles.forEach { angle -> climbsByAngle.getOrPut(angle) { HashSet() }.add(uuid) }
     }
     val out = HashMap<String, MutableSet<Int>>()
     climbsByAngle.forEach { (angle, uuids) ->
@@ -99,18 +117,29 @@ class ClimbLogLookup(
     private val sentAtAngle: Set<String>,
     private val attemptedAtAngle: Set<String>,
     private val sentAngles: Map<String, Set<Int>>,
+    private val triedAngles: Map<String, Set<Int>>,
 ) {
-    fun statusOf(climb: ClimbWithStats): ClimbLogStatus? = resolveClimbLogStatus(
-        uuid = climb.uuid,
-        angle = angle,
-        sentAtAngle = sentAtAngle,
-        attemptedAtAngle = attemptedAtAngle,
-        sentAngles = if (showsLogsAtOtherAngles(climb.brand)) sentAngles else emptyMap(),
-    )
+    fun statusOf(climb: ClimbWithStats): ClimbLogStatus? {
+        val otherAngles = showsLogsAtOtherAngles(climb.brand)
+        return resolveClimbLogStatus(
+            uuid = climb.uuid,
+            angle = angle,
+            sentAtAngle = sentAtAngle,
+            attemptedAtAngle = attemptedAtAngle,
+            sentAngles = if (otherAngles) sentAngles else emptyMap(),
+            triedAngles = if (otherAngles) triedAngles else emptyMap(),
+        )
+    }
+
+    /** Whether [other] holds the same logs at the same angle, so no row's status differs between the two. */
+    fun sameLogs(other: ClimbLogLookup): Boolean =
+        angle == other.angle && sentAtAngle == other.sentAtAngle &&
+            attemptedAtAngle == other.attemptedAtAngle && sentAngles == other.sentAngles &&
+            triedAngles == other.triedAngles
 
     companion object {
         /** Nothing loaded yet: every row without a status. */
-        val EMPTY = ClimbLogLookup(0, emptySet(), emptySet(), emptyMap())
+        val EMPTY = ClimbLogLookup(0, emptySet(), emptySet(), emptyMap(), emptyMap())
     }
 }
 

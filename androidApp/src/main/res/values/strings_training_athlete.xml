@@ -54,7 +54,7 @@
     <string name="tra_goal_lose">Lose weight</string>
     <string name="tra_sex_female">Female</string>
     <string name="tra_sex_male">Male</string>
-    <string name="tra_sex_other">Diverse</string>
+    <string name="tra_sex_other">Non-binary</string>
 
     <!-- Weekly review -->
     <string name="tra_review_prev">Previous week</string>

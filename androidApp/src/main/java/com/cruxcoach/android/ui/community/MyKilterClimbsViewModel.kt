@@ -6,15 +6,18 @@ import androidx.lifecycle.viewModelScope
 import com.cruxcoach.android.community.OwnKilterClimbPublisher
 import com.cruxcoach.android.community.isCommunityPublished
 import com.cruxcoach.android.ui.board.OwnPublishFeedback
+import com.cruxcoach.android.ui.navigation.ClimbNavigationState
 import com.cruxcoach.data.repository.BoardRepository
 import com.cruxcoach.data.repository.CommunityClimbRow
 import com.cruxcoach.domain.board.BoardBrand
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -85,17 +88,27 @@ data class MyKilterClimbsState(
 class MyKilterClimbsViewModel @Inject constructor(
     private val ownClimbPublisher: OwnKilterClimbPublisher,
     private val boardRepository: BoardRepository,
+    climbNavState: ClimbNavigationState,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(MyKilterClimbsState())
     val state: StateFlow<MyKilterClimbsState> = _state.asStateFlow()
 
+    private var refreshJob: Job? = null
+
     init {
         refresh()
+        // A draft deleted on its page, a rename or a publish: the lifecycle trigger of the screen does not
+        // always fire on the way back, and the deleted draft stayed in the list.
+        viewModelScope.launch {
+            climbNavState.creatorRevision.drop(1).collect { refresh() }
+        }
     }
 
+    /** The last call wins: an older read must not bring a deleted climb back. */
     fun refresh() {
-        viewModelScope.launch {
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
                     val connected = ownClimbPublisher.hasConnectedKilterAccount()

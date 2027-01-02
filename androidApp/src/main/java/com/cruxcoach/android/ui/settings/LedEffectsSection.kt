@@ -24,7 +24,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.FlashOn
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -59,6 +58,7 @@ import com.cruxcoach.android.led.LedAnimationService
 import com.cruxcoach.android.led.LedEffectStatus
 import com.cruxcoach.android.led.LedEffectsState
 import com.cruxcoach.android.led.NoneAnimation
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
 import com.cruxcoach.android.ui.theme.SuccessGreen
 

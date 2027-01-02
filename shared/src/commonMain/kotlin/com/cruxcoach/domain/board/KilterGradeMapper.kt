@@ -77,6 +77,12 @@ object KilterGradeMapper {
         return difficultyToVScale(roundHalfUp(difficulty))
     }
 
+    /** The difficulties shown as the same V grade as [difficulty]: 16..17 for V3, which is 6a and 6a+. */
+    fun vGradeSpan(difficulty: Double): IntRange {
+        val grade = difficultyToVScale(difficulty)
+        return VSCALE_LOWER.getValue(grade)..VSCALE_UPPER.getValue(grade)
+    }
+
     /** Round difficulty_average then look up Font grade (matches Kilter app ROUND behavior). */
     fun difficultyToFont(difficulty: Double): String {
         val rounded = roundHalfUp(difficulty)

@@ -5,6 +5,8 @@ import com.cruxcoach.android.data.blossom.BlossomManifest
 import com.cruxcoach.android.data.blossom.BlossomSyncManager
 import com.cruxcoach.android.fakes.createTestUserPreferences
 import com.cruxcoach.data.repository.BoardRepository
+import com.cruxcoach.data.repository.ClimbWithStats
+import com.cruxcoach.data.repository.PersonalBoardRepository
 import com.cruxcoach.domain.board.BoardBrand
 import io.mockk.*
 import kotlinx.coroutines.CompletableDeferred
@@ -32,6 +34,7 @@ class BoardDownloadSyncTest {
     private val media = mockk<BoardBetaMediaSync>(relaxed = true)
     private val repo = mockk<BoardRepository>(relaxed = true)
     private val importer = mockk<BoardDatabaseImporter>(relaxed = true)
+    private val personal = mockk<PersonalBoardRepository>(relaxed = true)
 
     private fun TestScope.manager(prefs: UserPreferences): BoardSyncManager {
         every { importer.isImported() } returns true
@@ -44,7 +47,7 @@ class BoardDownloadSyncTest {
         coEvery { quantum.sync(any()) } returns QuantumCatalogueSync.Result.AlreadyCurrent
         coEvery { aurora.sync(any(), any()) } returns AuroraCatalogueSync.Result.AlreadyCurrent
         return BoardSyncManager(importer, blossom, prefs, RuntimeEnvironment.getApplication(), repo,
-            mockk(relaxed = true), mockk(relaxed = true), moon, aurora, quantum,
+            personal, mockk(relaxed = true), moon, aurora, quantum,
             mockk(relaxed = true), moonBoardBetaSync = mockk(relaxed = true), boardBetaMediaSync = media,
             scope = backgroundScope)
     }
@@ -101,6 +104,31 @@ class BoardDownloadSyncTest {
         coVerify(exactly = 1) { moon.sync(any()) }
         coVerify(exactly = 0) { blossom.fetchManifest(); aurora.sync(any(), any()); quantum.sync(any()) }
         assertTrue(manager.state.value.alreadyImported)
+        assertFalse(manager.state.value.isSyncing)
+    }
+
+    @Test fun `a catalogue other than Kilter fills the logs of its board too`() = runTest {
+        val prefs = createTestUserPreferences(backgroundScope)
+        prefs.setBoardDownloadBrands(setOf(BoardBrand.MOONBOARD, BoardBrand.QUANTUM))
+        val manager = manager(prefs)
+        every { personal.getAllClimbKeys() } returns listOf("logged" to 40L)
+        every { personal.runInTransaction(any()) } answers { firstArg<() -> Unit>()() }
+        every { repo.getClimbByUuid(any(), 40) } returns ClimbWithStats(
+            uuid = "logged", layoutId = 5L, setterUsername = null, name = "Logged", frames = "p1r12", framesCount = 1L,
+            difficultyAverage = 20.0, qualityAverage = null, ascensionistCount = null, boardBrand = "moonboard",
+        )
+        runCurrent()
+        manager.startBackgroundSync()
+        runCurrent()
+        verify(exactly = 0) { personal.getAllClimbKeys() }
+
+        coEvery { moon.sync(any()) } returns MoonBoardCatalogueSync.Result.Imported(50L)
+        coEvery { quantum.sync(any()) } returns QuantumCatalogueSync.Result.Imported(20L)
+        manager.startBackgroundSync()
+        runCurrent()
+        // Once for both boards.
+        verify(exactly = 1) { personal.updateAscentDenormalized("logged", 40L, "Logged", 20.0, "p1r12", 1L, "moonboard", 5L) }
+        verify(exactly = 1) { personal.updateBidDenormalized("logged", 40L, "Logged", 20.0, "moonboard", 5L) }
         assertFalse(manager.state.value.isSyncing)
     }
 

@@ -24,7 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Rule
@@ -37,15 +37,11 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, qualifiers = "de")
 class RelaySharingSectionTest {
-    // The stored answers come from DataStore on another thread.
     @get:Rule val compose = createComposeRule(effectsOnTestThread())
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val preferences = createTestUserPreferences(scope)
     private val relay = mockk<CruxRelayManager>(relaxed = true)
-
-    @Volatile private var seenRead = false
-    @Volatile private var manualStartRead = false
 
     @After fun tearDown() {
         scope.cancel()
@@ -90,16 +86,20 @@ class RelaySharingSectionTest {
     }
 
     private fun render(state: CruxRelayState = CruxRelayState()) {
+        // The card gets the stored answers as state flows, read before it starts. With the DataStore flows
+        // themselves every collector read on an IO thread of its own, and the switch combines manualStart with a
+        // second read of disclosureSeen: waiting until each flow was read once could still assert on the
+        // switch's "not read yet" off (CI 2026-12-12, assertIsOn). State flows reach the card on the test's
+        // thread with its first frame, and waitForIdle runs that frame and the recomposition.
+        val (seen, manualStart) = runBlocking {
+            preferences.relayDisclosureSeen.first() to preferences.relayManualStart.first()
+        }
         every { relay.state } returns MutableStateFlow(state)
-        every { relay.disclosureSeen } returns
-            preferences.relayDisclosureSeen.onEach { seenRead = true }
-        every { relay.manualStart } returns
-            preferences.relayManualStart.onEach { manualStartRead = true }
+        every { relay.disclosureSeen } returns MutableStateFlow(seen)
+        every { relay.manualStart } returns MutableStateFlow(manualStart)
         compose.setContent {
             MaterialTheme { RelaySharingSection(singleConnectBoard(), RelayShareViewModel(relay)) }
         }
-        // Assert on the stored answers, not on the "not read yet" values the card starts with.
-        compose.waitUntil(WAIT_MS) { seenRead && manualStartRead }
         compose.waitForIdle()
     }
 
@@ -114,8 +114,4 @@ class RelaySharingSectionTest {
     )
 
     private fun string(id: Int) = RuntimeEnvironment.getApplication().getString(id)
-
-    private companion object {
-        const val WAIT_MS = 5_000L
-    }
 }

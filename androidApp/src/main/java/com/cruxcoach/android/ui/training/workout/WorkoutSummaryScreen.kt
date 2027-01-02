@@ -28,6 +28,7 @@ import androidx.lifecycle.viewModelScope
 import com.cruxcoach.android.R
 import com.cruxcoach.android.athlete.AthleteService
 import com.cruxcoach.android.athlete.NextLine
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
 import com.cruxcoach.android.ui.training.*
 import com.cruxcoach.athlete.catalog.ExerciseCatalog
@@ -90,6 +91,8 @@ data class SummaryState(
     val fingersFreeOn: kotlinx.datetime.LocalDate? = null,
     /** Today's nutrition after the training: the day type and what is left of carbs and protein. */
     val fuelLeft: FuelLeft? = null,
+    /** Comeback session: the highest pain the athlete reported at its end. */
+    val painMax: Int? = null,
     /** What today's form trimmed in this training, while it was not taken back. */
     val dayForm: com.cruxcoach.athlete.logic.ReadinessModifier? = null,
     /** What the athlete changed in today's suggestion: asked once "suggest it like this from now on?" (comparison review #3). */
@@ -184,6 +187,10 @@ class WorkoutSummaryViewModel @Inject constructor(private val service: AthleteSe
                     ownLoads = workout?.let { w -> runCatching { service.ownLoadsOf(w) }.getOrNull() }.orEmpty(),
                     fingersFreeOn = fingersFreeOn, fuelLeft = fuelLeft, dayForm = service.dayForm(workoutId),
                     keep = workout?.let { service.keepQuestion(it) }.orEmpty(),
+                    painMax = workout?.let { w ->
+                        com.cruxcoach.athlete.logic.Comeback.parseRoutineId(w.routineId)?.first
+                            ?.let { repo.comebackEntry(it, w.day) }?.sessions?.firstOrNull { it.workoutId == w.id }?.painMax
+                    },
                 )
             }
             if (workout != null) logCompletion(workout, sets)
@@ -456,6 +463,10 @@ fun WorkoutSummaryScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item { RewardHeader(workout, summary, state) }
+            // What the athlete said at the end: how hard, how much pain, the note. It was kept but shown nowhere (#153).
+            if (workout.sessionRpe != null || state.painMax != null || !workout.notes.isNullOrBlank()) {
+                item(key = "said") { SaidAtTheEnd(workout, state.painMax) }
+            }
             // The main thing after a training: what the next one of each exercise plans (owner 2026-11-21).
             if (state.nextTime.isNotEmpty()) item(key = "next_time") { NextTimeCard(state, language, onOpenExercise, onStep = viewModel::takeStep) }
             if (state.keep.isNotEmpty()) item(key = "keep") { KeepCard(state, language, onAnswer = viewModel::answerKeep) }
@@ -568,7 +579,7 @@ fun WorkoutSummaryScreen(
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text(stringResource(R.string.trw_delete_training_title)) },
-            text = { if (w != null) Text(stringResource(R.string.trw_delete_training_text, workoutTitle(w), formatDay(w.day))) },
+            text = { if (w != null) Text(stringResource(R.string.trw_delete_training_text, workoutTitle(w, state.catalog), formatDay(w.day))) },
             confirmButton = {
                 TextButton(onClick = { confirmDelete = false; viewModel.delete() }, modifier = Modifier.testTag("summary_delete_confirm")) {
                     Text(stringResource(R.string.tr_action_delete), color = MaterialTheme.colorScheme.error)
@@ -596,7 +607,7 @@ fun WorkoutSummaryScreen(
     }
 
     if (askName) {
-        val default = state.workout?.let { workoutTitle(it) }.orEmpty()
+        val default = state.workout?.let { workoutTitle(it, state.catalog) }.orEmpty()
         var name by rememberSaveable { mutableStateOf(default) }
         AlertDialog(
             onDismissRequest = { askName = false },
@@ -859,6 +870,24 @@ private fun AfterTraining(state: SummaryState, onOpenFuel: () -> Unit) {
     }
 }
 
+/** The athlete's own words about a training: effort 1–10, the pain of a comeback session, the note. */
+@Composable
+private fun SaidAtTheEnd(workout: Workout, painMax: Int?) {
+    Card(Modifier.fillMaxWidth().testTag("summary_said")) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            workout.sessionRpe?.let {
+                Text(stringResource(R.string.trw_summary_effort, it), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.testTag("summary_effort"))
+            }
+            painMax?.let {
+                Text(stringResource(R.string.tra_injury_pain, it), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.testTag("summary_pain"))
+            }
+            workout.notes?.takeIf { it.isNotBlank() }?.let {
+                Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("summary_note"))
+            }
+        }
+    }
+}
+
 @Composable
 private fun RewardHeader(workout: Workout, summary: WorkoutSummary, state: SummaryState) {
     val scale = remember { androidx.compose.animation.core.Animatable(0.4f) }
@@ -875,22 +904,23 @@ private fun RewardHeader(workout: Workout, summary: WorkoutSummary, state: Summa
         )
         Text(stringResource(R.string.trp2_reward_title), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(top = 8.dp))
-        Text(workoutTitle(workout) + " · " + formatDay(workout.day), style = MaterialTheme.typography.bodyMedium,
+        Text(workoutTitle(workout, state.catalog) + " · " + formatDay(workout.day), style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(16.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // One under the other at a large font: a third of the row broke "Übunge/n" (#153).
+        com.cruxcoach.android.ui.training.TileRow { weight ->
             StatTile(
                 stringResource(R.string.trw_summary_duration),
                 summary.durationMinutes?.let { pluralStringResource(R.plurals.trw_minutes, it, it) } ?: "–",
-                Modifier.weight(1f),
+                weight(1f),
             )
-            StatTile(stringResource(R.string.trw_summary_sets), summary.completedSets.toString(), Modifier.weight(1f))
+            StatTile(stringResource(R.string.trw_summary_sets), summary.completedSets.toString(), weight(1f))
             when {
                 state.volumeKg > 0 -> StatTile(stringResource(R.string.trp2_tile_volume),
-                    formatMass(state.volumeKg, state.units), Modifier.weight(1f))
+                    formatMass(state.volumeKg, state.units), weight(1f))
                 state.hangSeconds > 0 -> StatTile(stringResource(R.string.trp2_tile_hang),
-                    formatClock(state.hangSeconds), Modifier.weight(1f))
-                else -> StatTile(stringResource(R.string.trw_summary_exercises), summary.exercises.toString(), Modifier.weight(1f))
+                    formatClock(state.hangSeconds), weight(1f))
+                else -> StatTile(stringResource(R.string.trw_summary_exercises), summary.exercises.toString(), weight(1f))
             }
         }
         state.streak?.let { st ->

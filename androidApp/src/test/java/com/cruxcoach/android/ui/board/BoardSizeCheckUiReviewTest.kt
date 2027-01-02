@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.cruxcoach.android.data.BoardConstants
 import com.cruxcoach.android.data.BoardGymShares
@@ -249,8 +250,8 @@ class BoardSizeCheckUiReviewTest {
 
     /** A fully expanded modal sheet over the dimmed screen, as [BoardSizeCheckSheet] shows it. */
     @Composable
-    private fun Sheet(content: @Composable () -> Unit) {
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f)).padding(top = 24.dp)) {
+    private fun Sheet(navigationBar: Dp = 0.dp, content: @Composable () -> Unit) {
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f)).padding(top = 24.dp, bottom = navigationBar)) {
             Surface(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
                 shape = BottomSheetDefaults.ExpandedShape,
@@ -274,7 +275,8 @@ class BoardSizeCheckUiReviewTest {
         otherBoard: Boolean = false,
         applyOnConfirm: Boolean = true,
         connecting: Boolean = false,
-    ) = Sheet {
+        navigationBar: Dp = 0.dp,
+    ) = Sheet(navigationBar) {
         BoardSizeCheckContent(
             state = state, brand = brand, connected = connected, ready = ready,
             otherBoardConnected = otherBoard, applyOnConfirm = applyOnConfirm, connecting = connecting,
@@ -359,6 +361,29 @@ class BoardSizeCheckUiReviewTest {
         // Only the picker's top: scrolling inside the dialog on the stopped clock hangs Robolectric
         // (2026-11-08, every configuration), so the rare hints and the Tension sizes are checked on a phone.
     }
+
+    /** 1080x1920 with a button navigation bar: the least height of the common phones. */
+    private fun shortPhone(fontScale: Float) {
+        folder = "de-411x731-${if (fontScale > 1f) "large" else "normal"}"
+        start(fontScale)
+        val end = if (fontScale > 1f) "board_size_check_close" else null
+        val lit = check()
+        for (isDark in listOf(true, false)) {
+            shoot("sheet-02-lit", isDark, end) { CheckSheet(lit, navigationBar = 48.dp) }
+        }
+        shoot("sheet-02b-lit-again", scrollTo = end) { CheckSheet(lit.copy(busy = true), navigationBar = 48.dp) }
+        shoot("sheet-03b-replaced", scrollTo = end) { CheckSheet(lit.copy(lit = false, replaced = true), navigationBar = 48.dp) }
+        val tension = check(BoardBrand.TENSION, 2, 9)
+        shoot("sheet-10-tension-look-alike", scrollTo = end) { CheckSheet(tension, BoardBrand.TENSION, navigationBar = 48.dp) }
+    }
+
+    @Test
+    @Config(qualifiers = "de-w411dp-h731dp-420dpi")
+    fun germanShortPhone() = shortPhone(1f)
+
+    @Test
+    @Config(qualifiers = "de-w411dp-h731dp-420dpi")
+    fun germanShortPhoneLargestFont() = shortPhone(2f)
 
     @Test
     fun english() = everything("en", 411, 1f)

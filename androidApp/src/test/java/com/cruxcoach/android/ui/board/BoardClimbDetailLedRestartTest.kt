@@ -97,11 +97,16 @@ class BoardClimbDetailLedRestartTest {
         syncStatus = "synced",
     )
 
+    /** Ended before Main goes away ([endViewModels]). */
+    private val built = mutableListOf<androidx.lifecycle.ViewModel>()
+
     @Before
     fun setUp() {
         Dispatchers.setMain(dispatcher)
 
         every { bleConnection.connectionState } returns connection
+        every { bleConnection.wallClimbs } returns MutableStateFlow(emptyList())
+        every { bleConnection.wallChoice } returns MutableStateFlow(com.cruxcoach.android.ble.WallChoice())
         every { bleConnection.connectedBoardDescriptor } returns MutableStateFlow(null)
         every { bleConnection.quantumControllerState } returns MutableStateFlow(QuantumControllerState())
         every { boardLayerManager.state } returns MutableStateFlow(BoardLayerState())
@@ -134,9 +139,7 @@ class BoardClimbDetailLedRestartTest {
 
     @After
     fun tearDown() {
-        // Let the load's IO tail resume onto Main before Main goes away
-        // (see BoardClimbDetailOwnPublishTest).
-        Thread.sleep(200)
+        endViewModels(built)
         Dispatchers.resetMain()
     }
 
@@ -165,6 +168,7 @@ class BoardClimbDetailLedRestartTest {
             userPreferences = userPreferences,
             bleConnection = bleConnection,
             boardLayerManager = boardLayerManager,
+            quantumWaitingClimbs = idleQuantumWaitingClimbs(),
             sessionManager = sessionManager,
             zoneManager = zoneManager,
             climbAdvertiser = mockk<ClimbBleAdvertiser>(relaxed = true),
@@ -181,7 +185,7 @@ class BoardClimbDetailLedRestartTest {
             ledEffectsController = ledEffectsController,
             playbackCoordinator = playbackCoordinator,
             context = mockk<Context>(relaxed = true),
-        )
+        ).also { built += it }
         vm.state.first { !it.isLoading && it.climb != null }
         return vm
     }
@@ -239,7 +243,7 @@ class BoardClimbDetailLedRestartTest {
     fun onTheClimbItEndedOnADirectBoardLightsItAgain() = runTest {
         connection.value = ConnectionState.CONNECTED
         coEvery {
-            bleConnection.sendClimb(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            bleConnection.sendClimb(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), shows = any())
         } returns true
         effectEndedOn(climbUuid)
         val vm = loadedViewModel()
@@ -249,7 +253,7 @@ class BoardClimbDetailLedRestartTest {
 
         coVerify(exactly = 1, timeout = 5_000) {
             bleConnection.sendClimb(
-                any(), any(), any(), any(), any(), any(), any(), any(), BoardBrand.KILTER, climbUuid,
+                any(), any(), any(), any(), any(), any(), any(), any(), BoardBrand.KILTER, climbUuid, shows = any(),
             )
         }
         verify(exactly = 0) { sessionQueueManager.addClimb(any(), any()) }

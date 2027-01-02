@@ -1578,7 +1578,7 @@ class SessionGattBridge(
 
     private fun updateSessionAdvertising(): Boolean {
         val s = queueManager.state.value
-        val currentClimb = s.projectedClimb
+        val currentClimb = s.advertisedClimb
         val result = advertiser.advertiseSession(
             s.sessionId, s.participantCount, s.hostName,
             climbUuid = currentClimb?.climbUuid,

@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Debug and test builds only: the hold model benchmark, started over adb. -->
+<!-- Debug, feature and test builds only:
+     - the hold model benchmark, started over adb;
+     - community invite links open the Community preview (#61). Not verified as an
+       App Link, so Android asks which app to use, or the user enables the link in
+       the app's settings. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
         <activity
@@ -7,5 +11,15 @@
             android:exported="true"
             android:excludeFromRecents="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <activity android:name=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https"
+                      android:host="community.cruxcoach.org"
+                      android:pathPrefix="/invite/" />
+            </intent-filter>
+        </activity>
     </application>
 </manifest>

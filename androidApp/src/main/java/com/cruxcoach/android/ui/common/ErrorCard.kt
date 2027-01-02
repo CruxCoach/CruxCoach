@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -32,13 +33,17 @@ import com.cruxcoach.android.R
 /**
  * Persistent error card with dismiss and bug-report actions.
  * Use instead of Snackbar for errors that users may want to report.
+ *
+ * @param onOpenAppSettings for a permission that was not allowed: nothing to report, so the button leads to the app's
+ *   settings instead, where the user can allow it.
  */
 @Composable
 fun ErrorCard(
     error: String,
     onDismiss: () -> Unit,
     onReportBug: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenAppSettings: (() -> Unit)? = null,
 ) {
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -80,16 +85,20 @@ fun ErrorCard(
             )
             Spacer(Modifier.height(8.dp))
             OutlinedButton(
-                onClick = onReportBug,
+                onClick = onOpenAppSettings ?: onReportBug,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(8.dp),
                 colors = ButtonDefaults.outlinedButtonColors(
                     contentColor = MaterialTheme.colorScheme.onErrorContainer
                 )
             ) {
-                Icon(Icons.Default.BugReport, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(
+                    if (onOpenAppSettings != null) Icons.Default.Settings else Icons.Default.BugReport,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
                 Spacer(Modifier.width(6.dp))
-                Text(stringResource(R.string.error_report_bug))
+                Text(stringResource(if (onOpenAppSettings != null) R.string.settings_share_open_settings else R.string.error_report_bug))
             }
         }
     }

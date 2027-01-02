@@ -59,10 +59,17 @@ class SprayWallPublishing(
     /**
      * Takes my wall [wallId] back ([SprayWallWithdrawal]) after [before]. [delete]: the wall is deleted here once it is
      * withdrawn, and never when that did not finish (it stays public then, so it can be withdrawn again).
+     * [leavePhotos]: photos their server does not delete stay there ([SprayWallWithdrawal.run]).
      */
-    suspend fun withdrawWall(identity: () -> String?, wallId: String, before: suspend () -> Unit, delete: Boolean): SprayWithdrawal {
+    suspend fun withdrawWall(
+        identity: () -> String?,
+        wallId: String,
+        before: suspend () -> Unit,
+        delete: Boolean,
+        leavePhotos: Boolean = false,
+    ): SprayWithdrawal {
         before()
-        val result = withdrawal.run(identity(), wallId)
+        val result = withdrawal.run(identity(), wallId, leavePhotos)
         // Declined at the first tombstone: nothing of the wall asks the signer to publish it at once.
         val wall = repository.wall(wallId)
         if (result == SprayWithdrawal.SIGNING_FAILED && wall != null && wall.withdrawStarted == null) holdWall(wall)
@@ -158,21 +165,28 @@ class SprayWallPublishing(
     /** Every version not on Nostr yet, then the head. Returns the number of versions sent. */
     private suspend fun publishWall(me: String, wall: SprayWall): Int {
         val from = (wall.publishedVersion ?: 0) + 1
-        val pending = repository.versions(wall.id).filter { it.number >= from }.sortedBy { it.number }
+        // Not a reset started since [wall] was read: its holds are not marked yet.
+        val pending = repository.versions(wall.id).filter { it.number in from..wall.current.number }.sortedBy { it.number }
         // Versions on the same photo share one upload.
         val blobs = HashMap<String, Pair<String, String>>()
         for ((i, version) in pending.withIndex()) {
             val (sha, url) = blobs.getOrPut(version.photoFile) { upload(wall.id, version) }
-            val event = SprayWallNostr.version(me, now(), version, sha, url, repository.holds(wall.id, version.number))
-            check(send(event) > 0) { "no relay took version ${version.number}" }
-            // On the relays from here, even if the rest fails: a withdrawal takes it back, its photo stays, and it is
-            // no longer corrected in place. The head waits as pending until a relay takes it.
-            if (i == 0) repository.markHeadPending(wall.id)
-            repository.markPublished(wall.id, version.number)
+            try {
+                // From here the version is no longer corrected in place: the relays would keep the holds as sent.
+                val holds = repository.startSending(wall.id, version.number)
+                val event = SprayWallNostr.version(me, now(), version, sha, url, holds)
+                check(send(event) > 0) { "no relay took version ${version.number}" }
+                // On the relays from here, even if the rest fails: a withdrawal takes it back, and its photo stays.
+                // The head waits as pending until a relay takes it.
+                if (i == 0) repository.markHeadPending(wall.id)
+                repository.markPublished(wall.id, version.number)
+            } finally {
+                repository.endSending()
+            }
         }
         val fresh = repository.wall(wall.id) ?: return pending.size
-        // A reset started meanwhile (a new version without holds yet): the head would name a version not on the
-        // relays. It stays pending and goes out with that version once its holds are marked.
+        // A reset (a new version without holds yet) or a hold edit meanwhile: the head would name a version not on the
+        // relays. It stays pending and goes out with that version (once its holds are marked).
         if (pending.isNotEmpty() && fresh.current.number != pending.last().number) return pending.size
         check(send(SprayWallNostr.wallHead(me, stamp(SprayWallNostr.wallDTag(me, wall.id)), fresh)) > 0) { "no relay took the wall" }
         // The head carried the wall's details as they were read: a change since then stays pending.

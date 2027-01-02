@@ -88,12 +88,17 @@ class BoardClimbDetailOwnPublishTest {
         syncStatus = "synced",
     )
 
+    /** Ended before Main goes away ([endViewModels]). */
+    private val built = mutableListOf<androidx.lifecycle.ViewModel>()
+
     @Before
     fun setUp() {
         Dispatchers.setMain(dispatcher)
 
         every { bleConnection.connectionState } returns
             MutableStateFlow(ConnectionState.DISCONNECTED)
+        every { bleConnection.wallClimbs } returns MutableStateFlow(emptyList())
+        every { bleConnection.wallChoice } returns MutableStateFlow(com.cruxcoach.android.ble.WallChoice())
         every { bleConnection.connectedBoardDescriptor } returns MutableStateFlow(null)
         every { bleConnection.quantumControllerState } returns MutableStateFlow(QuantumControllerState())
         every { boardLayerManager.state } returns MutableStateFlow(BoardLayerState())
@@ -124,10 +129,10 @@ class BoardClimbDetailOwnPublishTest {
     fun tearDown() {
         // The VM's load coroutine ends with a withContext(Dispatchers.IO)
         // tail that resumes onto Main AFTER the last observed state
-        // emission. Give that inline resumption a moment to land while
-        // Main is still installed — resetting first turns the tail into
-        // an uncaught "Main dispatcher missing" failure on the NEXT test.
-        Thread.sleep(200)
+        // emission. Resetting first turns the tail into an uncaught
+        // "Main dispatcher missing" failure on the NEXT test; a fixed
+        // pause was not enough on a busy machine.
+        endViewModels(built)
         Dispatchers.resetMain()
     }
 
@@ -142,6 +147,7 @@ class BoardClimbDetailOwnPublishTest {
             userPreferences = userPreferences,
             bleConnection = bleConnection,
             boardLayerManager = boardLayerManager,
+            quantumWaitingClimbs = idleQuantumWaitingClimbs(),
             sessionManager = sessionManager,
             zoneManager = zoneManager,
             climbAdvertiser = climbAdvertiser,
@@ -158,7 +164,7 @@ class BoardClimbDetailOwnPublishTest {
             ledEffectsController = mockk(relaxed = true),
             playbackCoordinator = mockk(relaxed = true),
             context = context,
-        )
+        ).also { built += it }
     }
 
     @Test

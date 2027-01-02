@@ -28,6 +28,24 @@ class EditorDisplayColorsTest {
     }
 
     @Test
+    fun `every other board is drawn in its own colours, not in the Kilter palette`() {
+        BoardBrand.entries.filter { it != BoardBrand.KILTER }.forEach { brand ->
+            assertEquals(brand.name, LedHoldColors.standardFor(brand), editorOn(brand).displayColors())
+        }
+        // Decoy: green start, blue hands, red top, magenta feet.
+        val decoy = editorOn(BoardBrand.DECOY).displayColors()
+        assertEquals(listOf(0x1C, 0x03, 0xE0, 0xE3), listOf(decoy.start, decoy.hand, decoy.finish, decoy.foot))
+    }
+
+    @Test
+    fun `the live preview lights a board in its catalogue's colours, else in its standard ones`() {
+        val catalogue = mapOf(1 to 0x10, 2 to 0x11, 3 to 0x12, 4 to 0x13)
+        assertEquals(catalogue, editorOn(BoardBrand.DECOY).copy(boardRoleColors = catalogue).wallColors())
+        assertEquals(LedHoldColors.standardFor(BoardBrand.DECOY).toRoleColorMap(), editorOn(BoardBrand.DECOY).wallColors())
+        assertEquals(personal.toRoleColorMap(), editorOn(BoardBrand.KILTER).wallColors())
+    }
+
+    @Test
     fun `Kilter keeps the personal palette`() {
         assertEquals(personal, editorOn(BoardBrand.KILTER).displayColors())
     }

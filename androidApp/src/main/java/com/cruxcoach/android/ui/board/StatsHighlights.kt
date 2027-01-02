@@ -121,6 +121,20 @@ object StatsHighlightsComputer {
         )
     }
 
+    /**
+     * What the overview of the whole logbook will look like, from its newest entries alone: the same tiles and rows,
+     * other numbers. It keeps the overview's place in the list until that is worked out. [more]: older entries follow.
+     */
+    fun outline(newest: List<AscentWithClimb>, gradeScale: GradeScale, more: Boolean): AtAGlance {
+        val glance = atAGlance(newest, gradeScale)
+        // The climbing days per week stand for the whole row of badges.
+        val badges = more || milestones(newest, gradeScale, BoardStatsComputer.weekStreakOf(newest)).isNotEmpty()
+        return glance.copy(
+            recent = if (more) glance.recent?.copy(hasPrevious = true) else glance.recent,
+            sessionsPerWeek = if (badges) glance.sessionsPerWeek.coerceAtLeast(1.0) else glance.sessionsPerWeek,
+        )
+    }
+
     private fun recent(ascents: List<AscentWithClimb>, gradeScale: GradeScale, clock: Clock): RecentComparison? {
         val today = LocalDate.now(clock)
         val start = today.minusDays(RECENT_DAYS - 1)

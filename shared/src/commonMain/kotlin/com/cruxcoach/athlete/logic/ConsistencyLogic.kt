@@ -83,6 +83,10 @@ object ConsistencyStreak {
         }
     }
 
+    /** Paused days of the week from [weekStart] on that were days off: one the athlete trained on is no paused day (#153). */
+    fun daysOffPaused(trainingDays: Set<LocalDate>, pauses: List<PausePeriod>, weekStart: LocalDate, today: LocalDate): Int =
+        (0 until 7).map { weekStart.plus(DatePeriod(days = it)) }.count { d -> d !in trainingDays && pauses.any { it.covers(d, today) } }
+
     private fun PausePeriod.covers(day: LocalDate, today: LocalDate): Boolean {
         val start = runCatching { LocalDate.parse(startDay) }.getOrNull() ?: return false
         val end = endDay?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: today

@@ -24,6 +24,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.cruxcoach.android.R
 import com.cruxcoach.android.athlete.AthleteService
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.training.*
 import com.cruxcoach.athlete.catalog.ExerciseCatalog
 import com.cruxcoach.athlete.logic.BuiltinRoutines

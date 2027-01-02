@@ -1,6 +1,7 @@
 package com.cruxcoach.domain.relay
 
 import com.cruxcoach.domain.board.BoardClimbParser
+import com.cruxcoach.domain.board.FramesBinaryCodec
 
 /**
  * The arithmetic behind identifying a relayed climb: how long the stored frame
@@ -38,6 +39,14 @@ object RelayClimbMatcher {
 
     /** `LIKE` pattern that finds [placement] as a hold in a frame string. */
     fun anchorPattern(placement: Int): String = "%p${placement}r%"
+
+    /** `length(frames)` in the compact form of [FramesBinaryCodec]. */
+    fun compactFrameLength(placements: Set<Int>): Int = placements.size * FramesBinaryCodec.BYTES_PER_ENTRY
+
+    /** `LIKE` pattern that finds [placement] in the hex of a compact frame. */
+    fun compactAnchorPattern(placement: Int): String =
+        "%" + listOf(placement and 0xFF, (placement shr 8) and 0xFF)
+            .joinToString("") { it.toString(16).uppercase().padStart(2, '0') } + "%"
 
     private fun digitCount(value: Int): Int {
         var v = value

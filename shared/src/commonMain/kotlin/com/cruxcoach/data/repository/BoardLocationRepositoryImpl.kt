@@ -43,6 +43,9 @@ class BoardLocationRepositoryImpl(
         w.getWallsMatchingBoard(layoutId.toLong(), productSizeId.toLong())
             .executeAsList().map { it.toDomain() }
 
+    override fun getWallsBySerial(serials: Collection<String>): List<BoardWall> =
+        if (serials.isEmpty()) emptyList() else w.getWallsBySerial(serials).executeAsList().map { it.toDomain() }
+
     override fun searchLocations(query: String, limit: Int): List<BoardLocation> {
         // Escape LIKE metacharacters so '%' / '_' typed by the user match
         // literally (the query uses ESCAPE '\'). Escape the backslash FIRST so

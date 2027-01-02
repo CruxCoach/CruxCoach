@@ -60,7 +60,9 @@ class FakePersonalBoardRepository : PersonalBoardRepository {
             getUserSentClimbUuidsAtAngle(angle)
     override fun getUserSentClimbAngles(): Map<String, Set<Int>> =
         sentLogs.groupBy({ it.first }, { it.second.toInt() }).mapValues { (_, angles) -> angles.toSet() }
-    override fun getUserSendDifficulties(since: String): List<Double> = emptyList()
+    override fun getUserTriedClimbAngles(): Map<String, Set<Int>> =
+        attemptedLogs.groupBy({ it.first }, { it.second.toInt() }).mapValues { (_, angles) -> angles.toSet() }
+    override fun getUserSendDifficulties(since: String, before: String): List<Double> = emptyList()
     override fun getUserLogbookPage(limit: Int, offset: Int): List<AscentWithClimb> = emptyList()
     override fun getUserLogbookAllLight(): List<AscentWithClimb> = emptyList()
     override fun getUserHistoryForClimb(climbUuid: String): List<AscentWithClimb> = emptyList()
@@ -86,7 +88,7 @@ class FakePersonalBoardRepository : PersonalBoardRepository {
     override fun deleteBid(uuid: String) {}
     override fun promoteQuickBidToSend(send: com.cruxcoach.data.repository.QuickLogSendInput) {}
     override fun restoreQuickBidFromSend(bid: com.cruxcoach.data.repository.QuickLogBidInput) {}
-    override fun getUserBidDifficulties(since: String): List<Double> = emptyList()
+    override fun getUserBidDifficulties(since: String, before: String): List<Double> = emptyList()
     override fun getUnsyncedBids(): List<RawBid> = emptyList()
     override fun markBidSyncedIfUnchanged(uuid: String, expectedRowVersion: Long): Boolean = true
     override fun getRawBidsForUser(): List<RawBid> = emptyList()

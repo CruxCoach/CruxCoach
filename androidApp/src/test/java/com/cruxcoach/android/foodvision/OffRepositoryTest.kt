@@ -99,6 +99,31 @@ class OffRepositoryTest {
         assertEquals("2026-12-01 4", appUpdate.currentVersion())
     }
 
+    /** The file a build leaves behind when the app is ended in the middle of it. */
+    private fun leftover() = context.getDatabasePath(OffRepository.DB_NAME + ".tmp").apply {
+        parentFile?.mkdirs()
+        writeBytes(ByteArray(1000))
+    }
+
+    @Test
+    fun `what an interrupted build left is counted and can be removed`() = runBlocking {
+        val left = leftover()
+        assertEquals(1000L, repo.bytesOnDisk())
+        assertTrue("an update looks for the database, not for the rest of a build", !repo.isUnpacked())
+        repo.remove()
+        assertTrue(!left.exists())
+        assertEquals(0L, repo.bytesOnDisk())
+    }
+
+    @Test
+    fun `opening the database clears what an interrupted update left`() = runBlocking {
+        assertTrue(repo.ensureReady())
+        val left = leftover()
+        assertTrue(repository("test-1").ensureReady())
+        assertTrue(!left.exists())
+        assertTrue(repo.isUnpacked())
+    }
+
     @Test
     fun `a bundled table only gets its search index on the phone`() = runBlocking {
         // What scripts/build_off_asset.py ships: the finished table without FTS.

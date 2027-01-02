@@ -12,6 +12,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
 import com.cruxcoach.domain.board.BoardBrand
+import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -62,12 +63,13 @@ class SettingsDataSafetyTest {
 
     @Test fun `backup history stays visible and restore stays available while catalogues load`() {
         var restores = 0
+        val lastBackup = 1_788_264_000L
         compose.setContent {
             MaterialTheme {
                 Column(Modifier.width(280.dp).verticalScroll(rememberScrollState())) {
                     BackupSettingsSection(
                         state = BackupSettingsState(
-                            hasNostrKey = true, lastBackupIso = "2026-09-01",
+                            hasNostrKey = true, lastBackupAt = lastBackup,
                             backupEnabled = false, catalogueLoading = true,
                         ),
                         onSetBackupEnabled = {}, onSetInterval = {}, onRunBackupNow = {},
@@ -76,7 +78,7 @@ class SettingsDataSafetyTest {
                 }
             }
         }
-        compose.onNodeWithText("2026-09-01", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(backupTimeLabel(lastBackup, Locale.GERMAN), substring = true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Boards werden noch geladen", substring = true).performScrollTo().assertIsDisplayed()
         // The logbook never waits for the catalogue download (PendingImports).
         compose.onNodeWithText("Backup wiederherstellen").performScrollTo().assertIsEnabled().performClick()

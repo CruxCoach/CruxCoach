@@ -22,7 +22,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -62,6 +61,7 @@ import com.cruxcoach.android.moonboard.MoonBoardAccessibilityBridge
 import com.cruxcoach.android.moonboard.MoonBoardAccessibilityService
 import com.cruxcoach.android.moonboard.installedMoonBoardVersion
 import com.cruxcoach.android.moonboard.moonBoardBugReportDescription
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.common.openUriOrToast
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
 import com.cruxcoach.android.ui.theme.OrangeAccent

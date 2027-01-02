@@ -81,8 +81,11 @@ fun reviewPages(
 ): List<ReviewPage> {
     if (!review.hasEnoughData) return emptyList()
     val f = Formats(LocalConfiguration.current.locales[0], gradeScale, privacy, review.year)
-    val eyebrow = if (review.isFinal) stringResource(R.string.yr_eyebrow, review.year)
-        else stringResource(R.string.yr_eyebrow_so_far, review.year, f.fullDate(review.until))
+    val eyebrow = when {
+        review.isFinal -> stringResource(R.string.yr_eyebrow, review.year)
+        privacy.exactDates -> stringResource(R.string.yr_eyebrow_so_far, review.year, f.fullDate(review.until))
+        else -> stringResource(R.string.yr_card_title_so_far, review.year)
+    }
     return listOfNotNull(
         intro(review, f, forImage = privacy.image, sprayWalls = sprayWalls),
         volume(review, eyebrow, f),
@@ -109,7 +112,7 @@ private fun intro(review: YearReview, f: Formats, forImage: Boolean, sprayWalls:
     eyebrow = "",
     title = stringResource(R.string.yr_intro_title),
     hero = review.year.toString(),
-    heroLabel = if (review.isFinal) null else stringResource(R.string.yr_intro_so_far, f.fullDate(review.until)),
+    heroLabel = if (review.isFinal || !f.privacy.exactDates) null else stringResource(R.string.yr_intro_so_far, f.fullDate(review.until)),
     // "Nothing leaves this phone" is true on the phone, not on an image that was shared.
     lead = if (forImage) null else stringResource(R.string.yr_intro_lead),
     // Also in the note behind the info symbol; here it is seen before the numbers.
@@ -568,7 +571,7 @@ class Formats(val locale: Locale, private val gradeScale: GradeScale, val privac
         else -> fullDate(day)
     }.replace(' ', '\u00A0')
 
-    /** A date that is shown either way: the span of the year, which tells nothing about the climber. */
+    /** A date with its year. On a page that can be shared, ask [SharePrivacy.exactDates] first. */
     fun fullDate(day: LocalDate): String = javaDate(day).format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale))
 
     private fun javaDate(day: LocalDate) = java.time.LocalDate.of(day.year, day.month.number, day.day)

@@ -63,6 +63,9 @@ class PaintBoxViewModelTest {
         dispatcher.scheduler.runCurrent()
         Dispatchers.resetMain()
     }
+    @Test fun `the board is named as in the board picker`() = runTest(dispatcher) {
+        assertEquals("Kilter Original · 12x12, with Kickboard", vm.state.first { !it.loading }.document?.board?.label)
+    }
     @Test fun `live starts off and enabling sends the whole current picture`() = runTest(dispatcher) {
         vm.state.first { !it.loading }
         vm.enter()

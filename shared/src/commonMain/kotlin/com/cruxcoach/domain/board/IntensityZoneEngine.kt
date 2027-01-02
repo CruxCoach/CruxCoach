@@ -7,10 +7,17 @@ data class IntensityZones(
     val optimalCeiling: Double,
     val isPersonalized: Boolean
 ) {
-    fun classify(difficultyAverage: Double): IntensityZone = when {
-        difficultyAverage <= warmUpCeiling -> IntensityZone.WARMUP
-        difficultyAverage <= optimalCeiling -> IntensityZone.OPTIMAL
-        else -> IntensityZone.LIMIT
+    /**
+     * The zone of the grade that is shown, not of the exact average behind it: two climbs with the same
+     * grade have the same colour. A V grade is never split, so that holds in both scales (V3 is 6a and 6a+).
+     */
+    fun classify(difficultyAverage: Double): IntensityZone {
+        val hardestOfGrade = KilterGradeMapper.vGradeSpan(difficultyAverage).last
+        return when {
+            hardestOfGrade <= warmUpCeiling -> IntensityZone.WARMUP
+            hardestOfGrade <= optimalCeiling -> IntensityZone.OPTIMAL
+            else -> IntensityZone.LIMIT
+        }
     }
 }
 
@@ -22,7 +29,7 @@ object IntensityZoneEngine {
 
     /**
      * Compute personalized intensity zones from all user interaction difficulties
-     * (both sends and attempts) using 25th/75th percentile boundaries.
+     * (both sends and attempts) using 25th/75th percentile boundaries, see [upToGradesOf].
      */
     fun computeZones(difficulties: List<Double>, fallbackMaxGrade: String? = null): IntensityZones {
         if (difficulties.size < MIN_DATA_POINTS) {
@@ -31,10 +38,18 @@ object IntensityZoneEngine {
         val sorted = difficulties.sorted()
         val p25 = percentile(sorted, 25)
         val p75 = percentile(sorted, 75)
+        return upToGradesOf(p25, p75, isPersonalized = true)
+    }
+
+    /** Zones that end with the whole grade of [warmUp] and of [optimal]. When both are the same grade it is the
+     *  optimal one: what someone climbs all the time is not their warm-up. */
+    private fun upToGradesOf(warmUp: Double, optimal: Double, isPersonalized: Boolean): IntensityZones {
+        val optimalGrade = KilterGradeMapper.vGradeSpan(optimal)
+        val warmUpGrade = KilterGradeMapper.vGradeSpan(warmUp)
         return IntensityZones(
-            warmUpCeiling = p25,
-            optimalCeiling = p75,
-            isPersonalized = true
+            warmUpCeiling = minOf(warmUpGrade.last, optimalGrade.first - 1).toDouble(),
+            optimalCeiling = optimalGrade.last.toDouble(),
+            isPersonalized = isPersonalized
         )
     }
 
@@ -49,11 +64,7 @@ object IntensityZoneEngine {
         } else {
             20.0 // default ~V5
         }
-        return IntensityZones(
-            warmUpCeiling = maxDiff - 6.0,
-            optimalCeiling = maxDiff - 2.0,
-            isPersonalized = false
-        )
+        return upToGradesOf(maxDiff - 6.0, maxDiff - 2.0, isPersonalized = false)
     }
 
     /**

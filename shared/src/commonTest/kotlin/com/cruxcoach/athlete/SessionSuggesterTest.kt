@@ -454,6 +454,19 @@ class SessionSuggesterTest {
     }
 
     @Test
+    fun afterABreakTheHangboardIsNotMissing() {
+        // The hard hangs stay out for the first weeks; the card said there was no hangboard at hand.
+        for ((why, reason) in listOf(ReturnReason.BREAK_LONG to SuggestionReason.RETURN_AFTER_BREAK,
+            ReturnReason.FINGER_INJURY_HEALED to SuggestionReason.RETURN_FINGER)) for (wish in listOf(null, SuggestionFocus.FINGER_STRENGTH)) {
+            val back = ReturnState(daysOff = 30, week = 1, setsFactor = 0.5, noMaxFinger = true,
+                fingerOnly = why == ReturnReason.FINGER_INJURY_HEALED, reason = why)
+            val s = SessionSuggester.suggest(input().copy(returnState = back, wish = wish))
+            assertEquals(SuggestionFocus.PULL_PUSH, s.focus, "$why, $wish")
+            assertTrue(SuggestionReason.NO_FINGER_EQUIPMENT !in s.reasons && reason in s.reasons, "$why, $wish: ${s.reasons}")
+        }
+    }
+
+    @Test
     fun withoutFingerEquipmentTheReasonSaysSo() {
         val noBoard = profile.copy(equipment = home - EquipmentV2.HANGBOARD - EquipmentV2.PICKUP_BLOCK)
         val s = SessionSuggester.suggest(input(profile = noBoard))

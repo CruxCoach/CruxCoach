@@ -13,7 +13,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -64,6 +63,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
@@ -88,6 +88,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.cruxcoach.data.repository.ClimbBetaLink
+import com.cruxcoach.data.repository.ClimbWithStats
 import com.cruxcoach.android.ui.settings.BoardPickerDialog
 import com.cruxcoach.android.ui.settings.BoardMismatchFixAction
 import com.cruxcoach.android.ble.BoardProjectionPolicy
@@ -109,6 +110,7 @@ import com.cruxcoach.android.ui.theme.*
 import com.cruxcoach.android.util.GradeDisplayHelper
 import com.cruxcoach.data.repository.AngleOption
 import com.cruxcoach.data.repository.brand
+import com.cruxcoach.domain.board.WallClimbColor
 import com.cruxcoach.domain.board.BoardBrand
 import com.cruxcoach.domain.board.IntensityZones
 import com.cruxcoach.domain.board.MoonBoardVariant
@@ -117,10 +119,12 @@ import androidx.compose.ui.res.stringResource
 import com.cruxcoach.android.ui.onboarding.*
 import androidx.compose.runtime.DisposableEffect
 import com.cruxcoach.android.R
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.util.ClimbShareLink
 import com.cruxcoach.android.util.PerfLogger
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -207,17 +211,45 @@ fun BoardClimbDetailScreen(
     val fallbackNavAngle = remember { viewModel.climbNavState.angle }
     // Per-climb angles of the source list (logbook entries); empty for sources with one angle.
     val navClimbAngles = remember { viewModel.climbNavState.climbAngles }
-    val navAngleFor: (String) -> Int = { uuid ->
-        if (navigatedFromQueue && detailQueueState.isActive) {
+    val wallSwipe by viewModel.wallSwipe.collectAsStateWithLifecycle()
+    val navAngleFor by rememberUpdatedState<(String) -> Int> { uuid ->
+        // Beside lit climbs the next one is climbed at the angle the wall has.
+        wallSwipe?.angle ?: if (navigatedFromQueue && detailQueueState.isActive) {
             if (uuid == viewModel.initialClimbUuid) fallbackNavAngle
             else detailQueueState.queue.firstOrNull { it.climbUuid == uuid }?.angle ?: fallbackNavAngle
         } else navClimbAngles[uuid] ?: fallbackNavAngle
     }
-    val initialIndex = remember(navUuids) {
-        val idx = navUuids.indexOf(viewModel.initialClimbUuid)
-        if (idx >= 0) idx else 0
-    }
     val hasPager = navUuids.size > 1
+    // What a swipe goes through: the whole list, or what of it fits beside the lit climbs.
+    val pages = remember { viewModel.swipePages ?: SwipePages(navUuids).also { viewModel.swipePages = it } }
+    LaunchedEffect(navUuids, navigatedFromQueue) {
+        viewModel.setSwipeList(
+            climbs = if (navigatedFromQueue) emptyList() else navUuids,
+            fromBrowser = viewModel.climbNavState.source == com.cruxcoach.android.ui.navigation.ClimbNavigationSource.BROWSER,
+        )
+    }
+    // A board with several colours: everything this page shows of the wall
+    // (dots, lamp, plus, rings) is decided in one place.
+    val quantumWall = if (state.climb?.brand?.supportsIndependentClimbLayers == true) {
+        remember(
+            state.boardLayers, state.climb?.uuid, state.holds,
+            state.quantumNewColour, state.quantumLampSlot, state.quantumWaiting,
+        ) {
+            QuantumWallColourPolicy.page(
+                state = state.boardLayers,
+                climbUuid = state.climb?.uuid,
+                placements = state.holds.mapTo(mutableSetOf()) { it.placementId },
+                newColour = state.quantumNewColour,
+                lampSlot = state.quantumLampSlot,
+                waiting = state.quantumWaiting,
+            )
+        }
+    } else null
+    // The other boards show one picture: the climbs of this phone that are in it.
+    val wall by viewModel.wall.collectAsStateWithLifecycle()
+    val wallMisfit by viewModel.wallMisfit.collectAsStateWithLifecycle()
+    // A jump from the wall overview to a climb of this list; the pager carries it out.
+    var jumpToClimb by remember { mutableStateOf<String?>(null) }
 
     // Navigation perf: mark when first meaningful content is visible
     LaunchedEffect(state.isLoading) {
@@ -225,6 +257,111 @@ fun BoardClimbDetailScreen(
             PerfLogger.navEnd("BoardClimbDetail(${state.climb?.uuid})")
         }
     }
+
+    if (showLayers && quantumWall != null) {
+        var focusSlot by remember { mutableStateOf<Int?>(null) }
+        val waiting = state.quantumWaiting
+        val openClimb: (String, Int) -> Unit = { uuid, angle ->
+            showLayers = false
+            if (hasPager && uuid in pages.list) jumpToClimb = uuid else onNavigateToClimb?.invoke(uuid, angle)
+        }
+        ModalBottomSheet(onDismissRequest = { showLayers = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp),
+            ) {
+                QuantumWallOverview(
+                    asOfElapsedMs = quantumWall.asOfElapsedMs,
+                    dots = quantumWall.dots,
+                    waiting = waiting?.let {
+                        QuantumWaitingRow(
+                            name = it.climbName,
+                            color = quantumWall.waitingColor,
+                            etaSeconds = quantumWall.waitingEtaSeconds,
+                            onPage = it.climbUuid == state.climb?.uuid,
+                        )
+                    },
+                    focusSlot = focusSlot,
+                    freeColors = quantumWall.freeColors,
+                    enabled = layerControlsAllowed && !state.ble.isSending &&
+                        state.ble.connectionState == ConnectionState.CONNECTED,
+                    onOpenClimb = { uuid -> openClimb(uuid, state.angle) },
+                    onFocus = { slot ->
+                        focusSlot = if (focusSlot == slot) null else slot
+                        viewModel.selectQuantumLampRoute(slot)
+                    },
+                    onColor = viewModel::recolourQuantumRoute,
+                    onExtend = viewModel::extendQuantumRoute,
+                    onOff = { slot ->
+                        focusSlot = null
+                        viewModel.turnOffQuantumRoute(slot)
+                    },
+                    onOpenWaiting = { waiting?.let { openClimb(it.climbUuid, it.angle) } },
+                    onStopWaiting = viewModel::stopQuantumWaiting,
+                    onClearWall = {
+                        showLayers = false
+                        viewModel.clearBoardWall()
+                    },
+                )
+                Spacer(Modifier.height(24.dp))
+            }
+        }
+    }
+
+    if (showLayers && quantumWall == null) {
+        wall?.let { shown ->
+            var focus by remember { mutableStateOf(shown.dots.firstOrNull { it.lampTarget || it.onPage }?.climbUuid) }
+            ModalBottomSheet(
+                onDismissRequest = { showLayers = false },
+                // Half open, four climbs hide the button that turns all off.
+                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp),
+                ) {
+                    QuantumWallOverview(
+                        dots = shown.dots.zip(shown.lit) { dot, climb ->
+                            dot.copy(
+                                detail = climb.difficultyAverage?.takeIf { it > 0 }
+                                    ?.let { GradeDisplayHelper.formatDifficulty(it, state.gradeScale) },
+                            )
+                        },
+                        waiting = null,
+                        // With one climb there is nothing to choose: its switch is there at once.
+                        focusSlot = shown.lit.indexOfFirst { it.uuid == focus }.takeIf { it >= 0 }
+                            ?: 0.takeIf { shown.lit.size == 1 },
+                        freeColors = shown.freeColors,
+                        enabled = !state.ble.isSending && bleConnectedForWall(state),
+                        onOpenClimb = { uuid ->
+                            showLayers = false
+                            val angle = shown.lit.first { it.uuid == uuid }.angle
+                            if (hasPager && uuid in pages.list) jumpToClimb = uuid else onNavigateToClimb?.invoke(uuid, angle)
+                        },
+                        onFocus = { slot ->
+                            val uuid = shown.lit[slot].uuid
+                            focus = if (focus == uuid) null else uuid
+                            viewModel.chooseWallClimb(uuid)
+                        },
+                        onColor = { slot, color -> viewModel.recolourWallClimb(shown.lit[slot].uuid, color) },
+                        onExtend = null,
+                        onOff = { slot -> viewModel.turnOffWallClimb(shown.lit[slot].uuid) },
+                        onOpenWaiting = {},
+                        onStopWaiting = {},
+                        onClearWall = {},
+                        onAllOff = viewModel::turnOffWall,
+                    )
+                    Spacer(Modifier.height(24.dp))
+                }
+            }
+        }
+    }
+    // The last climb went off, or somebody else has the wall now: the sheet has nothing to say.
+    LaunchedEffect(wall == null) { if (wall == null && quantumWall == null) showLayers = false }
 
     if (showBleSheet) {
         BleConnectionSheet(
@@ -238,6 +375,7 @@ fun BoardClimbDetailScreen(
                 if (tour.step() == TourStep.PROJECT) tour.move(TourStep.LOG)
             },
             onBoardMismatchExit = onNavigateToBoardBrowser,
+            offerRememberedSetup = true,
         )
     }
     if (showMismatchPicker) {
@@ -522,6 +660,15 @@ fun BoardClimbDetailScreen(
         viewModel.consumeQuickLogFailure()
     }
 
+    LaunchedEffect(wallMisfit) {
+        val why = wallMisfit ?: return@LaunchedEffect
+        snackbarHostState.currentSnackbarData?.dismiss()
+        shareScope.launch {
+            snackbarHostState.showSnackbar(why.message(resources, wall), duration = SnackbarDuration.Short)
+        }
+        viewModel.consumeWallMisfit()
+    }
+
     LaunchedEffect(state.personalNoteSaveStatus, state.climb?.uuid) {
         if (state.personalNoteSaveStatus != PersonalNoteSaveStatus.FAILED) return@LaunchedEffect
         val result = snackbarHostState.showSnackbar(
@@ -597,7 +744,8 @@ fun BoardClimbDetailScreen(
         else R.string.tour_spotlight_project,
         { tour.move(TourStep.DONE) },
         secondaryTarget = if (detailTourTarget == TourTarget.QUICK_ATTEMPT) TourTarget.QUICK_SEND else null,
-        visible = !showBleSheet && !showMismatchPicker && !state.ascent.showDialog && state.climb != null && state.error == null) {
+        visible = !showBleSheet && !showMismatchPicker && !state.ascent.showDialog && state.climb != null && state.error == null,
+        onNext = tour.stepAfterHint(tourStep)?.let { next -> { tour.move(next) } }) {
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
@@ -613,7 +761,11 @@ fun BoardClimbDetailScreen(
                     boardOwnedByOthers = detailQueueState.isConnecting,
                     onAttempt = { if (tour.step() == TourStep.PROJECT) tour.move(TourStep.LOG); viewModel.quickLogAscent(isSend = false) },
                     onLight = { viewModel.deliverClimb(); if (tour.step() == TourStep.PROJECT) tour.move(TourStep.LOG) },
-                    onTurnOff = viewModel::turnOffLitClimb,
+                    onTurnOff = {
+                        // The tour says "light the holds": they are lit already, and stay lit.
+                        if (wall != null && tour.step() == TourStep.PROJECT) tour.move(TourStep.LOG)
+                        else viewModel.turnOffLitClimb()
+                    },
                     onConnectBoard = {
                         // The tap meant "light this climb": it does, once a board is connected.
                         lightAfterConnect = true
@@ -621,6 +773,41 @@ fun BoardClimbDetailScreen(
                         showBleSheet = true
                     },
                     onSend = { if (tour.step() == TourStep.PROJECT) tour.move(TourStep.LOG); viewModel.quickLogAscent(isSend = true) },
+                    quantum = quantumWall?.let { wall ->
+                        wall.plan?.let { plan ->
+                            QuantumDockLamp(
+                                asOfElapsedMs = wall.asOfElapsedMs,
+                                plan = plan,
+                                onStopWaiting = viewModel::stopQuantumWaiting,
+                            )
+                        }
+                    } ?: wall?.let { shown ->
+                        QuantumDockLamp(
+                            plan = shown.lamp,
+                            onStopWaiting = {},
+                            swapsFor = shown.leaving?.name,
+                        )
+                    },
+                    wallRow = quantumWall?.let { wall ->
+                        WallRow(
+                            dots = wall.dots,
+                            onOpen = { showLayers = true },
+                            plus = WallPlus(state.quantumNewColour, wall.plusColor, viewModel::toggleQuantumNewColour)
+                                .takeIf { wall.plusOffered },
+                            waiting = WaitingDot(wall.waitingColor).takeIf { state.quantumWaiting != null },
+                            playSeconds = state.quantumPlaySeconds,
+                            live = wall.live,
+                            waitingOnPage = wall.waitingOnPage,
+                            asOfElapsedMs = wall.asOfElapsedMs,
+                        )
+                    } ?: wall?.let { shown ->
+                        WallRow(
+                            dots = shown.dots,
+                            onOpen = { showLayers = true },
+                            plus = WallPlus(shown.plusArmed, shown.plusColor, viewModel::toggleWallPlus)
+                                .takeIf { shown.plusOffered },
+                        )
+                    },
                 )
                 }
             }
@@ -628,20 +815,7 @@ fun BoardClimbDetailScreen(
         topBar = {
             Column {
                 TopAppBar(
-                    // What else is lit on a board with several layers: a dot in
-                    // the route's colour and its name. Up here it covers no hold
-                    // of any board picture, and the page below does not move
-                    // when it comes and goes while a swipe is on its way.
-                    title = {
-                        val wallRoutes = if (state.climb?.brand?.supportsIndependentClimbLayers == true) {
-                            QuantumLayerUiPolicy.wallRoutesToName(state.boardLayers, state.climb?.uuid)
-                        } else emptyList()
-                        QuantumWallChips(
-                            routes = wallRoutes,
-                            onOpen = { showLayers = true },
-                            modifier = Modifier.testTag("board_wall_chips"),
-                        )
-                    },
+                    title = {},
                     navigationIcon = {
                         IconButton(
                             onClick = onNavigateBack,
@@ -1126,6 +1300,8 @@ fun BoardClimbDetailScreen(
                         }
                     }
                 )
+                // Another brand has its own way out where the climb is sent.
+                WrongBoardNotice(bleConnState.wrongBoardLabel().takeIf { bleConnState.setupMismatch != null }) { showBleSheet = true }
                 RestTimerBannerSlot()
                 SyncStatusBannerSlot()
                 run {
@@ -1143,20 +1319,39 @@ fun BoardClimbDetailScreen(
     ) { padding ->
         if (hasPager) {
             val pagerState = rememberPagerState(
-                initialPage = initialIndex,
-                pageCount = { navUuids.size }
+                initialPage = remember {
+                    pages.list.indexOf(state.climb?.uuid).takeIf { it >= 0 }
+                        ?: pages.list.indexOf(viewModel.initialClimbUuid).coerceAtLeast(0)
+                },
+                pageCount = { pages.list.size }
             )
+
+            LaunchedEffect(navUuids, wallSwipe) {
+                pages.change(pagerState) { current -> wallSwipe?.pages(current) ?: navUuids.keeping(current) }
+            }
+
+            // The wall overview opens a climb of this list: a jump, not a swipe,
+            // so no lit route is taken along.
+            LaunchedEffect(jumpToClimb) {
+                val uuid = jumpToClimb ?: return@LaunchedEffect
+                val index = pages.list.indexOf(uuid)
+                if (index >= 0 && index != pagerState.settledPage) {
+                    viewModel.skipNextQuantumFollow()
+                    pagerState.scrollToPage(index)
+                }
+                jumpToClimb = null
+            }
 
             // Switch active climb when user settles on a new page
             LaunchedEffect(pagerState, detailQueueState.queue, fallbackNavAngle) {
-                snapshotFlow { pagerState.settledPage }.collect { page ->
-                    val uuid = navUuids.getOrNull(page) ?: return@collect
-                    viewModel.switchClimb(uuid, navAngleFor(uuid))
+                snapshotFlow { pages.at(pagerState.settledPage) }.collect { uuid ->
+                    if (uuid != null) viewModel.switchClimb(uuid, navAngleFor(uuid))
                 }
             }
 
             // Preload adjacent pages for smooth swiping (wait until current page is loaded)
             LaunchedEffect(
+                pages.list,
                 pagerState.settledPage,
                 state.isLoading,
                 detailQueueState.queue,
@@ -1164,12 +1359,8 @@ fun BoardClimbDetailScreen(
             ) {
                 if (state.isLoading) return@LaunchedEffect
                 val settled = pagerState.settledPage
-                listOf(settled - 1, settled + 1)
-                    .filter { it in navUuids.indices }
-                    .forEach { index ->
-                        val uuid = navUuids[index]
-                        viewModel.preloadClimb(uuid, navAngleFor(uuid))
-                    }
+                listOfNotNull(pages.at(settled - 1), pages.at(settled + 1))
+                    .forEach { uuid -> viewModel.preloadClimb(uuid, navAngleFor(uuid)) }
             }
 
             HorizontalPager(
@@ -1178,10 +1369,10 @@ fun BoardClimbDetailScreen(
                     .fillMaxSize()
                     .padding(padding),
                 beyondViewportPageCount = 1,
-                key = { navUuids[it] }
+                key = { pages.list[it] }
             ) { pageIndex ->
-                val pageUuid = navUuids[pageIndex]
-                val isActivePage = pagerState.settledPage == pageIndex
+                val pageUuid = pages.at(pageIndex) ?: return@HorizontalPager
+                val isActivePage = pageUuid == pages.at(pagerState.settledPage)
                 val pageState = if (isActivePage) {
                     state
                 } else {
@@ -1200,9 +1391,17 @@ fun BoardClimbDetailScreen(
                     onNavigateToBugReport = onNavigateToBugReport,
                     onNavigateToSetter = onNavigateToSetter,
                     layerControlsAllowed = layerControlsAllowed,
-                    // One sheet, for the page in front: the neighbours are composed too.
-                    showLayers = showLayers && isActivePage,
+                    // The wall overview is one sheet of the screen, not of a page.
+                    showLayers = false,
                     onShowLayers = { showLayers = it },
+                    quantumBlocked = if (isActivePage) quantumWall?.blocked.orEmpty() else emptyMap(),
+                    // By the page's own board: a list can mix boards, and the neighbour is half on screen.
+                    wallPicture = remember(wall, pageState.climb, pageState.holds) {
+                        wall?.picture(pageState.climb, pageState.holds, UnlitWallHold)
+                    },
+                    quantumColourModel = pageState.climb?.brand?.supportsIndependentClimbLayers == true &&
+                        state.boardLayers.quantumSyncStatus ==
+                        com.cruxcoach.android.ble.QuantumControllerSyncStatus.LIVE,
                     onFixBoardMismatch = { showMismatchPicker = true },
                     onBetaOpenFailed = {
                         shareScope.launch {
@@ -1220,8 +1419,11 @@ fun BoardClimbDetailScreen(
                 onNavigateToBugReport = onNavigateToBugReport,
                 onNavigateToSetter = onNavigateToSetter,
                 layerControlsAllowed = layerControlsAllowed,
-                showLayers = showLayers,
+                showLayers = false,
                 onShowLayers = { showLayers = it },
+                quantumBlocked = quantumWall?.blocked.orEmpty(),
+                quantumColourModel = quantumWall?.live == true,
+                wallPicture = remember(wall, state.climb, state.holds) { wall?.picture(state.climb, state.holds, UnlitWallHold) },
                 onFixBoardMismatch = { showMismatchPicker = true },
                 onBetaOpenFailed = {
                     shareScope.launch {
@@ -1250,6 +1452,9 @@ internal fun boardLayerColorName(@ColorInt color: Int): Int = when (color) {
     BoardLayerManager.LAYER_COLORS[1] -> R.string.board_layer_color_cyan
     BoardLayerManager.LAYER_COLORS[2] -> R.string.board_layer_color_magenta
     BoardLayerManager.LAYER_COLORS[3] -> R.string.board_layer_color_yellow
+    WallClimbColor.BLUE.argb -> R.string.board_layer_color_blue
+    WallClimbColor.RED.argb -> R.string.board_layer_color_red
+    WallClimbPages.ALONE -> R.string.wall_climb_role_colors
     else -> R.string.board_layer_custom_color
 }
 
@@ -2090,6 +2295,12 @@ private fun ClimbDetailPageContent(
     onShowLayers: (Boolean) -> Unit,
     onFixBoardMismatch: () -> Unit,
     onBetaOpenFailed: () -> Unit,
+    /** Holds of this climb that another lit route holds, with that route's colour. */
+    quantumBlocked: Map<Int, Int> = emptyMap(),
+    /** The wall's routes are read live: colour in the picture means "lit". */
+    quantumColourModel: Boolean = false,
+    /** Several climbs are lit, or the plus is on: this climb and the others, each in one colour. */
+    wallPicture: WallPicture? = null,
     modifier: Modifier = Modifier
 ) {
     val climbBugReportTitle = stringResource(R.string.error_bug_report_climb_title)
@@ -2285,6 +2496,7 @@ private fun ClimbDetailPageContent(
                             frames = climb.frames,
                             assetState = rememberMoonBoardAsset(climb.layoutId),
                             variant = MoonBoardVariant.fromLayoutId(climb.layoutId),
+                            wall = wallPicture,
                             modifier = Modifier
                                 .testTag("boarddetail_visualization")
                         )
@@ -2315,9 +2527,14 @@ private fun ClimbDetailPageContent(
                             } else null,
                             // The wall shows a route in one colour once a second
                             // one is lit; the picture still says where it starts and tops.
-                            holdLabels = if (climb.brand == BoardBrand.QUANTUM) {
+                            holdLabels = if (climb.brand == BoardBrand.QUANTUM || wallPicture != null) {
                                 startFinishHoldLabels(state.holds)
                             } else emptyMap(),
+                            blockedPlacements = wallPicture?.blocked ?: quantumBlocked,
+                            unlitHoldColor = wallPicture?.ownColor ?: UnlitWallHold.takeIf { quantumColourModel },
+                            litHolds = wallPicture?.otherHolds.orEmpty(),
+                            litFeet = wallPicture?.otherFeet.orEmpty(),
+                            litMarks = wallPicture?.marks.orEmpty(),
                             modifier = Modifier
                                 .testTag("boarddetail_visualization")
                         )
@@ -2345,44 +2562,16 @@ private fun ClimbDetailPageContent(
                     RoutePlaybackControls(state = state, viewModel = viewModel)
                 }
 
-                // Compact BLE send status. On a board with several layers the
-                // lamp itself says "sending" and "lit" (it turns into the off
-                // switch in the route's colour), so only a refusal gets a line
-                // there: a line that came and went with every swipe made the
-                // wall jump.
-                val lampShowsSendState = climb.brand.supportsIndependentClimbLayers
-                if (state.ble.error != null ||
-                    (!lampShowsSendState && (state.ble.isSending || state.ble.success))
-                ) {
+                // Only what the climber has to know gets a line: a refusal, or holds that stay
+                // dark. The lamp says "sending" and the wall says "sent"; a line for those came
+                // and went with every climb and took its room from the picture.
+                val warning = state.ble.warning.takeIf { state.ble.success }
+                if (state.ble.error != null || warning != null) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         when {
-                            state.ble.isSending -> {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(14.dp),
-                                    color = OrangeAccent,
-                                    strokeWidth = 2.dp
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(stringResource(R.string.board_detail_sending), style = MaterialTheme.typography.bodySmall, color = OrangeAccent)
-                            }
-                            state.ble.success -> {
-                                Icon(Icons.Default.BluetoothConnected, contentDescription = null, modifier = Modifier.size(14.dp), tint = SuccessGreen)
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(stringResource(R.string.board_detail_sent), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, color = SuccessGreen)
-                                // Non-blocking warning: send went through, but some
-                                // holds had no LED on the configured board size.
-                                state.ble.warning?.let { warningRes ->
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        stringResource(warningRes),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = WarningYellow
-                                    )
-                                }
-                            }
                             state.ble.error != null -> {
                                 val bleErrorText = stringResource(state.ble.error)
                                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -2418,6 +2607,11 @@ private fun ClimbDetailPageContent(
                                     }
                                 }
                             }
+                            warning != null -> Text(
+                                stringResource(warning),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = WarningYellow,
+                            )
                         }
                     }
                 }
@@ -2472,8 +2666,20 @@ private fun BoardDetailBottomActions(
     onTurnOff: () -> Unit,
     onConnectBoard: () -> Unit,
     onSend: () -> Unit,
+    /** A board with several colours: what its lamp shows and does. */
+    quantum: QuantumDockLamp? = null,
+    /** What is lit on the wall, when this phone knows it. */
+    wallRow: WallRow? = null,
 ) {
     val climb = state.climb ?: return
+    val lamp = BoardDeliveryPolicy.lampMode(
+        decision = decision,
+        hasDirectPayload = hasDirectPayload,
+        boardConnected = state.ble.connectionState == ConnectionState.CONNECTED ||
+            state.ble.connectionState == ConnectionState.SENDING,
+        boardOwnedByOthers = boardOwnedByOthers,
+        countdownRunning = state.playback.countdownSeconds > 0,
+    )
     // This phone's route on the wall is the climb on the page: its lamp turns it off.
     val litLayer = if (climb.brand.supportsIndependentClimbLayers) {
         QuantumLayerUiPolicy.litLayerFor(state.boardLayers, climb.uuid)
@@ -2483,24 +2689,25 @@ private fun BoardDetailBottomActions(
         tonalElevation = 8.dp,
         shadowElevation = 12.dp,
     ) {
+        val shownRow = wallRow?.takeUnless { it.isEmpty }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                // The row brings its own air: its tap targets are taller than its dots.
+                .padding(start = 14.dp, end = 14.dp, top = if (shownRow == null) 10.dp else 0.dp, bottom = 10.dp),
         ) {
+            shownRow?.let { row ->
+                WallDotRow(
+                    // The plus belongs to the lamp: without one there is nothing it could add.
+                    row = if (lamp == BoardDetailLampMode.LIGHT) row else row.copy(plus = null),
+                    plusEnabled = !state.isLoading && !state.ble.isSending,
+                )
+            }
             BoardDetailActionDock(
                 loggingEnabled = !state.isLoading && !state.isQuickLogging,
                 counts = remember(state.userAscents, state.angle) { climbLogCounts(state.userAscents, state.angle) },
-                lamp = BoardDeliveryPolicy.lampMode(
-                    decision = decision,
-                    hasDirectPayload = hasDirectPayload,
-                    boardConnected = state.ble.connectionState == ConnectionState.CONNECTED ||
-                        state.ble.connectionState == ConnectionState.SENDING,
-                    boardOwnedByOthers = boardOwnedByOthers,
-                    countdownRunning = state.playback.countdownSeconds > 0,
-                ),
+                lamp = lamp,
                 lightEnabled = !state.isLoading,
                 lightInProgress = state.ble.isSending,
                 litColor = litLayer?.let { it.confirmedColor ?: it.color },
@@ -2509,6 +2716,7 @@ private fun BoardDetailBottomActions(
                 onTurnOff = onTurnOff,
                 onConnectBoard = onConnectBoard,
                 onSend = onSend,
+                quantum = quantum,
             )
         }
     }
@@ -2572,8 +2780,14 @@ private fun DockButtonContent(
     }
 }
 
+private fun bleConnectedForWall(state: ClimbDetailState): Boolean =
+    state.ble.connectionState == ConnectionState.CONNECTED || state.ble.connectionState == ConnectionState.SENDING
+
+/** A hold of a climb that is not lit, on a wall where colour means "lit": light and colourless. */
+private val UnlitWallHold = Color(0xFFE9ECF2)
+
 @Composable
-private fun BoardDetailActionDock(
+internal fun BoardDetailActionDock(
     loggingEnabled: Boolean,
     /** This climber's logged tries and tops of the climb, at the angle on screen and at every angle, in brackets
      *  on the two logging buttons. */
@@ -2589,6 +2803,7 @@ private fun BoardDetailActionDock(
     onTurnOff: () -> Unit = {},
     onConnectBoard: () -> Unit,
     onSend: () -> Unit,
+    quantum: QuantumDockLamp? = null,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -2640,7 +2855,16 @@ private fun BoardDetailActionDock(
                 )
             }
             BoardDetailLampMode.LIGHT,
-            BoardDetailLampMode.SHARED_QUEUE -> {
+            BoardDetailLampMode.SHARED_QUEUE -> if (quantum != null && lamp == BoardDetailLampMode.LIGHT) {
+                QuantumDockLampSeat(
+                    lamp = quantum,
+                    enabled = lightEnabled,
+                    inProgress = lightInProgress,
+                    onLight = onLight,
+                    onTurnOff = onTurnOff,
+                    lampModifier = Modifier.tourTarget(TourTarget.PROJECT),
+                )
+            } else {
                 val sharedQueue = lamp == BoardDetailLampMode.SHARED_QUEUE
                 // Lit by this phone: the same seat turns it off again, in the
                 // colour the route has on the wall. One tap on, one tap off.
@@ -2723,8 +2947,9 @@ private fun BoardDetailActionDock(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CompactClimbOverview(
+internal fun CompactClimbOverview(
     state: ClimbDetailState,
     onShowDetails: () -> Unit,
     onShowBetaVideos: () -> Unit,
@@ -2733,7 +2958,8 @@ private fun CompactClimbOverview(
     isSharingEnabled: Boolean,
 ) {
     val climb = state.climb ?: return
-    val setter = state.setterProfile?.displayName ?: climb.setterUsername
+    val setter = state.setterProfile?.displayName
+        ?: com.cruxcoach.android.community.setterName(climb.setterUsername, climb.createdByPubkey)
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -2783,12 +3009,12 @@ private fun CompactClimbOverview(
                         }
                     }
                 }
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    verticalAlignment = Alignment.CenterVertically,
+                // Wraps when it does not fit: at a large font the ascent count sat beyond the edge, with no hint to scroll.
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
-                    climb.difficultyAverage?.let { difficulty ->
+                    shownGrade(climb, state.angle, state.availableAngles)?.let { (difficulty, gradeAngle) ->
                         val french = GradeDisplayHelper.formatDifficulty(difficulty, GradeScale.FRENCH)
                         val vScale = GradeDisplayHelper.formatDifficulty(difficulty, GradeScale.V_SCALE)
                         Surface(
@@ -2796,7 +3022,7 @@ private fun CompactClimbOverview(
                             shape = RoundedCornerShape(8.dp),
                         ) {
                             Text(
-                                "$french / $vScale",
+                                "$french / $vScale" + gradeAngle?.let { " · $it°" }.orEmpty(),
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.ExtraBold,
@@ -2863,7 +3089,7 @@ private fun CompactClimbOverview(
                             modifier = Modifier.size(15.dp),
                         )
                         Text(
-                            // With a large font the row runs out of the card at the count: thousands are enough then.
+                            // With a large font thousands are enough, so the row wraps less often.
                             text = (climb.ascensionistCount ?: 0).let { count ->
                                 if (count >= 10_000 && androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.3f) {
                                     stringResource(R.string.board_detail_count_thousands, count / 1000)
@@ -3003,7 +3229,8 @@ private fun ClimbDetailInfoSheet(
             Text(
                 stringResource(
                     R.string.board_detail_by_setter,
-                    state.setterProfile?.displayName ?: climb.setterUsername.orEmpty(),
+                    state.setterProfile?.displayName
+                        ?: com.cruxcoach.android.community.setterName(climb.setterUsername, climb.createdByPubkey).orEmpty(),
                 ),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -3389,4 +3616,13 @@ private fun MatchIcon(crossed: Boolean, tint: Color, size: Int = 16) {
             }
         }
     }
+}
+
+/** The grade the page shows, and its angle when it is that of another one: a climb that is listed at every angle
+ *  has a grade in the list too, so its page may not leave it out. */
+internal fun shownGrade(climb: ClimbWithStats, angle: Int, angles: List<AngleOption>): Pair<Double, Int?>? {
+    climb.difficultyAverage?.let { return it to null }
+    if (!climb.isListedAtEveryAngle) return null
+    val nearest = angles.filter { it.difficultyAverage != null }.minByOrNull { abs(it.angle - angle) } ?: return null
+    return nearest.difficultyAverage!! to nearest.angle
 }

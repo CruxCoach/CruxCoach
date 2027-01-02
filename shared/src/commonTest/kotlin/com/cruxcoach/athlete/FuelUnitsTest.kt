@@ -31,6 +31,20 @@ class FuelUnitsTest {
     }
 
     @Test
+    fun glassesLoggedInTheOtherUnitStillCount() {
+        // Four glasses of 250 ml and a US cup of 237 ml are five glasses in either unit (#153: 4 stood full).
+        assertEquals(5, FuelUnits.fullGlasses(1237, 250, 10, 2450))
+        assertEquals(5, FuelUnits.fullGlasses(1237, 237, 11, 2450))
+        assertEquals(4, FuelUnits.fullGlasses(1000, 250, 10, 2450))
+        assertEquals(0, FuelUnits.fullGlasses(0, 250, 10, 2450))
+        // A little water can be taken back, so it shows; the last glass waits for the target and then fills.
+        assertEquals(1, FuelUnits.fullGlasses(100, 250, 10, 2450))
+        assertEquals(9, FuelUnits.fullGlasses(2400, 250, 10, 2450))
+        assertEquals(10, FuelUnits.fullGlasses(2450, 250, 10, 2450))
+        assertEquals(8, FuelUnits.fullGlasses(5000, 250, 8, null))
+    }
+
+    @Test
     fun recognisesDrinksInGermanAndEnglish() {
         listOf("Orangensaft", "Whole milk", "Hafermilch", "Pfefferminztee", "Rotwein", "Weißbier", "Iced tea",
             "Coca-Cola", "Protein shake", "Apfelschorle").forEach { assertTrue(FuelUnits.isDrink(null, it), it) }

@@ -30,6 +30,7 @@ import com.cruxcoach.android.data.BoardSizeCheckPoints
 import com.cruxcoach.android.ui.board.BoardSizeCheckLink
 import com.cruxcoach.android.ui.board.BoardSizeCheckRequest
 import com.cruxcoach.android.ui.board.BoardSizeCheckSheet
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.data.repository.BoardSize
 import com.cruxcoach.domain.board.BoardBrand
 import com.cruxcoach.domain.board.MoonBoardVariant
@@ -301,6 +302,7 @@ internal fun BoardSelectionDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { BoardSelectionDialogTitle(onFindViaGym) },
+        textScrolls = false,
         text = {
             Column(
                 modifier = Modifier
@@ -773,13 +775,7 @@ private fun BoardMismatchExplanation(mismatch: BoardConfigurationMismatch) {
             mismatch.activeBrand?.displayName ?: mismatch.expectedBrand.displayName,
             mismatch.expectedBrand.displayName,
         )
-        BoardMismatchKind.CONNECTED_MODEL -> if (mismatch.expectedBrand == BoardBrand.SHINYWALL) {
-            stringResource(
-                R.string.board_mismatch_shinywall_variant,
-                mismatch.climbLayoutId?.let(ShinyWallVariant::fromLayoutId)?.displayName.orEmpty(),
-                mismatch.activeLayoutId?.let(ShinyWallVariant::fromLayoutId)?.displayName.orEmpty(),
-            )
-        } else stringResource(R.string.board_mismatch_connected_model)
+        BoardMismatchKind.CONNECTED_MODEL -> stringResource(R.string.board_mismatch_connected_model)
         BoardMismatchKind.ACTIVE_LAYOUT -> stringResource(R.string.board_mismatch_active_layout)
         BoardMismatchKind.ACTIVE_SIZE -> stringResource(R.string.board_mismatch_active_size)
     }
@@ -794,9 +790,8 @@ private fun BoardMismatchExplanation(mismatch: BoardConfigurationMismatch) {
                 fontWeight = FontWeight.Bold,
             )
             Text(mismatchText, style = MaterialTheme.typography.bodySmall)
-            // A Shiny Wall variant hint or a Quantum model read over BLE is already
-            // preselected; the generic "unknown model, layout or size" line would
-            // contradict it.
+            // A Quantum model read over BLE is already preselected; the generic
+            // "unknown model, layout or size" line would contradict it.
             if (mismatch.kind != BoardMismatchKind.CONNECTED_MODEL) Text(
                 stringResource(
                     when (mismatch.prefill.source) {

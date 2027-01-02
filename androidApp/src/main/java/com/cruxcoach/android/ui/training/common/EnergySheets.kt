@@ -138,10 +138,11 @@ fun EnergySheet(
                         onSave = { y -> onUpdateProfile { p -> p.copy(birthYear = y.toInt()) } })
                 }
                 if (need.sexAssumed) {
-                    Text(stringResource(R.string.trn_sex_assumed), style = MaterialTheme.typography.bodySmall,
+                    // "Non-binary" is an answer: the mean is what it is calculated with, not a missing entry (#153).
+                    Text(stringResource(if (profile.sex == Sex.OTHER) R.string.trn_sex_mean else R.string.trn_sex_assumed), style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 12.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(Sex.FEMALE to R.string.tra_sex_female, Sex.MALE to R.string.tra_sex_male).forEach { (s, label) ->
+                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(Sex.FEMALE to R.string.tra_sex_female, Sex.MALE to R.string.tra_sex_male, Sex.OTHER to R.string.tra_sex_other).forEach { (s, label) ->
                             FilterChip(selected = profile.sex == s, leadingIcon = com.cruxcoach.android.ui.training.common.chipCheck(profile.sex == s), onClick = { onUpdateProfile { it.copy(sex = s) } },
                                 label = { Text(stringResource(label)) }, modifier = Modifier.testTag("energy_sex_${s.name.lowercase()}"))
                         }

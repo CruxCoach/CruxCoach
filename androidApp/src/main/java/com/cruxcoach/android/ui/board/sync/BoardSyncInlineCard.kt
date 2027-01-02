@@ -42,6 +42,7 @@ import androidx.core.content.FileProvider
 import com.cruxcoach.android.R
 import com.cruxcoach.android.data.BoardDatabaseImporter.ImportStep
 import com.cruxcoach.android.data.BoardSyncState
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.util.LocalShareProtocol
 import com.cruxcoach.domain.board.BoardBrand
 import com.cruxcoach.android.ui.settings.BoardPickerDialog

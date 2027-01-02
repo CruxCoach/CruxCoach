@@ -9,7 +9,6 @@ import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
 import com.vitorpamplona.quartz.nip19Bech32.Nip19Parser
 import com.vitorpamplona.quartz.nip19Bech32.entities.NPub
-import com.vitorpamplona.quartz.nip55AndroidSigner.client.NostrSignerExternal
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -40,7 +39,7 @@ class NostrSigner @Inject constructor(
 
     override fun getPublicKeyHex(): String = synchronized(signerLock) {
         val external = _signer
-        if (external is NostrSignerExternal) {
+        if (external is AmberSigner) {
             return external.pubKey
         }
         return keyPair.pubKey.toHexKey()
@@ -59,7 +58,7 @@ class NostrSigner @Inject constructor(
             return
         }
         synchronized(signerLock) {
-            _signer = NostrSignerExternal(pubkeyHex, packageName, contentResolver)
+            _signer = AmberSigner(pubkeyHex, packageName, contentResolver)
         }
         _keyVersion.update { it + 1 }
     }
@@ -70,7 +69,7 @@ class NostrSigner @Inject constructor(
      * Returns true if the current signer is available.
      */
     fun verifySignerAvailable(): Boolean = synchronized(signerLock) {
-        if (_signer is NostrSignerExternal && !AmberIntegration.isInstalled(context)) {
+        if (_signer is AmberSigner && !AmberIntegration.isInstalled(context)) {
             Log.w(TAG, "Amber uninstalled while active — falling back to local signer")
             _signer = NostrSignerInternal(keyStore.getOrCreateKeyPair())
             return false
@@ -81,36 +80,39 @@ class NostrSigner @Inject constructor(
     fun isAmberAvailable(): Boolean = AmberIntegration.isInstalled(context)
 
     // ── Amber foreground approval plumbing ──
-    // Quartz's NostrSignerExternal falls back to an Intent-based approval
+    // [AmberSigner] falls back to an Intent-based approval
     // dialog when the user hasn't granted "always approve" in Amber. That
     // dialog needs a real Activity to attach to — a ContentResolver-only
     // background call throws "No activity to launch from." The app's
     // foreground Activity wires its ActivityResultLauncher in via
     // [registerAmberForegroundLauncher] at onStart and unregisters at
-    // onStop. Quartz invokes the registered callback with the Intent to
-    // launch, and the Activity pushes the result back via
-    // [deliverAmberResponse].
+    // onStop. The registered callback gets the Intent to launch, and the
+    // Activity pushes the result back via [deliverAmberResponse].
 
     /** True only if the current signer is AMBER and a foreground launcher is wired. */
     fun hasAmberForegroundActivity(): Boolean = synchronized(signerLock) {
-        (_signer as? NostrSignerExternal)?.hasForegroundActivity() == true
+        (_signer as? AmberSigner)?.hasForegroundActivity() == true
     }
 
     fun registerAmberForegroundLauncher(launcher: (Intent) -> Unit) {
         synchronized(signerLock) {
-            (_signer as? NostrSignerExternal)?.registerForegroundLauncher(launcher)
+            (_signer as? AmberSigner)?.registerForegroundLauncher(launcher)
         }
     }
 
     fun unregisterAmberForegroundLauncher(launcher: (Intent) -> Unit) {
         synchronized(signerLock) {
-            (_signer as? NostrSignerExternal)?.unregisterForegroundLauncher(launcher)
+            (_signer as? AmberSigner)?.unregisterForegroundLauncher(launcher)
         }
     }
 
-    fun deliverAmberResponse(intent: Intent) {
+    /**
+     * What Amber brought back; an empty [intent] when its window closed without an answer or did
+     * not open. [back] tells whether the app is on screen again, with no Amber window above it.
+     */
+    fun deliverAmberResponse(intent: Intent, back: () -> Boolean) {
         synchronized(signerLock) {
-            (_signer as? NostrSignerExternal)?.newResponse(intent)
+            (_signer as? AmberSigner)?.newResponse(intent, back)
         }
     }
 

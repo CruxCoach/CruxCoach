@@ -325,6 +325,8 @@ class BoardLayerManagerTest {
         assertEquals(1, knownAssessment.sharedHoldCount)
         assertEquals(0, knownAssessment.unknownLayerCount)
 
+        // The rest encodes the 0.2.6 rule "an unknown route blocks"; skipped while the colour model has it off.
+        org.junit.Assume.assumeTrue(com.cruxcoach.android.ble.BoardLayerConflictPolicy.UNKNOWN_OTHER_ROUTE_BLOCKS)
         val unknownAssessment = BoardLayerConflictPolicy.assess(
             candidate, emptyList(), listOf(unknown), replacingSlot = null,
         )
@@ -356,6 +358,8 @@ class BoardLayerManagerTest {
 
         val retained = manager.state.value.externalLayers.single()
         assertNull(retained.holds)
+        // The rest encodes the 0.2.6 rule "an unknown route blocks"; skipped while the colour model has it off.
+        org.junit.Assume.assumeTrue(com.cruxcoach.android.ble.BoardLayerConflictPolicy.UNKNOWN_OTHER_ROUTE_BLOCKS)
         assertEquals(
             1,
             BoardLayerConflictPolicy.assess(
@@ -469,6 +473,8 @@ class BoardLayerManagerTest {
         assertEquals(listOf(BoardHold(42, 1)), local.confirmedHolds)
         assertTrue(local.controllerDetailsKnown)
         assertNull(external.holds)
+        // The rest encodes the 0.2.6 rule "an unknown route blocks"; skipped while the colour model has it off.
+        org.junit.Assume.assumeTrue(com.cruxcoach.android.ble.BoardLayerConflictPolicy.UNKNOWN_OTHER_ROUTE_BLOCKS)
         assertEquals(1, BoardLayerConflictPolicy.assess(
             candidate = listOf(BoardHold(99, 1)),
             activeLayers = manager.state.value.layers,
@@ -563,6 +569,98 @@ class BoardLayerManagerTest {
     }
 
     private fun managerColor(slot: Int): Int = BoardLayerManager.LAYER_COLORS[slot]
+
+    @Test fun `a route keeps this phone's clock, and the wall's value counts only once it falls`() {
+        val manager = BoardLayerManager(context)
+        val lit = layer(manager, 0)
+        manager.beginProjection(lit)
+        manager.confirmProjection(lit.planKey(), litUntilElapsedMs = 300_000)
+        // The list repeats the play time it was given: no countdown.
+        manager.reconcile(listOf(playerFor(lit).copy(remainingSeconds = 5)), nowElapsedMs = 1_000)
+        manager.reconcile(listOf(playerFor(lit).copy(remainingSeconds = 5)), nowElapsedMs = 11_000)
+        var own = manager.state.value.layers.single()
+        assertEquals(300_000L, own.litUntilElapsedMs)
+        assertFalse(own.wallCountsDown)
+        manager.reconcile(listOf(playerFor(lit).copy(remainingSeconds = 4)), nowElapsedMs = 21_000)
+        own = manager.state.value.layers.single()
+        assertTrue(own.wallCountsDown)
+        // Lit again: the time starts again, and so does the doubt.
+        manager.beginProjection(own.planKey())
+        manager.confirmProjection(own.planKey(), litUntilElapsedMs = 400_000)
+        own = manager.state.value.layers.single()
+        assertEquals(400_000L, own.litUntilElapsedMs)
+        assertFalse(own.wallCountsDown)
+    }
+
+    @Test fun `a route painted again gets its full time on this phone's clock`() {
+        val manager = BoardLayerManager(context)
+        val lit = layer(manager, 0)
+        manager.beginProjection(lit)
+        manager.confirmProjection(lit.planKey(), litUntilElapsedMs = 300_000)
+        // A second route lit: the first was painted again 24 s later.
+        manager.reconcile(listOf(playerFor(lit)), nowElapsedMs = 30_000) { _, _ -> 324_000 }
+        assertEquals(324_000L, manager.state.value.layers.single().litUntilElapsedMs)
+        // An older paint never moves the clock back.
+        manager.reconcile(listOf(playerFor(lit)), nowElapsedMs = 40_000) { _, _ -> 100_000 }
+        assertEquals(324_000L, manager.state.value.layers.single().litUntilElapsedMs)
+    }
+
+    @Test fun `someone else's route counts down only after its value fell`() {
+        val manager = BoardLayerManager(context)
+        val theirs = QuantumActivePlayer(
+            routeId = "cccccccc-bbbb-cccc-dddd-eeeeeeeeeeee",
+            userId = "bbbbbbbb-cccc-dddd-eeee-ffffffffffff",
+            remainingSeconds = 5,
+            color = 0x123456,
+        )
+        manager.reconcile(listOf(theirs))
+        manager.reconcile(listOf(theirs))
+        assertFalse(manager.state.value.externalLayers.single().countsDown)
+        manager.reconcile(listOf(theirs.copy(remainingSeconds = 3)))
+        assertTrue(manager.state.value.externalLayers.single().countsDown)
+        manager.reconcile(listOf(theirs.copy(remainingSeconds = 3)))
+        assertTrue(manager.state.value.externalLayers.single().countsDown)
+    }
+
+    @Test fun `back to the wall - a plan that never lit is gone`() {
+        val manager = BoardLayerManager(context)
+        val planned = layer(manager, 1)
+        manager.beginProjection(planned)
+        // A send in flight is left alone.
+        assertFalse(manager.revertToWall(1))
+        manager.failProjection(planned.planKey())
+        assertTrue(manager.revertToWall(1))
+        assertTrue(manager.state.value.layers.isEmpty())
+        assertFalse(manager.revertToWall(1))
+    }
+
+    @Test fun `back to the wall - a refused replacement leaves the lit route as it was`() {
+        val manager = BoardLayerManager(context)
+        val lit = layer(manager, 0)
+        manager.beginProjection(lit)
+        manager.confirmProjection(lit.planKey(), unlistedUntilElapsedMs = 10_000)
+        // Another climb was sent to the same place, in another colour, and the wall said no.
+        val next = lit.copy(
+            climbUuid = "00000000-0000-0000-0000-000000000099",
+            routeUuid = "10000000-0000-0000-0000-000000000099",
+            climbName = "Next",
+            color = BoardLayerManager.LAYER_COLORS[2],
+            holds = listOf(BoardHold(77, 12)),
+        )
+        manager.beginProjection(next)
+        manager.failProjection(next.planKey())
+        assertTrue(manager.revertToWall(0))
+        val back = manager.state.value.layers.single()
+        assertEquals(lit.climbUuid, back.climbUuid)
+        assertEquals(lit.routeUuid, back.routeUuid)
+        assertEquals(lit.climbName, back.climbName)
+        assertEquals(lit.color, back.color)
+        assertEquals(lit.holds, back.holds)
+        assertEquals(BoardLayerStatus.CONFIRMED, back.status)
+        assertEquals(lit.routeUuid, back.confirmedRouteUuid)
+        // Nothing of the refused plan reserves a colour any more.
+        assertFalse(BoardLayerManager.LAYER_COLORS[2] in manager.state.value.reservedLayerColors())
+    }
 
     private fun layer(manager: BoardLayerManager, slot: Int, color: Int = manager.defaultColor(slot)) =
         BoardClimbLayer(

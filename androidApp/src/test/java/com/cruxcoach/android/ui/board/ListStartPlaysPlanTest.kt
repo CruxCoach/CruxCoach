@@ -31,9 +31,15 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class ListStartPlaysPlanTest {
 
+    /** Ended before Main goes away ([endViewModels]). */
+    private val built = mutableListOf<androidx.lifecycle.ViewModel>()
+
     @Before fun setUp() = Dispatchers.setMain(UnconfinedTestDispatcher())
 
-    @After fun tearDown() = Dispatchers.resetMain()
+    @After fun tearDown() {
+        endViewModels(built)
+        Dispatchers.resetMain()
+    }
 
     /** The IO hops inside the model are real threads; poll briefly for their result. */
     private fun awaitUntil(check: () -> Boolean) {
@@ -83,7 +89,7 @@ class ListStartPlaysPlanTest {
         val playback = mockk<PlaylistPlaybackCoordinator>(relaxed = true)
         val vm = BoardListDetailViewModel(
             SavedStateHandle(mapOf("listId" to "7")), board, personal, prefs, zones, playback, mockk(relaxed = true),
-        )
+        ).also { built += it }
         awaitUntil { vm.state.value.entries.size == 2 }
         return vm to playback
     }

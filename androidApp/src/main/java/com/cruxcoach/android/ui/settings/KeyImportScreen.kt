@@ -24,7 +24,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -57,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cruxcoach.android.R
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.theme.OrangeAccent
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -79,7 +79,8 @@ fun KeyImportScreen(
     }
     state.amberTargetNpub?.let { target ->
         AccountAccessConfirmation(targetNpub = target, sameAccount = state.sameAccount, toAmber = true,
-            onDismiss = viewModel::dismissAmberImport, onConfirm = viewModel::confirmAmberImport)
+            onDismiss = viewModel::dismissAmberImport, onConfirm = viewModel::confirmAmberImport,
+            communityStays = state.communityStays)
     }
     if (amberMissing) {
         AmberNotInstalledDialog(
@@ -289,6 +290,7 @@ fun KeyImportScreen(
                     Text(stringResource(R.string.account_access_to_local))
                     Text(stringResource(R.string.import_key_access_only))
                     if (state.replacesLocalKey) Text(stringResource(R.string.account_import_replaces_local))
+                    if (state.communityStays) CommunityStaysLine()
                 }
             },
             confirmButton = {

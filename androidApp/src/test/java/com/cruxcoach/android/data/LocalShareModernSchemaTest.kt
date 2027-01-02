@@ -256,6 +256,8 @@ class LocalShareModernSchemaTest {
                         "AND media_id='offline-share' AND angle=40",
                 ),
             )
+            // An earlier version still sends the address of a preview picture.
+            assertEquals(0, countWhere(db, "climb_beta_links", "thumbnail IS NOT NULL"))
             assertEquals(
                 1,
                 countWhere(
@@ -273,13 +275,25 @@ class LocalShareModernSchemaTest {
     }
 
     /**
-     * A peer's gym directory is the sender's copy, not the published dataset. It used to
-     * replace the receiver's whole directory: a receiver that had MoonBoard, Aurora and
-     * Shiny Wall gyms kept only what the snapshot carried (3169 → 1162 on a device), and
-     * as the locations chunk still counted as current they never came back.
+     * A peer's gym directory is the sender's copy, not the published dataset, and nothing in it
+     * says how old it is. It used to replace the receiver's: gyms were lost (3169 → 1162 on a
+     * device) and walls went back to older details, and as the locations chunk still counted as
+     * current they did not return before the next published one.
      */
     @Test
-    fun existingInstall_peerGymDirectoryReplacesOnlyTheFamiliesItCarries() {
+    fun existingInstall_peerGymDirectoryOnlyAddsWhatIsMissing() {
+        fun SQLiteDatabase.wall(uuid: String, gym: String, name: String, size: Int) = execSQL(
+            "INSERT INTO kilter_board_wall(wall_uuid, gym_uuid, name, product_size_id) VALUES (?, ?, ?, ?)",
+            arrayOf<Any?>(uuid, gym, name, size),
+        )
+        SQLiteDatabase.openDatabase(srcPath.absolutePath, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+            db.execSQL(
+                "INSERT INTO kilter_board_location(gym_uuid, name, lat, lng, country_code, board_brand) " +
+                    "VALUES ('gym-kilter', 'Former name', 48.0, 11.0, 'DE', 'kilter')",
+            )
+            db.wall("wall-known", "gym-kilter", "Former wall", 7)
+            db.wall("wall-new", "gym-kilter", "Second wall", 10)
+        }
         openTarget().use { db ->
             fun gym(uuid: String, brand: String) = db.execSQL(
                 "INSERT INTO kilter_board_location(gym_uuid, name, lat, lng, country_code, board_brand) " +
@@ -289,10 +303,12 @@ class LocalShareModernSchemaTest {
             gym("gym-kilter", "kilter")
             gym("gym-tension", "tension")
             gym("gym-shiny", "shinywall")
-            gym("gym-moon-closed", "moonboard")
+            gym("gym-moon-other", "moonboard")
+            db.wall("wall-known", "gym-kilter", "Main wall", 28)
+            db.wall("wall-own", "gym-tension", "Only here", 6)
         }
 
-        // The sender's directory carries one MoonBoard gym only.
+        // The sender's directory carries one MoonBoard gym and older Kilter details.
         importer.importFromLocalDb(srcPath)
 
         openTarget().use { db ->
@@ -300,13 +316,18 @@ class LocalShareModernSchemaTest {
             assertEquals(1, countWhere(db, "kilter_board_location", "gym_uuid = 'gym-kilter'"))
             assertEquals(1, countWhere(db, "kilter_board_location", "gym_uuid = 'gym-tension'"))
             assertEquals(1, countWhere(db, "kilter_board_location", "gym_uuid = 'gym-shiny'"))
-            // The family it carries is the sender's: its list replaces this phone's.
+            // A family it carries keeps this phone's gyms, their details too, and gains the new one.
+            assertEquals(1, countWhere(db, "kilter_board_location", "gym_uuid = 'gym-moon-other'"))
+            assertEquals(1, countWhere(db, "kilter_board_location", "gym_uuid = 'gym-kilter' AND name = 'Gym'"))
             assertEquals(
                 1,
                 countWhere(db, "kilter_board_location", "gym_uuid = 'gym-1' AND board_brand = 'moonboard'"),
             )
-            assertEquals(0, countWhere(db, "kilter_board_location", "gym_uuid = 'gym-moon-closed'"))
-            assertEquals(4, countWhere(db, "kilter_board_location", "1=1"))
+            assertEquals(5, countWhere(db, "kilter_board_location", "1=1"))
+            assertEquals(1, countWhere(db, "kilter_board_wall", "wall_uuid = 'wall-known' AND name = 'Main wall' AND product_size_id = 28"))
+            assertEquals(1, countWhere(db, "kilter_board_wall", "wall_uuid = 'wall-own'"))
+            assertEquals(1, countWhere(db, "kilter_board_wall", "wall_uuid = 'wall-new' AND gym_uuid = 'gym-kilter'"))
+            assertEquals(3, countWhere(db, "kilter_board_wall", "1=1"))
         }
     }
 
@@ -452,6 +473,31 @@ class LocalShareModernSchemaTest {
      * all. The receiver must still import it (the column probe falls back to
      * NULL) rather than failing with "no such column: method".
      */
+    @Test
+    fun sourceWithoutPictureColumn_stillBringsItsBetaVideos() {
+        SQLiteDatabase.openDatabase(srcPath.absolutePath, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+            db.execSQL(
+                "CREATE TABLE slim AS SELECT board_brand,climb_uuid,url,provider,media_id," +
+                    "foreign_username,angle,created_at FROM climb_beta_links",
+            )
+            db.execSQL("DROP TABLE climb_beta_links")
+            db.execSQL("ALTER TABLE slim RENAME TO climb_beta_links")
+        }
+
+        importer.importFromLocalDb(srcPath)
+
+        openTarget().use { db ->
+            assertEquals(
+                1,
+                countWhere(
+                    db, "climb_beta_links",
+                    "climb_uuid='$moonUuid' AND media_id='offline-share' AND foreign_username='setter_beta' " +
+                        "AND angle=40 AND thumbnail IS NULL",
+                ),
+            )
+        }
+    }
+
     @Test
     fun olderSourceWithoutMethodColumn_stillImports_andStoresNull() {
         degradeSourceClimbsToPre25Shape()
@@ -652,6 +698,7 @@ class LocalShareModernSchemaTest {
                 countWhere(db, "climbs", "kilter_error IS NOT NULL"),
             )
             assertSenderPublishStateScrubbed(db, "v1")
+            assertBetaLinksWithoutPictures(snapshot, db, "v1")
             // Everything shareable is untouched.
             assertEquals(1, countWhere(db, "climbs", "uuid = '$kilterUuid'"))
             assertEquals(1, countWhere(db, "climbs", "uuid = '$communityUuid' AND created_by_pubkey = '$authorPubkey'"))
@@ -686,12 +733,14 @@ class LocalShareModernSchemaTest {
             }
             assertEquals("v2 shiny stats gone", 0, countWhere(db, "climb_stats", "climb_uuid = '$shinyUuid'"))
             assertSenderPublishStateScrubbed(db, "v2")
+            assertBetaLinksWithoutPictures(v2Snapshot, db, "v2")
         }
         v2Snapshot.delete()
 
         // The live source is untouched — scrub only ever runs on the copy.
         SQLiteDatabase.openDatabase(srcPath.absolutePath, null, SQLiteDatabase.OPEN_READONLY).use { db ->
             assertEquals(1, countWhere(db, "climbs", "uuid = '$draftUuid'"))
+            assertEquals(1, countWhere(db, "climb_beta_links", "thumbnail = 'https://example.com/thumb.jpg'"))
             assertEquals(
                 "live sender state preserved", 1,
                 countWhere(
@@ -707,6 +756,20 @@ class LocalShareModernSchemaTest {
                 ),
             )
         }
+    }
+
+    /** The link travels, the address of its preview picture does not, not even in a free page. */
+    private fun assertBetaLinksWithoutPictures(file: File, db: SQLiteDatabase, generation: String) {
+        assertEquals(
+            "$generation beta link", 1,
+            countWhere(
+                db, "climb_beta_links",
+                "climb_uuid = '$moonUuid' AND media_id = 'offline-share' AND thumbnail IS NULL",
+            ),
+        )
+        val bytes = String(file.readBytes(), Charsets.ISO_8859_1)
+        assertTrue("$generation file holds the link", "reel/offline-share" in bytes)
+        assertTrue("$generation file holds no picture address", "example.com/thumb.jpg" !in bytes)
     }
 
     private fun assertSenderPublishStateScrubbed(db: SQLiteDatabase, generation: String) {

@@ -17,6 +17,7 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.cruxcoach.android.R
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.domain.board.BoardBrand
 
 /** Shared accessible board selector. Destructive confirmations require a nonempty

@@ -39,7 +39,7 @@ class BoardSizeCheckConnectionTest {
         every { ble.boardWrites } returns writes
         coEvery { ble.sendRawFrame(any(), any()) } answers { BoardWrite(true, ++writes.value) }
         // As under the write lock: a clear for a count that has moved on writes nothing.
-        coEvery { ble.clearBoardWrite(any(), any()) } answers {
+        coEvery { ble.clearBoardWrite(any(), any(), any(), any()) } answers {
             val ifLastWrite = secondArg<Long?>()
             if (ifLastWrite != null && ifLastWrite != writes.value) BoardWrite.NONE else BoardWrite(true, ++writes.value)
         }
@@ -66,14 +66,14 @@ class BoardSizeCheckConnectionTest {
         val link = link()
         assertTrue(link.light(BoardBrand.KILTER, leds))
         assertTrue(link.clear(BoardBrand.KILTER))
-        coVerify(exactly = 1) { ble.clearBoardWrite(BoardBrand.KILTER, any()) }
+        coVerify(exactly = 1) { ble.clearBoardWrite(BoardBrand.KILTER, any(), any(), any()) }
         verify(exactly = 0) { ble.connect(any(), any()) }
     }
 
     @Test fun `nothing lit means nothing to clear`() = runTest {
         val link = link()
         assertTrue(link.clear(BoardBrand.KILTER))
-        coVerify(exactly = 0) { ble.clearBoardWrite(any(), any()) }
+        coVerify(exactly = 0) { ble.clearBoardWrite(any(), any(), any(), any()) }
     }
 
     @Test fun `after a dropped link it reconnects once, clears and disconnects again`() = runTest {
@@ -85,7 +85,7 @@ class BoardSizeCheckConnectionTest {
             state.value = ConnectionState.CONNECTED
         }
         assertTrue(link.clear(BoardBrand.KILTER))
-        coVerify(exactly = 1) { ble.clearBoardWrite(BoardBrand.KILTER, any()) }
+        coVerify(exactly = 1) { ble.clearBoardWrite(BoardBrand.KILTER, any(), any(), any()) }
         verify(exactly = 1) { ble.disconnect() }
     }
 
@@ -96,7 +96,7 @@ class BoardSizeCheckConnectionTest {
         every { ble.connect(board, 1) } answers { state.value = ConnectionState.CONNECTING }
         every { ble.disconnect() } answers { dropLink() }
         assertTrue(link.clear(BoardBrand.KILTER), "nothing is left for a later close")
-        coVerify(exactly = 0) { ble.clearBoardWrite(any(), any()) }
+        coVerify(exactly = 0) { ble.clearBoardWrite(any(), any(), any(), any()) }
         verify(exactly = 1) { ble.disconnect() }
 
         assertTrue(link.clear(BoardBrand.KILTER))
@@ -108,7 +108,7 @@ class BoardSizeCheckConnectionTest {
         link.light(BoardBrand.KILTER, leds)
         descriptor.value = otherBoard
         assertFalse(link.clear(BoardBrand.KILTER))
-        coVerify(exactly = 0) { ble.clearBoardWrite(any(), any()) }
+        coVerify(exactly = 0) { ble.clearBoardWrite(any(), any(), any(), any()) }
         verify(exactly = 0) { ble.connect(any(), any()) }
     }
 
@@ -126,7 +126,7 @@ class BoardSizeCheckConnectionTest {
         link.light(BoardBrand.KILTER, leds)
         writes.value++ // a session sends its climb
         assertTrue(link.clear(BoardBrand.KILTER), "nothing of the check is left to clear")
-        coVerify(exactly = 0) { ble.clearBoardWrite(any(), any()) }
+        coVerify(exactly = 0) { ble.clearBoardWrite(any(), any(), any(), any()) }
     }
 
     @Test fun `a board sent over before the link dropped is not reconnected to`() = runTest {
@@ -137,7 +137,7 @@ class BoardSizeCheckConnectionTest {
         dropLink()
         assertTrue(link.clear(BoardBrand.KILTER))
         verify(exactly = 0) { ble.connect(any(), any()) }
-        coVerify(exactly = 0) { ble.clearBoardWrite(any(), any()) }
+        coVerify(exactly = 0) { ble.clearBoardWrite(any(), any(), any(), any()) }
     }
 
     @Test fun `a send that failed half way is cleared`() = runTest {
@@ -146,7 +146,7 @@ class BoardSizeCheckConnectionTest {
         assertFalse(link.light(BoardBrand.KILTER, leds))
         assertTrue(link.showsCheckFrame(), "what the board shows is the check's")
         assertTrue(link.clear(BoardBrand.KILTER))
-        coVerify(exactly = 1) { ble.clearBoardWrite(BoardBrand.KILTER, any()) }
+        coVerify(exactly = 1) { ble.clearBoardWrite(BoardBrand.KILTER, any(), any(), any()) }
     }
 
     @Test fun `a send that never reached the board leaves nothing to clear`() = runTest {
@@ -154,7 +154,7 @@ class BoardSizeCheckConnectionTest {
         val link = link()
         assertFalse(link.light(BoardBrand.KILTER, leds))
         assertTrue(link.clear(BoardBrand.KILTER))
-        coVerify(exactly = 0) { ble.clearBoardWrite(any(), any()) }
+        coVerify(exactly = 0) { ble.clearBoardWrite(any(), any(), any(), any()) }
     }
 
     @Test fun `a write to another board leaves the first one to be cleared`() = runTest {
@@ -165,17 +165,17 @@ class BoardSizeCheckConnectionTest {
         link.noteWrites()
         descriptor.value = board // back on the first wall
         assertTrue(link.clear(BoardBrand.KILTER))
-        coVerify(exactly = 1) { ble.clearBoardWrite(BoardBrand.KILTER, any()) }
+        coVerify(exactly = 1) { ble.clearBoardWrite(BoardBrand.KILTER, any(), any(), any()) }
     }
 
     @Test fun `a clear that failed is not tried again by a later close`() = runTest {
-        coEvery { ble.clearBoardWrite(any(), any()) } answers { BoardWrite(false, ++writes.value) }
+        coEvery { ble.clearBoardWrite(any(), any(), any(), any()) } answers { BoardWrite(false, ++writes.value) }
         val link = link()
         link.light(BoardBrand.KILTER, leds)
         assertTrue(link.clear(BoardBrand.KILTER), "nothing is left for a later close")
         assertTrue(link.showsCheckFrame(), "the failed clear was the check's own write")
         assertTrue(link.clear(BoardBrand.KILTER))
-        coVerify(exactly = 1) { ble.clearBoardWrite(BoardBrand.KILTER, any()) }
+        coVerify(exactly = 1) { ble.clearBoardWrite(BoardBrand.KILTER, any(), any(), any()) }
     }
 
     @Test fun `the check's own clear is not someone else's frame`() = runTest {
@@ -193,10 +193,10 @@ class BoardSizeCheckConnectionTest {
         state.value = ConnectionState.CONNECTING
         val cleared = async { link.clear(BoardBrand.KILTER) }
         runCurrent()
-        coVerify(exactly = 0) { ble.clearBoardWrite(any(), any()) }
+        coVerify(exactly = 0) { ble.clearBoardWrite(any(), any(), any(), any()) }
         state.value = ConnectionState.CONNECTED
         assertTrue(cleared.await())
-        coVerify(exactly = 1) { ble.clearBoardWrite(BoardBrand.KILTER, any()) }
+        coVerify(exactly = 1) { ble.clearBoardWrite(BoardBrand.KILTER, any(), any(), any()) }
         verify(exactly = 0) { ble.disconnect() } // the user asked for that connection
     }
 
@@ -206,7 +206,7 @@ class BoardSizeCheckConnectionTest {
         descriptor.value = otherBoard // dropped, then the user connected the neighbouring wall
         link.light(BoardBrand.KILTER, leds)
         assertFalse(link.clear(BoardBrand.KILTER), "the first wall cannot be reached without dropping the second")
-        coVerify(exactly = 1) { ble.clearBoardWrite(BoardBrand.KILTER, any()) }
+        coVerify(exactly = 1) { ble.clearBoardWrite(BoardBrand.KILTER, any(), any(), any()) }
         verify(exactly = 0) { ble.connect(any(), any()) }
 
         dropLink()
@@ -216,7 +216,7 @@ class BoardSizeCheckConnectionTest {
         }
         every { ble.disconnect() } answers { dropLink() }
         assertTrue(link.clear(BoardBrand.KILTER))
-        coVerify(exactly = 2) { ble.clearBoardWrite(BoardBrand.KILTER, any()) }
+        coVerify(exactly = 2) { ble.clearBoardWrite(BoardBrand.KILTER, any(), any(), any()) }
         verify(exactly = 0) { ble.connect(otherBoard, any()) }
     }
 
@@ -242,7 +242,7 @@ class BoardSizeCheckConnectionTest {
         state.value = ConnectionState.CONNECTED
         writes.value++ // a session sends its climb before the clear gets the write lock
         assertTrue(cleared.await(), "the board is not the check's any more")
-        coVerify(exactly = 1) { ble.clearBoardWrite(BoardBrand.KILTER, 1L) }
+        coVerify(exactly = 1) { ble.clearBoardWrite(BoardBrand.KILTER, 1L, any(), any()) }
         assertEquals(2L, writes.value, "nothing was written over the session's climb")
     }
 
@@ -256,7 +256,7 @@ class BoardSizeCheckConnectionTest {
             writes.value++ // the relay sends its climb on connect
         }
         assertTrue(link.clear(BoardBrand.KILTER))
-        coVerify(exactly = 1) { ble.clearBoardWrite(BoardBrand.KILTER, 1L) }
+        coVerify(exactly = 1) { ble.clearBoardWrite(BoardBrand.KILTER, 1L, any(), any()) }
         assertEquals(2L, writes.value)
     }
 
@@ -268,7 +268,7 @@ class BoardSizeCheckConnectionTest {
         time = BoardSizeCheckConnection.GONE_LIMIT_MS + 1 // another phone may have used it meanwhile
         assertTrue(link.clear(BoardBrand.KILTER))
         verify(exactly = 0) { ble.connect(any(), any()) }
-        coVerify(exactly = 0) { ble.clearBoardWrite(any(), any()) }
+        coVerify(exactly = 0) { ble.clearBoardWrite(any(), any(), any(), any()) }
     }
 
     @Test fun `a board gone for less than the limit is reconnected to and cleared`() = runTest {
@@ -282,7 +282,7 @@ class BoardSizeCheckConnectionTest {
             state.value = ConnectionState.CONNECTED
         }
         assertTrue(link.clear(BoardBrand.KILTER))
-        coVerify(exactly = 1) { ble.clearBoardWrite(BoardBrand.KILTER, 1L) }
+        coVerify(exactly = 1) { ble.clearBoardWrite(BoardBrand.KILTER, 1L, any(), any()) }
     }
 
     @Test fun `a board back after the limit is not cleared either`() = runTest {
@@ -295,7 +295,7 @@ class BoardSizeCheckConnectionTest {
         state.value = ConnectionState.CONNECTED
         link.noteLink()
         assertTrue(link.clear(BoardBrand.KILTER))
-        coVerify(exactly = 0) { ble.clearBoardWrite(any(), any()) }
+        coVerify(exactly = 0) { ble.clearBoardWrite(any(), any(), any(), any()) }
     }
 
     @Test fun `a board back within the limit keeps its points marked`() = runTest {
@@ -309,7 +309,7 @@ class BoardSizeCheckConnectionTest {
         link.noteLink()
         time = 10_000L + BoardSizeCheckConnection.GONE_LIMIT_MS + 1 // the link stayed up since
         assertTrue(link.clear(BoardBrand.KILTER))
-        coVerify(exactly = 1) { ble.clearBoardWrite(BoardBrand.KILTER, 1L) }
+        coVerify(exactly = 1) { ble.clearBoardWrite(BoardBrand.KILTER, 1L, any(), any()) }
     }
 
     @Test fun `in the background the board is disconnected and connected again on return`() {
@@ -365,7 +365,7 @@ class BoardSizeCheckConnectionTest {
             state.value = ConnectionState.CONNECTED
         }
         assertTrue(link.clear(BoardBrand.KILTER))
-        coVerify(exactly = 0) { ble.clearBoardWrite(any(), any()) }
+        coVerify(exactly = 0) { ble.clearBoardWrite(any(), any(), any(), any()) }
         verify(exactly = 1) { ble.disconnect() }
     }
 
@@ -382,7 +382,7 @@ class BoardSizeCheckConnectionTest {
         dropLink() // the user's connect gave up
         assertTrue(cleared.await())
         verify(exactly = 1) { ble.connect(board, 1) }
-        coVerify(exactly = 1) { ble.clearBoardWrite(BoardBrand.KILTER, 1L) }
+        coVerify(exactly = 1) { ble.clearBoardWrite(BoardBrand.KILTER, 1L, any(), any()) }
     }
 
     @Test fun `back after the limit, the board waits for the user's tap`() {

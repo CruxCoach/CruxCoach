@@ -349,6 +349,19 @@ class AthleteRepository(
     fun recentFoodLog(limit: Int): List<FoodLogEntry> = fuel.getRecentFoodLog(limit.toLong()).executeAsList().map { it.toModel() }
     fun deleteFoodLog(id: String) = fuel.deleteFoodLog(id)
 
+    /** Each food logged under an id that starts with [idPrefix], once per name it was logged with: id to name. */
+    fun foodLogNames(idPrefix: String): List<Pair<String, String>> =
+        fuel.getFoodLogNames("$idPrefix%").executeAsList().mapNotNull { row -> row.food_item_id?.let { it to row.name } }
+
+    /**
+     * Gives a food and all its entries still named [from] the name [to]. Only the name is written, so an entry that is
+     * edited or deleted at the same moment stays as the athlete left it.
+     */
+    fun renameFood(id: String, from: String, to: String) = transaction {
+        fuel.renameFoodItem(newName = to, id = id, oldName = from)
+        fuel.renameFoodLogEntries(newName = to, foodItemId = id, oldName = from)
+    }
+
     fun addHydration(day: String, ml: Int) = fuel.insertHydration(newId(), day, clock(), ml.toLong())
     fun hydration(day: String): List<HydrationEntry> = fuel.getHydrationForDay(day).executeAsList().map { it.toModel() }
     fun observeHydration(day: String): Flow<List<HydrationEntry>> =

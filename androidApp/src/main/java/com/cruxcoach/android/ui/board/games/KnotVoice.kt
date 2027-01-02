@@ -33,6 +33,10 @@ class KnotVoice @Inject constructor(@ApplicationContext private val context: Con
     /** The part playing now, or its pause; null when quiet. */
     private var current: Part? = null
 
+    /** Whether a "to the wall" is being said or waits to be, or with [calls] anything at all. */
+    fun speaking(calls: Boolean): Boolean =
+        if (calls) current != null else current?.toWall == true || queue.any { it.toWall }
+
     /**
      * Plays [cue] (the beep), then [call] [afterMs] later. A call still being spoken is cut off; a "to the wall" is
      * not, the call follows it. Solo calls have no player.

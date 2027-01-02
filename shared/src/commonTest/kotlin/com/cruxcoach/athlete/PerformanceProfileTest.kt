@@ -50,7 +50,8 @@ class PerformanceProfileTest {
     fun fingerStrengthIsInPercentOfBodyWeightAndNormalisedTo20mm() {
         val hang = ExerciseSet("s1", "w", "finger.max_hang", 0, 0, durationS = 10.0, loadKg = 21.0, edgeMm = 20.0,
             bodyweightKg = 70.0, completedAt = 1L)
-        val small = hang.copy(id = "s2", edgeMm = 15.0, loadKg = 7.0)
+        // Nothing left in reserve: a set at the limit is a measurement, also when it is lower.
+        val small = hang.copy(id = "s2", edgeMm = 15.0, loadKg = 7.0, rir = 0)
         val profile = PerformanceProfiles.build(emptyList(), LogbookSummary(workingDifficulty = 22.0), listOf(
             today.minus(DatePeriod(days = 10)) to hang, today to small,
         ), emptyList(), catalog, emptyList(), today, dayOf)
@@ -77,6 +78,70 @@ class PerformanceProfileTest {
         assertEquals(100.0 * (1 + 10 / 30.0), profile.pull.single().pctBw, 1e-6)
         assertTrue(profile.pickupLeft.isEmpty())
         assertEquals(StrengthSource.ESTIMATE, profile.pickupRight.single().source)
+    }
+
+    /** The finger strength over the days, from sets (each with how many days ago it was) and stored values. */
+    private fun finger(sets: List<Pair<Int, ExerciseSet>>, stored: List<Benchmark> = emptyList()): List<StrengthPoint> =
+        PerformanceProfiles.build(emptyList(), LogbookSummary(), sets.mapIndexed { i, (daysAgo, set) ->
+            val day = today.minus(DatePeriod(days = daysAgo))
+            day to set.copy(id = "s$i", workoutId = "w$daysAgo", completedAt = noon(daysAgo) + i)
+        }, stored, catalog, emptyList(), today, dayOf).finger
+
+    private fun noon(daysAgo: Int) = (today.toEpochDays().toLong() - daysAgo) * 86_400_000L + 43_200_000L
+
+    private val hang = ExerciseSet("s", "w", "finger.max_hang", 0, 0, durationS = 10.0, loadKg = 15.0, edgeMm = 20.0, bodyweightKg = 72.0)
+
+    private fun entered(daysAgo: Int, loadKg: Double, sets: Int? = 3, source: BenchmarkSource = BenchmarkSource.MANUAL) = Benchmark("b$daysAgo",
+        "finger.max_hang", loadKg = loadKg, durationS = 10.0, edgeMm = 20.0, bodyweightKg = 72.0, source = source, measuredAt = noon(daysAgo), sets = sets)
+
+    @Test
+    fun anEasySetNeverLowersTheStrength() {
+        // Device check of 0.2.6: 3 × 10 s at +15 kg entered, then one set at the same weight with "3+" in reserve.
+        val points = finger(listOf(0 to hang.copy(rir = 3)), listOf(entered(3, 15.0)))
+        assertEquals(87.0 / 0.9 / 72.0 * 100.0, points.first().pctBw, 1e-6)
+        assertEquals(points.first().pctBw, points.last().pctBw, 1e-6)
+        assertEquals(listOf(today.minus(DatePeriod(days = 3)), today), points.map { it.day })
+        // The same without an entered value: what a training showed stands until a set at the limit says otherwise.
+        val shown = 87.0 / 72.0 * 100.0
+        fun after(set: ExerciseSet) = finger(listOf(7 to hang.copy(rir = 0), 0 to set)).last().pctBw
+        val light = hang.copy(loadKg = 5.0)
+        assertEquals(shown, after(light.copy(rir = 1)), 1e-6)
+        assertEquals(shown, after(light), 1e-6, "no answer is no limit")
+        assertEquals(77.0 / 72.0 * 100.0, after(light.copy(rir = 0)), 1e-6)
+        assertEquals(77.0 / 1.07 / 72.0 * 100.0, after(light.copy(durationS = 5.0, targetDurationS = 10.0, rir = null)), 1e-6)
+        assertTrue(after(hang.copy(loadKg = 20.0, rir = 2)) > shown, "a better set raises it")
+    }
+
+    @Test
+    fun theBestSetOfATrainingSpeaksForIt() {
+        // The last set of the day at its limit is tiredness: the first one had already shown more.
+        val day = listOf(7 to hang.copy(rir = 0), 0 to hang.copy(loadKg = 12.0, rir = 1), 0 to hang.copy(loadKg = 5.0, rir = 0))
+        assertEquals(87.0 / 72.0 * 100.0, finger(day).last().pctBw, 1e-6)
+    }
+
+    @Test
+    fun theStoredValueLeads() {
+        val stored = entered(3, 15.0)
+        // Entered lower: the athlete's word.
+        assertEquals(82.0 / 0.9 / 72.0 * 100.0, finger(emptyList(), listOf(stored, entered(0, 10.0))).last().pctBw, 1e-6)
+        // A set that proves more has raised the stored value by its cap at most; the chart does not run ahead of it.
+        val raised = entered(0, 25.0, sets = null, source = BenchmarkSource.AUTO)
+        assertEquals(97.0 / 72.0 * 100.0, finger(listOf(0 to hang.copy(loadKg = 60.0, rir = 0)), listOf(stored, raised)).last().pctBw, 1e-6)
+        // A self-estimate gives way to the first training.
+        val guess = entered(3, 30.0, sets = null, source = BenchmarkSource.ESTIMATE)
+        assertEquals(listOf(StrengthSource.ESTIMATE, StrengthSource.LOG), finger(listOf(0 to hang.copy(rir = 1)), listOf(guess)).map { it.source })
+    }
+
+    @Test
+    fun trainingOnlyTheWeakerHandDoesNotLowerThePickUp() {
+        val pickup = ExerciseSet("p", "w", "finger.one_arm_pickup", 0, 0, side = Side.RIGHT, durationS = 10.0, loadKg = 42.0,
+            bodyweightKg = 70.0, rir = 0, completedAt = 1L)
+        val profile = PerformanceProfiles.build(emptyList(), LogbookSummary(), listOf(
+            today.minus(DatePeriod(days = 2)) to pickup, today to pickup.copy(id = "q", workoutId = "x", side = Side.LEFT, loadKg = 35.0),
+        ), emptyList(), catalog, emptyList(), today, dayOf)
+        val points = PerformanceProfiles.strengthToWeight(profile).getValue("finger.one_arm_pickup")
+        assertEquals(2, points.size)
+        points.forEach { assertEquals(60.0, it.pctBw, 1e-6) }
     }
 
     @Test

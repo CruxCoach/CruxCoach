@@ -9,18 +9,24 @@ import com.cruxcoach.domain.spraywall.SprayNostrEvent
 import com.cruxcoach.domain.spraywall.SprayWallNostr
 import com.cruxcoach.domain.spraywall.SprayWallVisibility
 import io.mockk.mockk
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** A publish run when the signer declines: the rest goes out, and the declined one is not asked for again at once. */
+@OptIn(ExperimentalCoroutinesApi::class)
 class SprayWallPublishingTest {
     private lateinit var driver: SqlDriver
     private lateinit var repository: SprayWallRepository
@@ -34,6 +40,8 @@ class SprayWallPublishingTest {
     /** How many relays take an event. */
     private var relaysFor: (SprayNostrEvent) -> Int = { 1 }
     private var uploadDeclined: (String) -> Boolean = { false }
+    /** Runs while an event is being signed. */
+    private var beforeSend: suspend (SprayNostrEvent) -> Unit = {}
     /** What deleting a photo from Blossom does in a withdrawal. */
     private var photoDeletion = SprayWallWithdrawal.PhotoDeletion.DELETED
     private var clock = 1_800_000_000L
@@ -51,9 +59,10 @@ class SprayWallPublishingTest {
     fun tearDown() = driver.close()
 
     /** Also what the next start of the app makes. */
-    private fun newPublishing(onUpload: suspend () -> Unit = {}): SprayWallPublishing {
+    private fun newPublishing(onUpload: suspend () -> Unit = {}, onUploadOf: suspend (String) -> Unit = {}): SprayWallPublishing {
         val send: suspend (SprayNostrEvent) -> Int = { event ->
             asked += event.d
+            beforeSend(event)
             if (declines(event)) throw SprayEventSigningFailed(IllegalStateException("declined"))
             sent += event
             relaysFor(event)
@@ -72,6 +81,7 @@ class SprayWallPublishingTest {
             send = send,
             upload = { wallId, version ->
                 onUpload()
+                onUploadOf(wallId)
                 if (uploadDeclined(wallId)) throw SprayEventSigningFailed(IllegalStateException("upload declined"))
                 repository.setPhotoBlob(wallId, version.photoFile, SHA, "https://cdn.example.org/$SHA")
                 SHA to "https://cdn.example.org/$SHA"
@@ -489,6 +499,91 @@ class SprayWallPublishingTest {
         assertEquals(1, repository.wall(wall)!!.publishedVersion)
         assertEquals(2, repository.wall(wall)!!.current.number)
         assertTrue(repository.wall(wall)!!.publishPending)
+    }
+
+    @Test
+    fun `holds corrected while their version is being sent go out as the next version`() = runTest {
+        val wall = newPublicWall("A")
+        val corrected = listOf(EditableHold(1, 0.4f, 0.4f, 0.02f), EditableHold(-1, 0.3f, 0.3f, 0.02f))
+        var edited = false
+        beforeSend = { event ->
+            if (versionsOf(wall)(event.d) && !edited) {
+                edited = true
+                assertTrue(repository.saveHolds(wall, corrected).newVersion)
+            }
+        }
+
+        run()
+        assertEquals(1, repository.wall(wall)!!.publishedVersion)
+        assertTrue(repository.wall(wall)!!.publishPending)
+        assertTrue(headOf(wall) !in asked)
+        // The save starts the next run by itself.
+        assertIs<SprayWallPublisher.Outcome.Done>(run())
+
+        assertEquals(2, repository.wall(wall)!!.publishedVersion)
+        assertTrue(!repository.wall(wall)!!.publishPending)
+        assertEquals(listOf(1, 2), sent.filter { versionsOf(wall)(it.d) }.map { e -> e.tags.first { it.first() == "version" }[1].toInt() })
+        assertEquals(1, repository.holds(wall, 1).size)
+        assertEquals(2, repository.holds(wall, 2).size)
+    }
+
+    @Test
+    fun `holds are corrected in place again after sending their version failed`() = runTest {
+        val wall = newPublicWall("A")
+        relaysFor = { 0 }
+        assertFailsWith<IllegalStateException> { run() }
+
+        assertFalse(repository.saveHolds(wall, listOf(EditableHold(1, 0.4f, 0.4f, 0.02f))).newVersion)
+    }
+
+    @Test
+    fun `a reset started before a wall's turn waits for its holds`() = runTest {
+        val first = publishedWall("A")
+        val second = newPublicWall("B")
+        // Whichever wall comes first: the other one is reset while the photo of the first goes out.
+        repository.saveHolds(first, listOf(EditableHold(1, 0.4f, 0.4f, 0.02f)))
+        var reset: String? = null
+        publishing = newPublishing(onUploadOf = { uploading ->
+            if (reset == null) reset = listOf(first, second).first { it != uploading }.also { repository.resetWall(it, newPhoto, emptyList()) }
+        })
+        run()
+
+        val wall = repository.wall(reset!!)!!
+        assertEquals(wall.current.number - 1, wall.publishedVersion)
+        assertTrue(wall.publishPending)
+    }
+
+    @Test
+    fun `a rename that found no relay goes out when the connection is back`() = runTest {
+        val wall = publishedWall("A")
+        rename(wall, "A2")
+        relaysFor = { 0 }
+        assertIs<SprayWallPublisher.Outcome.Failed>(run())
+        assertTrue(repository.wall(wall)!!.publishPending)
+
+        val online = MutableStateFlow(false)
+        var runs = 0
+        backgroundScope.launch { onConnectionBack(online) { runs++; run() } }
+        testScheduler.advanceTimeBy(10_000)
+        assertEquals(0, runs)
+        relaysFor = { 1 }
+        online.value = true
+        testScheduler.advanceTimeBy(10_000)
+        repository.changes.first { !repository.wall(wall)!!.publishPending }
+
+        assertEquals(1, runs)
+        assertEquals("A2", repository.wall(wall)!!.name)
+    }
+
+    @Test
+    fun `deleting anyway deletes the wall although a photo stays`() = runTest {
+        val wall = publishedWall("A")
+        photoDeletion = SprayWallWithdrawal.PhotoDeletion.LEFT
+        assertEquals(SprayWithdrawal.PHOTOS_LEFT, publishing.withdrawWall({ ME }, wall, before = {}, delete = true))
+        assertNotNull(repository.wall(wall))
+
+        assertEquals(SprayWithdrawal.DONE, publishing.withdrawWall({ ME }, wall, before = {}, delete = true, leavePhotos = true))
+        assertNull(repository.wall(wall))
     }
 
     @Test

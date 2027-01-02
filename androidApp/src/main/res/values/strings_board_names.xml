@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="board_name_title">Edit board</string>
+    <string name="board_name_label">Name</string>
+    <string name="board_kind_label">Type</string>
+    <string name="board_name_edit_cd">Edit %1$s</string>
+    <string name="board_name_clear_cd">Clear name</string>
+    <string name="board_name_forget">Forget board</string>
+    <string name="board_name_remembered">Remembered boards</string>
+    <string name="board_setup_chosen">Chosen for this board</string>
+    <string name="board_setup_reported">According to the board</string>
+    <string name="board_setup_listed">In Kilter\'s gym list</string>
+    <string name="board_setup_active">Set in the app</string>
+    <string name="board_setup_switch">Switch</string>
+    <string name="board_setup_keep">Keep</string>
+    <string name="board_setup_warning">The app is set to a different board</string>
+    <string name="board_setup_connected">Connected: %1$s</string>
+    <string name="board_setup_matches">Matches your setting</string>
+    <string name="board_setup_differs">Different from your setting</string>
+    <string name="board_kind_unknown">Type unknown</string>
+    <string name="board_signal_strong">Strong signal</string>
+    <string name="board_signal_medium">Medium signal</string>
+    <string name="board_signal_weak">Weak signal</string>
+</resources>

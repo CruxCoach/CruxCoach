@@ -86,21 +86,25 @@ data class PlaylistPlaybackState(
 
     /**
      * (attempt, totalAttempts) when the current climb is part of a run of
-     * consecutive identical climbs — the limit/projecting attempt
-     * structure. Null for single occurrences.
+     * consecutive identical climbs at one angle — the limit/projecting
+     * attempt structure. Null for single occurrences.
      */
     val attemptInfo: Pair<Int, Int>?
         get() {
             val current = currentClimb ?: return null
             if (currentIndex !in queue.indices) return null
             var start = currentIndex
-            while (start > 0 && queue[start - 1].climbUuid == current.climbUuid) start--
+            while (start > 0 && queue[start - 1].isSameProblemAs(current)) start--
             var end = currentIndex
-            while (end < queue.size - 1 && queue[end + 1].climbUuid == current.climbUuid) end++
+            while (end < queue.size - 1 && queue[end + 1].isSameProblemAs(current)) end++
             val total = end - start + 1
             return if (total > 1) (currentIndex - start + 1) to total else null
         }
 }
+
+/** Another try of the same problem. At another angle it is another problem, with a grade of its own. */
+private fun QueueItem.isSameProblemAs(other: QueueItem): Boolean =
+    climbUuid == other.climbUuid && angle == other.angle
 
 /**
  * Facade over the playlist-playback machinery: [SessionQueueManager]
@@ -296,9 +300,10 @@ class PlaylistPlaybackCoordinator(
     /**
      * Drop the queued repeats of the climb just sent.
      *
-     * Repeated attempts are consecutive entries carrying the same climb, which
-     * is how the filler writes a set out. Only a participant's own view is
-     * touched when they are not the host — the queue belongs to the host.
+     * Repeated attempts are consecutive entries carrying the same climb at the
+     * same angle, which is how the filler writes a set out. Only a participant's
+     * own view is touched when they are not the host — the queue belongs to the
+     * host.
      */
     private fun skipRemainingAttemptsOfCurrentClimb() {
         val s = state.value
@@ -306,7 +311,7 @@ class PlaylistPlaybackCoordinator(
         val current = s.currentClimb ?: return
         val queue = s.queue
         var next = s.currentIndex + 1
-        while (next < queue.size && queue[next].climbUuid == current.climbUuid) next++
+        while (next < queue.size && queue[next].isSameProblemAs(current)) next++
         val repeats = next - s.currentIndex - 1
         if (repeats <= 0) return
         queueManager.removeRange(s.currentIndex + 1, next)

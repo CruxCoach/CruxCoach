@@ -1,16 +1,14 @@
 package com.cruxcoach.android.ui.settings
 
+import android.content.Context
 import android.text.format.Formatter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -23,6 +21,7 @@ import androidx.lifecycle.viewModelScope
 import com.cruxcoach.android.R
 import com.cruxcoach.android.foodvision.OffRepository
 import com.cruxcoach.android.foodvision.VisionModelStore
+import com.cruxcoach.android.ui.training.LabelBesideOrAbove
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -68,7 +67,7 @@ class FoodDataStorageViewModel @Inject constructor(
 internal fun FoodDataStorageSection(viewModel: FoodDataStorageViewModel) {
     val sizes by viewModel.sizes.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    fun size(bytes: Long) = Formatter.formatShortFileSize(context, bytes)
+    fun size(bytes: Long) = storageSize(context, bytes)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.testTag("settings_food_storage")) {
         Text(stringResource(R.string.settings_food_data_title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         StorageRow(
@@ -89,13 +88,21 @@ internal fun FoodDataStorageSection(viewModel: FoodDataStorageViewModel) {
     }
 }
 
+/** "33 MB" as one word: the number and its unit stay on one line. */
+internal fun storageSize(context: Context, bytes: Long): String =
+    Formatter.formatShortFileSize(context, bytes).replace(' ', '\u00A0')
+
 @Composable
 internal fun StorageRow(label: String, hint: String, enabled: Boolean, tag: String, onRemove: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.weight(1f)) {
-            Text(label, style = MaterialTheme.typography.bodyMedium)
-            Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+    // The button below the text at a large font: beside it "Produktdatenbank" broke at 320 dp.
+    LabelBesideOrAbove(
+        label = {
+            Column {
+                Text(label, style = MaterialTheme.typography.bodyMedium)
+                Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+    ) {
         OutlinedButton(onClick = onRemove, enabled = enabled, modifier = Modifier.testTag(tag)) {
             Text(stringResource(R.string.settings_food_remove))
         }

@@ -41,15 +41,20 @@ class SprayWallFetcher @Inject constructor(
     private val publisher: SprayWallPublisher,
 ) {
     /** A public wall at a gym, as listed on the map. */
-    data class Listing(val owner: String, val wallId: String, val name: String, val angle: Int, val gymName: String, val alreadyHere: Boolean)
+    data class Listing(
+        val owner: String, val wallId: String, val name: String, val angle: Int, val gymName: String,
+        /** On this phone, made here ([mine]) or followed. */
+        val alreadyHere: Boolean,
+        val mine: Boolean = false,
+    )
 
     suspend fun wallsAt(venueKey: String): List<Listing> {
         if (!SprayWallNostr.validVenueKey(venueKey)) return emptyList()
         val filter = filter(tags = mapOf("#L" to SprayWallNostr.NAMESPACE, "#l" to venueKey), limit = LISTING_LIMIT)
         val heads = newestPerDTag(fetch(filter)).filterIsInstance<SprayWallNostr.Parsed.WallHead>()
             .filter { it.gym?.id == venueKey }
-        val local = repository.walls().map { it.wall.id }.toSet()
-        return heads.map { Listing(it.author, it.wallId, it.name, it.angle, it.gym?.name.orEmpty(), it.wallId in local) }
+        val local = repository.walls().associate { it.wall.id to it.wall.isMine }
+        return heads.map { Listing(it.author, it.wallId, it.name, it.angle, it.gym?.name.orEmpty(), it.wallId in local, local[it.wallId] == true) }
             .sortedBy { it.name.lowercase() }
     }
 

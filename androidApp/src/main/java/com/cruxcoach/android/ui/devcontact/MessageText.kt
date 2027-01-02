@@ -1,8 +1,15 @@
 package com.cruxcoach.android.ui.devcontact
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.selection.TextSelectionColors
@@ -11,18 +18,26 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.Clipboard
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -38,6 +53,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
 import com.cruxcoach.android.R
 import com.cruxcoach.android.ui.common.openUriOrToast
 
@@ -51,6 +67,9 @@ import com.cruxcoach.android.ui.common.openUriOrToast
  * [onLinkOpened] runs when a link is opened. Text on the orange of a sent
  * bubble passes [onAccentSelectionColors], since the theme's own selection
  * colours are that orange too.
+ *
+ * A selection ends with Copy, a tap anywhere in the list ([MessageList]) or Back, and none of these does
+ * anything else then: the thread under the text stays closed, the screen stays open.
  *
  * The links are drawn and hit-tested here instead of as `LinkAnnotation`s:
  * those take the press, so a long press on a link opened it instead of
@@ -75,12 +94,33 @@ internal fun MessageText(
     val links = remember(text) { messageLinks(text) }
     val shown = remember(text, links) { underlined(text, links) }
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val focus = LocalFocusManager.current
+    val alone = remember { MessageSelection() }
+    val selection = LocalMessageSelection.current ?: alone
+    val self = remember { Any() }
+    // The container takes the focus while something in it is selected and drops the selection with it.
+    var focused by remember { mutableStateOf(false) }
+    val endSelection = {
+        selection.release(self)
+        focus.clearFocus()
+    }
+    val clipboard = LocalClipboard.current
+    val copyEnds = remember(clipboard, selection) {
+        object : Clipboard by clipboard {
+            override suspend fun setClipEntry(clipEntry: ClipEntry?) {
+                clipboard.setClipEntry(clipEntry)
+                selection.release(self)
+            }
+        }
+    }
+    BackHandler(enabled = selection.owner === self) { endSelection() }
+    DisposableEffect(selection) { onDispose { selection.release(self) } }
     val open = { link: MessageLink ->
         uriHandler.openUriOrToast(context, link.url)
         afterLink()
     }
     val actionLabels = links.map { stringResource(R.string.message_open_link, it.url) }
-    CompositionLocalProvider(LocalTextSelectionColors provides selectionColors) {
+    CompositionLocalProvider(LocalTextSelectionColors provides selectionColors, LocalClipboard provides copyEnds) {
         SelectionContainer(
             modifier
                 .semantics {
@@ -90,7 +130,19 @@ internal fun MessageText(
                         }
                     }
                 }
-                .pointerInput(links) { detectMessageTaps(linkAt = { layout?.linkAt(it, links) }, open = open) },
+                .onFocusChanged {
+                    focused = it.hasFocus
+                    if (!it.hasFocus) selection.release(self)
+                }
+                .pointerInput(links, selection) {
+                    detectMessageTaps(
+                        linkAt = { layout?.linkAt(it, links) },
+                        open = open,
+                        isSelected = { selection.owner === self },
+                        onSelect = { if (focused) selection.owner = self },
+                        endSelection = endSelection,
+                    )
+                },
         ) {
             Text(
                 text = shown,
@@ -103,6 +155,56 @@ internal fun MessageText(
                 onTextLayout = { layout = it },
             )
         }
+    }
+}
+
+/** Which message text of a screen is selected at the moment, if any. */
+internal class MessageSelection {
+    var owner by mutableStateOf<Any?>(null)
+
+    fun release(by: Any) {
+        if (owner === by) owner = null
+    }
+}
+
+private val LocalMessageSelection = compositionLocalOf<MessageSelection?> { null }
+
+/**
+ * A list with [MessageText]s in it. While one is selected, a tap anywhere in the list ends the selection
+ * and does nothing else, as elsewhere on Android; scrolling and another long press work as usual.
+ */
+@Composable
+internal fun MessageList(
+    modifier: Modifier = Modifier,
+    state: LazyListState = rememberLazyListState(),
+    contentPadding: PaddingValues = PaddingValues(0.dp),
+    reverseLayout: Boolean = false,
+    verticalArrangement: Arrangement.Vertical = if (reverseLayout) Arrangement.Bottom else Arrangement.Top,
+    content: LazyListScope.() -> Unit,
+) {
+    val selection = remember { MessageSelection() }
+    val focus = LocalFocusManager.current
+    CompositionLocalProvider(LocalMessageSelection provides selection) {
+        LazyColumn(
+            modifier = modifier.pointerInput(selection, focus) {
+                awaitEachGesture {
+                    // Before the text and the card see it.
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    if (selection.owner == null) return@awaitEachGesture
+                    val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                        waitForUpOrCancellation(PointerEventPass.Initial)
+                    } ?: return@awaitEachGesture
+                    up.consume()
+                    selection.owner = null
+                    focus.clearFocus()
+                }
+            },
+            state = state,
+            contentPadding = contentPadding,
+            reverseLayout = reverseLayout,
+            verticalArrangement = verticalArrangement,
+            content = content,
+        )
     }
 }
 
@@ -124,6 +226,9 @@ internal fun onAccentSelectionColors(textColor: Color) = TextSelectionColors(
 private suspend fun PointerInputScope.detectMessageTaps(
     linkAt: (Offset) -> MessageLink?,
     open: (MessageLink) -> Unit,
+    isSelected: () -> Boolean,
+    onSelect: () -> Unit,
+    endSelection: () -> Unit,
 ) = awaitEachGesture {
     awaitFirstDown()
     var cancelled = false
@@ -131,6 +236,11 @@ private suspend fun PointerInputScope.detectMessageTaps(
         waitForUpOrCancellation().also { cancelled = it == null }
     }
     when {
+        // A quick tap on the selected text ends the selection and nothing else.
+        up != null && isSelected() -> {
+            up.consume()
+            endSelection()
+        }
         // A quick tap: a link opens, anything else stays for the card.
         up != null -> linkAt(up.position)?.let { link ->
             up.consume()
@@ -139,10 +249,13 @@ private suspend fun PointerInputScope.detectMessageTaps(
         // Scrolled or taken elsewhere.
         cancelled -> Unit
         // A long press selects the text; letting go is no tap on the card.
-        else -> do {
-            val event = awaitPointerEvent()
-            event.changes.forEach { if (it.changedToUpIgnoreConsumed()) it.consume() }
-        } while (event.changes.any { it.pressed })
+        else -> {
+            do {
+                val event = awaitPointerEvent()
+                event.changes.forEach { if (it.changedToUpIgnoreConsumed()) it.consume() }
+            } while (event.changes.any { it.pressed })
+            onSelect()
+        }
     }
 }
 

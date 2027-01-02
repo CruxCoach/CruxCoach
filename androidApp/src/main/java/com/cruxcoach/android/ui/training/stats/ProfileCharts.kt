@@ -42,8 +42,8 @@ import kotlin.math.roundToInt
 /** One measurement placed at the grade the athlete climbed when it was taken. */
 data class PositionPoint(val difficulty: Double, val pctBw: Double, val day: LocalDate, val estimated: Boolean)
 
-/** Font label of a difficulty, upper-cased like the rest of the app shows boulder grades ("6C+"). */
-fun fontLabel(difficulty: Double): String = LogbookSummaries.fontOf(difficulty)?.uppercase() ?: "–"
+/** Font label of a difficulty, written like everywhere in the app ("6c+"). */
+fun fontLabel(difficulty: Double): String = LogbookSummaries.fontOf(difficulty) ?: "–"
 
 /**
  * Where the athlete stands among climbers of a grade: x = boulder grade,

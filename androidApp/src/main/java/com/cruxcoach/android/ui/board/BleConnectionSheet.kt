@@ -15,7 +15,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothConnected
@@ -24,7 +27,6 @@ import androidx.compose.material.icons.filled.CellTower
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.LocationOff
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.SignalCellularAlt
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -36,7 +38,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.cruxcoach.android.ble.BlePermissionHelper
@@ -47,18 +52,26 @@ import com.cruxcoach.android.ble.BoardConnectFlowPolicy
 import com.cruxcoach.android.ble.BoardConnectionCapacity
 import com.cruxcoach.android.ble.BoardControllerProfiles
 import com.cruxcoach.android.ble.NearbySession
+import com.cruxcoach.android.ble.listKey
 import com.cruxcoach.domain.board.BoardBrand
 import com.cruxcoach.android.ui.common.LocalBleShareManager
+import com.cruxcoach.android.ui.common.gradeAndAngle
+import com.cruxcoach.android.data.BoardSetup
 import com.cruxcoach.android.data.RememberedBoardController
 import com.cruxcoach.android.data.SessionRole
+import com.cruxcoach.android.data.isBoard
+import com.cruxcoach.android.data.recordOf
+import com.cruxcoach.android.data.setup
+import com.cruxcoach.android.data.toRemembered
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import com.cruxcoach.android.R
 import com.cruxcoach.android.ui.theme.*
 import com.cruxcoach.android.ui.settings.BoardPickerDialog
+import com.cruxcoach.android.ui.settings.boardSetupLabel
 import com.cruxcoach.android.ui.settings.connectedBoardConfigurationMismatch
-import com.cruxcoach.android.ui.settings.isShinyWallVariantSuggestion
 import com.cruxcoach.android.ui.settings.shinyWallVariantHint
+import com.cruxcoach.android.ui.settings.withRememberedSetup
 
 private enum class PendingScanStart {
     MANUAL,
@@ -95,19 +108,33 @@ fun BleConnectionSheet(
     /** A mismatch picker changes which catalogue is meaningful. Hosts outside
      * the browser use this to discard a now-invalid detail/editor surface. */
     onBoardMismatchExit: () -> Unit = {},
+    /** The host has work that goes away with the active board: no picker while this is true, the host asks first. */
+    holdsBoard: Boolean = false,
+    onBoardChangeHeld: () -> Unit = {},
     neutralDiscovery: Boolean = false,
+    /** The sheet always warns when the app is set to another board than the
+     * connected one. This adds "Switch", only where nothing is being edited or
+     * played. It leaves through [onBoardMismatchExit], as correcting a mismatch
+     * does. */
+    offerRememberedSetup: Boolean = false,
+    /** False for the size check: whoever opens it is about to find out what the board is. */
+    warnAboutSetup: Boolean = true,
     viewModel: BleConnectionViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val connectedRecord = state.rememberedBoards.recordOf(state.connectedBoard)
     val connectionMismatch = if (neutralDiscovery) null else connectedBoardConfigurationMismatch(
         activeBrand = state.activeBoardBrand,
         connectedBrand = state.connectedBoardBrand,
         connectedQuantumModel = state.connectedQuantumModel,
-        activeLayoutId = state.activeLayoutId,
         connectedShinyVariantHint = shinyWallVariantHint(state.connectedBoardBrand, state.connectedBoardName),
-        shinyVariantSuggestionAnswered = state.connectedBoardName in state.shinyVariantHintAnswered,
-    )
-    val rememberedBoard = if (neutralDiscovery) null else state.rememberedBoardControllers[state.activeBoardBrand]
+    )?.withRememberedSetup(state.connectedBoard?.let(state::setupOf))
+    val setupMismatch = state.setupMismatch?.takeIf {
+        warnAboutSetup && !neutralDiscovery && connectionMismatch == null && boardSetupLabel(it.setup) != null
+    }
+    val rememberedBoards = if (neutralDiscovery) emptyList() else state.rememberedBoardsOfActiveBrand
+    val rememberedBoard = rememberedBoards.firstOrNull()
+    var editedBoard by remember { mutableStateOf<RememberedBoardController?>(null) }
     var discoveryRequested by remember(state.activeBoardBrand) { mutableStateOf(false) }
     val sheetContext = LocalContext.current
     var permissionBlocked by remember { mutableStateOf(false) }
@@ -173,12 +200,14 @@ fun BleConnectionSheet(
     // opened while already connected (user then wants the Disconnect UI).
     // Brief delay so the user catches a glimpse of the "Verbunden" state.
     val initialConnectionState = remember { state.connectionState }
-    LaunchedEffect(state.connectionState, connectionMismatch) {
+    // A slow look-up must not lose the question: the sheet waits for it, but not for long.
+    val setupPending = warnAboutSetup && !neutralDiscovery && state.listLookupPending
+    LaunchedEffect(state.connectionState, connectionMismatch, setupMismatch, editedBoard, setupPending) {
         if (state.connectionState == ConnectionState.CONNECTED &&
             initialConnectionState != ConnectionState.CONNECTED &&
-            connectionMismatch == null
+            connectionMismatch == null && setupMismatch == null && editedBoard == null
         ) {
-            kotlinx.coroutines.delay(400L)
+            kotlinx.coroutines.delay(if (setupPending) 2_000L else 400L)
             onDismiss()
         }
     }
@@ -197,6 +226,7 @@ fun BleConnectionSheet(
     // unambiguously did not ask for. A failed direct reconnect is the single
     // case that earns a second start, which is why it re-keys the flag.
     val openedDisconnected = remember { state.connectionState == ConnectionState.DISCONNECTED }
+    var pickedBoard by remember { mutableStateOf<RememberedBoardController?>(null) }
     var autoStarted by remember(state.activeBoardBrand, state.directReconnectFailed) {
         mutableStateOf(false)
     }
@@ -220,7 +250,12 @@ fun BleConnectionSheet(
 
             connectFlow == BoardConnectFlow.DISCOVER || state.directReconnectFailed -> {
                 autoStarted = true
-                pendingScanStart = PendingScanStart.AUTO_CONNECT
+                pendingScanStart =
+                    if (BoardConnectFlowPolicy.mayConnectUnasked(pickedBoard != null, rememberedBoards.size)) {
+                        PendingScanStart.AUTO_CONNECT
+                    } else {
+                        PendingScanStart.MANUAL
+                    }
             }
         }
     }
@@ -237,7 +272,7 @@ fun BleConnectionSheet(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
         if (onPermissionResult(permissions)) {
-            viewModel.tryRememberedControllerFirst()
+            viewModel.tryRememberedControllerFirst(pickedBoard)
         }
     }
 
@@ -248,16 +283,18 @@ fun BleConnectionSheet(
     // to do nothing. Resetting that state is part of
     // tryRememberedControllerFirst(), so the retry works with location off on
     // Android 8-11 as intended.
-    val reconnectRememberedBoard: () -> Unit = {
+    val reconnectBoard: (RememberedBoardController?) -> Unit = { board ->
+        pickedBoard = board
         pendingScanStart = null
         discoveryRequested = false
         val needed = BlePermissionHelper.getReconnectPermissions()
         if (state.hasConnectionPermission || needed.isEmpty()) {
-            viewModel.tryRememberedControllerFirst()
+            viewModel.tryRememberedControllerFirst(board)
         } else {
             connectionPermissionLauncher.launch(needed)
         }
     }
+    val reconnectRememberedBoard: () -> Unit = { reconnectBoard(null) }
 
     // A scan requested before permission or before the legacy location toggle
     // was enabled resumes exactly once when that prerequisite becomes true.
@@ -310,7 +347,17 @@ fun BleConnectionSheet(
     val enableBluetoothPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
-        if (permissions.values.all { it }) launchEnableDialog()
+        if (onPermissionResult(permissions)) launchEnableDialog()
+    }
+    val openAppSettings: () -> Unit = {
+        runCatching {
+            sheetContext.startActivity(
+                Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.fromParts("package", sheetContext.packageName, null),
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }
     }
     val requestBluetoothEnable: () -> Unit = {
         if (BlePermissionHelper.canRequestBluetoothEnable(state.hasConnectionPermission)) {
@@ -331,16 +378,15 @@ fun BleConnectionSheet(
         connectionMismatch != null &&
         !state.connectionMismatchPromptDismissed
     ) {
-        BoardPickerDialog(
+        if (holdsBoard) LaunchedEffect(Unit) { onBoardChangeHeld() }
+        else BoardPickerDialog(
             prefill = connectionMismatch.prefill,
             mismatch = connectionMismatch,
             onSelected = {
-                if (connectionMismatch.isShinyWallVariantSuggestion) viewModel.answerShinyVariantSuggestion()
                 onDismiss()
                 onBoardMismatchExit()
             },
             onDismiss = {
-                if (connectionMismatch.isShinyWallVariantSuggestion) viewModel.answerShinyVariantSuggestion()
                 viewModel.dismissConnectionMismatchPrompt()
                 onDismiss()
                 onBoardMismatchExit()
@@ -348,13 +394,29 @@ fun BleConnectionSheet(
         )
     }
 
+    editedBoard?.let { board ->
+        BoardNameDialog(
+            board = board,
+            setup = state.setupOf(board),
+            onSave = { name, setup -> viewModel.editBoard(board, name, setup) },
+            // Forgetting the board on the link would only last until the next connect.
+            onForget = if (state.connectedBoard?.let { board.isBoard(it.boardBrand, it.serial, it.address) } == true) null else {
+                { viewModel.forgetBoard(board) }
+            },
+            onDismiss = { editedBoard = null },
+        )
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        // Half open, the scan button of a list with two boards lay under the navigation bar.
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         modifier = Modifier.testTag("ble_connection_sheet")
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -379,17 +441,40 @@ fun BleConnectionSheet(
                 state.connectionState == ConnectionState.CONNECTED ||
                 state.connectionState == ConnectionState.SENDING -> {
                     ConnectedContent(
-                        boardName = state.connectedBoardName ?: "Board",
+                        boardName = state.connectedBoardShownName ?: "Board",
                         board = state.connectedBoard,
+                        onEditName = state.connectedBoard?.takeUnless { it.isCruxRelay }?.let { board ->
+                            { editedBoard = connectedRecord ?: board.toRemembered() }
+                        },
                         isSending = state.connectionState == ConnectionState.SENDING,
                         ownClimbsLit = state.ownQuantumClimbsLit,
                         turningOff = state.turningOffBeforeDisconnect,
                         onDisconnect = { viewModel.disconnect() }
                     )
+                    if (setupMismatch != null) {
+                        state.activeSetup?.let { active ->
+                            RememberedSetupCard(
+                                here = setupMismatch.setup,
+                                source = setupMismatch.source,
+                                active = active,
+                                onSwitch = if (!offerRememberedSetup || state.setupToOffer == null) null else {
+                                    {
+                                        viewModel.useOfferedSetup()
+                                        onDismiss()
+                                        onBoardMismatchExit()
+                                    }
+                                },
+                                // A Quantum board knows its own model: nothing to insist on.
+                                onKeep = if (setupMismatch.setup.brand == BoardBrand.QUANTUM) null else viewModel::keepActiveSetup,
+                                onClose = onDismiss,
+                            )
+                        }
+                    }
                     // FEAT-044 §12: "share this board" (party mode) — only
                     // offered while actually holding a real board.
                     RelaySharingSection(
                         board = state.connectedBoard,
+                        ownName = state.connectedBoardShownName,
                     )
                 }
 
@@ -397,7 +482,7 @@ fun BleConnectionSheet(
                 // behind a permission or location prompt.
                 state.connectionState == ConnectionState.CONNECTING -> {
                     ConnectingContent(
-                        boardName = state.connectedBoardName,
+                        boardName = state.connectedBoardShownName,
                         onSearchInstead = if (state.directReconnectInFlight) {
                             {
                                 viewModel.abandonDirectReconnect()
@@ -424,9 +509,21 @@ fun BleConnectionSheet(
                     LaunchedEffect(state.hasConnectionPermission) {
                         requestBluetoothEnable()
                     }
-                    BluetoothDisabledContent(
-                        onRequestEnable = requestBluetoothEnable
-                    )
+                    if (permissionBlocked && !state.hasConnectionPermission) {
+                        // Android answers the request without showing anything, so a button that only
+                        // asks again would do nothing. After the grant this turns Bluetooth on.
+                        PermissionContent(
+                            isLegacyAndroid = false,
+                            blocked = true,
+                            onRequestPermissions = requestBluetoothEnable,
+                            onOpenAppSettings = openAppSettings,
+                            onUseRememberedBoard = null,
+                        )
+                    } else {
+                        BluetoothDisabledContent(
+                            onRequestEnable = requestBluetoothEnable
+                        )
+                    }
                 }
 
                 !state.rememberedBoardControllersLoaded -> {
@@ -442,8 +539,11 @@ fun BleConnectionSheet(
                 // versions not even that.
                 !discoveryFlowActive && rememberedBoard != null -> {
                     RememberedBoardContent(
-                        board = rememberedBoard,
-                        onReconnect = reconnectRememberedBoard,
+                        boards = rememberedBoards,
+                        onReconnect = reconnectBoard,
+                        onEdit = { editedBoard = it },
+                        setupOf = state::setupOf,
+                        matchOf = state::matchOf,
                         onSearchOtherBoards = {
                             viewModel.stopScan()
                             discoveryRequested = true
@@ -462,16 +562,7 @@ fun BleConnectionSheet(
                         onRequestPermissions = {
                             permissionLauncher.launch(BlePermissionHelper.getRequiredPermissions())
                         },
-                        onOpenAppSettings = {
-                            runCatching {
-                                sheetContext.startActivity(
-                                    Intent(
-                                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                        Uri.fromParts("package", sheetContext.packageName, null),
-                                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                )
-                            }
-                        },
+                        onOpenAppSettings = openAppSettings,
                         onUseRememberedBoard = rememberedBoard?.let {
                             reconnectRememberedBoard
                         },
@@ -491,8 +582,15 @@ fun BleConnectionSheet(
                 else -> {
                     val bleShareState by LocalBleShareManager.current.uiState.collectAsStateWithLifecycle()
                     ScanContent(
-                        isScanning = state.isScanning,
+                        isScanning = state.isScanning || pendingScanStart != null,
                         boards = state.discoveredBoards,
+                        rememberedBoards = rememberedBoards,
+                        allRememberedBoards = state.rememberedBoards,
+                        setupOf = state::setupOf,
+                        rememberedSetupOf = state::setupOf,
+                        // Before a first board is chosen there is nothing to compare with.
+                        matchOf = { if (neutralDiscovery) SetupMatch.UNKNOWN else state.matchOf(it) },
+                        rememberedMatchOf = state::matchOf,
                         nearbySessions = state.nearbySessions,
                         lastUsedBoardAddresses = state.lastUsedBoardAddresses,
                         bleShareState = bleShareState,
@@ -503,12 +601,11 @@ fun BleConnectionSheet(
                         },
                         onStopScan = { viewModel.stopScan() },
                         onConnectBoard = { viewModel.connectToBoard(it) },
-                        onReconnectRemembered = rememberedBoard?.let {
-                            {
-                                viewModel.stopScan()
-                                reconnectRememberedBoard()
-                            }
+                        onReconnectRemembered = {
+                            viewModel.stopScan()
+                            reconnectBoard(it)
                         },
+                        onEditBoard = { editedBoard = it },
                         onSessionTapped = {
                             viewModel.joinNearbySession(it)
                             onDismiss()
@@ -563,48 +660,34 @@ private fun LoadingConnectionOptionsContent() {
 }
 
 @Composable
-private fun RememberedBoardContent(
-    board: RememberedBoardController,
-    onReconnect: () -> Unit,
+internal fun RememberedBoardContent(
+    boards: List<RememberedBoardController>,
+    /** Null = the one used last. */
+    onReconnect: (RememberedBoardController?) -> Unit,
+    onEdit: (RememberedBoardController) -> Unit,
     onSearchOtherBoards: () -> Unit,
+    setupOf: (RememberedBoardController) -> BoardSetup? = { it.setup },
+    matchOf: (RememberedBoardController) -> SetupMatch = { SetupMatch.UNKNOWN },
 ) {
+    val texts = boards.associateWith { boardRowText(it, setupOf(it)) }
+    val twins = texts.values.toList().twins()
     // The card carries the board's identity, so tapping it is the gesture
     // people try first — the button below stays as the explicit affordance
     // rather than the only way in.
-    Card(
-        onClick = onReconnect,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("ble_remembered_board_card"),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
-        ),
-        shape = RoundedCornerShape(8.dp),
+    LazyColumn(
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.heightIn(max = 300.dp),
     ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Icon(
-                Icons.Default.BluetoothConnected,
-                contentDescription = null,
-                tint = OrangeAccent,
-                modifier = Modifier.size(24.dp),
+        itemsIndexed(boards, key = { _, board -> board.address }) { index, board ->
+            RememberedBoardRow(
+                board = board,
+                isLastUsed = index == 0,
+                onConnect = { onReconnect(board) },
+                onEdit = { onEdit(board) },
+                setup = setupOf(board),
+                text = texts.getValue(board).toldApart(twins, board.serial),
+                match = matchOf(board),
             )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(
-                    board.displayName,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Bold,
-                )
-                Badge(containerColor = OrangeAccent) {
-                    Text(stringResource(R.string.board_ble_last_used))
-                }
-            }
         }
     }
 
@@ -615,7 +698,7 @@ private fun RememberedBoardContent(
     )
 
     Button(
-        onClick = onReconnect,
+        onClick = { onReconnect(null) },
         modifier = Modifier
             .fillMaxWidth()
             .testTag("ble_reconnect_button"),
@@ -796,13 +879,15 @@ private fun SessionParticipantContent() {
 }
 
 @Composable
-private fun ConnectedContent(
+internal fun ConnectedContent(
     boardName: String,
     board: DiscoveredBoard?,
     isSending: Boolean,
     /** Climbs this phone has lit on a Quantum board: "Disconnect" turns them off first. */
     ownClimbsLit: Int = 0,
     turningOff: Boolean = false,
+    /** Null for another phone's relay, which is not remembered. */
+    onEditName: (() -> Unit)? = null,
     onDisconnect: () -> Unit
 ) {
     Row(
@@ -815,22 +900,21 @@ private fun ConnectedContent(
             modifier = Modifier.size(32.dp),
             tint = SuccessGreen
         )
-        Column {
+        Column(Modifier.weight(1f)) {
             Text(
                 stringResource(R.string.board_ble_connected),
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Bold,
                 color = SuccessGreen
             )
-            // The advertised display name already identifies the board for every
-            // brand (Kilter Board / MoonBoard / Tension Board / …), so show it
-            // directly. The old "brand · name" prefix used a binary
-            // MoonBoard-else-Kilter check that mislabeled every Aurora board
-            // (e.g. Tension) as "Kilter Board".
+            // See [boardRowText]: the climber's name, else layout and size, else
+            // the advertised name, which carries the brand on its own.
             Text(
                 boardName,
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
             // Two answers, never a third: physical controllers are treated as
             // exclusive; CruxRelay is multi-client by construction.
@@ -854,6 +938,7 @@ private fun ConnectedContent(
                 )
             }
         }
+        if (onEditName != null) EditBoardNameButton(boardName, onClick = onEditName)
     }
 
     if (isSending) {
@@ -921,7 +1006,7 @@ private fun ConnectingContent(
                 strokeWidth = 3.dp
             )
             Text(
-                if (boardName != null) stringResource(R.string.board_ble_connecting_to, boardName) else stringResource(R.string.board_ble_connecting),
+                if (boardName != null) stringResource(R.string.board_ble_connecting_to, isolated(boardName)) else stringResource(R.string.board_ble_connecting),
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Bold
             )
@@ -938,9 +1023,12 @@ private fun ConnectingContent(
 }
 
 @Composable
-private fun ScanContent(
+internal fun ScanContent(
     isScanning: Boolean,
     boards: List<DiscoveredBoard>,
+    /** Of the active family, last used first. */
+    rememberedBoards: List<RememberedBoardController>,
+    allRememberedBoards: List<RememberedBoardController>,
     nearbySessions: List<NearbySession>,
     lastUsedBoardAddresses: Map<BoardBrand, String>,
     bleShareState: com.cruxcoach.android.data.BleShareUiState,
@@ -949,16 +1037,22 @@ private fun ScanContent(
     onStartScan: () -> Unit,
     onStopScan: () -> Unit,
     onConnectBoard: (DiscoveredBoard) -> Unit,
-    onReconnectRemembered: (() -> Unit)?,
+    onReconnectRemembered: (RememberedBoardController) -> Unit,
+    onEditBoard: (RememberedBoardController) -> Unit,
     onSessionTapped: (NearbySession) -> Unit,
     onRequestDisconnect: () -> Unit,
-    onClimbTapped: ((uuid: String, angle: Int) -> Unit)? = null
+    onClimbTapped: ((uuid: String, angle: Int) -> Unit)? = null,
+    setupOf: (DiscoveredBoard) -> BoardSetup? = { allRememberedBoards.recordOf(it)?.setup },
+    rememberedSetupOf: (RememberedBoardController) -> BoardSetup? = { it.setup },
+    matchOf: (DiscoveredBoard) -> SetupMatch = { SetupMatch.UNKNOWN },
+    rememberedMatchOf: (RememberedBoardController) -> SetupMatch = { SetupMatch.UNKNOWN },
 ) {
     // Show on-board climb from BleShareManager (remote active climb or board occupied)
     val onBoard = bleShareState.onBoardClimb
     if (onBoard != null && onBoard.source == com.cruxcoach.android.data.OnBoardSource.REMOTE_ACTIVE) {
         NearbyActiveClimbCard(
             climbName = onBoard.name,
+            grade = onBoard.grade,
             angle = onBoard.angle,
             connectedOnly = false,
             isRequestingDisconnect = isRequestingDisconnect,
@@ -972,6 +1066,7 @@ private fun ScanContent(
     } else if (bleShareState.boardOccupiedCount > 0) {
         NearbyActiveClimbCard(
             climbName = null,
+            grade = null,
             angle = 0,
             connectedOnly = true,
             isRequestingDisconnect = isRequestingDisconnect,
@@ -997,16 +1092,36 @@ private fun ScanContent(
         NoBoardYetHint(noBoardsFound = boards.isEmpty())
     }
 
-    if (boards.isNotEmpty() || nearbySessions.isNotEmpty()) {
+    // A remembered board in range is in the list above already.
+    val outOfSight = rememberedBoards.filter { known ->
+        boards.none { !it.isCruxRelay && known.isBoard(it.boardBrand, it.serial, it.address) }
+    }
+    if (!isScanning && boards.isEmpty() && nearbySessions.isEmpty()) {
+        Text(
+            stringResource(R.string.board_ble_no_boards),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+    val textOf = { board: DiscoveredBoard -> boardRowText(board, allRememberedBoards.recordOf(board), setupOf(board)) }
+    // A relay reads like the board behind it and has its badge.
+    val twins = (boards.filterNot { it.isCruxRelay }.map(textOf) + outOfSight.map { boardRowText(it, rememberedSetupOf(it)) }).twins()
+    if (boards.isNotEmpty() || nearbySessions.isNotEmpty() || outOfSight.isNotEmpty()) {
         LazyColumn(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.heightIn(max = 300.dp)
         ) {
-            items(boards, key = { it.address }) { board ->
+            items(boards, key = { it.listKey }) { board ->
+                val known = allRememberedBoards.recordOf(board)
                 BoardItem(
                     board = board,
-                    isLastUsed = lastUsedBoardAddresses[board.boardBrand] == board.address,
+                    text = textOf(board).toldApart(if (board.isCruxRelay) emptySet() else twins, board.serial),
+                    setup = setupOf(board),
+                    match = matchOf(board),
+                    // The remembered address first: the board may answer from a new one.
+                    isLastUsed = lastUsedBoardAddresses[board.boardBrand] == (known?.address ?: board.address),
                     onClick = { onConnectBoard(board) },
+                    onEdit = known?.let { { onEditBoard(it) } },
                 )
             }
             items(nearbySessions, key = { it.deviceAddress }) { session ->
@@ -1015,28 +1130,27 @@ private fun ScanContent(
                     onClick = { onSessionTapped(session) },
                 )
             }
-        }
-    } else if (!isScanning) {
-        Text(
-            stringResource(R.string.board_ble_no_boards),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
-
-    if (onReconnectRemembered != null) {
-        OutlinedButton(
-            onClick = onReconnectRemembered,
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp),
-        ) {
-            Icon(
-                Icons.Default.BluetoothConnected,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(stringResource(R.string.board_ble_use_remembered_instead))
+            if (outOfSight.isNotEmpty()) {
+                item(key = "remembered") {
+                    Text(
+                        stringResource(R.string.board_name_remembered),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                }
+                items(outOfSight, key = { "remembered ${it.address}" }) { board ->
+                    RememberedBoardRow(
+                        board = board,
+                        setup = rememberedSetupOf(board),
+                        text = boardRowText(board, rememberedSetupOf(board)).toldApart(twins, board.serial),
+                        match = rememberedMatchOf(board),
+                        isLastUsed = board == rememberedBoards.first(),
+                        onConnect = { onReconnectRemembered(board) },
+                        onEdit = { onEditBoard(board) },
+                    )
+                }
+            }
         }
     }
 
@@ -1096,6 +1210,7 @@ internal fun NoBoardYetHint(noBoardsFound: Boolean) {
 @Composable
 private fun NearbyActiveClimbCard(
     climbName: String?,
+    grade: String?,
     angle: Int,
     connectedOnly: Boolean = false,
     isRequestingDisconnect: Boolean,
@@ -1155,7 +1270,7 @@ private fun NearbyActiveClimbCard(
                         modifier = Modifier.weight(1f, fill = false)
                     )
                     Text(
-                        "${angle}°",
+                        gradeAndAngle(grade, angle),
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1252,11 +1367,16 @@ private fun SessionHostItem(session: NearbySession, onClick: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BoardItem(
     board: DiscoveredBoard,
+    text: BoardRowText,
+    setup: BoardSetup?,
+    match: SetupMatch,
     isLastUsed: Boolean,
     onClick: () -> Unit,
+    onEdit: (() -> Unit)?,
 ) {
     Card(
         onClick = onClick,
@@ -1269,7 +1389,7 @@ private fun BoardItem(
         shape = RoundedCornerShape(12.dp)
     ) {
         Row(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.padding(start = 12.dp, top = 4.dp, bottom = 4.dp, end = if (onEdit == null) 12.dp else 0.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
@@ -1279,75 +1399,33 @@ private fun BoardItem(
                 modifier = Modifier.size(24.dp)
             )
             Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    board.displayName,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Bold
-                )
-                if (isLastUsed || board.isCruxRelay || board.serial.isNotBlank()) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        if (isLastUsed) {
-                            Badge(containerColor = OrangeAccent) {
-                                Text(stringResource(R.string.board_ble_last_used))
-                            }
-                        }
-                        if (board.isCruxRelay) {
-                            Badge(containerColor = MaterialTheme.colorScheme.primary) {
-                                Text(stringResource(R.string.board_ble_via_cruxcoach))
-                            }
-                        }
-                        if (board.serial.isNotBlank()) {
-                            // A bare MoonBoard name contains no reliable setup,
-                            // angle or venue information. Do not present the
-                            // app-selected setup as controller metadata.
-                            Text(
-                                text = "${brandLabel(board.boardBrand)} · ${board.serial}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+            Column(modifier = Modifier.weight(1f).padding(vertical = 8.dp)) {
+                BoardNameText(text.title)
+                // A bare MoonBoard name contains no reliable setup, angle or
+                // venue information. What stands here is what the climber chose
+                // on this board before or what Kilter's gym list says about its
+                // serial, not controller metadata.
+                val detail = if (board.boardBrand == BoardBrand.QUANTUM) {
+                    stringResource(R.string.board_quantum_experimental_label, board.boardBrand.displayName)
+                } else null
+                (listOfNotNull(detail, text.detailLine(board.boardBrand, setup)).joinToString(" · ").ifEmpty { null })
+                    ?.let { BoardDetailText(it) }
+                FlowRow(
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (isLastUsed) LastUsedBadge()
+                    if (board.isCruxRelay) {
+                        Badge(containerColor = MaterialTheme.colorScheme.primary) {
+                            Text(stringResource(R.string.board_ble_via_cruxcoach))
                         }
                     }
+                    SetupMatchMark(match)
                 }
             }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Icon(
-                    Icons.Default.SignalCellularAlt,
-                    contentDescription = stringResource(R.string.cd_signal_strength),
-                    modifier = Modifier.size(16.dp),
-                    tint = rssiColor(board.rssi)
-                )
-                Text(
-                    "${board.rssi} dBm",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+            Spacer(modifier = Modifier.width(8.dp))
+            SignalBars(board.rssi)
+            if (onEdit != null) EditBoardNameButton(text.title, onClick = onEdit)
         }
     }
-}
-
-@androidx.compose.runtime.Composable
-@androidx.compose.runtime.ReadOnlyComposable
-private fun rssiColor(rssi: Int) = when {
-    rssi >= -60 -> SuccessGreen
-    rssi >= -75 -> WarningYellow
-    else -> ErrorRed
-}
-
-/** Localized brand label for a discovered / connected board (FEAT-027).
- *  Kilter and MoonBoard keep their resource strings; every other family
- *  shows its proper-noun display name. */
-@Composable
-private fun brandLabel(brand: BoardBrand): String = when (brand) {
-    BoardBrand.KILTER -> stringResource(R.string.board_ble_brand_kilter)
-    BoardBrand.MOONBOARD -> stringResource(R.string.board_ble_brand_moonboard)
-    BoardBrand.QUANTUM -> stringResource(R.string.board_quantum_experimental_label, brand.displayName)
-    else -> brand.displayName
 }

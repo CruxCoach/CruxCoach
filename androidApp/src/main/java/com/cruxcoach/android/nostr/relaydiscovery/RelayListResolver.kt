@@ -190,6 +190,15 @@ class RelayListResolver @Inject constructor(
         }
         if (pubkeyHex.isNullOrBlank()) return defaultsOnly()
         val event = fetcher.fetch(pubkeyHex)
+        if (event == null) {
+            // No answer says nothing about the user's list: a timeout looks the same as an
+            // account without one. Keep the saved list until a relay answers with another.
+            val saved = cache.read()?.takeIf { it.hasUserList }
+            if (saved != null) {
+                Log.d(TAG, "event=fetch_no_result_kept_saved relayCount=${saved.relays.size}")
+                return saved.withCurrentDefaults().copy(resolvedAtEpochMs = clock()).also { cache.write(it) }
+            }
+        }
 
         val userMarkers = event?.relays.orEmpty()
         val merged = mergeAdditive(userMarkers)

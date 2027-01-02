@@ -44,6 +44,10 @@ class ClimbNavigationState @Inject constructor() {
         angle = openedAngle
     }
     var source: ClimbNavigationSource = ClimbNavigationSource.BROWSER
+    /** What the browser's list shows while it holds only climbs that fit beside the lit ones, else empty.
+     *  The climb page swipes on through them: of the list it was opened from often few fit. */
+    val climbsThatFit = MutableStateFlow<List<String>>(emptyList())
+
     /** Set by detail VM after ascent/bid insert or delete; read & reset by browser VM on refresh. */
     var statusDataChanged: Boolean = false
     /** UUIDs of climbs whose status changed (logged/deleted). Consumed together with the flag. */

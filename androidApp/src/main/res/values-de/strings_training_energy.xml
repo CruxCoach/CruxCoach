@@ -26,6 +26,7 @@
     <string name="trn_everyday_physical">Körperliche Arbeit</string>
     <string name="trn_age_assumed">Alter angenommen: %1$d. Mit deinem Geburtsjahr wird es genauer.</string>
     <string name="trn_sex_assumed">Kein Geschlecht angegeben: Mittelwert beider Formeln.</string>
+    <string name="trn_sex_mean">Gerechnet mit dem Mittelwert beider Formeln.</string>
     <string name="trn_needs_height">Für den Energiebedarf fehlt deine Größe.</string>
     <string name="trn_needs_weight">Für den Energiebedarf fehlt dein Körpergewicht.</string>
     <string name="trn_estimate_note" formatted="false">Eine Schätzung (Mifflin-St Jeor plus Alltag und Trainingszeit), oft 10–15\u00A0% daneben. Dein Gewichtstrend über einige Wochen zeigt, ob sie passt.</string>

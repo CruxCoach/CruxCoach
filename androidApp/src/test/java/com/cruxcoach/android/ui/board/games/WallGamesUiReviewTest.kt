@@ -482,7 +482,7 @@ class WallGamesUiReviewTest {
             knotRun(2) {
                 KnotRun(
                     KnotPhase.FINISHED, field = it, climbers = onParts(KnotClimber(held = 14), KnotClimber(out = true, held = 13)),
-                    call = KnotCall(28, climber = 1, limb = KnotLimb.LEFT_FOOT, colour = KnotColour.YELLOW), winner = 0,
+                    call = KnotCall(28, climber = 1, limb = KnotLimb.LEFT_FOOT, colour = KnotColour.YELLOW), winner = 0, endUndoable = true,
                 )
             },
         )
@@ -490,7 +490,7 @@ class WallGamesUiReviewTest {
 
     @Test
     fun knotSoloResult() = shoot("knot-solo-result") {
-        Screen(knotRun(1) { KnotRun(KnotPhase.FINISHED, field = it, climbers = onParts(KnotClimber(out = true, held = 23))) })
+        Screen(knotRun(1) { KnotRun(KnotPhase.FINISHED, field = it, climbers = onParts(KnotClimber(out = true, held = 23)), endUndoable = true) })
     }
 
     @Test

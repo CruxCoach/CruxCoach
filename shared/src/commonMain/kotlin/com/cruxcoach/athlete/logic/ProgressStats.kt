@@ -5,6 +5,7 @@ import com.cruxcoach.athlete.catalog.ExerciseDefinition
 import com.cruxcoach.athlete.catalog.ExerciseKind
 import com.cruxcoach.athlete.catalog.LoadDomain
 import com.cruxcoach.athlete.catalog.LoadMode
+import com.cruxcoach.athlete.model.Benchmark
 import com.cruxcoach.athlete.model.ExerciseSet
 import com.cruxcoach.athlete.model.SetType
 import com.cruxcoach.athlete.model.Side
@@ -43,11 +44,11 @@ data class ExerciseProgress(
     val sessions: List<SessionPoint>,
     /** Best display value ever. */
     val best: Double?,
-    /** Display value of the latest session. */
+    /** Where the value stands ([CurrentStrength]), as shown. An easy training does not lower it. */
     val last: Double?,
-    /** Latest display value minus the latest one at least 28 days older; null without such a session. */
+    /** [last] minus where it stood after the latest session at least 28 days older; null without such a session. */
     val change28: Double?,
-    /** Latest capacity in % body weight (loaded holds and reps only). */
+    /** [last] in % body weight (loaded holds and reps only). */
     val percentBodyweight: Double?,
 ) {
     val sessionCount: Int get() = sessions.size
@@ -113,16 +114,19 @@ object ProgressStats {
     /**
      * Sessions of one exercise from its completed sets (any order). Sets of
      * the same workout form one session; sets without a workout id fall back
-     * to their calendar day.
+     * to their calendar day. [stored]: the exercise's performance values; they
+     * lead where the value stands, the sessions stay what each training showed.
      */
     fun exerciseProgress(
         def: ExerciseDefinition,
         sets: List<ExerciseSet>,
         zone: TimeZone,
         fallbackBodyweight: Double?,
+        stored: List<Benchmark> = emptyList(),
     ): ExerciseProgress {
         val kind = BenchmarkMath.capacityKind(def)
         val done = sets.filter { it.isCompleted && it.setType != SetType.WARMUP && it.exerciseSlug == def.slug }
+        val evidence = mutableMapOf<Side?, MutableList<CurrentStrength.Evidence>>()
         val sessions = done.groupBy { it.workoutId }.mapNotNull { (workoutId, list) ->
             val first = list.minByOrNull { it.completedAt ?: 0L } ?: return@mapNotNull null
             val day = dayOf(first.completedAt ?: return@mapNotNull null, zone)
@@ -130,6 +134,11 @@ object ProgressStats {
             val implied = list.mapNotNull { set ->
                 val withBw = if (set.bodyweightKg == null) set.copy(bodyweightKg = bw) else set
                 BenchmarkMath.implied(def, withBw)?.let { set to it.value }
+            }
+            implied.groupBy { it.first.side }.forEach { (side, shown) ->
+                CurrentStrength.ofTraining(def.slug, day, shown)?.let {
+                    evidence.getOrPut(side) { mutableListOf() } += it.copy(bodyweightKg = it.bodyweightKg ?: bw)
+                }
             }
             val capacity = implied.groupBy({ it.first.side }, { it.second }).mapValues { (_, v) -> v.max() }
             SessionPoint(
@@ -147,17 +156,28 @@ object ProgressStats {
         val withValue = sessions.filter { it.bestDisplay != null }
         val latest = withValue.lastOrNull()
         val reference = latest?.let { l -> withValue.lastOrNull { it.day <= l.day.minus(DatePeriod(days = 28)) } }
-        val percent = latest?.let { l ->
-            val cap = l.bestCapacity ?: return@let null
+        stored.forEach { b ->
+            val bw = b.bodyweightKg ?: fallbackBodyweight
+            BenchmarkMath.capacity(def, b, bw)?.let { cap ->
+                evidence.getOrPut(b.side) { mutableListOf() } +=
+                    CurrentStrength.Evidence(def.slug, dayOf(b.measuredAt, zone), b.measuredAt, cap.value, CurrentStrength.said(b), bw)
+            }
+        }
+        val levels = evidence.values.map { CurrentStrength.follow(it) }
+        fun shown(l: CurrentStrength.Level) = displayValue(def, kind, l.value, l.bodyweightKg)
+        // Of two hands the stronger one, as the sessions do.
+        fun standing(until: LocalDate?) = levels.mapNotNull { side -> side.lastOrNull { until == null || it.day <= until } }.maxByOrNull(::shown)
+        val now = standing(null)
+        val percent = now?.let { l ->
             val bw = l.bodyweightKg?.takeIf { it > 0 } ?: return@let null
-            if (kind == CapacityKind.E1RM_TOTAL || kind == CapacityKind.TEN_SECOND_MAX) cap / bw * 100.0 else null
+            if (kind == CapacityKind.E1RM_TOTAL || kind == CapacityKind.TEN_SECOND_MAX) l.value / bw * 100.0 else null
         }
         return ExerciseProgress(
             kind = kind,
             sessions = sessions,
-            best = withValue.mapNotNull { it.bestDisplay }.maxOrNull(),
-            last = latest?.bestDisplay,
-            change28 = if (latest != null && reference != null) latest.bestDisplay!! - reference.bestDisplay!! else null,
+            best = (withValue.mapNotNull { it.bestDisplay } + listOfNotNull(now?.let(::shown))).maxOrNull(),
+            last = now?.let(::shown),
+            change28 = reference?.let { standing(it.day) }?.let { then -> now?.let { shown(it) - shown(then) } },
             percentBodyweight = percent,
         )
     }

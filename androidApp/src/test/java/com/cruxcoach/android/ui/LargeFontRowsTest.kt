@@ -11,6 +11,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -23,9 +28,13 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.cruxcoach.android.data.LedHoldColors
+import com.cruxcoach.android.ui.board.creator.EditorButtons
+import com.cruxcoach.android.ui.board.creator.HoldCountStatus
 import com.cruxcoach.android.ui.bodystat.ExportSelectionButtons
 import com.cruxcoach.android.ui.devcontact.DevContactSection
 import com.cruxcoach.android.ui.settings.BoardSelectionDialogTitle
@@ -35,6 +44,7 @@ import com.cruxcoach.android.ui.training.fuel.macrosText
 import com.cruxcoach.android.ui.training.today.DoneHeroCard
 import com.cruxcoach.android.ui.training.today.DurationHintCard
 import com.cruxcoach.android.ui.training.today.TodayState
+import com.cruxcoach.domain.board.HoldRole
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -164,6 +174,64 @@ class LargeFontRowsTest {
         }
         assertWholeWords("Board auswählen")
         assertWholeWords("Weiß nicht?")
+    }
+
+    @Test fun `climb editor - every hold role stays readable and can be picked`() {
+        val boards = mapOf(
+            "kilter" to listOf(HoldRole.START, HoldRole.HAND, HoldRole.FOOT, HoldRole.FINISH),
+            "moonboard" to listOf(HoldRole.ROUTE_START, HoldRole.ROUTE_HAND, HoldRole.ROUTE_FINISH),
+        )
+        var board by mutableStateOf("kilter")
+        val picked = mutableListOf<Int>()
+        show {
+            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                HoldCountStatus(
+                    holds = (1..12).associateWith { boards.getValue(board)[1] }, activeBrush = null,
+                    ledColors = LedHoldColors(), boardBrand = board, onBrushTap = { picked += it },
+                )
+            }
+        }
+        for ((brand, roles) in boards) {
+            board = brand
+            compose.waitForIdle()
+            picked.clear()
+            val labels = listOfNotNull("Start: 0", "Griff: 12", "Tritt: 0".takeIf { brand == "kilter" }, "Top: 0")
+            for (label in labels) {
+                val layout = layoutOf(compose.onNodeWithText(label, useUnmergedTree = true))
+                assertEquals("$brand, \"$label\" on one line", listOf(label), lines(layout))
+                assertNull("$brand, \"$label\" is cut off", cutOff(layout))
+                compose.onNodeWithText(label).performClick()
+            }
+            assertEquals(brand, roles, picked)
+        }
+    }
+
+    @Test fun `climb editor - Save as draft and Publish keep their words at every font size`() {
+        var scale by mutableFloatStateOf(2f)
+        show {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale)) {
+                Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                    EditorButtons(enabled = true, onSaveDraft = {}, onPublish = {})
+                }
+            }
+        }
+        for (step in listOf(2f, 1.5f, 1.3f, 1.15f, 1f)) {
+            scale = step
+            compose.waitForIdle()
+            assertWholeWords("Als Entwurf speichern")
+            assertWholeWords("Veröffentlichen")
+        }
+    }
+
+    @Test fun `climb editor - Publish keeps a gap below Save as draft at the largest font`() {
+        show {
+            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                EditorButtons(enabled = true, onSaveDraft = {}, onPublish = {})
+            }
+        }
+        val draft = compose.onNodeWithText("Als Entwurf speichern").getBoundsInRoot()
+        val publish = compose.onNodeWithText("Veröffentlichen").getBoundsInRoot()
+        assertTrue("Draft $draft, Publish $publish", publish.top - draft.bottom >= 7.5.dp)
     }
 
     @Test fun `support - the unread badge grows with its number`() {

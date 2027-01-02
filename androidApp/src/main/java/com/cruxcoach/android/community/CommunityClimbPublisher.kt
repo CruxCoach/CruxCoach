@@ -108,6 +108,8 @@ class CommunityClimbPublisher @Inject constructor(
         sizeLabel: String,
         isEdit: Boolean = false,
         autoNote: AutoNoteSpec? = null,
+        /** The size the climb was set on. Null = the active board's, which may be another board by now. */
+        productSizeId: Int? = null,
     ): Result {
         val pubkey = nostrSigner.getPublicKeyHex()
         // Monotonic per d-tag (FEAT-039 audit BUG-1): a same-second re-publish
@@ -209,7 +211,7 @@ class CommunityClimbPublisher @Inject constructor(
         var kilterOutcome: KilterClimbPublisher.Outcome? = null
 
         if (publishToKilter) {
-            val boardSize = activeBoardSize()
+            val boardSize = boardSize(productSizeId)
             // Kilter's climbConcat uses hole_id (not placement_id) — see
             // BoardClimbParser.encodeClimbConcat docstring. Pull the
             // placementId → holeId map and let the encoder resolve.
@@ -279,8 +281,8 @@ class CommunityClimbPublisher @Inject constructor(
         )
     }
 
-    private suspend fun activeBoardSize(): BoardSize? {
-        val sizeId = userPreferences.boardProductSizeId.first()
+    private suspend fun boardSize(productSizeId: Int?): BoardSize? {
+        val sizeId = productSizeId ?: userPreferences.boardProductSizeId.first()
         return runCatching { boardRepository.getProductSize(sizeId) }.getOrNull()
     }
 

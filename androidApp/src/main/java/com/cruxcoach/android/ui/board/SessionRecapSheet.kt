@@ -66,7 +66,8 @@ import com.cruxcoach.android.R
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
 import com.cruxcoach.android.ui.theme.OrangeAccent
 import com.cruxcoach.android.ui.theme.contentColorOn
-import com.cruxcoach.android.ui.theme.gradeColorForDifficulty
+import com.cruxcoach.android.ui.theme.zoneColorForDifficulty
+import com.cruxcoach.domain.board.IntensityZones
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -81,7 +82,7 @@ import java.time.format.FormatStyle
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SessionRecapSheet(recap: SessionRecap, onDismiss: () -> Unit) {
+internal fun SessionRecapSheet(recap: SessionRecap, zones: IntensityZones?, onDismiss: () -> Unit) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val layer = rememberGraphicsLayer()
 
@@ -99,7 +100,7 @@ internal fun SessionRecapSheet(recap: SessionRecap, onDismiss: () -> Unit) {
                 .padding(bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            SessionRecapImage(recap, layer)
+            SessionRecapImage(recap, zones, layer)
             ShareRecapButton(recap, layer)
         }
     }
@@ -148,7 +149,7 @@ internal fun ShareRecapButton(recap: SessionRecap, layer: GraphicsLayer, filled:
 
 /** The recap card on a solid frame, recorded into [layer] for sharing. */
 @Composable
-internal fun SessionRecapImage(recap: SessionRecap, layer: GraphicsLayer? = null) {
+internal fun SessionRecapImage(recap: SessionRecap, zones: IntensityZones?, layer: GraphicsLayer? = null) {
     val frame = MaterialTheme.colorScheme.surface
     Box(
         Modifier
@@ -166,7 +167,7 @@ internal fun SessionRecapImage(recap: SessionRecap, layer: GraphicsLayer? = null
             .background(frame)
             .padding(12.dp),
     ) {
-        SessionRecapCard(recap)
+        SessionRecapCard(recap, zones)
     }
 }
 
@@ -192,7 +193,7 @@ private suspend fun shareRecap(context: Context, layer: GraphicsLayer, recap: Se
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun SessionRecapCard(recap: SessionRecap) {
+internal fun SessionRecapCard(recap: SessionRecap, zones: IntensityZones?) {
     val colors = boardSeriesColors(recap.loggedBoards + recap.boards)
     val card = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
         .compositeOver(MaterialTheme.colorScheme.surface)
@@ -249,12 +250,12 @@ internal fun SessionRecapCard(recap: SessionRecap) {
                 { tile -> RecapTile("${recap.problems}", problems, null, tile) },
             ),
         )
-        if (recap.topClimbs.isNotEmpty()) TopClimbs(recap.topClimbs, colors.takeIf { recap.boards.size > 1 })
-        if (recap.grades.isNotEmpty()) GradeStrip(recap.grades)
+        if (recap.topClimbs.isNotEmpty()) TopClimbs(recap.topClimbs, colors.takeIf { recap.boards.size > 1 }, zones)
+        if (recap.grades.isNotEmpty()) GradeStrip(recap.grades, zones)
         if (recap.milestones.isNotEmpty()) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 recap.milestones.forEach { milestone ->
-                    MilestoneBadge(milestone, colors.takeIf { recap.boards.size > 1 }, showDate = false)
+                    MilestoneBadge(milestone, colors.takeIf { recap.boards.size > 1 }, zones, showDate = false)
                 }
             }
         }
@@ -288,7 +289,7 @@ private fun RecapTile(value: String, label: String, tint: androidx.compose.ui.gr
 
 /** The hardest problems of the session: grade, name, board and angle, a flash marked. */
 @Composable
-private fun TopClimbs(climbs: List<RecapClimb>, boardColors: Map<String, androidx.compose.ui.graphics.Color>?) {
+private fun TopClimbs(climbs: List<RecapClimb>, boardColors: Map<String, androidx.compose.ui.graphics.Color>?, zones: IntensityZones?) {
     val flashLabel = stringResource(R.string.board_logbook_flash)
     // Large font: the flash joins the board line, so the name keeps the row's width.
     val large = androidx.compose.ui.platform.LocalDensity.current.fontScale >= LARGE_FONT_SCALE
@@ -312,11 +313,11 @@ private fun TopClimbs(climbs: List<RecapClimb>, boardColors: Map<String, android
                 Box(
                     Modifier
                         .widthIn(min = 48.dp)
-                        .background(gradeColorForDifficulty(climb.difficulty), RoundedCornerShape(8.dp))
+                        .background(zoneColorForDifficulty(climb.difficulty, zones), RoundedCornerShape(8.dp))
                         .padding(vertical = 4.dp, horizontal = 4.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(climb.grade, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = contentColorOn(gradeColorForDifficulty(climb.difficulty)), maxLines = 1)
+                    Text(climb.grade, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = contentColorOn(zoneColorForDifficulty(climb.difficulty, zones)), maxLines = 1)
                 }
                 Column(Modifier.weight(1f)) {
                     Text(
@@ -367,7 +368,7 @@ private fun TopClimbs(climbs: List<RecapClimb>, boardColors: Map<String, android
  * or as rows, easiest at the bottom, when the grades do not fit side by side.
  */
 @Composable
-private fun GradeStrip(grades: List<RecapGrade>) {
+private fun GradeStrip(grades: List<RecapGrade>, zones: IntensityZones?) {
     val most = grades.maxOf { it.sends }.coerceAtLeast(1)
     val description = grades.joinToString(", ") { "${it.grade}: ${it.sends}" }
     val gradeStyle = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
@@ -377,7 +378,7 @@ private fun GradeStrip(grades: List<RecapGrade>) {
         // Up to 32 dp per grade, narrower when a long session spans many grades.
         val column = minOf(32.dp, (maxWidth - gap * (grades.size - 1)) / grades.size)
         if (gradeWidth > column) {
-            GradeBars(grades.asReversed(), most, gradeWidth + 8.dp, gradeStyle)
+            GradeBars(grades.asReversed(), zones, most, gradeWidth + 8.dp, gradeStyle)
             return@BoxWithConstraints
         }
         Row(
@@ -398,7 +399,7 @@ private fun GradeStrip(grades: List<RecapGrade>) {
                             .width(minOf(18.dp, column))
                             .height((6 + 42f * grade.sends / most).dp)
                             .background(
-                                gradeColorForDifficulty(grade.difficultyInt.toDouble()),
+                                zoneColorForDifficulty(grade.difficultyInt.toDouble(), zones),
                                 RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp),
                             ),
                     )
@@ -416,7 +417,7 @@ private fun GradeStrip(grades: List<RecapGrade>) {
 
 /** [grades] as horizontal bars: the grade, its bar and its sends. */
 @Composable
-private fun GradeBars(grades: List<RecapGrade>, most: Int, gradeWidth: Dp, gradeStyle: TextStyle) {
+private fun GradeBars(grades: List<RecapGrade>, zones: IntensityZones?, most: Int, gradeWidth: Dp, gradeStyle: TextStyle) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         grades.forEach { grade ->
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -426,7 +427,7 @@ private fun GradeBars(grades: List<RecapGrade>, most: Int, gradeWidth: Dp, grade
                         .weight(grade.sends.toFloat() / most)
                         .height(12.dp)
                         .background(
-                            gradeColorForDifficulty(grade.difficultyInt.toDouble()),
+                            zoneColorForDifficulty(grade.difficultyInt.toDouble(), zones),
                             RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp),
                         ),
                 )

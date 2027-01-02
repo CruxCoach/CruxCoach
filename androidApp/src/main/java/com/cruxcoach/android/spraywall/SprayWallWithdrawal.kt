@@ -36,6 +36,9 @@ class SprayEventSigningFailed(cause: Throwable) : Exception(cause.message, cause
  * tombstone, until a later try finishes; it goes again when no relay took
  * anything. Never throws, also not when the signer fails.
  *
+ * A photo server that is gone for good would keep the wall public for ever: once a try ended with
+ * [SprayWithdrawal.PHOTOS_LEFT], the climber may go ahead without the photos (`leavePhotos`).
+ *
  * Signing, relays and Blossom come in as functions ([SprayWallPublisher]
  * wires them), which keeps this testable on the JVM.
  */
@@ -51,7 +54,8 @@ class SprayWallWithdrawal(
 ) {
     enum class PhotoDeletion { DELETED, LEFT, NOT_AUTHORISED }
 
-    suspend fun run(me: String?, wallId: String): SprayWithdrawal {
+    /** [leavePhotos]: the photos are asked to go once more, but one that stays on its server no longer holds this up. */
+    suspend fun run(me: String?, wallId: String, leavePhotos: Boolean = false): SprayWithdrawal {
         val wall = repository.wall(wallId) ?: return SprayWithdrawal.DONE
         val published = wall.publishedVersion
         if (!wall.isMine || (published == null && uploads(wallId).isEmpty())) {
@@ -66,7 +70,7 @@ class SprayWallWithdrawal(
         repository.markWithdrawStarted(wallId)
         val taken = Taken()
         val outcome = try {
-            withdraw(me, wallId, taken)
+            withdraw(me, wallId, taken, leavePhotos)
         } catch (e: CancellationException) {
             throw e
         } catch (e: SprayEventSigningFailed) {
@@ -128,7 +132,7 @@ class SprayWallWithdrawal(
         }
     }
 
-    private suspend fun withdraw(me: String, wallId: String, taken: Taken): SprayWithdrawal {
+    private suspend fun withdraw(me: String, wallId: String, taken: Taken, leavePhotos: Boolean): SprayWithdrawal {
         val versions = repository.versions(wallId)
         val address = SprayWallNostr.wallAddress(me, wallId)
         val dTags = buildList {
@@ -150,10 +154,12 @@ class SprayWallWithdrawal(
             when (deletePhoto(sha, servers)) {
                 PhotoDeletion.DELETED -> forgetDeleted(sha, servers)
                 PhotoDeletion.LEFT -> photosLeft = true
-                PhotoDeletion.NOT_AUTHORISED -> throw SprayEventSigningFailed(IllegalStateException("Blossom delete authorisation"))
+                // Declined when the photos may stay: asking again for the next one would not help.
+                PhotoDeletion.NOT_AUTHORISED ->
+                    if (leavePhotos) break else throw SprayEventSigningFailed(IllegalStateException("Blossom delete authorisation"))
             }
         }
-        return if (photosLeft) SprayWithdrawal.PHOTOS_LEFT else SprayWithdrawal.DONE
+        return if (photosLeft && !leavePhotos) SprayWithdrawal.PHOTOS_LEFT else SprayWithdrawal.DONE
     }
 
     /**

@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -28,14 +27,16 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import android.util.Log
 import com.cruxcoach.android.R
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.devcontact.MessageText
 import com.cruxcoach.android.ui.theme.OrangeAccent
 import kotlinx.coroutines.launch
 
 /**
- * @param onSend Suspend function that sends the crash report. Returns true on success.
+ * @param onSend Suspend function that hands the crash report over for sending. Returns true once it is queued.
  * @param onDismiss Called when user dismisses without sending (deletes report).
- * @param onSendResult Called after send attempt with success/failure.
+ * @param onSendResult Called after the send attempt instead of [onDismiss]: the caller closes the dialog, and
+ *  after a failure the report stays for the next launch.
  * @param onRememberChoice Called when "Nicht mehr fragen" is checked. Boolean = user chose to send (true) or not (false).
  */
 @Composable
@@ -105,7 +106,6 @@ internal fun CrashReportDialog(
                         }
                         isSending = false
                         onSendResult(success)
-                        onDismiss()
                     }
                 },
                 enabled = !isSending
@@ -139,6 +139,7 @@ private fun CrashReportViewerDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.crash_viewer_title)) },
+        textScrolls = false,
         text = {
             MessageText(
                 text = reportText,

@@ -6,6 +6,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -51,8 +52,12 @@ class SprayConfirmDialogTest {
                 )
             }
         }
+        val title = RuntimeEnvironment.getApplication().getString(R.string.spray_publish_confirm_title)
         val noPeople = RuntimeEnvironment.getApplication().getString(R.string.spray_publish_no_people)
-        val body = compose.onNode(hasScrollAction() and hasText(noPeople, substring = true))
+        val body = compose.onNode(
+            // Title and text scroll as one, in the shared dialog, which draws the line where more follows.
+            hasScrollAction() and hasAnyDescendant(hasText(noPeople, substring = true)) and hasAnyDescendant(hasText(title)),
+        )
         val initialRange = body.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
         compose.runOnIdle { assertTrue("The text is longer than this window", initialRange.maxValue() > 0f) }
         body.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 10_000f) }

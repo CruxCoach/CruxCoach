@@ -1,8 +1,11 @@
 package com.cruxcoach.android.ui.board.creator
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,7 +28,6 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Whatshot
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Whatshot
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -72,6 +74,7 @@ import com.cruxcoach.android.ui.board.BleConnectionViewModel
 import com.cruxcoach.android.ui.board.KilterBoardVisualization
 import com.cruxcoach.android.ui.board.MoonBoardVisualization
 import com.cruxcoach.android.ui.board.rememberMoonBoardAsset
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.settings.BoardPickerDialog
 import com.cruxcoach.android.ui.settings.BoardSendIdentity
 import com.cruxcoach.android.ui.settings.resolveBoardConfigurationMismatch
@@ -147,9 +150,12 @@ fun ClimbEditorScreen(
         BleConnectionSheet(
             onDismiss = { showBleSheet = false },
             onBoardMismatchExit = onNavigateToBoardBrowser,
+            holdsBoard = state.holdsBoard,
+            onBoardChangeHeld = viewModel::askToChangeBoard,
         )
     }
-    if (editorMismatch != null && !mismatchDismissed && !showMismatchPicker) {
+    // While the sheet is open it asks itself.
+    if (editorMismatch != null && !mismatchDismissed && !showMismatchPicker && !showBleSheet) {
         AlertDialog(
             onDismissRequest = { mismatchDismissed = true },
             title = { Text(stringResource(R.string.board_mismatch_title)) },
@@ -176,7 +182,8 @@ fun ClimbEditorScreen(
     }
     if (showMismatchPicker) {
         editorMismatch?.let { mismatch ->
-            BoardPickerDialog(
+            if (state.holdsBoard) LaunchedEffect(Unit) { viewModel.askToChangeBoard() }
+            else BoardPickerDialog(
                 onDismiss = {
                     showMismatchPicker = false
                     onNavigateToBoardBrowser()
@@ -285,12 +292,15 @@ fun ClimbEditorScreen(
         }
     }
 
+    BackHandler(enabled = state.asksBeforeLeaving, onBack = viewModel::askToLeave)
+    LaunchedEffect(state.leave) { if (state.leave) onBack() }
+
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.climb_creator_title)) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = { if (state.asksBeforeLeaving) viewModel.askToLeave() else onBack() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.action_back))
                     }
                 },
@@ -515,34 +525,27 @@ fun ClimbEditorScreen(
                 )
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (!state.isEditingExisting) {
-                    OutlinedButton(
-                        // Save-as-draft stays in the editor: the user can keep
-                        // tweaking and the now-loaded draft gets re-saved in
-                        // place via loadedDraftUuid. Same validation gate as
-                        // Publish so the user gets one consistent reason the
-                        // buttons are disabled — the ValidationStatus list
-                        // above already shows what's still missing. Hidden
-                        // when editing an already-published climb (a
-                        // published climb is not a draft).
-                        onClick = {
-                            viewModel.saveAsDraft { _ ->
-                                coroutineScope.launch {
-                                    snackbarHostState.showSnackbar(draftSavedMessage)
-                                }
-                            }
-                        },
-                        enabled = !state.isPublishing && state.validationIssues.isEmpty(),
-                        modifier = Modifier.weight(1f),
-                    ) { Text(stringResource(R.string.climb_creator_save_draft)) }
+            // Save-as-draft stays in the editor: the user can keep
+            // tweaking and the now-loaded draft gets re-saved in
+            // place via loadedDraftUuid. Same validation gate as
+            // Publish so the user gets one consistent reason the
+            // buttons are disabled — the ValidationStatus list
+            // above already shows what's still missing. Hidden
+            // when editing an already-published climb (a
+            // published climb is not a draft); an own draft
+            // opened with "Edit climb" has it.
+            val saveDraft: () -> Unit = {
+                viewModel.saveAsDraft { _ ->
+                    coroutineScope.launch {
+                        snackbarHostState.showSnackbar(draftSavedMessage)
+                    }
                 }
-                Button(
-                    onClick = { viewModel.publish(sizeLabel = "12x12", autoNoteTemplate = autoNoteTemplate) },
-                    enabled = !state.isPublishing && state.validationIssues.isEmpty(),
-                    modifier = Modifier.weight(1f),
-                ) { Text(stringResource(R.string.climb_creator_publish)) }
             }
+            EditorButtons(
+                enabled = !state.isPublishing && !state.isSavingDraft && state.validationIssues.isEmpty(),
+                onSaveDraft = saveDraft.takeUnless { state.isEditingExisting },
+                onPublish = { viewModel.publish(sizeLabel = "12x12", autoNoteTemplate = autoNoteTemplate) },
+            )
         }
     }
 
@@ -572,14 +575,13 @@ fun ClimbEditorScreen(
                             Text(stringResource(R.string.climb_creator_dup_update_existing))
                         }
                     },
+                    // No row of their own: the dialog wraps the buttons one by one, so none breaks at a large font.
                     dismissButton = {
-                        Row {
-                            TextButton(onClick = viewModel::cancelPublishOnDuplicate) {
-                                Text(stringResource(R.string.climb_creator_dup_continue))
-                            }
-                            TextButton(onClick = { viewModel.confirmPublishWithDuplicate("12x12", autoNoteTemplate) }) {
-                                Text(stringResource(R.string.climb_creator_dup_publish_new))
-                            }
+                        TextButton(onClick = viewModel::cancelPublishOnDuplicate) {
+                            Text(stringResource(R.string.climb_creator_dup_continue))
+                        }
+                        TextButton(onClick = { viewModel.confirmPublishWithDuplicate("12x12", autoNoteTemplate) }) {
+                            Text(stringResource(R.string.climb_creator_dup_publish_new))
                         }
                     },
                 )
@@ -628,6 +630,27 @@ fun ClimbEditorScreen(
         }
     }
 
+    state.question?.let { question ->
+        UnsavedChangesDialog(
+            question = question,
+            savesDraft = !state.isEditingExisting,
+            issues = state.validationIssues,
+            busy = state.isSavingDraft || state.isPublishing,
+            onSave = viewModel::saveAndGoOn,
+            onDiscard = viewModel::discardAndGoOn,
+            onKeep = {
+                if (question == EditorQuestion.ChangeBoard) {
+                    // The board stays as it is; asked again at the next connection.
+                    bleConnViewModel.dismissConnectionMismatchPrompt()
+                    showBleSheet = false
+                    showMismatchPicker = false
+                    mismatchDismissed = true
+                }
+                viewModel.cancelQuestion()
+            },
+        )
+    }
+
     if (state.draftsSheetOpen) {
         DraftsDrawer(
             drafts = state.drafts,
@@ -636,6 +659,74 @@ fun ClimbEditorScreen(
             onDismiss = viewModel::closeDraftsSheet,
         )
     }
+}
+
+/** Before unsaved changes are dropped by leaving or by another board, or replaced by another climb. [savesDraft]: not
+ *  for a published climb. */
+@Composable
+internal fun UnsavedChangesDialog(
+    question: EditorQuestion,
+    savesDraft: Boolean,
+    issues: List<ClimbValidation.Issue>,
+    busy: Boolean,
+    onSave: () -> Unit,
+    onDiscard: () -> Unit,
+    onKeep: () -> Unit,
+) {
+    val opening = question is EditorQuestion.Open
+    AlertDialog(
+        onDismissRequest = onKeep,
+        title = {
+            Text(
+                stringResource(
+                    when {
+                        !savesDraft -> R.string.climb_creator_unsaved_discard_title
+                        opening -> R.string.climb_creator_unsaved_replace_title
+                        else -> R.string.climb_creator_unsaved_leave_title
+                    }
+                )
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    stringResource(
+                        when {
+                            question == EditorQuestion.ChangeBoard -> R.string.climb_creator_unsaved_board_text
+                            opening && savesDraft -> R.string.climb_creator_unsaved_replace_text
+                            else -> R.string.climb_creator_unsaved_leave_text
+                        }
+                    )
+                )
+                if (savesDraft && issues.isNotEmpty()) {
+                    Text(stringResource(R.string.climb_creator_unsaved_not_yet))
+                    ValidationStatus(issues)
+                }
+            }
+        },
+        confirmButton = {
+            if (savesDraft) {
+                TextButton(onClick = onSave, enabled = issues.isEmpty() && !busy, modifier = Modifier.testTag("climb_creator_unsaved_save")) {
+                    Text(stringResource(if (opening) R.string.climb_creator_save_draft else R.string.action_save))
+                }
+            } else {
+                TextButton(onClick = onDiscard, modifier = Modifier.testTag("climb_creator_unsaved_discard")) {
+                    Text(stringResource(R.string.climb_creator_unsaved_discard))
+                }
+            }
+        },
+        // No row of their own: the dialog wraps the buttons one by one, so none breaks at a large font.
+        dismissButton = {
+            TextButton(onClick = onKeep, modifier = Modifier.testTag("climb_creator_unsaved_keep")) {
+                Text(stringResource(if (question == EditorQuestion.Leave) R.string.climb_creator_dup_continue else R.string.action_cancel))
+            }
+            if (savesDraft) {
+                TextButton(onClick = onDiscard, modifier = Modifier.testTag("climb_creator_unsaved_discard")) {
+                    Text(stringResource(R.string.climb_creator_unsaved_discard))
+                }
+            }
+        },
+    )
 }
 
 /**
@@ -651,9 +742,13 @@ fun ClimbEditorScreen(
  *
  * The role-coloured leading icon makes the colour mapping explicit so
  * users don't have to guess which board colour means which role.
+ *
+ * The chips wrap: in one row the last one had no width left at a large font,
+ * and without "Finish" no climb can be completed.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun HoldCountStatus(
+internal fun HoldCountStatus(
     holds: Map<Int, Int>,
     activeBrush: Int?,
     ledColors: com.cruxcoach.android.data.LedHoldColors,
@@ -668,7 +763,7 @@ private fun HoldCountStatus(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -698,7 +793,7 @@ private fun HoldCountStatus(
                     isActive = activeBrush == HoldRole.ROUTE_FINISH,
                     onClick = onBrushTap,
                 )
-                return@Row
+                return@FlowRow
             }
             BrushChip(
                 label = stringResource(R.string.climb_creator_count_start, holds.values.count { it == HoldRole.START }),
@@ -750,6 +845,32 @@ private fun BrushChip(
             }
         },
     )
+}
+
+/**
+ * "Publish" is one long word in German: it takes the width it needs. "Save as draft" gets the rest, or a line of its
+ * own once its longest word no longer fits there.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun EditorButtons(enabled: Boolean, onSaveDraft: (() -> Unit)?, onPublish: () -> Unit) {
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+        // Publishing asks nothing first: a tap meant for the draft above must not land on it.
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (onSaveDraft != null) {
+            OutlinedButton(onClick = onSaveDraft, enabled = enabled, modifier = Modifier.weight(1f)) {
+                Text(stringResource(R.string.climb_creator_save_draft))
+            }
+        }
+        Button(
+            onClick = onPublish,
+            enabled = enabled,
+            modifier = if (onSaveDraft == null) Modifier.weight(1f) else Modifier,
+        ) { Text(stringResource(R.string.climb_creator_publish)) }
+    }
 }
 
 @Composable

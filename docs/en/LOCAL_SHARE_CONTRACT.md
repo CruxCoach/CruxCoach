@@ -149,3 +149,9 @@ rows have `kilter_author_uuid`, `kilter_error`, `kilter_status`,
 live database is never modified. The v1 copy additionally applies the complete
 historical Quantum scrub; v2 alone retains the public Quantum bridge and
 metadata.
+
+Beta videos travel as links only. Both copies clear `climb_beta_links.thumbnail`,
+which rows imported by an earlier version can still hold, and no import stores a
+picture address. The column itself stays: receivers from 0.2.3 to 0.2.5 reject a
+share without it and read NULL as "no picture". Current receivers accept a source
+with or without the column.

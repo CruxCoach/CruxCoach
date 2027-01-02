@@ -77,6 +77,9 @@ class BoardClimbDetailLogbookFallbackTest {
     private val missingUuid = "a30d8042-aeea-42ce-8015-239016c87769"
     private val angle = 25
 
+    /** Ended before Main goes away ([endViewModels]). */
+    private val built = mutableListOf<androidx.lifecycle.ViewModel>()
+
     @Before
     fun setUp() {
         Dispatchers.setMain(dispatcher)
@@ -84,6 +87,8 @@ class BoardClimbDetailLogbookFallbackTest {
         // Flow surfaces read during VM init (collect blocks + .value reads).
         every { bleConnection.connectionState } returns
             MutableStateFlow(ConnectionState.DISCONNECTED)
+        every { bleConnection.wallClimbs } returns MutableStateFlow(emptyList())
+        every { bleConnection.wallChoice } returns MutableStateFlow(com.cruxcoach.android.ble.WallChoice())
         every { bleConnection.connectedBoardDescriptor } returns MutableStateFlow(null)
         every { bleConnection.quantumControllerState } returns MutableStateFlow(QuantumControllerState())
         every { boardLayerManager.state } returns MutableStateFlow(BoardLayerState())
@@ -99,16 +104,15 @@ class BoardClimbDetailLogbookFallbackTest {
         every { zoneManager.zones } returns
             MutableStateFlow(IntensityZones(warmUpCeiling = 10.0, optimalCeiling = 20.0, isPersonalized = false))
 
-        // The climb is absent from the board DB under every uuid form,
-        // including the normalized fallback.
+        // The climb is absent from the board DB under every uuid form.
         every { boardRepository.getClimbByUuid(any(), any()) } returns null
-        every { boardRepository.getClimbByUuidNormalized(any(), any()) } returns null
 
         every { context.getString(any(), any(), any()) } returns "Climb not found"
     }
 
     @After
     fun tearDown() {
+        endViewModels(built)
         Dispatchers.resetMain()
     }
 
@@ -123,6 +127,7 @@ class BoardClimbDetailLogbookFallbackTest {
             userPreferences = userPreferences,
             bleConnection = bleConnection,
             boardLayerManager = boardLayerManager,
+            quantumWaitingClimbs = idleQuantumWaitingClimbs(),
             sessionManager = sessionManager,
             zoneManager = zoneManager,
             climbAdvertiser = climbAdvertiser,
@@ -139,7 +144,7 @@ class BoardClimbDetailLogbookFallbackTest {
             ledEffectsController = mockk(relaxed = true),
             playbackCoordinator = mockk(relaxed = true),
             context = context,
-        )
+        ).also { built += it }
     }
 
     @Test

@@ -1,6 +1,7 @@
 package com.cruxcoach.android.ui.bodystat
 
 import android.content.Context
+import android.content.res.Resources
 import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
@@ -8,12 +9,11 @@ import androidx.lifecycle.viewModelScope
 import com.cruxcoach.android.R
 import com.cruxcoach.android.data.CruxCoachCsvArchive
 import com.cruxcoach.android.data.CruxCoachExcelWorkbook
-import com.cruxcoach.android.nostr.NostrSigner
+import com.cruxcoach.android.nostr.NostrIdentity
 import com.cruxcoach.data.CruxCoachBackup
 import com.cruxcoach.data.CruxCoachBackup.Category
 import com.cruxcoach.data.TransactionRunner
 import com.cruxcoach.data.repository.*
-import com.cruxcoach.util.DateTimeUtil
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +25,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.time.OffsetDateTime
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import javax.inject.Inject
 
 enum class DataExchangeFormat { JSON, CSV_ZIP, EXCEL }
@@ -35,10 +38,10 @@ enum class DataExchangeFormat { JSON, CSV_ZIP, EXCEL }
  * released app. 0.2.4 opened training (logger, check-ins, injuries), body
  * measurements and fueling, so those three are listed; the older 0.1.x
  * profile, assessment, workout, generic climb-log and training-plan rows stay
- * hidden because nothing in the app shows them. Board-session
- * history is also internal-only for now; playlists themselves are included in
- * [Category.CLIMB_LISTS]. Private climb notes travel with
- * [Category.BOARD_LOGBOOK] instead of occupying a separate UI category.
+ * hidden because nothing in the app shows them. Playlists are included in
+ * [Category.CLIMB_LISTS]. Private climb notes and timed board sessions (the year
+ * in review counts them) travel with [Category.BOARD_LOGBOOK] instead of
+ * occupying a separate UI category.
  *
  * [com.cruxcoach.android.nostr.backup.BackupRepository] deliberately continues
  * to use every codec category for automatic full recovery. When a hidden
@@ -66,13 +69,16 @@ fun categoriesFor(format: DataExchangeFormat): Set<Category> =
     if (format == DataExchangeFormat.JSON) VISIBLE_CATEGORIES else VISIBLE_CATEGORIES - JSON_ONLY_CATEGORIES
 
 /** Translate the compact manual selection into the more granular wire format. */
-internal fun Set<Category>.withBundledClimbNotes(): Set<Category> =
-    if (Category.BOARD_LOGBOOK in this) this + Category.CLIMB_NOTES else this
+internal fun Set<Category>.withLogbookParts(): Set<Category> =
+    if (Category.BOARD_LOGBOOK in this) this + LOGBOOK_PARTS else this
 
-/** Collapse wire-format notes back into the user-facing logbook category. */
+/** Written and read with the logbook, without a tick box of their own. */
+private val LOGBOOK_PARTS = setOf(Category.CLIMB_NOTES, Category.BOARD_SESSIONS)
+
+/** Collapse wire-format notes and sessions back into the user-facing logbook category. */
 internal fun Set<Category>.toManualCategories(): Set<Category> = buildSet {
     addAll(this@toManualCategories.intersect(VISIBLE_CATEGORIES))
-    if (Category.CLIMB_NOTES in this@toManualCategories) add(Category.BOARD_LOGBOOK)
+    if (this@toManualCategories.any { it in LOGBOOK_PARTS }) add(Category.BOARD_LOGBOOK)
 }
 
 data class DataExchangeState(
@@ -114,6 +120,20 @@ data class DataExchangeState(
     val error: String? = null
 )
 
+/** The ticked categories the chosen format can write; the others stay ticked for a switch back to JSON. */
+internal val DataExchangeState.writtenCategories: Set<Category>
+    get() = exportCategories.intersect(categoriesFor(exportFormat))
+
+/** What the app says after writing a file: "3 categories exported (128 entries)". */
+internal fun exportedMessage(resources: Resources, categories: Int, entries: Int?): String {
+    val exported = resources.getQuantityString(R.plurals.export_categories_exported, categories, categories)
+    return if (entries == null) exported else "$exported (${resources.getQuantityString(R.plurals.export_entries, entries, entries)})"
+}
+
+/** The time of an export with its offset, so that another phone or program reads the same moment. */
+internal fun exportTime(now: OffsetDateTime = OffsetDateTime.now()): String =
+    now.truncatedTo(ChronoUnit.SECONDS).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+
 data class ExportShare(val uri: Uri, val mimeType: String)
 
 @HiltViewModel
@@ -136,7 +156,7 @@ class DataExchangeViewModel @Inject constructor(
      *  different identity: exports silently dropped their authored climbs
      *  and importing their own backup raised a bogus pubkey-mismatch (it
      *  also side-effect-created a fresh local key). */
-    private val nostrSigner: NostrSigner,
+    private val nostrSigner: NostrIdentity,
     private val boardSyncManager: com.cruxcoach.android.data.BoardSyncManager,
     /** Own climbs need the board DB, which a catalogue import holds: they are
      *  written now or staged, the logbook itself never waits. */
@@ -197,9 +217,7 @@ class DataExchangeViewModel @Inject constructor(
                         } ?: throw Exception(context.getString(R.string.error_cannot_open_file))
                     }
                 }
-                val count = s.exportCategories.size
-                val label = context.resources.getQuantityString(R.plurals.export_categories_exported, count, count) +
-                    trainingMissingNote(export)
+                val label = exportedMessage(context.resources, s.writtenCategories.size, export.entries) + trainingMissingNote(export)
                 _state.update { it.copy(isExporting = false, message = label) }
             } catch (e: Exception) {
                 _state.update { it.copy(isExporting = false, error = context.getString(R.string.error_export_failed, e.message ?: "")) }
@@ -244,14 +262,17 @@ class DataExchangeViewModel @Inject constructor(
         _state.update { it.copy(pendingShare = null) }
     }
 
-    /** An export file; [trainingMissing] = its training, body and nutrition part could not be read. */
-    private class ExportBytes(val bytes: ByteArray, val trainingMissing: Boolean)
+    /**
+     * An export file with its number of [entries], null when they could not be counted;
+     * [trainingMissing] = its training, body and nutrition part could not be read.
+     */
+    private class ExportBytes(val bytes: ByteArray, val entries: Int?, val trainingMissing: Boolean)
 
     private fun trainingMissingNote(export: ExportBytes): String =
         if (export.trainingMissing) " " + context.getString(R.string.export_training_part_missing) else ""
 
     private fun buildExport(state: DataExchangeState): ExportBytes {
-        val categories = state.exportCategories.intersect(categoriesFor(state.exportFormat)).withBundledClimbNotes()
+        val categories = state.writtenCategories.withLogbookParts()
         // The logbook must still export when the athlete database will not open: the file then
         // carries everything else and the message says what is missing. Without a database
         // there is nothing to read, and a board-only user does not get one created here.
@@ -276,22 +297,19 @@ class DataExchangeViewModel @Inject constructor(
             planRepository = planRepository,
             personalBoardRepo = personalBoardRepo,
             boardRepository = boardRepository,
-            exportedAt = DateTimeUtil.nowIso(),
+            exportedAt = exportTime(),
             nostrPubkey = nostrSigner.getPublicKeyHex(),
             athleteSnapshot = readAthlete,
+            runningSession = false,
         )
         val bytes = when (state.exportFormat) {
             DataExchangeFormat.JSON -> json.toByteArray(Charsets.UTF_8)
-            DataExchangeFormat.CSV_ZIP -> CruxCoachCsvArchive.fromJson(
-                json,
-                state.exportCategories.withBundledClimbNotes(),
-            )
-            DataExchangeFormat.EXCEL -> CruxCoachExcelWorkbook.fromJson(
-                json,
-                state.exportCategories.withBundledClimbNotes(),
-            )
+            DataExchangeFormat.CSV_ZIP -> CruxCoachCsvArchive.fromJson(json, categories)
+            DataExchangeFormat.EXCEL -> CruxCoachExcelWorkbook.fromJson(json, categories)
         }
-        return ExportBytes(bytes, trainingMissing)
+        // The file is written either way; a count that fails must not end the export.
+        val entries = runCatching { CruxCoachBackup.preview(json).entries(categories) }.getOrNull()
+        return ExportBytes(bytes, entries, trainingMissing)
     }
 
     /** Suggested filename for the selected CruxCoach export format. */
@@ -389,7 +407,7 @@ class DataExchangeViewModel @Inject constructor(
     fun confirmImport() {
         val s = _state.value
         val jsonString = s.pendingImportJson ?: return
-        val categories = s.importCategories.withBundledClimbNotes()
+        val categories = s.importCategories.withLogbookParts()
         if (categories.isEmpty()) {
             _state.update { it.copy(error = context.getString(R.string.error_select_category)) }
             return
@@ -433,6 +451,7 @@ class DataExchangeViewModel @Inject constructor(
                         restoreOwnClimbsNow = false,
                         athleteRestore = { snapshot, withProfile -> athleteService.get().restoreBackup(snapshot, withProfile) },
                         athleteLegacyBodyStats = { rows -> athleteService.get().importBackupBodyStats(rows) },
+                        runningSession = false,
                     )
                 }
                 // The logbook is in; own climbs follow now or after the catalogue import.
@@ -444,6 +463,9 @@ class DataExchangeViewModel @Inject constructor(
                         )
                     }
                 } else com.cruxcoach.android.data.PendingImports.OwnClimbsOutcome()
+                if (result.boardAscents + result.boardBids > 0) {
+                    withContext(Dispatchers.IO) { pendingImports.linkImportedLogs() }
+                }
 
                 val parts = mutableListOf<String>()
                 if (result.profileImported) parts.add(context.getString(R.string.import_result_profile))

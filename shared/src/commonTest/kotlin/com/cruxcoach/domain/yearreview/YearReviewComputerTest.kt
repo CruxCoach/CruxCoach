@@ -260,7 +260,7 @@ class YearReviewComputerTest {
         val year = review(input, 2026, LocalDate(2026, 12, 31))
         assertEquals(2, year.volume.firstSends)
         assertEquals(1, year.volume.flashes)
-        assertEquals(1, year.volume.problems)
+        assertEquals(2, year.volume.problems)
         assertNull(year.highlights.longestProject)
     }
 

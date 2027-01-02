@@ -86,7 +86,6 @@
         <item quantity="other">%d Einträge werden übernommen.</item>
     </plurals>
     <string name="trf_copy_confirm">Übernehmen</string>
-    <string name="trf_entry_macros">K\u00A0%2$s · P\u00A0%1$s · F\u00A0%3$s</string>
     <string name="trf_entry_macros_g">K\u00A0%2$s · P\u00A0%1$s · F\u00A0%3$s\u00A0g</string>
     <string name="trf_entry_portions">%1$s\u00A0× Portion</string>
     <string name="trf_entry_menu">Optionen für %1$s</string>
@@ -116,6 +115,7 @@
     <string name="trf_scan">Barcode scannen</string>
     <string name="trf_scan_hint">Halte den Barcode in den Rahmen. Der Code wird nur auf diesem Gerät nachgeschlagen.</string>
     <string name="trf_scan_permission">Zum Scannen braucht CruxCoach die Kamera. Es wird nichts aufgezeichnet oder gesendet.</string>
+    <string name="trf_scan_no_picture">Kein Bild. Ist die Kamera ausgeschaltet, verdeckt oder von einer anderen App belegt?</string>
     <string name="trf_scan_not_found_title">Produkt nicht gefunden</string>
     <string name="trf_scan_not_found">%1$s ist nicht in der Produktdatenbank auf diesem Gerät. Du kannst es als eigenes Lebensmittel anlegen.</string>
     <string name="trf_scan_create">Selbst anlegen</string>
@@ -128,6 +128,8 @@
     <string name="trf_foods_empty">Noch keine gespeicherten Lebensmittel. Leg eins an oder merk dir einen Schnelleintrag.</string>
     <string name="trf_food_per_portion">pro Portion</string>
     <string name="trf_food_per_100">pro 100\u00A0g</string>
+    <string name="trf_food_per_oz">pro 3,5\u00A0oz</string>
+    <string name="trf_no_values">Keine Nährwerte</string>
     <string name="trf_food_favorite">Als Favorit markieren</string>
     <string name="trf_food_unfavorite">Aus Favoriten entfernen</string>
     <string name="trf_food_delete_confirm_title">„%1$s“ löschen?</string>

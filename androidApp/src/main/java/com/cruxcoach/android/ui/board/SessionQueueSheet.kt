@@ -26,6 +26,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.compose.ui.res.stringResource
 import com.cruxcoach.android.R
 import com.cruxcoach.android.ble.QueueItem
+import com.cruxcoach.android.data.ClimbAtAngle
 import com.cruxcoach.android.data.SessionRole
 import com.cruxcoach.android.data.PlaylistCommandFeedbackKind
 import com.cruxcoach.android.ui.navigation.ClimbNavigationSource
@@ -208,7 +209,7 @@ fun SessionQueueSheet(
                     // LazyColumn with "Key was already used".
                     itemsIndexed(state.queue, key = { i, item -> "$i:${item.climbUuid}" }) { index, item ->
                         val isCurrent = index == state.currentIndex
-                        val info = climbInfos[item.climbUuid]
+                        val info = climbInfos[ClimbAtAngle(item.climbUuid, item.angle)]
                         val name = info?.name ?: item.climbUuid.take(8)
 
                         Card(

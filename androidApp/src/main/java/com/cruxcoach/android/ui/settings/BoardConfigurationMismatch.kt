@@ -1,6 +1,7 @@
 package com.cruxcoach.android.ui.settings
 
 import com.cruxcoach.android.data.BoardConstants
+import com.cruxcoach.android.data.BoardSetup
 import com.cruxcoach.domain.board.BoardBrand
 import com.cruxcoach.domain.board.MoonBoardVariant
 import com.cruxcoach.domain.board.QuantumBoardModel
@@ -61,44 +62,18 @@ fun shinyWallVariantHint(connectedBrand: BoardBrand?, connectedName: String?): S
     connectedName?.takeIf { connectedBrand == BoardBrand.SHINYWALL }
         ?.let { ShinyWallName.parse(it)?.variantHint }
 
-/** True for the suggestion raised only by a Shiny Wall controller's name. */
-val BoardConfigurationMismatch.isShinyWallVariantSuggestion: Boolean
-    get() = kind == BoardMismatchKind.CONNECTED_MODEL && connectedBrand == BoardBrand.SHINYWALL
-
 /** Build the guided correction shown as soon as a controller connects under
- * a different active board. Quantum proves its exact model over BLE; Kilter
- * and MoonBoard land on their most useful common configurations. */
+ * a board of another brand. Quantum proves its exact model over BLE; Kilter
+ * and MoonBoard land on their most useful common configurations. Another layout
+ * or size of the same brand is the connection sheet's own question. */
 fun connectedBoardConfigurationMismatch(
     activeBrand: BoardBrand,
     connectedBrand: BoardBrand?,
     connectedQuantumModel: QuantumBoardModel? = null,
-    activeLayoutId: Long? = null,
-    /** Variant a Shiny Wall controller's advertised name suggests; a hint only,
-     *  so a mismatch it raises is an editable, dismissible suggestion. */
+    /** Variant a Shiny Wall controller's advertised name suggests; a hint only. */
     connectedShinyVariantHint: ShinyWallVariant? = null,
-    /** The user already answered this controller's variant suggestion. Gyms
-     *  name their controllers and the name does not always match the wall (Max
-     *  walls named `STP_` exist), so it is asked once per controller, not on
-     *  every connect. A brand switch still uses the hint as its prefill. */
-    shinyVariantSuggestionAnswered: Boolean = false,
 ): BoardConfigurationMismatch? {
-    val controllerBrand = connectedBrand ?: return null
-    if (controllerBrand == activeBrand) {
-        if (shinyVariantSuggestionAnswered) return null
-        val hint = connectedShinyVariantHint?.takeIf { controllerBrand == BoardBrand.SHINYWALL }
-            ?: return null
-        if (activeLayoutId == null || hint.layoutId == activeLayoutId) return null
-        return BoardConfigurationMismatch(
-            kind = BoardMismatchKind.CONNECTED_MODEL,
-            climbBrand = controllerBrand,
-            expectedBrand = controllerBrand,
-            activeBrand = activeBrand,
-            connectedBrand = controllerBrand,
-            climbLayoutId = hint.layoutId,
-            activeLayoutId = activeLayoutId,
-            prefill = controllerPrefill(controllerBrand, null, hint),
-        )
-    }
+    val controllerBrand = connectedBrand?.takeIf { it != activeBrand } ?: return null
     return BoardConfigurationMismatch(
         kind = BoardMismatchKind.ACTIVE_BRAND,
         climbBrand = controllerBrand,
@@ -110,6 +85,21 @@ fun connectedBoardConfigurationMismatch(
         prefill = controllerPrefill(controllerBrand, connectedQuantumModel, connectedShinyVariantHint),
     )
 }
+
+/**
+ * The guided correction starts at what is known about this very board
+ * instead of the brand's common landing choice. It stays an editable choice; a
+ * Quantum controller proves its model itself.
+ */
+internal fun BoardConfigurationMismatch.withRememberedSetup(remembered: BoardSetup?): BoardConfigurationMismatch =
+    if (kind != BoardMismatchKind.ACTIVE_BRAND || remembered == null ||
+        remembered.brand != prefill.brand || remembered.brand == BoardBrand.QUANTUM ||
+        boardSetupLabel(remembered) == null
+    ) this
+    else copy(prefill = prefill.copy(
+        layoutId = remembered.layoutId.toLong(),
+        productSizeId = remembered.productSizeId ?: prefill.productSizeId,
+    ))
 
 /**
  * Resolve all identity mismatches that can be proven before an LED-map lookup.

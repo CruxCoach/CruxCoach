@@ -42,10 +42,13 @@ fun setsDoneText(sets: List<ExerciseSet>, def: ExerciseDefinition, units: UnitSy
     return if (load == null) main else main + " · " + weightText(def, load, units)
 }
 
-/** "3 × 7", "3 × 35 s", "3 × 7 · +6 kg": a plan in one line; null without a number to show. */
+/** "3 × 7", "3 × 35 s", "3 × 7 · +6 kg": a plan in one line; null without a number to show. [sets] null: one round of a circuit. */
 @Composable
-fun planText(sets: Int, reps: Int?, seconds: Int?, loadKg: Double?, def: ExerciseDefinition, units: UnitSystem): String? {
+fun planText(sets: Int?, reps: Int?, seconds: Int?, loadKg: Double?, def: ExerciseDefinition, units: UnitSystem): String? {
     val main = when {
+        sets == null && timed(def) && seconds != null -> stringResource(R.string.tr_format_seconds, seconds)
+        sets == null && !timed(def) && reps != null -> pluralStringResource(R.plurals.trp_reps_big, reps, reps)
+        sets == null -> return null
         timed(def) && seconds != null -> stringResource(R.string.trpr_sets_seconds, sets, seconds)
         !timed(def) && reps != null -> stringResource(R.string.trpr_sets_reps, sets, reps)
         else -> return null

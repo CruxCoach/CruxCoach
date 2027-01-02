@@ -7,10 +7,8 @@ import android.util.Base64
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
-import javax.crypto.Mac
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
-import javax.crypto.spec.SecretKeySpec
 
 class SqlCipherKeyManager(private val prefs: SharedPreferences) {
 
@@ -69,7 +67,7 @@ class SqlCipherKeyManager(private val prefs: SharedPreferences) {
     fun getDerivedKeyForPubkey(pubkeyHex: String): ByteArray {
         val masterKey = getDecryptedDbKey()
         try {
-            return hkdfSha256(masterKey, pubkeyHex.toByteArray(), INFO_SECURE_DB, 32)
+            return DbKeyDerivation.hkdfSha256(masterKey, pubkeyHex.toByteArray(), INFO_SECURE_DB, 32)
         } finally {
             masterKey.fill(0)
         }
@@ -82,7 +80,21 @@ class SqlCipherKeyManager(private val prefs: SharedPreferences) {
     fun getDerivedAthleteKeyForPubkey(pubkeyHex: String): ByteArray {
         val masterKey = getDecryptedDbKey()
         try {
-            return hkdfSha256(masterKey, pubkeyHex.toByteArray(), INFO_ATHLETE_DB, 32)
+            return DbKeyDerivation.hkdfSha256(masterKey, pubkeyHex.toByteArray(), INFO_ATHLETE_DB, 32)
+        } finally {
+            masterKey.fill(0)
+        }
+    }
+
+    /**
+     * Key for the community cache of one community key (#73): same master key, its own HKDF label,
+     * the community key as salt ([DbKeyDerivation.communityKey]), so it never shares a key with the
+     * other databases or with another community key's cache.
+     */
+    fun getDerivedCommunityKeyForPubkey(pubkeyHex: String): ByteArray {
+        val masterKey = getDecryptedDbKey()
+        try {
+            return DbKeyDerivation.communityKey(masterKey, pubkeyHex)
         } finally {
             masterKey.fill(0)
         }
@@ -99,30 +111,5 @@ class SqlCipherKeyManager(private val prefs: SharedPreferences) {
         private val INFO_ATHLETE_DB = "cruxcoach-athlete-db".toByteArray()
 
         init { System.loadLibrary("sqlcipher") }
-
-        /** HKDF-SHA256 extract-then-expand (RFC 5869). */
-        private fun hkdfSha256(ikm: ByteArray, salt: ByteArray, info: ByteArray, length: Int): ByteArray {
-            // Extract
-            val prk = hmacSha256(salt, ikm)
-            // Expand
-            val n = (length + 31) / 32
-            val okm = ByteArray(length)
-            var t = ByteArray(0)
-            var offset = 0
-            for (i in 1..n) {
-                t = hmacSha256(prk, t + info + byteArrayOf(i.toByte()))
-                val copyLen = minOf(32, length - offset)
-                System.arraycopy(t, 0, okm, offset, copyLen)
-                offset += copyLen
-            }
-            prk.fill(0)
-            return okm
-        }
-
-        private fun hmacSha256(key: ByteArray, data: ByteArray): ByteArray {
-            val mac = Mac.getInstance("HmacSHA256")
-            mac.init(SecretKeySpec(key, "HmacSHA256"))
-            return mac.doFinal(data)
-        }
     }
 }

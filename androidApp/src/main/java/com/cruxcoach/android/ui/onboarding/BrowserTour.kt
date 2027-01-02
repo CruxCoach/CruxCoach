@@ -40,6 +40,20 @@ internal class BrowserTour(context: Context) {
 }
 
 /**
+ * Where a tap on the hint leads, or null where the step needs its real tap: opening a climb, logging it and going to the
+ * logbook, which the later steps build on.
+ */
+internal fun BrowserTour.stepAfterHint(step: TourStep): TourStep? = when (step) {
+    TourStep.BOARD -> afterBoardStep()
+    TourStep.CONNECT -> TourStep.ANGLE
+    TourStep.ANGLE -> TourStep.FILTER
+    TourStep.FILTER -> TourStep.OPEN
+    TourStep.PROJECT -> TourStep.LOG
+    TourStep.ENTRY -> TourStep.DONE
+    else -> null
+}
+
+/**
  * The main menu's swipe and tap-beside gestures. While the tour runs, a swipe from the edge must
  * not pull the menu over a spotlight; an open menu still closes the usual ways. With the gestures
  * off altogether, a menu opened from the logo while no spotlight covered it (a tour left at a

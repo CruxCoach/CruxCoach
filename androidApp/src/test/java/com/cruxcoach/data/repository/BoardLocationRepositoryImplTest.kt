@@ -203,6 +203,21 @@ class BoardLocationRepositoryImplTest {
     }
 
     @Test
+    fun `walls are found by serial however the gym typed it`() {
+        driver.execute(
+            identifier = null,
+            sql = """
+                INSERT INTO kilter_board_wall(wall_uuid, gym_uuid, layout_id, product_size_id, serial_number) VALUES
+                    ('w1','g1',8,25,'75778'), ('w2','g1',1,10,'#751649'), ('w3','g1',1,8,' K000190 '), ('w4','g1',1,10,NULL), ('w5','g1',1,10,'757')
+            """.trimIndent(),
+            parameters = 0,
+        )
+        val serials = listOf("75778", "751649", "K000190").map(::boardSerialKey)
+        assertEquals(setOf("w1", "w2", "w3"), repo.getWallsBySerial(serials).map { it.wallUuid }.toSet())
+        assertEquals(emptyList(), repo.getWallsBySerial(emptyList()))
+    }
+
+    @Test
     fun `boardCountByBrandAndLayout counts gyms per brand and layout, unknown layouts as null`() {
         seed("k1")
         seed("k2")

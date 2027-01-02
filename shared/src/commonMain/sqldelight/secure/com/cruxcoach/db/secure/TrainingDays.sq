@@ -2,12 +2,11 @@
 -- (FEAT-066): which days were climbing days and how much happened there.
 -- Queries only — no table, so the secure schema version is unchanged.
 
-boardSessionMinutesSince:
-SELECT substr(started_at, 1, 10) AS day,
-       SUM(max(total_duration_seconds - pause_duration_seconds, 0)) AS active_seconds
+-- Ended sessions one by one: which of them make a climbing day is decided in ClimbingLoad.sessionCounts.
+endedBoardSessionsSince:
+SELECT started_at, ended_at, total_duration_seconds, pause_duration_seconds, ascent_count, bid_count
 FROM board_sessions
-WHERE started_at >= ? AND coalesce(ended_at, '') != ''
-GROUP BY day;
+WHERE started_at >= ? AND coalesce(ended_at, '') != '';
 
 -- A send's bid_count already includes the send (a flash is one try), so a send counts its tries, at least one,
 -- and nothing on top (holistic audit W18, P2-18).

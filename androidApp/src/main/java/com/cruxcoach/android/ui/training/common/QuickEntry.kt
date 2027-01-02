@@ -92,6 +92,7 @@ fun WeightSheet(
                 }
                 OutlinedTextField(
                     value = input, onValueChange = { input = it }, singleLine = true,
+                    isError = com.cruxcoach.android.ui.training.massInvalid(input, units, PLAUSIBLE_WEIGHT_KG),
                     textStyle = MaterialTheme.typography.headlineMedium.copy(textAlign = TextAlign.Center, fontWeight = FontWeight.Bold),
                     suffix = { Text(Units.massUnit(units), style = MaterialTheme.typography.titleMedium) },
                     // Clearly an example, not a value: it read as a filled-in 70 kg above a greyed-out "Save" (Nokia walk
@@ -108,7 +109,10 @@ fun WeightSheet(
                     Icon(Icons.Default.Add, contentDescription = stringResource(R.string.tru_weight_more))
                 }
             }
-            if (lastKg != null && !hideNumbers) {
+            if (com.cruxcoach.android.ui.training.massInvalid(input, units, PLAUSIBLE_WEIGHT_KG)) {
+                Text(com.cruxcoach.android.ui.training.massRangeText(units, PLAUSIBLE_WEIGHT_KG), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp).testTag("weight_invalid"))
+            } else if (lastKg != null && !hideNumbers) {
                 Text(stringResource(R.string.tru_weight_last, formatMass(lastKg, units)), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
             }

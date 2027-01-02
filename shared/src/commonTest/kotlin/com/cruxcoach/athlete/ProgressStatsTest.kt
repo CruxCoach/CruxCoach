@@ -2,6 +2,7 @@ package com.cruxcoach.athlete
 
 import com.cruxcoach.athlete.catalog.*
 import com.cruxcoach.athlete.logic.*
+import com.cruxcoach.athlete.model.Benchmark
 import com.cruxcoach.athlete.model.ExerciseSet
 import com.cruxcoach.athlete.model.SetType
 import com.cruxcoach.athlete.model.Side
@@ -56,6 +57,36 @@ class ProgressStatsTest {
         assertEquals(105.0 / 70.0 * 100.0, p.percentBodyweight!!, 1e-9)
         // warm-ups never count, also not in the set count
         assertEquals(1, p.sessions.last().sets)
+    }
+
+    @Test
+    fun anEasyTrainingLowersNoValue() {
+        // Any exercise, not only fingers: three in reserve on the light day, nothing left on the hard one.
+        val sets = listOf(
+            set(pullUp.slug, "a", "2026-08-01", reps = 12).copy(rir = 0),
+            set(pullUp.slug, "b", "2026-09-10", reps = 5).copy(rir = 3),
+        )
+        val p = ProgressStats.exerciseProgress(pullUp, sets, zone, 70.0)
+        assertEquals(12.0, p.last!!, 1e-9)
+        assertEquals(0.0, p.change28!!, 1e-9)
+        // The chart still shows what each training did.
+        assertEquals(listOf(12.0, 8.0), p.sessions.map { it.bestDisplay })
+        val limit = sets.dropLast(1) + set(pullUp.slug, "b", "2026-09-10", reps = 9).copy(rir = 0)
+        assertEquals(9.0, ProgressStats.exerciseProgress(pullUp, limit, zone, 70.0).last!!, 1e-9)
+    }
+
+    @Test
+    fun theStoredValueIsTheOneShown() {
+        val stored = Benchmark("b", weighted.slug, loadKg = 30.0, reps = 1, bodyweightKg = 70.0, measuredAt = ms("2026-09-05"))
+        val sets = listOf(
+            set(weighted.slug, "a", "2026-08-01", reps = 5, load = 10.0),
+            set(weighted.slug, "b", "2026-09-10", reps = 5, load = 10.0).copy(rir = 2),
+        )
+        val p = ProgressStats.exerciseProgress(weighted, sets, zone, 70.0, listOf(stored))
+        assertEquals(30.0, p.last!!, 1e-9)
+        assertEquals(30.0, p.best!!, 1e-9)
+        assertEquals(100.0 / 70.0 * 100.0, p.percentBodyweight!!, 1e-9)
+        assertEquals(30.0 - (80.0 * (1 + 5 / 30.0) - 70.0), p.change28!!, 1e-9)
     }
 
     @Test

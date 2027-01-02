@@ -191,14 +191,15 @@ object ProgressionAdvisor {
         return when {
             tooHard -> when {
                 supportsLoad && (def.load == LoadMode.BODYWEIGHT_PLUS || (lastLoad ?: 0.0) > step) ->
-                    ProgressionSuggestion(ProgressionVerdict.TOO_HARD, nextLoadKg = (lastLoad ?: 0.0) - step,
+                    ProgressionSuggestion(ProgressionVerdict.TOO_HARD, nextLoadKg = Units.onPlates((lastLoad ?: 0.0) - step, plateStep(def, smallestIncrementKg)),
                         easierSlug = def.easier)
                 else -> ProgressionSuggestion(ProgressionVerdict.TOO_HARD, easierSlug = def.easier)
             }
             hitTop && easyEnough -> when {
                 // The step the next training plans ([LoadSteps]): two after an easy one, one at small loads.
                 supportsLoad -> ProgressionSuggestion(ProgressionVerdict.TOO_EASY,
-                    nextLoadKg = LoadSteps.adjust(def, (lastLoad ?: 0.0) + step, work, smallestIncrementKg, mayStepUp) ?: ((lastLoad ?: 0.0) + step),
+                    nextLoadKg = Units.onPlates(LoadSteps.adjust(def, (lastLoad ?: 0.0) + step, work, smallestIncrementKg, mayStepUp)
+                        ?: ((lastLoad ?: 0.0) + step), plateStep(def, smallestIncrementKg)),
                     harderSlug = def.harder)
                 else -> ProgressionSuggestion(ProgressionVerdict.TOO_EASY, harderSlug = def.harder)
             }
@@ -211,6 +212,10 @@ object ProgressionAdvisor {
         val base = smallestIncrementKg.coerceAtLeast(0.5)
         return if (EquipmentV2.BARBELL in def.equipment) base * 2 else base
     }
+
+    /** The plates a planned load has to sit on, for [Units.onPlates]: the athlete's step as set, both sides on a barbell. */
+    fun plateStep(def: ExerciseDefinition, smallestIncrementKg: Double): Double =
+        if (EquipmentV2.BARBELL in def.equipment) smallestIncrementKg * 2 else smallestIncrementKg
 
     /** Progress counts from this relative gain in the session's best capacity. */
     private const val PROGRESS_EPSILON = 0.01

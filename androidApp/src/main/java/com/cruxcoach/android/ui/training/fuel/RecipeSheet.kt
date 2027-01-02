@@ -126,19 +126,25 @@ fun RecipeSheet(
                 Spacer(Modifier.width(4.dp))
                 Text(stringResource(R.string.trf_recipe_add))
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            // One under the other at a large font: the longer label wrapped and stood out of line with "Portions" (#153).
+            val stacked = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.3f
+            val amounts: @Composable (portions: Modifier, cooked: Modifier) -> Unit = { portionsWidth, cookedWidth ->
                 OutlinedTextField(
                     value = draft.portions, onValueChange = { onChange(draft.copy(portions = it.take(2))) }, singleLine = true,
                     label = { Text(stringResource(R.string.trf_recipe_portions)) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.weight(1f).testTag("fuel_recipe_portions"),
+                    modifier = portionsWidth.testTag("fuel_recipe_portions"),
                 )
                 OutlinedTextField(
                     value = draft.cooked, onValueChange = { onChange(draft.copy(cooked = it.take(6))) }, singleLine = true,
                     label = { Text(stringResource(R.string.trf_recipe_cooked, unitLabel(weightUnit))) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.weight(1.4f).testTag("fuel_recipe_cooked"),
+                    modifier = cookedWidth.testTag("fuel_recipe_cooked"),
                 )
+            }
+            if (stacked) amounts(Modifier.fillMaxWidth(), Modifier.fillMaxWidth())
+            else Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                amounts(Modifier.weight(1f), Modifier.weight(1.4f))
             }
             Text(stringResource(R.string.trf_recipe_cooked_hint), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)

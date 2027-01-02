@@ -27,6 +27,8 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.time.LocalDate
@@ -59,6 +61,9 @@ class BoardLogbookOverviewLoadTest {
         entry("b1", "c3", today.minusDays(3), isSend = false, tries = 2),
     )
 
+    /** Ended before Main goes away ([endViewModels]). */
+    private val built = mutableListOf<androidx.lifecycle.ViewModel>()
+
     @Before
     fun setUp() {
         Dispatchers.setMain(dispatcher)
@@ -76,9 +81,7 @@ class BoardLogbookOverviewLoadTest {
 
     @After
     fun tearDown() {
-        // Let IO-tail resumptions land while Main is still installed (see
-        // BoardClimbDetailOwnPublishTest.tearDown for the rationale).
-        Thread.sleep(200)
+        endViewModels(built)
         Dispatchers.resetMain()
     }
 
@@ -98,7 +101,7 @@ class BoardLogbookOverviewLoadTest {
         ownClimbPublisher = ownClimbPublisher,
         context = context,
         holdTypeAssets = mockk(relaxed = true),
-    )
+    ).also { built += it }
 
     @Test
     fun overviewAndStatisticsArrive() = runTest {
@@ -107,6 +110,52 @@ class BoardLogbookOverviewLoadTest {
         assertEquals(setOf("s1"), s.flashUuids)
         assertEquals(2, s.stats.totalSends)
         assertNotNull(s.atAGlance.recent)
+    }
+
+    @Test
+    fun theFirstListKnowsItsFlashes() = runTest {
+        // The whole logbook, where the overview finds them, is still being read.
+        val release = CountDownLatch(1)
+        every { personalBoardRepo.getUserLogbookAllLight() } answers { release.await(10, TimeUnit.SECONDS); logbook }
+        val again = entry("s4", "c4", today, isSend = true, tries = 1)
+        every { personalBoardRepo.getUserLogbookPage(any(), any()) } returns logbook + again
+        every { personalBoardRepo.getUserHistoryForClimb("c1") } returns listOf(logbook[0])
+        // Tried weeks ago: one try today is no flash.
+        every { personalBoardRepo.getUserHistoryForClimb("c4") } returns
+            listOf(again, entry("b4", "c4", today.minusDays(20), isSend = false, tries = 3))
+        val vm = buildViewModel()
+        try {
+            val s = vm.state.first { it.ascents.isNotEmpty() }
+            assertEquals(setOf("s1"), s.flashUuids)
+            // The place of the overview, until it is there.
+            assertNotNull(s.overviewOutline?.hardestSend)
+            assertNull(s.atAGlance.hardestSend)
+        } finally {
+            release.countDown()
+        }
+        assertNotNull(vm.state.first { it.statsReady && it.overviewOutline == null }.atAGlance.hardestSend)
+    }
+
+    @Test
+    fun theStatisticsAreOfferedWhileTheEntriesLoadAndNotForAnEmptyLogbook() = runTest {
+        val release = CountDownLatch(1)
+        every { personalBoardRepo.countUserLogbook() } answers { release.await(10, TimeUnit.SECONDS); 3L }
+        val vm = buildViewModel()
+        try {
+            assertTrue(vm.state.value.offersFiltersAndStats)
+            vm.toggleStatsSheet()
+            assertTrue(vm.state.value.showStatsSheet)
+            assertFalse(vm.state.value.statsReady && vm.state.value.stats.totalSends == 0)
+        } finally {
+            release.countDown()
+        }
+        assertEquals(2, vm.state.first { it.statsReady }.stats.totalSends)
+
+        every { personalBoardRepo.getUserLogbookPage(any(), any()) } returns emptyList()
+        every { personalBoardRepo.getUserLogbookAllLight() } returns emptyList()
+        val empty = buildViewModel()
+        empty.state.first { it.statsReady && !it.isLoading }
+        assertFalse(empty.state.value.offersFiltersAndStats)
     }
 
     @Test

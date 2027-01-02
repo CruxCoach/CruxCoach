@@ -533,7 +533,8 @@ private fun WeekHeader(state: TodayState, onPlanDays: () -> Unit = {}) {
                 AssistChip(onClick = {}, label = { Text(pluralStringResource(R.plurals.trt_jokers, streak.jokers, streak.jokers)) },
                     leadingIcon = { Icon(Icons.Default.Shield, null) })
             }
-            InfoButton(stringResource(R.string.trt_streak_info_title), stringResource(R.string.trt_streak_info_text))
+            InfoButton(stringResource(R.string.trt_streak_info_title),
+                stringResource(R.string.trt_streak_info_text, com.cruxcoach.athlete.logic.ClimbingLoad.MIN_MINUTES_WITHOUT_LOG))
             // Plan the days ahead: rest, climbing days, trainings, swaps (owner 2026-10-19).
             IconButton(onClick = onPlanDays, modifier = Modifier.testTag("today_plan_days")) {
                 Icon(Icons.Default.EditCalendar, contentDescription = stringResource(R.string.trdp_title))
@@ -635,7 +636,7 @@ internal fun DoneHeroCard(state: TodayState, onMore: () -> Unit, onOpenHistory: 
             }
             val minutes = state.todaysWorkouts.sumOf { it.durationMinutes ?: 0 }
             // Titles resolved in composition first; joinToString's lambda is not composable.
-            val titles = state.todaysWorkouts.map { com.cruxcoach.android.ui.training.workout.workoutTitle(it) }
+            val titles = state.todaysWorkouts.map { com.cruxcoach.android.ui.training.workout.workoutTitle(it, state.catalog) }
             val minutesText = if (minutes > 0) " · " + pluralStringResource(R.plurals.trt_minutes, minutes, minutes) else ""
             Text(
                 titles.joinToString(" · ") + minutesText,
@@ -747,24 +748,26 @@ private fun CheckinSheet(
     }
 }
 
+/** The check-in's answers in a few characters ("Schlaf 4 · Haut 2"); an injury has its own banner. */
+@Composable
+private fun checkinAnswers(c: com.cruxcoach.athlete.model.Checkin?): List<String> = listOfNotNull(
+    c?.sleep?.let { stringResource(R.string.trt_q_sleep) + " " + it },
+    c?.energy?.let { stringResource(R.string.trt_q_energy) + " " + it },
+    c?.skin?.let { stringResource(R.string.trt_q_skin) + " " + it },
+    c?.fingers?.let { stringResource(R.string.trt_q_fingers) + " " + it },
+    if (c?.sick == true) stringResource(R.string.trt_short_sick) else null,
+    c?.sore?.takeIf { it.isNotEmpty() }?.let { set -> stringResource(R.string.trt_short_sore, set.map { regionLabel(it) }.joinToString(", ")) },
+)
+
 @Composable
 private fun ReadinessResult(state: TodayState, onEdit: (() -> Unit)?) {
     val r = state.readiness
-    val c = state.checkin
     val (icon, title) = when (r.level) {
         ReadinessLevel.GO -> Icons.Default.CheckCircle to stringResource(R.string.trt_ready_go)
         ReadinessLevel.ADAPT -> Icons.Default.Tune to stringResource(R.string.trt_ready_adapt)
         ReadinessLevel.REST -> Icons.Default.Bedtime to stringResource(R.string.trt_ready_rest)
     }
-    // Answers in a few characters ("Schlaf 4 · Haut 2"); the injury has its own banner above.
-    val answers = listOfNotNull(
-        c?.sleep?.let { stringResource(R.string.trt_q_sleep) + " " + it },
-        c?.energy?.let { stringResource(R.string.trt_q_energy) + " " + it },
-        c?.skin?.let { stringResource(R.string.trt_q_skin) + " " + it },
-        c?.fingers?.let { stringResource(R.string.trt_q_fingers) + " " + it },
-        if (c?.sick == true) stringResource(R.string.trt_short_sick) else null,
-        c?.sore?.takeIf { it.isNotEmpty() }?.let { set -> stringResource(R.string.trt_short_sore, set.map { regionLabel(it) }.joinToString(", ")) },
-    )
+    val answers = checkinAnswers(state.checkin)
     val factor = r.reasons.firstOrNull { it != ReadinessReason.INJURY_CLIMBING_PAUSED && it != ReadinessReason.INJURY_ACTIVE && it != ReadinessReason.ALL_GOOD }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, tint = when (r.level) {
@@ -1150,7 +1153,8 @@ private fun suggestionTitle(state: TodayState): String {
     }
     return stringResource(when (s.focus) {
         SuggestionFocus.PLANNED -> R.string.trsg_focus_planned
-        SuggestionFocus.BOARD_DAY -> R.string.trsg_focus_board
+        // In the gym or on rock the day is a climbing day; the coach's setup says where the athlete climbs (#153).
+        SuggestionFocus.BOARD_DAY -> if (climbsOnlyOffBoards(state.profile.coach)) R.string.trsg_focus_climbing else R.string.trsg_focus_board
         SuggestionFocus.FINGER_STRENGTH -> R.string.trsg_focus_finger
         SuggestionFocus.PULL_PUSH -> R.string.trsg_focus_pull_push
         SuggestionFocus.LEGS_CORE -> R.string.trsg_focus_legs_core
@@ -1159,6 +1163,11 @@ private fun suggestionTitle(state: TodayState): String {
         SuggestionFocus.REST -> R.string.trsg_focus_rest
     })
 }
+
+/** The athlete named where they climb, and no board is among it. */
+internal fun climbsOnlyOffBoards(coach: com.cruxcoach.athlete.model.CoachProfile): Boolean =
+    coach.contexts.isNotEmpty() && com.cruxcoach.athlete.model.ClimbingContext.HOME_BOARD !in coach.contexts &&
+        com.cruxcoach.athlete.model.ClimbingContext.GYM_BOARD !in coach.contexts
 
 @Composable
 private fun suggestionReasonText(reason: SuggestionReason): String = stringResource(when (reason) {
@@ -1178,6 +1187,7 @@ private fun suggestionReasonText(reason: SuggestionReason): String = stringResou
     SuggestionReason.SKIN_LOW -> R.string.trsg_reason_skin
     SuggestionReason.FINGERS_RESTED -> R.string.trsg_reason_fingers_rested
     SuggestionReason.NO_FINGER_EQUIPMENT -> R.string.trsg_reason_no_finger_equipment
+    SuggestionReason.NO_FINGERS_INJURY -> R.string.trsg_reason_no_fingers_injury
     SuggestionReason.PULL_LONGER_AGO -> R.string.trsg_reason_pull_longer_ago
     SuggestionReason.LEGS_LONGER_AGO -> R.string.trsg_reason_legs_longer_ago
     SuggestionReason.LOW_ENERGY -> R.string.trsg_reason_low_energy
@@ -1268,7 +1278,7 @@ private fun suggestionReasonText(reason: SuggestionReason, state: TodayState): S
     val usualFocus = usual?.focus
     val usualMinutes = usual?.minutes
     if (reason == SuggestionReason.USUAL_KIND && usualFocus != null && weekday != null) {
-        return stringResource(R.string.trt_reason_usual_kind, weekday, kindLabel(usualFocus))
+        return stringResource(R.string.trt_reason_usual_kind, weekday, kindLabel(usualFocus, climbsOnlyOffBoards(state.profile.coach)))
     }
     if (reason == SuggestionReason.USUAL_MINUTES && usualMinutes != null && weekday != null) {
         return stringResource(R.string.trt_reason_usual_minutes, weekday, usualMinutes)
@@ -1290,6 +1300,13 @@ private fun suggestionReasonText(reason: SuggestionReason, state: TodayState): S
         weeklyTargetMeant(state.suggestion?.basedOn.orEmpty())?.let { w ->
             return stringResource(weeklyReasonRes(w), com.cruxcoach.android.ui.training.workouts.volumeAreaLabel(w.area))
         }
+    }
+    // The areas that are full: the line below may name another one with nothing done yet (#153).
+    val weekFull = state.suggestion?.weekFull.orEmpty()
+    if (reason == SuggestionReason.WEEK_VOLUME_FULL && weekFull.isNotEmpty()) {
+        val full = com.cruxcoach.athlete.logic.VolumeArea.entries.filter { it in weekFull }
+            .map { com.cruxcoach.android.ui.training.workouts.volumeAreaLabel(it) }.joinToString(", ")
+        return stringResource(R.string.trv_reason_week_full_area, full)
     }
     // A comeback stage says how to climb (owner 2026-10-20): its own words, and why lighter.
     val comebackStage = state.injuries.firstNotNullOfOrNull { i ->
@@ -1478,8 +1495,10 @@ private fun DailySuggestionCard(
                             val planned = state.dayForm?.let { com.cruxcoach.athlete.logic.ReadinessModifiers.applyToItem(item, def, it) } ?: item
                             val row = state.rows[item.slug]
                             // The numbers the training will plan; the item's range while there is nothing to go by yet.
-                            val target = row?.let { com.cruxcoach.android.ui.training.common.planText(planned.sets, it.next.reps, it.next.durationS, it.next.loadKg, def, state.profile.units) }
-                                ?: com.cruxcoach.android.ui.training.workouts.routineItemSummary(planned, def, state.profile.units, short = true)
+                            // In a circuit the header above says the rounds: the row says what one round is.
+                            val sets = planned.sets.takeIf { item.circuit == null }
+                            val target = row?.let { com.cruxcoach.android.ui.training.common.planText(sets, it.next.reps, it.next.durationS, it.next.loadKg, def, state.profile.units) }
+                                ?: com.cruxcoach.android.ui.training.workouts.routineItemSummary(planned, def, state.profile.units, short = true, perRound = item.circuit != null)
                             val step = row?.let { com.cruxcoach.android.ui.training.common.stepText(it.last, it.next.reps, it.next.durationS, it.next.loadKg, def, state.profile.units) }
                             Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(start = 8.dp)) {
                                 Text(target, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1,
@@ -1572,7 +1591,7 @@ private fun DailySuggestionCard(
             s.heldBack?.let { kind ->
                 OutlinedButton(onClick = onInsist, colors = ButtonDefaults.outlinedButtonColors(contentColor = AccentOnCard),
                     modifier = Modifier.fillMaxWidth().padding(top = 4.dp).testTag("today_insist")) {
-                    Text(stringResource(R.string.trt_insist, kindLabel(kind)))
+                    Text(stringResource(R.string.trt_insist, kindLabel(kind, climbsOnlyOffBoards(state.profile.coach))))
                 }
             }
             // One quiet link: everything else about today's training lives in one sheet ("Training anpassen").
@@ -1613,15 +1632,21 @@ private fun DayFormRow(state: TodayState, onForm: (Int) -> Unit, onMore: () -> U
         TextButton(onClick = onMore, colors = ButtonDefaults.textButtonColors(contentColor = AccentOnCard),
             modifier = Modifier.testTag("today_checkin_open")) { Text(stringResource(R.string.trt_form_more)) }
     }
+    // More than the chips above say was answered: the answers stay in sight. On a day they change, the verdict names them.
+    val c = state.checkin
+    if (state.readiness.level == ReadinessLevel.GO && c != null && (c.sleep != null || c.skin != null || c.fingers != null || c.sore.isNotEmpty())) {
+        Text(checkinAnswers(c).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("today_checkin_answers"))
+    }
 }
 
-/** The kinds of training the athlete can choose, in their words. */
+/** The kinds of training the athlete can choose, in their words; [offBoards]: a climbing day is not a "Board" ([climbsOnlyOffBoards]). */
 @Composable
-private fun kindLabel(focus: SuggestionFocus): String = stringResource(when (focus) {
+internal fun kindLabel(focus: SuggestionFocus, offBoards: Boolean = false): String = stringResource(when (focus) {
     SuggestionFocus.FINGER_STRENGTH -> R.string.trt_kind_finger
     SuggestionFocus.PULL_PUSH -> R.string.trt_kind_pull_push
     SuggestionFocus.LEGS_CORE -> R.string.trt_kind_legs_core
-    SuggestionFocus.BOARD_DAY -> R.string.trt_kind_board
+    SuggestionFocus.BOARD_DAY -> if (offBoards) R.string.trdp_group_climbing else R.string.trt_kind_board
     else -> R.string.trt_kind_mobility
 })
 
@@ -1810,7 +1835,7 @@ internal fun focusAreaLabel(f: com.cruxcoach.athlete.model.FocusArea): String = 
 @Composable
 private fun evidenceText(e: com.cruxcoach.athlete.logic.Evidence, state: TodayState, language: String): String = when (e) {
     is com.cruxcoach.athlete.logic.Evidence.Climbing -> {
-        val detail = if (e.efforts > 0) stringResource(R.string.tre_ev_climb_detail, intensityLabel(e.intensity), e.efforts)
+        val detail = if (e.efforts > 0) pluralStringResource(R.plurals.tre_ev_climb_detail, e.efforts, intensityLabel(e.intensity), e.efforts)
             else intensityLabel(e.intensity)
         when (e.daysAgo) {
             0 -> stringResource(R.string.tre_ev_climb_today, detail)
@@ -2030,9 +2055,8 @@ private fun NextSuggestionSheet(
             }
             // One set of each in turn instead of all sets of one exercise first, today only.
             if (state.circuitPossible) {
-                Row(Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.trcirc_today_chip), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                    Switch(checked = state.circuitToday, onCheckedChange = onCircuit, modifier = Modifier.testTag("today_circuit"))
+                com.cruxcoach.android.ui.training.ToggleRow(state.circuitToday, onCircuit, Modifier.padding(top = 12.dp).testTag("today_circuit")) {
+                    Text(stringResource(R.string.trcirc_today_chip), style = MaterialTheme.typography.titleMedium)
                 }
             }
             Button(onClick = onShuffle, modifier = Modifier.fillMaxWidth().padding(top = 20.dp).heightIn(min = 52.dp).testTag("today_next_shuffle")) {
@@ -2235,7 +2259,7 @@ private fun ComebackTodayCard(c: ComebackToday, onOpen: () -> Unit, onMorning: (
     Card(onClick = onOpen, modifier = Modifier.fillMaxWidth().testTag("today_comeback_${injury.id}")) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(stringResource(R.string.cb_today_title,
-                listOfNotNull(regionLabel(injury.region), injury.side?.let { injurySideLabel(it) }).joinToString(" · ")),
+                com.cruxcoach.android.ui.training.injuryLabel(injury.region, injury.side)),
                 style = MaterialTheme.typography.titleMedium)
             if (plan.source == com.cruxcoach.athlete.model.PlanSource.OWN) Text(stringResource(R.string.cb_card_own), style = MaterialTheme.typography.bodySmall)
             else {

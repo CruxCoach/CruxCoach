@@ -47,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -66,7 +67,8 @@ import com.cruxcoach.android.ui.common.InfoButton
 import com.cruxcoach.android.ui.theme.ErrorRed
 import com.cruxcoach.android.ui.theme.OrangeAccent
 import com.cruxcoach.android.ui.theme.SuccessGreen
-import com.cruxcoach.android.ui.theme.gradeColorForDifficulty
+import com.cruxcoach.android.ui.theme.zoneColorForDifficulty
+import com.cruxcoach.domain.board.IntensityZones
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
@@ -76,6 +78,8 @@ import java.time.format.DateTimeFormatter
  * board and the whole logbook. Green means better, so fewer tries per send is
  * green as well. [boards] are all boards the user has logged on; with more
  * than one, each record names its board. Tapping it opens the statistics.
+ * With [outline] the card is drawn empty, as large as [glance] makes it: see
+ * [StatsHighlightsComputer.outline].
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -83,7 +87,9 @@ internal fun LogbookOverviewCard(
     glance: AtAGlance,
     milestones: List<Milestone>,
     boards: List<String>,
+    zones: IntensityZones?,
     onOpenStats: () -> Unit,
+    outline: Boolean = false,
 ) {
     if (glance.hardestSend == null && glance.recent == null) return
     val colors = boardSeriesColors(boards)
@@ -98,7 +104,9 @@ internal fun LogbookOverviewCard(
         ),
         shape = RoundedCornerShape(16.dp),
     ) {
-        Column(Modifier.fillMaxWidth().padding(start = CARD_PADDING, end = CARD_PADDING, top = 4.dp, bottom = 14.dp)) {
+        val content = if (outline) Modifier.alpha(0f).clearAndSetSemantics {} else Modifier
+        Column(content.fillMaxWidth().padding(start = CARD_PADDING, end = CARD_PADDING, top = 4.dp, bottom = 14.dp)) {
+            val largeFont = LocalDensity.current.fontScale >= LARGE_FONT_SCALE
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val title = stringResource(R.string.board_stats_glance_title)
                 // The title may wrap; the link to the statistics keeps its line.
@@ -115,23 +123,10 @@ internal fun LogbookOverviewCard(
                             "\n\n" + stringResource(R.string.board_stats_milestones_help, StatsHighlightsComputer.BIGGEST_DAY_MIN),
                     )
                 }
-                // At the largest font sizes the arrow alone stands for the link:
-                // the whole card opens the statistics and says so to screen readers.
-                if (LocalDensity.current.fontScale < LARGE_FONT_SCALE) {
-                    Text(
-                        stringResource(R.string.board_stats_title),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = OrangeAccent,
-                        maxLines = 1,
-                    )
-                }
-                Icon(
-                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = OrangeAccent,
-                    modifier = Modifier.size(20.dp),
-                )
+                if (!largeFont) StatisticsLink()
             }
+            // Beside the title there is no room for its name at the largest font sizes.
+            if (largeFont) Row(Modifier.align(Alignment.End), verticalAlignment = Alignment.CenterVertically) { StatisticsLink() }
             if (glance.hardestSend != null) {
                 Spacer(Modifier.height(4.dp))
                 val sendLabel = stringResource(R.string.board_stats_glance_hardest_send)
@@ -144,8 +139,8 @@ internal fun LogbookOverviewCard(
                     spacing = 8.dp,
                     slack = 24.dp,
                     cells = listOf<@Composable (Modifier) -> Unit>(
-                        { column -> RecordTile(glance.hardestSend, sendLabel, boardColors, column) },
-                        { column -> RecordTile(glance.hardestFlash, flashLabel, boardColors, column) },
+                        { column -> RecordTile(glance.hardestSend, sendLabel, boardColors, zones, column) },
+                        { column -> RecordTile(glance.hardestFlash, flashLabel, boardColors, zones, column) },
                     ),
                 )
             }
@@ -175,7 +170,7 @@ internal fun LogbookOverviewCard(
                         // How regularly, then the badges.
                         if (glance.sessionsPerWeek > 0.0) PerWeekChip(glance.sessionsPerWeek, Modifier.widthIn(max = chipMax))
                         milestones.forEach { milestone ->
-                            MilestoneChip(milestone, colors.takeIf { boards.size > 1 }, Modifier.widthIn(max = chipMax))
+                            MilestoneChip(milestone, colors.takeIf { boards.size > 1 }, zones, Modifier.widthIn(max = chipMax))
                         }
                     }
                 }
@@ -189,6 +184,23 @@ internal fun LogbookOverviewCard(
  * and rows of labelled values stack their label above the value.
  */
 internal const val LARGE_FONT_SCALE = 1.5f
+
+/** "Statistics >": where a tap on the card leads. */
+@Composable
+private fun StatisticsLink() {
+    Text(
+        stringResource(R.string.board_stats_title),
+        style = MaterialTheme.typography.labelLarge,
+        color = OrangeAccent,
+        maxLines = 1,
+    )
+    Icon(
+        Icons.AutoMirrored.Filled.KeyboardArrowRight,
+        contentDescription = null,
+        tint = OrangeAccent,
+        modifier = Modifier.size(20.dp),
+    )
+}
 
 private val CARD_PADDING = 16.dp
 
@@ -252,8 +264,8 @@ internal fun NumberGrid(
 }
 
 @Composable
-private fun RecordTile(record: SentGrade?, label: String, boardColors: Map<String, Color>?, modifier: Modifier) {
-    val tint = record?.let { gradeColorForDifficulty(it.difficulty) } ?: MaterialTheme.colorScheme.onSurface
+private fun RecordTile(record: SentGrade?, label: String, boardColors: Map<String, Color>?, zones: IntensityZones?, modifier: Modifier) {
+    val tint = record?.let { zoneColorForDifficulty(it.difficulty, zones) } ?: MaterialTheme.colorScheme.onSurface
     Column(
         modifier
             .background(tint.copy(alpha = if (record != null) 0.16f else 0.05f), RoundedCornerShape(12.dp))
@@ -433,14 +445,14 @@ private fun PerWeekChip(perWeek: Double, modifier: Modifier = Modifier) {
 
 /** A milestone as one small chip: its icon, what it is and when. */
 @Composable
-private fun MilestoneChip(milestone: Milestone, boardColors: Map<String, Color>?, modifier: Modifier = Modifier) {
+private fun MilestoneChip(milestone: Milestone, boardColors: Map<String, Color>?, zones: IntensityZones?, modifier: Modifier = Modifier) {
     val value = milestone.grade?.grade ?: "${milestone.count}"
     val caption = milestoneCaption(milestone)
     val date = milestone.date?.let { milestoneDate(it) }
     val board = milestone.grade?.board
     OverviewChip(
         icon = milestoneIcon(milestone.kind),
-        tint = milestone.grade?.let { gradeColorForDifficulty(it.difficulty) } ?: OrangeAccent,
+        tint = milestone.grade?.let { zoneColorForDifficulty(it.difficulty, zones) } ?: OrangeAccent,
         value = value,
         caption = caption,
         date = date,
@@ -507,22 +519,22 @@ private fun milestoneCaption(milestone: Milestone): String = when (milestone.kin
         pluralStringResource(R.plurals.board_stats_milestone_weeks, milestone.count)
 }
 
-/** "12. Okt." / "Oct 12": a badge's day, with the year when it is not this one. */
+/** "12. Okt." / "Oct 12": a badge's day, with the full year when it is not this one ("Mar 6, 25" read like two days). */
 @Composable
 internal fun milestoneDate(date: LocalDate): String {
     val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
     val pattern = if (date.year == LocalDate.now().year) {
         android.text.format.DateFormat.getBestDateTimePattern(locale, "dMMM")
     } else {
-        android.text.format.DateFormat.getBestDateTimePattern(locale, "dMMMyy")
+        android.text.format.DateFormat.getBestDateTimePattern(locale, "dMMMy")
     }
     return date.format(DateTimeFormatter.ofPattern(pattern, locale))
 }
 
 /** One badge: its icon, the number or grade it is about, what it is and when. */
 @Composable
-internal fun MilestoneBadge(milestone: Milestone, boardColors: Map<String, Color>?, showDate: Boolean = true) {
-    val accent = milestone.grade?.let { gradeColorForDifficulty(it.difficulty) } ?: MaterialTheme.colorScheme.primary
+internal fun MilestoneBadge(milestone: Milestone, boardColors: Map<String, Color>?, zones: IntensityZones?, showDate: Boolean = true) {
+    val accent = milestone.grade?.let { zoneColorForDifficulty(it.difficulty, zones) } ?: MaterialTheme.colorScheme.primary
     val value = milestone.grade?.grade ?: "${milestone.count}"
     val caption = milestoneCaption(milestone)
     val date = milestone.date?.takeIf { showDate }?.let { milestoneDate(it) }

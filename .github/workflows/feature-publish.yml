@@ -103,6 +103,9 @@ jobs:
         env:
           BRANCH: ${{ github.event.workflow_run.head_branch }}
         run: python3 scripts/feature_identity.py --branch "$BRANCH" --github-output "$GITHUB_OUTPUT"
+      - name: Fetch Robolectric's Android runtimes, with retries
+        # This file comes from main, the checkout from the branch: a branch cut earlier has no such script.
+        run: if [ -x scripts/ci_fetch_robolectric.sh ]; then scripts/ci_fetch_robolectric.sh; fi
       - name: Test with reserved version
         env:
           FEATURE_BRANCH: ${{ steps.identity.outputs.branch }}

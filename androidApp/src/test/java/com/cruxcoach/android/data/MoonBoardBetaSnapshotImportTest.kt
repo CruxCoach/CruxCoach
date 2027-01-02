@@ -181,7 +181,6 @@ class MoonBoardBetaSnapshotImportTest {
                 setOf("https://www.instagram.com/p/instagram-code/"),
                 links.map { it.url }.toSet(),
             )
-            assertTrue(links.all { it.thumbnail == "https://cdn.example/thumbnail.jpg" })
 
             val aliasLinks = repository.getClimbBetaLinks("moonboard", legacyAliasUuid, 40)
             assertEquals(links, aliasLinks)
@@ -201,6 +200,51 @@ class MoonBoardBetaSnapshotImportTest {
                 setOf("LEGACY-NON-MOON-ID"),
                 repository.equivalentClimbUuids("LEGACY-NON-MOON-ID"),
             )
+        }
+    }
+
+    /** Older lists name a preview picture per link, newer ones none, and a list may leave the column out. */
+    @Test
+    fun everyListImportsWithAndWithoutPictureAddressesAndKeepsNone() {
+        val moonLink = "https://www.instagram.com/reel/moon/"
+        val kilterLink = "https://www.instagram.com/reel/kilter/"
+        fun moon(picture: String?) = createSnapshot(
+            "moon-${System.nanoTime()}.sqlite3",
+            listOf(BetaRow(101, climbUuid, "moon", "instagram", moonLink, picture)),
+        )
+        fun kilter(picture: String?) = createGenericBetaSnapshot(
+            "kilter-${System.nanoTime()}.sqlite3",
+            listOf(GenericBetaRow("kilter", kilterClimbUuid, kilterLink, "instagram", "kilter", "setter", 40, picture)),
+        )
+        val imports = listOf<Triple<String, (String?) -> File, (File) -> Unit>>(
+            Triple("MoonBoard list", ::moon) { importer.importMoonBoardBetaSnapshot(it) },
+            Triple("media list of a board", ::kilter) { importer.importBoardBetaMediaSnapshot(it, "kilter") },
+            Triple("Kilter chunk", ::kilter) {
+                importer.importFromChunks(
+                    metaDbFiles = emptyList(), climbsDbFiles = emptyList(),
+                    statsDbFiles = emptyList(), betaDbFiles = listOf(it),
+                )
+            },
+        )
+        for ((name, create, load) in imports) {
+            val lists = mapOf(
+                "with an address" to create("https://cdn.example/picture.jpg"),
+                "with an address nobody could load" to create("http://cdn.example/a picture.jpg"),
+                "with empty addresses" to create(null),
+                "without the column" to create(null).also(::dropThumbnailColumn),
+            )
+            for ((kind, file) in lists) {
+                openTarget().use { it.execSQL("DELETE FROM climb_beta_links") }
+                load(file)
+                openTarget().use { db ->
+                    db.rawQuery("SELECT url,thumbnail FROM climb_beta_links", null).use { cursor ->
+                        assertTrue("$name $kind: no link", cursor.moveToFirst())
+                        assertEquals("$name $kind", if (name == "MoonBoard list") moonLink else kilterLink, cursor.getString(0))
+                        assertTrue("$name $kind: kept a picture address", cursor.isNull(1))
+                        assertTrue("$name $kind: more than one link", !cursor.moveToNext())
+                    }
+                }
+            }
         }
     }
 
@@ -323,7 +367,7 @@ class MoonBoardBetaSnapshotImportTest {
     }
 
     @Test
-    fun betaOrderingPrioritizesAngleThenPreviewThenParsedDate() {
+    fun betaOrderingPrioritizesAngleThenParsedDateWhateverPictureAnOldRowHas() {
         openTarget().use { db ->
             fun add(id: String, angle: Int?, thumbnail: String?, date: String?) {
                 db.execSQL(
@@ -344,7 +388,7 @@ class MoonBoardBetaSnapshotImportTest {
                 BoardDatabase(driver, climbsAdapter = Climbs.Adapter(framesAdapter = framesAdapter))
             )
             assertEquals(
-                listOf("matching_new", "matching_old", "matching_invalid_date", "matching_no_image", "unknown_angle", "other_angle"),
+                listOf("matching_no_image", "matching_new", "matching_old", "matching_invalid_date", "unknown_angle", "other_angle"),
                 repository.getClimbBetaLinks("kilter", kilterClimbUuid, 40).map { it.videoId },
             )
         }
@@ -727,6 +771,17 @@ class MoonBoardBetaSnapshotImportTest {
         }
         return file
     }
+
+    private fun dropThumbnailColumn(file: File) =
+        SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+            val table = db.rawQuery("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE '%beta_links'", null)
+                .use { it.moveToFirst(); it.getString(0) }
+            val columns = db.rawQuery("PRAGMA table_info($table)", null)
+                .use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.getString(1)) } }
+            db.execSQL("CREATE TABLE slim AS SELECT ${(columns - "thumbnail").joinToString()} FROM $table")
+            db.execSQL("DROP TABLE $table")
+            db.execSQL("ALTER TABLE slim RENAME TO $table")
+        }
 
     private fun createCatalogSnapshot(name: String, includeAlias: Boolean): File {
         val file = File(snapshotDir, name)

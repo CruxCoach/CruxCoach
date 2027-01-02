@@ -26,8 +26,7 @@ import javax.inject.Singleton
  *
  *   1. Parse JSON → [AuroraExportData] via [AuroraExportParser].
  *   2. Resolve names from ascents/attempts/circuits → board-DB UUIDs:
- *      case-sensitive batch first (index-friendly), case-insensitive
- *      fallback for any residual.
+ *      the exact name first, any casing for the rest.
  *   3. Import `climbs[]` as local drafts — only when the climb's name
  *      doesn't already resolve to a public Kilter UUID (avoids cloning
  *      catalog climbs the user happens to have logged).
@@ -139,41 +138,30 @@ class AuroraImporter @Inject constructor(
 
         val picks = HashMap<String, ResolverPick>(names.size)
 
-        // Pass 1: case-sensitive (uses idx_climbs_name). Brand-scoped to
-        // Kilter: the FEAT-005 export comes from the Kilter app, and the
-        // shared climbs table also carries the MoonBoard/Aurora catalogues
+        // Brand-scoped to Kilter: the FEAT-005 export comes from the Kilter app,
+        // and the shared climbs table also carries the MoonBoard/Aurora catalogues
         // (all source='kilter') — without the brand gate a same-named
         // foreign-board climb could win the popularity tiebreaker.
-        names.chunked(NAME_BATCH_SIZE).forEach { batch ->
-            val rows = boardDb.boardQueries
+        val rows = names.chunked(NAME_BATCH_SIZE).flatMap { batch ->
+            boardDb.boardQueries
                 .lookupClimbsByNamesForAuroraImport(
-                    names = batch,
                     boardBrand = EXPORT_BOARD_BRAND,
+                    names = batch,
                     ownPubkey = ownPubkey,
                 )
                 .executeAsList()
-            for (row in rows) {
-                applyPick(picks, row.name, row.uuid, row.source, row.total_ascensionist_count)
-            }
         }
 
-        // Pass 2: case-insensitive fallback for whatever didn't match.
-        val stillUnresolved = names - picks.keys
-        if (stillUnresolved.isNotEmpty()) {
-            val lowerToOriginal = HashMap<String, String>(stillUnresolved.size)
-            stillUnresolved.forEach { lowerToOriginal[it.lowercase()] = it }
-            lowerToOriginal.keys.toList().chunked(NAME_BATCH_SIZE).forEach { batch ->
-                val rows = boardDb.boardQueries
-                    .lookupClimbsByLowerNamesForAuroraImport(
-                        lowerNames = batch,
-                        boardBrand = EXPORT_BOARD_BRAND,
-                        ownPubkey = ownPubkey,
-                    )
-                    .executeAsList()
-                for (row in rows) {
-                    val original = lowerToOriginal[row.name.lowercase()] ?: continue
-                    applyPick(picks, original, row.uuid, row.source, row.total_ascensionist_count)
-                }
+        // Pass 1: the exact name.
+        for (row in rows) {
+            if (row.name in names) applyPick(picks, row.name, row.uuid, row.source, row.total_ascensionist_count)
+        }
+
+        // Pass 2: any casing for whatever didn't match.
+        val stillUnresolved = (names - picks.keys).groupBy { it.lowercase() }
+        for (row in rows) {
+            for (name in stillUnresolved[row.name.lowercase()].orEmpty()) {
+                applyPick(picks, name, row.uuid, row.source, row.total_ascensionist_count)
             }
         }
 

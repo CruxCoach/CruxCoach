@@ -351,6 +351,7 @@ class StatsUiReviewTest {
                     StatsHighlightsComputer.atAGlance(log, scale, flashes, clock),
                     StatsHighlightsComputer.milestones(log, scale, BoardStatsComputer.weekStreakOf(log, clock)),
                     brandsOf(log),
+                    zones = zonesOf(log),
                     onOpenStats = {},
                 )
                 log.sortedByDescending { it.climbedAt }.groupBy { it.climbedAt.take(10) }.entries.take(days).forEach { (day, rows) ->
@@ -466,7 +467,7 @@ class StatsUiReviewTest {
     private fun Recap(recap: SessionRecap) {
         val layer = rememberGraphicsLayer()
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            SessionRecapImage(recap, layer)
+            SessionRecapImage(recap, zonesOf(logbook), layer)
             ShareRecapButton(recap, layer)
         }
     }

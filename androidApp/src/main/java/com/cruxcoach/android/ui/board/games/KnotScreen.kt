@@ -511,7 +511,7 @@ internal fun KnotRunContent(state: WallGamesState, actions: WallGamesActions, mo
                         modifier = Modifier.testTag("knot_countdown"),
                     )
                     KnotPhase.RUNNING -> KnotCallPanel(state.knot)
-                    KnotPhase.FINISHED -> KnotResult(state.knot)
+                    KnotPhase.FINISHED -> KnotResult(state.knot, actions)
                     KnotPhase.IDLE -> Unit
                 }
             }
@@ -748,7 +748,7 @@ private fun KnotClimberRow(knot: KnotState, index: Int, playing: Boolean, stacke
 }
 
 @Composable
-private fun KnotResult(knot: KnotState) {
+private fun KnotResult(knot: KnotState, actions: WallGamesActions) {
     val run = knot.run
     val solo = run.climbers.size <= 1
     val winner = run.winner
@@ -793,6 +793,12 @@ private fun KnotResult(knot: KnotState) {
             textAlign = TextAlign.Center,
             modifier = Modifier.testTag("knot_result"),
         )
+    }
+    // The wrong name tapped: the round goes on.
+    if (run.endUndoable) {
+        TextButton(onClick = actions::knotUndoEnd, modifier = Modifier.heightIn(min = 48.dp).testTag("knot_undo_end")) {
+            Text(stringResource(R.string.knot_undo))
+        }
     }
 }
 

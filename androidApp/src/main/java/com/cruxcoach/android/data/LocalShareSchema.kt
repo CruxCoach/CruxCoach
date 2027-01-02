@@ -131,11 +131,22 @@ object LocalShareSchema {
         """DELETE FROM placement_roles WHERE board_brand = 'shinywall'""",
     ).map { it.trimIndent() }
 
-    /** Historical v1 scrub contract (plus families no peer may receive). */
-    val SNAPSHOT_SCRUB: List<String> = V1_QUANTUM_SCRUB + PRIVACY_SCRUB + SHINYWALL_SCRUB
+    /**
+     * Beta videos are links. Rows imported by an earlier version can still
+     * hold the address of a preview picture: nothing here reads it any more,
+     * and an older receiver would load it. The column itself stays, because
+     * older receivers require it; for them NULL means "no picture".
+     */
+    val BETA_PICTURE_SCRUB: List<String> = listOf(
+        "UPDATE climb_beta_links SET thumbnail = NULL WHERE thumbnail IS NOT NULL",
+    )
+
+    /** Historical v1 scrub contract (plus what no peer may receive). */
+    val SNAPSHOT_SCRUB: List<String> =
+        V1_QUANTUM_SCRUB + PRIVACY_SCRUB + SHINYWALL_SCRUB + BETA_PICTURE_SCRUB
 
     /** v2 scrub: Quantum stays, everything else as in [SNAPSHOT_SCRUB]. */
-    val V2_SNAPSHOT_SCRUB: List<String> = PRIVACY_SCRUB + SHINYWALL_SCRUB
+    val V2_SNAPSHOT_SCRUB: List<String> = PRIVACY_SCRUB + SHINYWALL_SCRUB + BETA_PICTURE_SCRUB
 
     /** Families the board snapshot never carries (see [SHINYWALL_SCRUB]). */
     val NON_SHAREABLE_BRANDS: Set<String> = setOf("shinywall")
@@ -296,7 +307,8 @@ object LocalShareSchema {
         "sync_states" to PeerTableRule(true, "catalogue freshness marker; the modern-source marker table"),
         "climb_beta_links" to PeerTableRule(
             true,
-            "public board-scoped media metadata; copied additively only for an imported target climb"
+            "public board-scoped video links; copied additively only for an imported target climb, " +
+                "never with a picture address"
         ),
         "moonboard_climb_aliases" to PeerTableRule(
             true,

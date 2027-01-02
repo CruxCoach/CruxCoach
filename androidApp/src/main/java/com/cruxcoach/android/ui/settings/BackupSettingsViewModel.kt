@@ -25,17 +25,14 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 import javax.inject.Inject
 
 data class BackupSettingsState(
     val featureEnabled: Boolean = true,
     val backupEnabled: Boolean = false,
     val interval: SyncInterval = SyncInterval.MANUAL,
-    val lastBackupIso: String? = null,
+    /** Time of the last backup in epoch seconds; the page formats it in the language on screen. */
+    val lastBackupAt: Long? = null,
     val hasNostrKey: Boolean = false,
     /** Mirrors [com.cruxcoach.android.data.UserPreferences.keyBackedUp]. The
      *  Settings cloud-backup section surfaces a persistent
@@ -157,7 +154,7 @@ class BackupSettingsViewModel @Inject constructor(
         }
         viewModelScope.launch {
             preferences.lastBackupSync.collect { epoch ->
-                _state.update { it.copy(lastBackupIso = epoch?.toLocalizedDateTime()) }
+                _state.update { it.copy(lastBackupAt = epoch) }
             }
         }
         // FEAT-021: surface the persisted backup interval so the UI shows
@@ -257,7 +254,7 @@ class BackupSettingsViewModel @Inject constructor(
             _state.update {
                 it.copy(
                     isRunningOneShot = false,
-                    lastBackupIso = latestLastSync?.toLocalizedDateTime(),
+                    lastBackupAt = latestLastSync,
                     snackbar = snackbar,
                 )
             }
@@ -307,7 +304,7 @@ class BackupSettingsViewModel @Inject constructor(
                     it.copy(
                         backupEnabled = true,
                         isRestoring = false,
-                        lastBackupIso = lastSyncEpoch?.toLocalizedDateTime(),
+                        lastBackupAt = lastSyncEpoch,
                         snackbar = BackupSettingsState.Snackbar.RestoreSucceeded(
                             logbookEntries = result.logbookEntriesInBackup,
                             lists = result.listsInBackup,
@@ -377,7 +374,7 @@ class BackupSettingsViewModel @Inject constructor(
                 it.copy(
                     isDeletingRemote = false,
                     backupEnabled = false,
-                    lastBackupIso = null,
+                    lastBackupAt = null,
                     snackbar = BackupSettingsState.Snackbar.RemoteBackupsDeleted(
                         relaysAttempted = outcome.relaysAttempted,
                         relaysAccepted = outcome.relaysAccepted,
@@ -388,23 +385,5 @@ class BackupSettingsViewModel @Inject constructor(
                 )
             }
         }
-    }
-
-    /**
-     * Format an epoch-seconds timestamp as a short, locale-aware
-     * date+time. The previous name `toIso8601` was a misnomer — it
-     * always emitted the German `dd.MM.yyyy, HH:mm` shape regardless
-     * of locale and is not the ISO 8601 wire format. The renamed
-     * version uses the system locale's SHORT style so a German user
-     * still sees `25.04.26, 14:32` while an English user sees the
-     * locale-appropriate equivalent (`4/25/26, 2:32 PM`).
-     */
-    private fun Long.toLocalizedDateTime(): String {
-        val dt = Instant.ofEpochSecond(this).atZone(ZoneId.systemDefault())
-        return dt.format(
-            DateTimeFormatter
-                .ofLocalizedDateTime(java.time.format.FormatStyle.SHORT)
-                .withLocale(Locale.getDefault()),
-        )
     }
 }

@@ -86,7 +86,9 @@ import com.cruxcoach.android.ui.board.QuantumLayerUiPolicy
 import com.cruxcoach.android.ui.board.startFinishHoldLabels
 import com.cruxcoach.android.ui.board.SessionQueueSheet
 import com.cruxcoach.android.ui.board.SessionSummarySheet
+import com.cruxcoach.android.ui.board.WrongBoardNotice
 import com.cruxcoach.android.ui.board.rememberMoonBoardAsset
+import com.cruxcoach.android.ui.board.wrongBoardLabel
 import com.cruxcoach.android.ui.common.RestTimerBannerSlot
 import com.cruxcoach.android.ui.common.LocalSessionQueueManager
 import com.cruxcoach.android.ui.navigation.ClimbNavigationSource
@@ -104,6 +106,7 @@ import com.cruxcoach.android.ble.ConnectionState
 import com.cruxcoach.android.ble.BoardClimbLayer
 import com.cruxcoach.android.ble.BoardLayerState
 import com.cruxcoach.android.ble.routeOn
+import com.cruxcoach.android.ui.common.AlertDialog
 
 /** Preserve multi-layer overlays only for the board family that supports them. */
 internal fun playlistProjectionLayers(
@@ -222,7 +225,7 @@ fun PlaylistPlayerScreen(
     }
 
     if (state.showStopConfirm) {
-        androidx.compose.material3.AlertDialog(
+        AlertDialog(
             onDismissRequest = { viewModel.dismissStopConfirm() },
             title = {
                 Text(
@@ -346,6 +349,10 @@ fun PlaylistPlayerScreen(
                             .fillMaxWidth()
                             .height(3.dp),
                     )
+                }
+                // Another brand is answered by the board mismatch above.
+                WrongBoardNotice(bleConnectionState.wrongBoardLabel().takeIf { bleConnectionState.setupMismatch != null }) {
+                    showBleSheet = true
                 }
                 // Asked to share and unable to: the session repairs itself once
                 // Bluetooth returns, but until then nobody can join and nothing
@@ -700,7 +707,7 @@ private fun PlaylistClimbOverview(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                 )
-                climb.setterUsername?.takeIf(String::isNotBlank)?.let { setter ->
+                com.cruxcoach.android.community.setterName(climb.setterUsername, climb.createdByPubkey)?.let { setter ->
                     val pubkey = climb.createdByPubkey?.takeIf(String::isNotBlank)
                     val isClickable = climb.origin == "cruxcoach" && pubkey != null
                     Spacer(Modifier.width(7.dp))

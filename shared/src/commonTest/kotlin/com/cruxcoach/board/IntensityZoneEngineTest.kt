@@ -2,6 +2,8 @@ package com.cruxcoach.board
 
 import com.cruxcoach.domain.board.IntensityZone
 import com.cruxcoach.domain.board.IntensityZoneEngine
+import com.cruxcoach.domain.board.IntensityZones
+import com.cruxcoach.domain.board.KilterGradeMapper
 import com.cruxcoach.domain.board.SessionType
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -34,10 +36,10 @@ class IntensityZoneEngineTest {
         val diffs = (10..29).map { it.toDouble() }
         val zones = IntensityZoneEngine.computeZones(diffs)
         assertTrue(zones.isPersonalized)
-        // p25 of 0..19 indices: rank = 0.25 * 19 = 4.75 → 10+4.75 = 14.75
-        assertEquals(14.75, zones.warmUpCeiling, 0.01)
-        // p75: rank = 0.75 * 19 = 14.25 → 10+14.25 = 24.25
-        assertEquals(24.25, zones.optimalCeiling, 0.01)
+        // p25 of 0..19 indices: rank = 0.25 * 19 = 4.75 → 10+4.75 = 14.75, shown as V2, which ends at 15
+        assertEquals(15.0, zones.warmUpCeiling, 0.01)
+        // p75: rank = 0.75 * 19 = 14.25 → 10+14.25 = 24.25, shown as V8, which ends at 25
+        assertEquals(25.0, zones.optimalCeiling, 0.01)
     }
 
     @Test
@@ -66,8 +68,40 @@ class IntensityZoneEngineTest {
     fun fallbackWithNullGrade() {
         val zones = IntensityZoneEngine.computeFallbackZones(null)
         assertFalse(zones.isPersonalized)
-        assertEquals(14.0, zones.warmUpCeiling, 0.01) // 20 - 6
-        assertEquals(18.0, zones.optimalCeiling, 0.01) // 20 - 2
+        assertEquals(14.0, zones.warmUpCeiling, 0.01) // 20 - 6, the end of V1
+        assertEquals(19.0, zones.optimalCeiling, 0.01) // 20 - 2 is V4, which ends at 19
+    }
+
+    @Test
+    fun aGradeIsNeverInTwoZones() {
+        val logs = listOf(
+            listOf(15.2, 15.9, 16.3, 17.1, 18.4, 19.6, 20.2, 20.4, 21.3),
+            (10..29).map { it.toDouble() },
+            listOf(22.4, 22.6, 23.5, 24.49, 24.51, 25.5),
+            List(7) { 16.4 },
+        )
+        val zones = logs.map { IntensityZoneEngine.computeZones(it) } +
+            IntensityZoneEngine.computeFallbackZones(null) +
+            IntensityZones(warmUpCeiling = 16.0, optimalCeiling = 20.3, isPersonalized = true)
+        val difficulties = (0..380).map { it / 10.0 }
+        for (z in zones) {
+            for (shown in listOf<(Double) -> String>(KilterGradeMapper::difficultyToVScale, KilterGradeMapper::difficultyToFont)) {
+                val split = difficulties.groupBy(shown).mapValues { (_, same) -> same.map { z.classify(it) }.distinct() }
+                    .filterValues { it.size > 1 }
+                assertEquals(emptyMap(), split, "$z")
+            }
+        }
+    }
+
+    @Test
+    fun theOnlyGradeSomeoneClimbsIsTheirOptimalOne() {
+        val zones = IntensityZoneEngine.computeZones(listOf(15.8, 16.0, 16.4, 16.9, 17.2, 17.3))
+        assertEquals(IntensityZone.WARMUP, zones.classify(15.0)) // V2
+        assertEquals(IntensityZone.OPTIMAL, zones.classify(16.0)) // V3
+        assertEquals(IntensityZone.OPTIMAL, zones.classify(17.4)) // V3
+        assertEquals(IntensityZone.LIMIT, zones.classify(17.6)) // V4
+        // Also at the easiest grade, below which there is none.
+        assertEquals(IntensityZone.OPTIMAL, IntensityZoneEngine.computeZones(List(6) { 11.0 }).classify(10.0))
     }
 
     @Test

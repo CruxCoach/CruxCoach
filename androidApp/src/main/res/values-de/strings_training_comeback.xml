@@ -97,8 +97,8 @@
     <string name="cb_climbing">Klettern</string>
     <string name="cb_avoid">Vorerst meiden</string>
     <string name="cb_pain_rule">Deine Schmerzregel</string>
-    <string name="cb_pain_rule_acute">Höchstens %1$d von 10 an der verletzten Stelle während der Einheit, am nächsten Morgen nicht schlechter.</string>
-    <string name="cb_pain_rule_overuse">Bis %1$d von 10, die bis zum nächsten Morgen abklingen; nicht steigend von Woche zu Woche.</string>
+    <string name="cb_pain_rule_acute">Höchstens Schmerz %1$d von 10 an der verletzten Stelle während der Einheit, am nächsten Morgen nicht schlimmer.</string>
+    <string name="cb_pain_rule_overuse">Schmerz bis %1$d von 10, der bis zum nächsten Morgen abklingt und nicht von Woche zu Woche steigt.</string>
     <string name="cb_next_when">Üblich vor der nächsten Stufe</string>
     <string name="cb_change_stage">Stufe ändern</string>
     <string name="cb_choose_stage">Stufe wählen</string>
@@ -111,6 +111,8 @@
     <string name="cb_session_own">Meine Einheit</string>
     <string name="cb_session_per_day">%1$d\u00A0min · bis zu %2$d× am Tag, %3$d\u00A0h Abstand</string>
     <string name="cb_session_per_week">%1$d\u00A0min · %2$d× pro Woche, %3$d\u00A0h Abstand</string>
+    <string name="cb_session_once_a_day">%1$d\u00A0min · einmal am Tag</string>
+    <string name="cb_session_times_a_week">%1$d\u00A0min · %2$d× pro Woche</string>
     <string name="cb_session_due">Dran</string>
     <string name="cb_session_done">Heute erledigt</string>
     <string name="cb_session_later">Nächste ab %1$s</string>
@@ -130,7 +132,7 @@
     <string name="cb_pressure_pain">Druckschmerz (0–10)</string>
     <string name="cb_pressure_hint">Drück mit dem Daumen auf dieselbe Stelle, bis der Nagel weiß wird.</string>
     <string name="cb_swelling_today">Heute geschwollen</string>
-    <string name="cb_new_sign">Etwas Neues von den Warnzeichen</string>
+    <string name="cb_new_sign">Neues Warnzeichen</string>
     <string name="cb_note">Notiz</string>
     <string name="cb_chart_title">Letzte 14\u00A0Tage</string>
     <string name="cb_chart_morning">Morgen</string>
@@ -161,7 +163,7 @@
     <string name="cb_nb21_title">Drei Wochen ohne Besserung: bitte abklären lassen</string>
     <string name="cb_nb21_text">Dein Schmerz ist seit drei Wochen etwa gleich. Ein Ultraschall kann zeigen, was los ist – vielleicht muss der Plan angepasst werden.</string>
     <string name="cb_sign_title">Etwas Neues?</string>
-    <string name="cb_sign_text">Du hast etwas Neues von den Warnzeichen vermerkt. Schau die Liste an und kreuz an, was passt.</string>
+    <string name="cb_sign_text">Du hast ein neues Warnzeichen vermerkt. Schau die Liste an und kreuz an, was zutrifft.</string>
     <string name="cb_ok">OK</string>
     <string name="cb_remind_week">In einer Woche erinnern</string>
 
@@ -214,7 +216,7 @@
     <string name="cb_reason_plan">Dein Comeback-Plan läuft: Die verletzte Stelle trainierst du in seinen Einheiten.</string>
     <string name="cb_reason_climbing">Klettern so, wie es deine Comeback-Stufe sagt: %1$s</string>
     <string name="cb_reason_climbing_generic">Klettern so, wie es deine Comeback-Stufe sagt.</string>
-    <string name="cb_reason_no_board">Deine Comeback-Stufe lässt das Board vorerst weg.</string>
+    <string name="cb_reason_no_board">Deine Comeback-Stufe lässt das Klettern vorerst weg.</string>
     <string name="cb_reason_lighter">Deine Comeback-Stufe: Heute lieber leicht klettern als hart oder am Limit.</string>
 
     <!-- Sicherung -->

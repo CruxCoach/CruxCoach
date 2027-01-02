@@ -7,6 +7,7 @@ import com.cruxcoach.android.ble.BoardWrite
 import com.cruxcoach.android.ble.ConnectionState
 import com.cruxcoach.android.ble.DiscoveredBoard
 import com.cruxcoach.android.data.BoardConstants
+import com.cruxcoach.android.data.BoardSetup
 import com.cruxcoach.android.data.UserPreferences
 import com.cruxcoach.data.repository.BoardLocationRepository
 import com.cruxcoach.data.repository.BoardPlacement
@@ -54,7 +55,7 @@ class BoardSizeCheckViewModelTest {
         every { connectedBoardDescriptor } returns descriptor
         every { boardWrites } returns writes
         coEvery { sendRawFrame(any(), any()) } answers { BoardWrite(true, ++writes.value) }
-        coEvery { clearBoardWrite(any(), any()) } answers { BoardWrite(true, ++writes.value) }
+        coEvery { clearBoardWrite(any(), any(), any(), any()) } answers { BoardWrite(true, ++writes.value) }
         every { hasOtherKeepAliveOwners(any()) } returns false
         every { disconnect() } answers { dropLink() }
         every { connect(any(), any()) } answers {
@@ -122,7 +123,7 @@ class BoardSizeCheckViewModelTest {
         viewModel.lightIfDark()
         viewModel.closeAndWait(releases = 1)
         coVerify(exactly = 1) { connection.sendRawFrame(any(), any()) }
-        coVerify(exactly = 0) { connection.clearBoardWrite(any(), any()) }
+        coVerify(exactly = 0) { connection.clearBoardWrite(any(), any(), any(), any()) }
     }
 
     @Test fun `the check's own frames are not someone else's`() {
@@ -132,14 +133,14 @@ class BoardSizeCheckViewModelTest {
         viewModel.await { it.step == BoardSizeCheckStep.PICK_OTHER }
         viewModel.closeAndWait(releases = 1)
         coVerify(exactly = 2) { connection.sendRawFrame(any(), any()) }
-        coVerify(exactly = 1) { connection.clearBoardWrite(BoardBrand.KILTER, any()) }
+        coVerify(exactly = 1) { connection.clearBoardWrite(BoardBrand.KILTER, any(), any(), any()) }
     }
 
     @Test fun `in the background the board is dark and free, back in the app it lights again`() {
         val viewModel = openLit()
         viewModel.pause()
         verify(timeout = 5_000L, exactly = 1) { connection.releaseKeepAlive(BoardConnectionOwner.SIZE_CHECK) }
-        coVerify(exactly = 1) { connection.clearBoardWrite(BoardBrand.KILTER, any()) }
+        coVerify(exactly = 1) { connection.clearBoardWrite(BoardBrand.KILTER, any(), any(), any()) }
         verify(exactly = 1) { connection.disconnect() }
         assertTrue(viewModel.state.value.paused)
 
@@ -168,7 +169,7 @@ class BoardSizeCheckViewModelTest {
         verify(timeout = 5_000L, exactly = 1) { connection.releaseKeepAlive(BoardConnectionOwner.SIZE_CHECK) }
         assertTrue(viewModel.state.value.paused)
         coVerify(exactly = 0) { connection.sendRawFrame(any(), any()) }
-        coVerify(exactly = 0) { connection.clearBoardWrite(any(), any()) }
+        coVerify(exactly = 0) { connection.clearBoardWrite(any(), any(), any(), any()) }
         verify(exactly = 1) { connection.disconnect() } // free for other phones, as on ON_STOP
         viewModel.resume()
         viewModel.await { it.lit && !it.paused }
@@ -231,12 +232,12 @@ class BoardSizeCheckViewModelTest {
     @Test fun `back while the board is being cleared, the link stays and the holds light again`() {
         val viewModel = openLit()
         val cleared = CompletableDeferred<Unit>()
-        coEvery { connection.clearBoardWrite(any(), any()) } coAnswers {
+        coEvery { connection.clearBoardWrite(any(), any(), any(), any()) } coAnswers {
             cleared.await()
             BoardWrite(true, ++writes.value)
         }
         viewModel.pause()
-        coVerify(timeout = 5_000L, exactly = 1) { connection.clearBoardWrite(BoardBrand.KILTER, any()) }
+        coVerify(timeout = 5_000L, exactly = 1) { connection.clearBoardWrite(BoardBrand.KILTER, any(), any(), any()) }
         viewModel.resume() // ON_START while the clear still runs
         cleared.complete(Unit)
         viewModel.await { it.lit && !it.paused }
@@ -248,12 +249,12 @@ class BoardSizeCheckViewModelTest {
     @Test fun `a frame sent while the pause's clear waited is not lit over on return`() {
         val viewModel = openLit()
         val cleared = CompletableDeferred<Unit>()
-        coEvery { connection.clearBoardWrite(any(), any()) } coAnswers {
+        coEvery { connection.clearBoardWrite(any(), any(), any(), any()) } coAnswers {
             cleared.await()
             BoardWrite.NONE // the session's frame came first: nothing of the check's to clear
         }
         viewModel.pause()
-        coVerify(timeout = 5_000L, exactly = 1) { connection.clearBoardWrite(BoardBrand.KILTER, any()) }
+        coVerify(timeout = 5_000L, exactly = 1) { connection.clearBoardWrite(BoardBrand.KILTER, any(), any(), any()) }
         viewModel.resume()
         writes.value++ // the session's climb, sent while the clear waited for the board
         cleared.complete(Unit)
@@ -299,7 +300,7 @@ class BoardSizeCheckViewModelTest {
         time = BoardSizeCheckConnection.GONE_LIMIT_MS + 1
         viewModel.closeAndWait(releases = 1)
         verify(exactly = 0) { connection.connect(any(), any()) }
-        coVerify(exactly = 0) { connection.clearBoardWrite(any(), any()) }
+        coVerify(exactly = 0) { connection.clearBoardWrite(any(), any(), any(), any()) }
     }
 
     @Test fun `a board whose link dropped just before closing is cleared`() {
@@ -308,7 +309,7 @@ class BoardSizeCheckViewModelTest {
         time = BoardSizeCheckConnection.GONE_LIMIT_MS - 1
         viewModel.closeAndWait(releases = 1)
         verify(exactly = 1) { connection.connect(board, 1) }
-        coVerify(exactly = 1) { connection.clearBoardWrite(BoardBrand.KILTER, 1L) }
+        coVerify(exactly = 1) { connection.clearBoardWrite(BoardBrand.KILTER, 1L, any(), any()) }
     }
 
     private val kilterLayout = BoardConstants.KILTER_ORIGINAL_LAYOUT
@@ -340,6 +341,15 @@ class BoardSizeCheckViewModelTest {
         coVerifyOrder {
             connection.noteSizeConfirmed(ActiveBoardSelection(BoardBrand.KILTER, kilterLayout, 7))
             preferences.setBoardSelection("kilter", kilterLayout, 7, any())
+        }
+    }
+
+    @Test fun `a confirmed size counts for the board, also when the app is set to it already`() {
+        val viewModel = openLit()
+        viewModel.confirm(apply = false) {}
+        viewModel.closeAndWait(releases = 1)
+        coVerify(exactly = 1) {
+            preferences.setRememberedBoardSetup(match { it.boardBrand == BoardBrand.KILTER }, BoardSetup(BoardBrand.KILTER, kilterLayout, 10))
         }
     }
 

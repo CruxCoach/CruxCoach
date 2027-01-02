@@ -6925,8 +6925,9 @@
    ],
    "i18n": {
     "de": {
-     "name": "Unteren Trapez heben an der Wand",
+     "name": "Y-Heben an der Wand",
      "aliases": [
+      "Unteren Trapez heben an der Wand",
       "Wand-Lift-off",
       "Y-Lift an der Wand"
      ],
@@ -8357,9 +8358,9 @@
    ],
    "i18n": {
     "de": {
-     "name": "Body Saw",
+     "name": "Unterarmstütz-Säge",
      "aliases": [
-      "Unterarmstütz-Säge"
+      "Body Saw"
      ],
      "why": "Verlängert den Hebel im Unterarmstütz und trainiert Rumpfspannung für weite Züge im Überhang.",
      "steps": [

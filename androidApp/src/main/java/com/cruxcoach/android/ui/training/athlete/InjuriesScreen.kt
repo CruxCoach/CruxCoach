@@ -1,14 +1,11 @@
 package com.cruxcoach.android.ui.training.athlete
 
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Healing
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -24,6 +21,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.cruxcoach.android.R
 import com.cruxcoach.android.athlete.AthleteService
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.common.InfoButton
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
 import com.cruxcoach.android.ui.training.*
@@ -167,15 +165,7 @@ fun InjuriesScreen(
         snackbarHost = { TrainingSnackbarHost(snackbar) },
         actions = { InfoButton(stringResource(R.string.tra_injuries_info_title), stringResource(R.string.tra_injuries_info_text)) },
         floatingActionButton = {
-            // The FAB's merged node carries no text of its own (device dump 2026-10-19): TalkBack needs the label.
-            val fabLabel = stringResource(R.string.tra_injury_add)
-            // Only the icon at a large font, where the label made the button wider than the screen.
-            ExtendedFloatingActionButton(onClick = { adding = true }, icon = { Icon(Icons.Default.Add, null) },
-                text = { Text(stringResource(R.string.tra_injury_add)) },
-                expanded = androidx.compose.ui.platform.LocalDensity.current.fontScale < 1.3f,
-                containerColor = com.cruxcoach.android.ui.theme.CruxCoachDesign.colors.brandAccent,
-                contentColor = com.cruxcoach.android.ui.theme.CruxCoachDesign.colors.onBrandAccent,
-                modifier = Modifier.testTag("injury_add").semantics { contentDescription = fabLabel })
+            com.cruxcoach.android.ui.training.TrainingFab(stringResource(R.string.tra_injury_add), "injury_add", onClick = { adding = true })
         },
     ) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(16.dp),
@@ -225,7 +215,7 @@ fun InjuriesScreen(
                 items(state.past.take(20), key = { "past-" + it.id }) { i ->
                     // Own health data: a past injury can come back or go, with Undo (device test 2026-10-25).
                     ListItem(
-                        headlineContent = { Text(listOfNotNull(regionLabel(i.region), i.side?.let { injurySideLabel(it) }, i.detail).joinToString(" · ")) },
+                        headlineContent = { Text(injuryLabel(i.region, i.side, i.detail)) },
                         supportingContent = {
                             Column {
                                 Text("${com.cruxcoach.android.ui.training.coach.formatIsoDay(i.startedOn)} – ${i.resolvedOn?.let { com.cruxcoach.android.ui.training.coach.formatIsoDay(it) }.orEmpty()}")
@@ -244,14 +234,13 @@ fun InjuriesScreen(
                 }
             }
             item {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                    Column(Modifier.weight(1f)) {
+                com.cruxcoach.android.ui.training.ToggleRow(state.healthInBackup, viewModel::setHealthInBackup,
+                    Modifier.padding(top = 8.dp).testTag("injury_health_backup")) {
+                    Column {
                         Text(stringResource(R.string.cb_backup_cloud), style = MaterialTheme.typography.bodyMedium)
                         Text(stringResource(R.string.cb_backup_cloud_hint), style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Switch(checked = state.healthInBackup, onCheckedChange = viewModel::setHealthInBackup,
-                        modifier = Modifier.testTag("injury_health_backup"))
                 }
             }
             item { Spacer(Modifier.height(80.dp)) }
@@ -291,7 +280,7 @@ private fun InjuryCard(injury: Injury, onUpdate: (Injury) -> Unit, onResolve: ()
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.Healing, null)
                 Spacer(Modifier.width(8.dp))
-                Text(listOfNotNull(regionLabel(injury.region), injury.side?.let { injurySideLabel(it) }).joinToString(" · "),
+                Text(injuryLabel(injury.region, injury.side),
                     style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
             }
             injury.detail?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
@@ -300,10 +289,8 @@ private fun InjuryCard(injury: Injury, onUpdate: (Injury) -> Unit, onResolve: ()
             Slider(value = severity, onValueChange = { severity = it }, valueRange = 0f..Injury.MAX_SEVERITY.toFloat(),
                 steps = Injury.MAX_SEVERITY - 1, onValueChangeFinished = { onUpdate(injury.copy(severity = severity.roundToInt())) },
                 modifier = Modifier.testTag("injury_pain_${injury.id}"))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.tra_injury_pause_climbing), modifier = Modifier.weight(1f))
-                Switch(checked = injury.climbingPaused, onCheckedChange = { onUpdate(injury.copy(climbingPaused = it)) })
-            }
+            com.cruxcoach.android.ui.training.ToggleRow(injury.climbingPaused, { onUpdate(injury.copy(climbingPaused = it)) },
+                Modifier.testTag("injury_paused_${injury.id}")) { Text(stringResource(R.string.tra_injury_pause_climbing)) }
             // The comeback plan of this injury (owner 2026-10-20), with the notice it always carries.
             if (com.cruxcoach.athlete.logic.ComebackContent.hasPlan(injury.region)) {
                 val plan = injury.activePlan
@@ -397,13 +384,11 @@ private fun AddInjuryDialog(
                 Text(stringResource(R.string.tra_injury_pain, severity.roundToInt()), modifier = Modifier.padding(top = 8.dp))
                 Slider(value = severity, onValueChange = { severity = it }, valueRange = 0f..Injury.MAX_SEVERITY.toFloat(),
                     steps = Injury.MAX_SEVERITY - 1, modifier = Modifier.testTag("injury_add_pain"))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.tra_injury_pause_climbing), modifier = Modifier.weight(1f))
-                    Switch(checked = pauseClimbing, onCheckedChange = { pauseClimbing = it }, modifier = Modifier.testTag("injury_pause_climbing"))
+                com.cruxcoach.android.ui.training.ToggleRow(pauseClimbing, { pauseClimbing = it }, Modifier.testTag("injury_pause_climbing")) {
+                    Text(stringResource(R.string.tra_injury_pause_climbing))
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.tra_injury_pause_streak), modifier = Modifier.weight(1f))
-                    Switch(checked = pauseStreak, onCheckedChange = { pauseStreak = it })
+                com.cruxcoach.android.ui.training.ToggleRow(pauseStreak, { pauseStreak = it }, Modifier.testTag("injury_pause_streak")) {
+                    Text(stringResource(R.string.tra_injury_pause_streak))
                 }
                 Text(stringResource(R.string.tra_red_flags), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))

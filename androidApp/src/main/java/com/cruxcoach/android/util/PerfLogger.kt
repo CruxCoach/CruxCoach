@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicLong
  * - Phase timing (trace { } blocks for sync and suspend)
  * - Startup timeline (ordered milestones from process start)
  * - DB query profiling (aggregate stats per query label)
- * - Frame drop detection (Choreographer-based)
+ * - Frame drop detection (Choreographer-based), only when switched on
  * - Memory snapshots
  * - DataStore read timing
  */
@@ -247,21 +247,29 @@ object PerfLogger {
 
     // ── Frame monitoring ──────────────────────────────────────────────
 
+    private fun framesWatched() = Log.isLoggable(TAG, Log.DEBUG)
+
     /**
-     * Start monitoring frame drops via Choreographer.
-     * Call once from Activity.onCreate().
-     * Logs every time a frame takes >20ms (dropped frame).
-     * Logs a summary every 5 seconds.
+     * Watch for frame drops via Choreographer, only for measuring on a phone:
+     * `adb shell setprop log.tag.PERF DEBUG`, then open the app anew (off again with an empty value).
+     * It asks for every frame, also with nothing to draw and in the background, so it must never run
+     * on a phone that nobody measures.
+     *
+     * Call from Activity.onCreate(). Logs a frame that takes >50ms and a summary every 5 seconds; the
+     * release build strips the summary.
      */
-    fun startFrameMonitor() {
-        if (frameCallbackActive) return
+    fun startFrameMonitor(nextFrame: (Choreographer.FrameCallback) -> Unit = { Choreographer.getInstance().postFrameCallback(it) }) {
+        if (frameCallbackActive || !framesWatched()) return
         frameCallbackActive = true
-        val choreographer = Choreographer.getInstance()
         var lastFrameNanos = 0L
         var summaryStart = SystemClock.elapsedRealtime()
 
         val callback = object : Choreographer.FrameCallback {
             override fun doFrame(frameTimeNanos: Long) {
+                if (!framesWatched()) {
+                    frameCallbackActive = false
+                    return
+                }
                 if (lastFrameNanos > 0) {
                     val frameDurationMs = (frameTimeNanos - lastFrameNanos) / 1_000_000
                     frameCount.incrementAndGet()
@@ -287,10 +295,10 @@ object PerfLogger {
                     summaryStart = now
                 }
 
-                choreographer.postFrameCallback(this)
+                nextFrame(this)
             }
         }
-        choreographer.postFrameCallback(callback)
+        nextFrame(callback)
         log("🖼 Frame monitor started")
     }
 

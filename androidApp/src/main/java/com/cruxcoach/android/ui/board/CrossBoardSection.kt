@@ -346,7 +346,7 @@ private fun SendCurveRow(
         }
         if (expanded) {
             // Every bucket's count, also those too narrow for a number in the bar.
-            val shown = buckets.counts.withIndex().filter { it.value > 0 }.joinToString(" · ") { (i, n) -> "${labels[i]}: $n" }
+            val shown = buckets.counts.withIndex().filter { it.value > 0 }.joinToString(" · ") { (i, n) -> "${labels[i]}:\u00A0$n" }
             Text(
                 "$shown ($problems)",
                 style = MaterialTheme.typography.labelMedium,

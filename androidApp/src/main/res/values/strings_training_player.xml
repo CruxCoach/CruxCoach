@@ -38,7 +38,7 @@
     <string name="trp_record">New best: %1$s</string>
     <string name="trp_benchmark_raised">Strength value raised: %1$s</string>
     <string name="trp_benchmark_first">Starting value learned: %1$s</string>
-    <string name="trp_capacity_e1rm">max. 1\u00A0rep at %1$s</string>
+    <string name="trp_capacity_e1rm">about %1$s for 1\u00A0rep</string>
     <string name="trp_capacity_ten">10\u00A0s at %1$s</string>
     <string name="trp_capacity_ten_pct">10\u00A0s at %1$s (%2$s)</string>
     <plurals name="trp_capacity_reps">

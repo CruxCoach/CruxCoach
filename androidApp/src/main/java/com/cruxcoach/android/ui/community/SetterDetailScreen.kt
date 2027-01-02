@@ -83,7 +83,7 @@ fun SetterDetailScreen(
                 SetterHeader(state)
                 HorizontalDivider()
                 Text(
-                    text = stringResource(R.string.setter_detail_climb_count, state.climbs.size),
+                    text = androidx.compose.ui.res.pluralStringResource(R.plurals.setter_detail_climb_count, state.climbs.size, state.climbs.size),
                     style = MaterialTheme.typography.titleSmall,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                 )
@@ -159,10 +159,7 @@ private fun SetterHeader(state: SetterDetailState) {
     ) {
         // Initials-Bubble — placeholder until we wire Coil for real avatars.
         // Displays the first character of display_name or "?" for npub stub.
-        val initial = state.displayName
-            ?.takeIf { !it.startsWith("npub:") && it.isNotBlank() }
-            ?.first()?.uppercaseChar()
-            ?: '?'
+        val initial = com.cruxcoach.android.community.setterInitial(state.displayName)
         Box(
             modifier = Modifier
                 .size(56.dp)

@@ -12,7 +12,7 @@ import kotlinx.coroutines.flow.combine
 fun trainingDayChanges(db: SecureDatabase, fromDay: String): Flow<Unit> {
     val q = db.trainingDaysQueries
     return combine(
-        q.boardSessionMinutesSince(fromDay).asFlow(),
+        q.endedBoardSessionsSince(fromDay).asFlow(),
         q.ascentCountsSince(fromDay).asFlow(),
         q.bidCountsSince(fromDay).asFlow(),
     ) { _, _, _ -> }

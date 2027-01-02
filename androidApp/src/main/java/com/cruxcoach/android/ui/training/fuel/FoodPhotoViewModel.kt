@@ -155,6 +155,14 @@ class FoodPhotoViewModel @Inject constructor(
         if (store.state.value is VisionModelStore.State.Downloading) pollDownload()
     }
 
+    /** Foods and entries of the bundled table take their name in the app's language ([FoodNames]). */
+    fun followLanguage() {
+        viewModelScope.launch(Dispatchers.IO) {
+            service.ensureReady()
+            runCatching { com.cruxcoach.android.foodvision.FoodNames.follow(service.repo, bls, german = isGerman()) }
+        }
+    }
+
     // ── Setup ────────────────────────────────────────────────────────
 
     fun startDownload(allowMobile: Boolean) {

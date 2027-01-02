@@ -51,7 +51,6 @@ object NostrConfig {
      * OK/NOTICE response:
      *   - relay.primal.net           — publisher's home relay
      *   - relay.damus.io             — large iOS client base, high uptime
-     *   - nostr-pub.wellorder.net    — independent operator, generous limits
      */
     /*
      * Widened 2026-08-05 after a fresh install failed to import the So iLL
@@ -76,11 +75,17 @@ object NostrConfig {
      * signer for the known board d-tags. Keeping the independent public
      * relays preserves failure-domain diversity while guaranteeing that one
      * compatible endpoint remains under CruxCoach operational control.
+     *
+     * 0.2.6 takes relay.ditto.pub for nostr-pub.wellorder.net, which has not
+     * answered since 2026-11-06. Checked by reading on 2026-12-24: it held the
+     * current event of all ten catalogues, the 92 KB one of Kilter among them.
+     * nostr.oxtr.dev answers again but no longer takes every publish; it stays
+     * as a reserve, since the newest manifest found wins.
      */
     val MANIFEST_RELAYS = listOf(
         "wss://relay.primal.net",
         "wss://relay.damus.io",
-        "wss://nostr-pub.wellorder.net",
+        "wss://relay.ditto.pub",
         "wss://nos.lol",
         "wss://nostr.oxtr.dev",
         "wss://blossom.cruxcoach.org/nostr",

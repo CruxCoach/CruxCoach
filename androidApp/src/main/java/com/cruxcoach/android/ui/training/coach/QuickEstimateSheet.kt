@@ -214,6 +214,7 @@ fun QuickEstimateSheet(onDismiss: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(bodyText, { bodyText = it.take(6) }, singleLine = true,
+                        isError = com.cruxcoach.android.ui.training.massInvalid(bodyText, units, com.cruxcoach.android.ui.training.common.PLAUSIBLE_WEIGHT_KG), supportingText = com.cruxcoach.android.ui.training.massHint(bodyText, units, com.cruxcoach.android.ui.training.common.PLAUSIBLE_WEIGHT_KG),
                         label = { Text(stringResource(R.string.tru_weight_title) + " (" + Units.massUnit(units) + ")") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.weight(1f).testTag("estimate_bodyweight"))
@@ -236,6 +237,7 @@ fun QuickEstimateSheet(onDismiss: () -> Unit) {
             if (pull == PullAnswer.WEIGHTED) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(weightedKg, { weightedKg = it.take(6) }, singleLine = true,
+                        isError = com.cruxcoach.android.ui.training.massInvalid(weightedKg, units, com.cruxcoach.android.ui.training.ADDED_LOAD_RANGE_KG), supportingText = com.cruxcoach.android.ui.training.massHint(weightedKg, units, com.cruxcoach.android.ui.training.ADDED_LOAD_RANGE_KG),
                         label = { Text(stringResource(R.string.trc_estimate_added, Units.massUnit(units))) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.weight(1f).testTag("estimate_pull_kg"))
@@ -262,6 +264,7 @@ fun QuickEstimateSheet(onDismiss: () -> Unit) {
                 }
                 if (hang == HangAnswer.WEIGHTED) {
                     OutlinedTextField(hangKg, { hangKg = it.take(6) }, singleLine = true,
+                        isError = com.cruxcoach.android.ui.training.massInvalid(hangKg, units, com.cruxcoach.android.ui.training.ADDED_LOAD_RANGE_KG), supportingText = com.cruxcoach.android.ui.training.massHint(hangKg, units, com.cruxcoach.android.ui.training.ADDED_LOAD_RANGE_KG),
                         label = { Text(stringResource(R.string.trc_estimate_added, Units.massUnit(units))) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.fillMaxWidth().testTag("estimate_hang_kg"))
@@ -278,11 +281,13 @@ fun QuickEstimateSheet(onDismiss: () -> Unit) {
             if (s.hasPickup && s.pickupAllowed) {
                 Text(stringResource(R.string.trc_estimate_pickup), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 16.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(leftKg, { leftKg = it.take(6) }, singleLine = true, enabled = s.pickupSide != Side.RIGHT,
+                    OutlinedTextField(leftKg, { leftKg = it.take(6) }, singleLine = true,
+                        isError = com.cruxcoach.android.ui.training.massInvalid(leftKg, units, com.cruxcoach.android.ui.training.LOAD_RANGE_KG), supportingText = com.cruxcoach.android.ui.training.massHint(leftKg, units, com.cruxcoach.android.ui.training.LOAD_RANGE_KG), enabled = s.pickupSide != Side.RIGHT,
                         label = { Text(sideLabel(Side.LEFT) + " (" + Units.massUnit(units) + ")") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.weight(1f).testTag("estimate_pickup_left"))
-                    OutlinedTextField(rightKg, { rightKg = it.take(6) }, singleLine = true, enabled = s.pickupSide != Side.LEFT,
+                    OutlinedTextField(rightKg, { rightKg = it.take(6) }, singleLine = true,
+                        isError = com.cruxcoach.android.ui.training.massInvalid(rightKg, units, com.cruxcoach.android.ui.training.LOAD_RANGE_KG), supportingText = com.cruxcoach.android.ui.training.massHint(rightKg, units, com.cruxcoach.android.ui.training.LOAD_RANGE_KG), enabled = s.pickupSide != Side.LEFT,
                         label = { Text(sideLabel(Side.RIGHT) + " (" + Units.massUnit(units) + ")") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.weight(1f).testTag("estimate_pickup_right"))
@@ -295,12 +300,15 @@ fun QuickEstimateSheet(onDismiss: () -> Unit) {
 
             val anything = (pull != null && pull != PullAnswer.NONE) || (hang != null && hang != HangAnswer.CANNOT) ||
                 (kg(leftKg) ?: 0.0) > 0 || (kg(rightKg) ?: 0.0) > 0
+            val nonsense = (pull == PullAnswer.WEIGHTED && com.cruxcoach.android.ui.training.massInvalid(weightedKg, units, com.cruxcoach.android.ui.training.ADDED_LOAD_RANGE_KG)) ||
+                (hang == HangAnswer.WEIGHTED && com.cruxcoach.android.ui.training.massInvalid(hangKg, units, com.cruxcoach.android.ui.training.ADDED_LOAD_RANGE_KG)) ||
+                com.cruxcoach.android.ui.training.massInvalid(leftKg, units, com.cruxcoach.android.ui.training.LOAD_RANGE_KG) || com.cruxcoach.android.ui.training.massInvalid(rightKg, units, com.cruxcoach.android.ui.training.LOAD_RANGE_KG)
             Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = onDismiss) { Text(stringResource(R.string.tr_action_cancel)) }
                 Spacer(Modifier.width(8.dp))
                 Button(
                     onClick = { viewModel.save(pull, kg(weightedKg), weightedReps.toIntOrNull(), hang, kg(hangKg), kg(leftKg), kg(rightKg)) },
-                    enabled = anything,
+                    enabled = anything && !nonsense,
                     modifier = Modifier.testTag("estimate_save"),
                 ) { Text(stringResource(R.string.tr_action_save)) }
             }

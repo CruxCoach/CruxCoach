@@ -27,7 +27,7 @@
     <string name="trt_streak_start">Reach your weekly goal to start a streak.</string>
     <string name="trt_streak_paused">Pause active – your streak is frozen.</string>
     <string name="trt_streak_info_title">Weekly consistency</string>
-    <string name="trt_streak_info_text">Climbers rest on purpose, so CruxCoach counts weeks, not days. A week counts when you reach your weekly goal of training days – board sessions count automatically. Weeks you are ill, injured or on holiday freeze the streak. Every four good weeks earn a joker (max. two) that quietly protects one missed week.</string>
+    <string name="trt_streak_info_text">Climbers rest on purpose, so CruxCoach counts weeks, not days. A week counts when you reach your weekly goal of training days – board sessions count automatically, without a logged climb from %1$d minutes on. Weeks you are ill, injured or on holiday freeze the streak. Every four good weeks earn a joker (max. two) that quietly protects one missed week.</string>
     <string name="trt_day_both">climbed and trained</string>
     <string name="trt_day_climbed">climbed</string>
     <string name="trt_day_trained">trained</string>
@@ -59,7 +59,7 @@
     <string name="trt_kind_mobility">Stretching</string>
     <string name="trt_kind_coach">As the coach suggests</string>
     <string name="trt_reason_chosen">Your choice for today.</string>
-    <string name="trt_reason_no_wall">No wall or board at this place – pull and push instead of a board day.</string>
+    <string name="trt_reason_no_wall">No wall or board at this place – pull and push instead of climbing.</string>
     <string name="trt_reason_spared">Spared today: %1$s – exercises that load it stay out.</string>
     <string name="trt_reason_spared_generic">What hurts today is spared – exercises that load it stay out.</string>
     <string name="trt_ev_sore">hurts today: %1$s</string>

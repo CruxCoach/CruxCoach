@@ -73,7 +73,7 @@ class ExerciseStatsViewModel @Inject constructor(private val service: AthleteSer
             val def = service.catalog.fallbackFor(slug)
             val bodyweight = service.currentBodyweight()
             val history = repo.history(slug, AthleteService.HISTORY_LIMIT)
-            val progress = ProgressStats.exerciseProgress(def, history, TimeZone.currentSystemDefault(), bodyweight)
+            val progress = ProgressStats.exerciseProgress(def, history, TimeZone.currentSystemDefault(), bodyweight, repo.benchmarks(slug))
             val kind = BenchmarkMath.capacityKind(def)
             val levels = repo.benchmarks(slug).groupBy { it.side }.mapNotNull { (side, list) ->
                 val newest = list.maxBy { it.measuredAt }

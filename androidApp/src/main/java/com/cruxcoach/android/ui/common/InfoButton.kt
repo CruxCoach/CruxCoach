@@ -47,6 +47,7 @@ internal fun InfoButton(
             modifier = Modifier.testTag("info_dialog"),
             onDismissRequest = { open = false },
             title = { Text(title) },
+            textScrolls = false,
             text = {
                 Column(
                     Modifier.fillMaxWidth().verticalScroll(scrollState)

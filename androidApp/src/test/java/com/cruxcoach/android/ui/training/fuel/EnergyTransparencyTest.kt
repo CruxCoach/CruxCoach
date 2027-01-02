@@ -170,6 +170,11 @@ class EnergyTransparencyTest : AthleteScreenTest() {
         waitForTag("energy_need")
         waitForTag("energy_birth_year_input")
         waitForTag("energy_sex_female")
+        // "Non-binary" is an answer here as in the settings: no "No sex given" after it (#153).
+        waitForText("No sex given")
+        click("energy_sex_other")
+        waitForText("Calculated with the mean of both formulas.")
+        assertEquals(Sex.OTHER, repo.profile().sex)
     }
 
     @Test

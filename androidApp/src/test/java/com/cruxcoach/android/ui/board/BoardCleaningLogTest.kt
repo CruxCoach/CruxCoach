@@ -47,7 +47,6 @@ class BoardCleaningLogTest {
     private val kilterLeds = mapOf(1 to 5, 2 to 8, 3 to 11, 4 to 14)
     private val board = mockk<BoardRepository> {
         every { getClimbByUuid(any(), any()) } answers { climbs[firstArg()] }
-        every { getClimbByUuidNormalized(any(), any()) } returns null
         every { getPlacementLedMap(10, "kilter") } returns kilterLeds
         every { getPlacementLedMap(12, "kilter") } returns mapOf(9 to 30)
         every { getPlacementLedMap(any(), "moonboard") } returns emptyMap()
@@ -159,7 +158,7 @@ class BoardCleaningLogTest {
         send("gone", "deleted-climb", "${today}T10:00", frames = "p3r12")
         val screen = log
         repeat(3) { assertEquals(listOf(setOf(11)), screen.load(kilter, today).map { it.positions }) }
-        verify(exactly = 1) { board.getClimbByUuidNormalized("deleted-climb", 40) }
+        verify(exactly = 1) { board.getClimbByUuid("deleted-climb", 40) }
     }
 
     @Test fun `API-2 controllers count only positions their packets can address`() = runTest {

@@ -32,14 +32,17 @@ import androidx.lifecycle.viewModelScope
 import com.cruxcoach.android.R
 import com.cruxcoach.android.payment.NostrProfileManager
 import com.cruxcoach.android.spraywall.SprayWallFetcher
+import com.cruxcoach.android.spraywall.SprayWallRepository
 import com.cruxcoach.android.ui.common.InfoButton
 import com.cruxcoach.android.ui.map.MapVenue
 import com.cruxcoach.domain.spraywall.SprayGym
+import com.cruxcoach.domain.spraywall.SprayWallVisibility
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -61,10 +64,36 @@ data class SprayVenueWallsState(
 class SprayVenueWallsViewModel @Inject constructor(
     private val fetcher: SprayWallFetcher,
     private val profiles: NostrProfileManager,
+    private val repository: SprayWallRepository,
 ) : ViewModel() {
     private val _state = MutableStateFlow(SprayVenueWallsState())
     val state: StateFlow<SprayVenueWallsState> = _state.asStateFlow()
     private var job: Job? = null
+
+    init {
+        // The map keeps this list while a wall is open above it: a wall withdrawn, deleted or removed there shows here.
+        viewModelScope.launch { repository.changes.drop(1).collect { follow() } }
+    }
+
+    private suspend fun follow() {
+        if (_state.value.walls.isEmpty()) return
+        val local = repository.walls().associate { it.wall.id to it.wall }
+        _state.update { s ->
+            s.copy(
+                walls = s.walls.mapNotNull { listing ->
+                    val wall = local[listing.wallId]
+                    when {
+                        // Withdrawn by me, or by its owner as read since.
+                        wall != null && wall.visibility != SprayWallVisibility.PUBLIC -> null
+                        wall != null -> listing.copy(alreadyHere = true, mine = wall.isMine)
+                        // Mine is deleted here only once it is off the map; someone else's can be added again.
+                        listing.mine -> null
+                        else -> listing.copy(alreadyHere = false)
+                    }
+                },
+            )
+        }
+    }
 
     /** Another place was picked: forget the last one's walls. */
     fun select(venueId: String) {

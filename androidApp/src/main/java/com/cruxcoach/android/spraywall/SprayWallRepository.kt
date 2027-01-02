@@ -23,6 +23,7 @@ import com.cruxcoach.domain.spraywall.SprayWallSummary
 import com.cruxcoach.domain.spraywall.SprayWallVersion
 import com.cruxcoach.domain.spraywall.SprayWallVisibility
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -188,7 +189,8 @@ class SprayWallRepository @Inject constructor(
     /**
      * Writes the editor's holds as the wall's next version on the same photo.
      * While the current version has no climbs and was never published (the
-     * first marking of a wall), it is corrected in place instead.
+     * first marking of a wall), it is corrected in place instead, unless it
+     * is on its way to the relays right now ([startSending]).
      */
     suspend fun saveHolds(wallId: String, edited: List<EditableHold>): HoldSaveResult = io {
         database.transactionWithResult {
@@ -199,7 +201,7 @@ class SprayWallRepository @Inject constructor(
             val diff = SprayHoldDiff.between(before, edited)
             if (diff.isEmpty) return@transactionWithResult HoldSaveResult(currentNumber, false, 0, 0, 0)
             val climbs = queries.selectClimbs(wallId).executeAsList().map { it.toModel() }
-            val amend = SprayWallHistory.mayAmend(current, wall.published_version?.toInt(), climbs)
+            val amend = mayAmend(current, wall.published_version?.toInt(), climbs)
             val withIds = SprayWallHistory.assignIds(edited, queries.maxHoldId(wallId).executeAsOne() + 1)
             val t = now()
             val number = if (amend) {
@@ -262,7 +264,7 @@ class SprayWallRepository @Inject constructor(
                 val current = queries.selectVersion(wallId, wall.current_version).executeAsOne().toModel()
                 val climbs = queries.selectClimbs(wallId).executeAsList().map { it.toModel() }
                 val previous = queries.selectVersions(wallId).executeAsList().map { it.version.toInt() }.filter { it < current.number }.maxOrNull()
-                if (previous == null || !SprayWallHistory.mayAmend(current, wall.published_version?.toInt(), climbs)) {
+                if (previous == null || !mayAmend(current, wall.published_version?.toInt(), climbs)) {
                     return@transactionWithResult null
                 }
                 queries.deleteHoldsOfVersion(wallId, wall.current_version)
@@ -275,6 +277,29 @@ class SprayWallRepository @Inject constructor(
         changed()
         return true
     }
+
+    /** The wall and version whose event is being signed and sent; read and written inside database transactions only. */
+    @Volatile private var sending: Pair<String, Int>? = null
+
+    /**
+     * The holds of [version] for its event. Until [endSending], a hold edit makes the next version instead of correcting
+     * this one: marked as published at the end, the corrected holds would never reach the relays. The mark and the read
+     * share a transaction, so a save comes either before both or after.
+     */
+    suspend fun startSending(wallId: String, version: Int): List<SprayHold> = io {
+        database.transactionWithResult {
+            sending = wallId to version
+            queries.selectHolds(wallId, version.toLong()).executeAsList().map { it.toModel() }
+        }
+    }
+
+    /** Also after a run that was cancelled. */
+    suspend fun endSending() = withContext(NonCancellable) {
+        io { database.transaction { sending = null } }
+    }
+
+    private fun mayAmend(current: SprayWallVersion, published: Int?, climbs: List<SprayClimb>): Boolean =
+        sending != current.wallId to current.number && SprayWallHistory.mayAmend(current, published, climbs)
 
     private fun allNew(holds: List<EditableHold>, firstId: Long): List<EditableHold> {
         var next = firstId

@@ -52,7 +52,9 @@ import com.cruxcoach.android.ui.theme.SuccessGreen
 @Composable
 fun RelaySharingSection(
     board: DiscoveredBoard?,
-    viewModel: RelayShareViewModel = hiltViewModel()
+    viewModel: RelayShareViewModel = hiltViewModel(),
+    /** The climber's name for the board. Shown here only; others see the Bluetooth name. */
+    ownName: String? = null,
 ) {
     val connectedBoard = board ?: return
     val availability = BoardRelayPolicy.availability(connectedBoard)
@@ -151,7 +153,7 @@ fun RelaySharingSection(
             val status = when {
                 state.enabled -> stringResource(
                     R.string.relay_chip_text,
-                    state.boardName ?: connectedBoard.displayName,
+                    ownName?.let(::isolated) ?: state.boardName ?: connectedBoard.displayName,
                     state.clientCount,
                 )
                 stoppedUntilNextConnection -> stringResource(R.string.relay_status_stopped_for_car)

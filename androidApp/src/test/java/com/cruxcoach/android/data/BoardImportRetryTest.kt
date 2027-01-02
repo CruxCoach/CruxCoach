@@ -4,6 +4,7 @@ import android.app.Application
 import android.database.sqlite.SQLiteDatabaseLockedException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -41,6 +42,20 @@ class BoardImportRetryTest {
         }
         assertEquals(4, attempts)
         assertEquals(3_500L, testScheduler.currentTime)
+    }
+
+    /** ANALYZE after a five-catalogue sync held the lock for 43 s; each try waits 5 s for it on its own. */
+    @Test
+    fun aUsersOwnWriteOutlastsAnalyzeAfterASync() = runTest {
+        val analyzeEnds = 43_000L
+        val result = retryWhileLocked(USER_WRITE_RETRY_DELAYS) {
+            if (testScheduler.currentTime < analyzeEnds) {
+                delay(5_000)
+                if (testScheduler.currentTime < analyzeEnds) throw SQLiteDatabaseLockedException("busy")
+            }
+            "saved"
+        }
+        assertEquals("saved", result)
     }
 
     @Test

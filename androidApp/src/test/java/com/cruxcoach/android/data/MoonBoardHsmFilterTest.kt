@@ -59,7 +59,7 @@ class MoonBoardHsmFilterTest {
         driver = JdbcSqliteDriver("jdbc:sqlite:${dbFile.absolutePath}")
         BoardDatabase.Schema.create(driver)
         db = BoardDatabase(driver, climbsAdapter = Climbs.Adapter(framesAdapter = framesAdapter))
-        repo = BoardRepositoryImpl(db)
+        repo = BoardRepositoryImpl(db, driver)
 
         climb("mb-handsOnly", hsm = 0b000011L)   // Set A + Set B
         climb("mb-withWooden", hsm = 0b001001L)  // Set A + Wooden Holds

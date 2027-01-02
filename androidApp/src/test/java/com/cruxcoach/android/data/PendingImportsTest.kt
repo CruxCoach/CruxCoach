@@ -202,6 +202,36 @@ class PendingImportsTest {
     }
 
     @Test
+    fun `imported logs are filled from the catalogues that are already here`() = runTest {
+        val imports = pending()
+
+        imports.linkImportedLogs().join()
+
+        coVerify(exactly = 1) { syncManager.refreshLogbookLinks() }
+        assertEquals(0L, imports.pendingCount())
+    }
+
+    @Test
+    fun `imported logs wait for a running catalogue download and for a refresh that ends`() = runTest {
+        syncState.value = BoardSyncState(isSyncing = true)
+        val imports = pending()
+        imports.linkImportedLogs().join()
+
+        assertEquals(0, imports.finalize())
+        coVerify(exactly = 0) { syncManager.refreshLogbookLinks() }
+
+        // The app ends in the middle of the refresh.
+        coEvery { syncManager.refreshLogbookLinks() } throws IllegalStateException("app ended")
+        syncState.value = BoardSyncState(isSyncing = false)
+        assertTrue(runCatching { imports.finalize() }.isFailure)
+        assertEquals(1L, imports.pendingCount())
+
+        coEvery { syncManager.refreshLogbookLinks() } returns Unit
+        pending().finalizeUntilSettled()
+        assertEquals(0L, imports.pendingCount())
+    }
+
+    @Test
     fun `a deselected Kilter catalogue holds nothing back`() = runTest {
         every { prefs.boardDownloadBrands } returns flowOf(setOf(BoardBrand.MOONBOARD))
 

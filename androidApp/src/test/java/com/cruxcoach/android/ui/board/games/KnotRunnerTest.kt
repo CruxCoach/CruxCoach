@@ -5,6 +5,7 @@ import com.cruxcoach.domain.board.games.KnotColour
 import com.cruxcoach.domain.board.games.KnotField
 import com.cruxcoach.domain.board.games.KnotStripe
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -40,15 +41,57 @@ class KnotRunnerTest {
         val stepIns = mutableListOf<Int>()
     }
 
-    private fun TestScope.runner(log: Log) = KnotRunner(
+    private fun TestScope.runner(log: Log, voice: Voice? = null) = KnotRunner(
         scope = backgroundScope,
         now = { testScheduler.currentTime },
         onWall = { log.walls += it },
         onWallAgain = { log.again += testScheduler.currentTime to it },
-        onCall = { log.calls += it },
+        onCall = {
+            log.calls += it
+            voice?.say(it)
+        },
         onBeep = { log.beeps += it },
-        onStepIn = { log.stepIns += it },
+        onStepIn = {
+            log.stepIns += it
+            voice?.sayToWall()
+        },
+        speaking = { calls -> voice?.speaking(calls) == true },
     )
+
+    /**
+     * Speaks like [KnotVoice], in virtual time and with the lengths of its longest clips: a call cuts off the call
+     * before it, never a "to the wall"; both wait for a "to the wall" that is still being said.
+     */
+    private class Voice(private val scheduler: TestCoroutineScheduler) {
+        private class Said(val toWall: Boolean, val from: Long, var until: Long, val call: Int?)
+
+        private val said = mutableListOf<Said>()
+        private val now get() = scheduler.currentTime
+        /** The calls whose last word, the colour, was cut off or never said. */
+        val cutOff = mutableListOf<Int>()
+
+        fun speaking(calls: Boolean) = said.any { it.until > now && (calls || it.toWall) }
+
+        fun say(call: KnotCall) {
+            said.filter { !it.toWall && it.until > now }.forEach {
+                cutOff += it.call!!
+                it.until = now
+            }
+            add(toWall = false, CALL_MS, call.number)
+        }
+
+        fun sayToWall() = add(toWall = true, TO_WALL_MS, null)
+
+        private fun add(toWall: Boolean, ms: Long, call: Int?) {
+            val from = maxOf(now, said.maxOfOrNull { it.until } ?: 0L)
+            said += Said(toWall, from, from + ms, call)
+        }
+
+        companion object {
+            const val CALL_MS = 2_800L
+            const val TO_WALL_MS = 1_950L
+        }
+    }
 
     private companion object {
         const val LOST_FAILED = "failed"
@@ -436,6 +479,182 @@ class KnotRunnerTest {
         advanceTimeBy(10_000)
         runCurrent()
         assertTrue(log.calls.isEmpty())
+    }
+
+    // ── Undoing the end ─────────────────────────────────────────────
+
+    @Test
+    fun theOutThatEndedTheRoundIsUndoneAndItsCallStartsOver() = runTest {
+        val log = Log()
+        val runner = runner(log)
+        runner.light(field, players = 2)
+        runner.start(callMs = 3_000, seed = 3)
+        advanceTimeBy(5_000 + 3_000 * 2 + 1_000)
+        runCurrent()
+        val before = runner.run.value
+        assertEquals(3, before.call!!.number)
+        // The wrong name: 1 would win.
+        runner.out(0)
+        assertEquals(1, runner.run.value.winner)
+        assertTrue(runner.run.value.endUndoable)
+        // The second tap of a double tap undoes nothing.
+        advanceTimeBy(200)
+        runner.undoEnd()
+        assertEquals(KnotPhase.FINISHED, runner.run.value.phase)
+        // Undone in the middle of the end blink: both are in, the field is lit and stays so.
+        advanceTimeBy(500)
+        val walls = log.walls.size
+        runner.undoEnd()
+        runCurrent()
+        val back = runner.run.value
+        assertEquals(KnotPhase.RUNNING, back.phase)
+        assertEquals(setOf(0, 1), back.stillIn)
+        assertNull(back.winner)
+        assertFalse(back.endUndoable)
+        assertEquals(before.climbers, back.climbers)
+        assertEquals(field.spots, log.walls[walls])
+        // The same call once more with its full time, then the next one.
+        assertEquals(listOf(1, 2, 3, 3), log.calls.map { it.number })
+        assertEquals(log.calls[2], log.calls[3])
+        advanceTimeBy(2_999)
+        runCurrent()
+        assertEquals(4, log.calls.size)
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(4, log.calls.last().number)
+        // The right name now ends it.
+        runner.out(1)
+        assertEquals(0, runner.run.value.winner)
+        advanceTimeBy(3_000)
+        runCurrent()
+        assertEquals(emptyMap<Int, KnotColour>(), log.walls.last())
+    }
+
+    @Test
+    fun anEndDuringTheCountdownIsUndoneToANewCountdown() = runTest {
+        val log = Log()
+        val runner = runner(log)
+        runner.light(field, players = 2)
+        runner.start(callMs = 3_000, seed = 7)
+        advanceTimeBy(2_000)
+        runCurrent()
+        runner.out(0)
+        advanceTimeBy(5_000)
+        runner.undoEnd()
+        runCurrent()
+        assertEquals(KnotPhase.COUNTDOWN, runner.run.value.phase)
+        assertEquals(5, runner.run.value.countdown)
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(1, log.calls.single().number)
+    }
+
+    @Test
+    fun aSoloOutIsUndoneToo() = runTest {
+        val log = Log()
+        val runner = runner(log)
+        runner.light(field, players = 1)
+        runner.start(callMs = 0, seed = 8)
+        advanceTimeBy(8_000)
+        runCurrent()
+        runner.out(0)
+        assertEquals(KnotPhase.FINISHED, runner.run.value.phase)
+        advanceTimeBy(1_000)
+        runner.undoEnd()
+        runCurrent()
+        assertEquals(KnotPhase.RUNNING, runner.run.value.phase)
+        assertEquals(listOf(1, 1), log.calls.map { it.number })
+        // By tap the call blinks again before the next one can be tapped.
+        assertFalse(runner.run.value.tapReady)
+        advanceTimeBy(2_000)
+        runCurrent()
+        assertTrue(runner.run.value.tapReady)
+        runner.next()
+        runCurrent()
+        assertEquals(1, runner.run.value.climbers[0].held)
+    }
+
+    @Test
+    fun theLastOutOfALineIsUndoneWithTheNextCallWhenTheOneCalledIsOff() = runTest {
+        val log = Log()
+        val runner = runner(log)
+        runner.light(field, players = 3)
+        runner.start(callMs = 3_000, seed = 11)
+        advanceTimeBy(5_000 + 1_000)
+        runCurrent()
+        // During the first call, to 0: 0 comes off, 2 steps in, 1 comes off, and 2 is tapped by mistake.
+        runner.out(0)
+        advanceTimeBy(1_100)
+        runner.out(1)
+        advanceTimeBy(1_100)
+        runner.out(2)
+        assertEquals(KnotPhase.FINISHED, runner.run.value.phase)
+        advanceTimeBy(1_100)
+        runner.undoEnd()
+        runCurrent()
+        assertEquals(setOf(2), runner.run.value.stillIn)
+        assertEquals(2, runner.run.value.stepIn)
+        advanceTimeBy(10_000)
+        runCurrent()
+        assertTrue(log.calls.drop(1).isNotEmpty())
+        assertTrue(log.calls.drop(1).all { it.climber == 2 })
+    }
+
+    @Test
+    fun aStoppedRoundAndANewOneHaveNothingToUndo() = runTest {
+        val runner = runner(Log())
+        runner.light(field, players = 2)
+        runner.start(callMs = 3_000, seed = 6)
+        advanceTimeBy(6_000)
+        runCurrent()
+        runner.stop()
+        advanceTimeBy(1_000)
+        assertFalse(runner.run.value.endUndoable)
+        runner.undoEnd()
+        assertEquals(KnotPhase.FINISHED, runner.run.value.phase)
+        runner.light(field, players = 2)
+        runner.undoEnd()
+        assertEquals(KnotPhase.POSITIONS, runner.run.value.phase)
+    }
+
+    // ── The voice ───────────────────────────────────────────────────
+
+    @Test
+    fun atTheHighestLevelEveryCallIsSaidToItsEndAroundACallToTheWall() = runTest {
+        val log = Log()
+        val voice = Voice(testScheduler)
+        val runner = runner(log, voice)
+        runner.light(field, players = 4)
+        runner.start(callMs = 3_000, seed = 9)
+        advanceTimeBy(5_000 + 3_000 + 1_000)
+        runCurrent()
+        // One comes off, then the other: the calls to the one still there go on around "to the wall".
+        runner.out(0)
+        advanceTimeBy(20_000)
+        runCurrent()
+        runner.out(1)
+        advanceTimeBy(20_000)
+        runCurrent()
+        assertEquals(listOf(2, 3), log.stepIns)
+        assertTrue(log.calls.size > 6)
+        assertEquals(emptyList<Int>(), voice.cutOff)
+    }
+
+    @Test
+    fun aVoiceThatHangsDoesNotStopTheRound() = runTest {
+        val calls = mutableListOf<KnotCall>()
+        val runner = KnotRunner(
+            scope = backgroundScope,
+            now = { testScheduler.currentTime },
+            onWall = {},
+            onCall = { calls += it },
+            speaking = { true },
+        )
+        runner.light(field, players = 2)
+        runner.start(callMs = 3_000, seed = 9)
+        advanceTimeBy(5_000 + 2 * (KnotRunner.SPEECH_MAX_MS + 3_000))
+        runCurrent()
+        assertEquals(2, calls.size)
     }
 
     // ── The line ────────────────────────────────────────────────────

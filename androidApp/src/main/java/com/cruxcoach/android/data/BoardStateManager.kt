@@ -13,7 +13,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
@@ -80,6 +79,9 @@ class BoardStateManager @Inject constructor(
 
     private var staleJob: Job? = null
 
+    /** The climb [setLastClimb] or [restore] recorded last. [setLastClimbQuick] leaves it behind. */
+    @Volatile private var recorded: LastBoardClimb? = null
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val _lastClimb = MutableStateFlow<LastBoardClimb?>(null)
 
@@ -118,7 +120,9 @@ class BoardStateManager @Inject constructor(
         val current = _lastClimb.value
         val recordedBoard = board ?: current?.board?.takeIf { current.uuid == uuid }
         if (current != null && current.uuid == uuid && current.angle == angle &&
-            current.name != null &&
+            // A climb the catalogue does not know stays nameless; recording it again would only
+            // make the next emission, and with it the next record.
+            (current.name != null || current === recorded) &&
             current.projectionSurvivesDisconnect == projectionSurvivesDisconnect &&
             current.board == recordedBoard
         ) {
@@ -130,15 +134,15 @@ class BoardStateManager @Inject constructor(
             climbNameResolver.resolveName(uuid, angle)
         }
 
-        _lastClimb.update {
-            LastBoardClimb(
-                uuid = uuid,
-                angle = angle,
-                name = name,
-                projectionSurvivesDisconnect = projectionSurvivesDisconnect,
-                board = recordedBoard,
-            )
-        }
+        val climb = LastBoardClimb(
+            uuid = uuid,
+            angle = angle,
+            name = name,
+            projectionSurvivesDisconnect = projectionSurvivesDisconnect,
+            board = recordedBoard,
+        )
+        recorded = climb
+        _lastClimb.value = climb
         userPreferences.setLastClimb(
             uuid,
             angle,
@@ -190,6 +194,7 @@ class BoardStateManager @Inject constructor(
             )
             // A climb set while the name was resolving is newer; keep it.
             if (_lastClimb.compareAndSet(null, restored)) {
+                recorded = restored
                 val elapsed = if (persistedAt > 0) age.coerceIn(0L, STALE_THRESHOLD_MS) else 0L
                 scheduleStaleCleanup(STALE_THRESHOLD_MS - elapsed)
             }

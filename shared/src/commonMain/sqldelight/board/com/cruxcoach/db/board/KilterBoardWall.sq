@@ -49,6 +49,12 @@ SELECT * FROM kilter_board_wall;
 getWallsForGym:
 SELECT * FROM kilter_board_wall WHERE gym_uuid = ?;
 
+-- The number in a controller's Bluetooth name. Gyms type it in, some with a
+-- leading '#', a blank or a small letter; :serials are boardSerialKey() values.
+getWallsBySerial:
+SELECT * FROM kilter_board_wall
+WHERE lower(trim(serial_number, ' #')) IN :serials;
+
 -- Walls matching the user's configured board. product_size_id may be
 -- NULL when the cron couldn't resolve the layout uuid → included so a
 -- layout-only match still surfaces (UI flags size as unknown).

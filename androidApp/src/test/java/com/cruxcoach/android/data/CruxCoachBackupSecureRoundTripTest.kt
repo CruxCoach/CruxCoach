@@ -2,6 +2,7 @@ package com.cruxcoach.android.data
 
 import app.cash.sqldelight.db.SqlDriver
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import com.cruxcoach.android.ui.bodystat.withLogbookParts
 import com.cruxcoach.data.CruxCoachBackup
 import com.cruxcoach.data.SecureDatabaseTransactionRunner
 import com.cruxcoach.data.repository.BoardRepository
@@ -87,8 +88,13 @@ class CruxCoachBackupSecureRoundTripTest {
         every { getActiveProfile() } returns null
     }
 
-    private fun export(device: Device): String = CruxCoachBackup.export(
-        categories = CruxCoachBackup.Category.entries.toSet(),
+    private fun export(
+        device: Device,
+        categories: Set<CruxCoachBackup.Category> = CruxCoachBackup.Category.entries.toSet(),
+        runningSession: Boolean = true,
+    ): String = CruxCoachBackup.export(
+        categories = categories,
+        runningSession = runningSession,
         userRepository = userRepo,
         bodyStatRepository = mockk<BodyStatRepository>(relaxed = true) {
             every { getAll() } returns emptyList()
@@ -102,8 +108,9 @@ class CruxCoachBackupSecureRoundTripTest {
         nostrPubkey = null,
     )
 
-    private fun import(device: Device, json: String): CruxCoachBackup.ImportResult =
+    private fun import(device: Device, json: String, runningSession: Boolean = true): CruxCoachBackup.ImportResult =
         CruxCoachBackup.import(
+            runningSession = runningSession,
             jsonString = json,
             selectedCategories = CruxCoachBackup.Category.entries.toSet(),
             userRepository = userRepo,
@@ -117,6 +124,77 @@ class CruxCoachBackupSecureRoundTripTest {
             boardRepository = mockk<BoardRepository>(relaxed = true),
             transactionRunner = device.txn,
         )
+
+    // ── Timed board sessions, in a file and in the online backup ──
+
+    private fun Device.addSessions() {
+        personal.insertBoardSession("2026-12-20T18:00:00", "2026-12-20T19:30:00", 5_400, 600, 7, 12)
+        personal.insertBoardSession("2026-12-22T18:00:00", "2026-12-22T18:40:00", 2_400, 0, 3, 4)
+        personal.insertBoardSession("2026-12-25T10:00:00", null, 300, 0, 1, 0)
+    }
+
+    /** All a session holds, without its row id. */
+    private fun Device.sessions() = personal.getAllBoardSessions().sortedBy { it.startedAt }.map {
+        listOf(it.startedAt, it.endedAt, it.totalDurationSeconds, it.pauseDurationSeconds, it.ascentCount, it.bidCount)
+    }
+
+    private val logbook = setOf(CruxCoachBackup.Category.BOARD_LOGBOOK).withLogbookParts()
+
+    @Test
+    fun `a file carries the ended sessions with the logbook and imports them once`() {
+        source.addSessions()
+        val json = export(source, logbook, runningSession = false)
+        assertEquals(2, CruxCoachBackup.preview(json).entries(logbook), "the running session is not in the file")
+
+        assertEquals(2, import(target, json, runningSession = false).boardSessions)
+        assertEquals(source.sessions().take(2), target.sessions())
+
+        val again = import(target, json, runningSession = false)
+        assertEquals(0, again.boardSessions)
+        assertEquals(2, again.skippedDuplicates)
+        assertEquals(2, target.sessions().size)
+    }
+
+    @Test
+    fun `sessions come back from the CSV archive as they were`() {
+        source.addSessions()
+        val archive = CruxCoachCsvArchive.fromJson(export(source, logbook, runningSession = false), logbook)
+
+        assertEquals(2, import(target, CruxCoachCsvArchive.toJson(archive), runningSession = false).boardSessions)
+        assertEquals(source.sessions().take(2), target.sessions())
+    }
+
+    @Test
+    fun `a file without sessions imports and leaves the sessions on the phone alone`() {
+        source.personal.saveClimbNote(notedClimbA, "a note")
+        val old = Json.encodeToString(
+            JsonObject.serializer(),
+            JsonObject(Json.parseToJsonElement(export(source, logbook, runningSession = false)).jsonObject - "boardSessions"),
+        )
+        target.addSessions()
+        val before = target.sessions()
+
+        val result = import(target, old, runningSession = false)
+
+        assertEquals(1, result.climbNotes)
+        assertEquals(0, result.boardSessions)
+        assertEquals(before, target.sessions())
+    }
+
+    @Test
+    fun `an open session in a file is left out, the online backup keeps it`() {
+        source.addSessions()
+        val everything = export(source)
+        assertEquals(3, CruxCoachBackup.preview(everything).boardSessions)
+
+        val fromFile = newDevice()
+        assertEquals(2, import(fromFile, everything, runningSession = false).boardSessions)
+        assertEquals(null, fromFile.personal.getActiveSession())
+        fromFile.driver.close()
+
+        assertEquals(3, import(target, everything).boardSessions)
+        assertEquals(source.sessions(), target.sessions())
+    }
 
     // ── 1. Ignored list identity ─────────────────────────────────
 

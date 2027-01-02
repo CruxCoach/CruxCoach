@@ -75,7 +75,7 @@ class BoardSendControllerTest {
         )
         val bleConnection = mockk<BoardBleConnection>(relaxed = true) {
             every { connectedBoardBrand } returns MutableStateFlow(BoardBrand.MOONBOARD)
-            coEvery { sendMoonBoardClimb(any(), any(), any()) } returns true
+            coEvery { sendMoonBoardClimb(any(), any(), any(), shows = any()) } returns true
         }
         val preferences = mockk<UserPreferences>(relaxed = true) {
             every { boardBrand } returns flowOf(BoardBrand.MOONBOARD.wireValue)
@@ -108,6 +108,7 @@ class BoardSendControllerTest {
                 climb.frames,
                 MoonBoardVariant.MOONBOARD_2016,
                 MoonBoardLedMode.ABOVE,
+                shows = any(),
             )
         }
         verify(exactly = 1) {
@@ -133,7 +134,7 @@ class BoardSendControllerTest {
         )
         val bleConnection = mockk<BoardBleConnection>(relaxed = true) {
             every { connectedBoardBrand } returns MutableStateFlow(BoardBrand.MOONBOARD)
-            coEvery { sendMoonBoardClimb(any(), any(), any()) } returns true
+            coEvery { sendMoonBoardClimb(any(), any(), any(), shows = any()) } returns true
         }
         val preferences = mockk<UserPreferences>(relaxed = true) {
             every { boardBrand } returns flowOf(BoardBrand.MOONBOARD.wireValue)
@@ -164,12 +165,12 @@ class BoardSendControllerTest {
 
         controller.sendToBoard()
         advanceUntilIdle()
-        coVerify(exactly = 0) { bleConnection.sendMoonBoardClimb(any(), any(), any()) }
+        coVerify(exactly = 0) { bleConnection.sendMoonBoardClimb(any(), any(), any(), shows = any()) }
 
         controller.sendToBoard(userInitiated = true)
         advanceUntilIdle()
 
-        coVerify(exactly = 1) { bleConnection.sendMoonBoardClimb(any(), any(), any()) }
+        coVerify(exactly = 1) { bleConnection.sendMoonBoardClimb(any(), any(), any(), shows = any()) }
         verify(exactly = 1) { queueManager.markExternalBoardWrite(moonClimb.uuid, 40) }
     }
 
@@ -185,7 +186,7 @@ class BoardSendControllerTest {
         )
         val bleConnection = mockk<BoardBleConnection>(relaxed = true) {
             every { connectedBoardBrand } returns MutableStateFlow(BoardBrand.MOONBOARD)
-            coEvery { sendMoonBoardClimb(any(), any(), any()) } returns false
+            coEvery { sendMoonBoardClimb(any(), any(), any(), shows = any()) } returns false
         }
         val preferences = mockk<UserPreferences>(relaxed = true) {
             every { boardBrand } returns flowOf(BoardBrand.MOONBOARD.wireValue)
@@ -228,7 +229,7 @@ class BoardSendControllerTest {
         )
         val bleConnection = mockk<BoardBleConnection>(relaxed = true) {
             every { connectedBoardBrand } returns MutableStateFlow(BoardBrand.MOONBOARD)
-            coEvery { sendMoonBoardClimb(any(), any(), any()) } returns true
+            coEvery { sendMoonBoardClimb(any(), any(), any(), shows = any()) } returns true
         }
         val ledMode = MutableStateFlow(MoonBoardLedMode.BOTH)
         val preferences = mockk<UserPreferences>(relaxed = true) {
@@ -253,14 +254,14 @@ class BoardSendControllerTest {
 
         controller.sendToBoard()
         advanceUntilIdle()
-        coVerify(exactly = 0) { bleConnection.sendMoonBoardClimb(any(), any(), any()) }
+        coVerify(exactly = 0) { bleConnection.sendMoonBoardClimb(any(), any(), any(), shows = any()) }
         assertEquals(R.string.board_send_error_moonboard_too_big, state.value.ble.error)
         assertFalse(state.value.ble.isSending)
 
         ledMode.value = MoonBoardLedMode.BELOW
         controller.sendToBoard()
         advanceUntilIdle()
-        coVerify(exactly = 1) { bleConnection.sendMoonBoardClimb(any(), any(), MoonBoardLedMode.BELOW) }
+        coVerify(exactly = 1) { bleConnection.sendMoonBoardClimb(any(), any(), MoonBoardLedMode.BELOW, shows = any()) }
     }
 
     @Test
@@ -609,7 +610,7 @@ class BoardSendControllerTest {
                     null,
                 )
                 layerManager.beginProjection(match<BoardLayerPlanKey> { it.slot == 1 })
-                layerManager.confirmProjection(match<BoardLayerPlanKey> { it.slot == 1 }, any())
+                layerManager.confirmProjection(match<BoardLayerPlanKey> { it.slot == 1 }, any(), any())
             }
         }
 
@@ -772,7 +773,7 @@ class BoardSendControllerTest {
                     null,
                 )
                 run.layers.beginProjection(match<BoardLayerPlanKey> { it.slot == 1 })
-                run.layers.confirmProjection(match<BoardLayerPlanKey> { it.slot == 1 }, any())
+                run.layers.confirmProjection(match<BoardLayerPlanKey> { it.slot == 1 }, any(), any())
             }
         }
 
@@ -1088,6 +1089,8 @@ class BoardSendControllerTest {
 
     @Test fun `automatic Quantum send fails closed for unknown foreign holds`() =
         runTest(UnconfinedTestDispatcher()) {
+        // Encodes the 0.2.6 rule "an unknown route blocks"; skipped while the colour model has it off.
+        org.junit.Assume.assumeTrue(com.cruxcoach.android.ble.BoardLayerConflictPolicy.UNKNOWN_OTHER_ROUTE_BLOCKS)
             val climb = moonClimb.copy(
                 uuid = "11111111-2222-3333-4444-555555555555",
                 boardBrand = BoardBrand.QUANTUM.wireValue,
@@ -1172,7 +1175,7 @@ class BoardSendControllerTest {
                 // The user flips the mirror while the controller is still
                 // answering — exactly what toggleMirror() writes, reset included.
                 coEvery {
-                    sendClimb(any(), any(), any(), any(), any(), any(), any(), any(), BoardBrand.KILTER, any())
+                    sendClimb(any(), any(), any(), any(), any(), any(), any(), any(), BoardBrand.KILTER, any(), shows = any())
                 } answers {
                     detailState.update { current ->
                         current.copy(
@@ -1251,7 +1254,7 @@ class BoardSendControllerTest {
                 // The user changes the angle while the controller is still
                 // answering: by the time this returns, the screen has moved on.
                 coEvery {
-                    sendClimb(any(), any(), any(), any(), any(), any(), any(), any(), BoardBrand.KILTER, any())
+                    sendClimb(any(), any(), any(), any(), any(), any(), any(), any(), BoardBrand.KILTER, any(), shows = any())
                 } answers {
                     // Exactly what onAngleSelected() writes, including its
                     // reset of the send flags.

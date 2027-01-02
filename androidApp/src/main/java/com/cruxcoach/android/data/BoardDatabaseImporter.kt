@@ -621,8 +621,7 @@ class BoardDatabaseImporter(
                 targetDb,
                 "SELECT COUNT(*) FROM mb_beta.moonboard_beta_links " +
                     "WHERE problem_id <= 0 OR climb_uuid = '' OR video_id = '' OR provider = '' " +
-                    "OR TRIM(url) NOT LIKE 'https://%' OR TRIM(url) LIKE '% %' " +
-                    "OR (thumbnail IS NOT NULL AND TRIM(thumbnail) NOT LIKE 'https://%')"
+                    "OR TRIM(url) NOT LIKE 'https://%' OR TRIM(url) LIKE '% %'"
             )
             require(invalidCount == 0L) { "MoonBoard beta snapshot contains invalid rows" }
             logBetaPhase("validate-rows", phaseStarted)
@@ -641,8 +640,7 @@ class BoardDatabaseImporter(
                 SELECT LOWER(b.climb_uuid) AS climb_uuid,
                        b.url AS url,
                        LOWER(b.provider) AS provider,
-                       b.video_id AS video_id,
-                       b.thumbnail AS thumbnail
+                       b.video_id AS video_id
                 FROM mb_beta.moonboard_beta_links b
                 CROSS JOIN climbs c ON c.uuid = LOWER(b.climb_uuid)
                 WHERE c.board_brand = 'moonboard' AND c.is_deleted = 0
@@ -670,9 +668,9 @@ class BoardDatabaseImporter(
                 targetDb.execSQL(
                     """
                     INSERT INTO climb_beta_links(
-                        board_brand, climb_uuid, url, provider, media_id, thumbnail
+                        board_brand, climb_uuid, url, provider, media_id
                     )
-                    SELECT 'moonboard', climb_uuid, url, provider, video_id, thumbnail
+                    SELECT 'moonboard', climb_uuid, url, provider, video_id
                     FROM resolved_moonboard_beta_links
                     """.trimIndent()
                 )
@@ -1221,8 +1219,7 @@ class BoardDatabaseImporter(
             val invalid = queryLong(db,
                 "SELECT COUNT(*) FROM bm.climb_beta_links WHERE board_brand IS NULL OR board_brand<>? " +
                     "OR climb_uuid IS NULL OR TRIM(climb_uuid)='' OR provider IS NULL OR TRIM(provider)='' " +
-                    "OR url IS NULL OR url NOT LIKE 'https://%' OR url LIKE '% %' " +
-                    "OR (thumbnail IS NOT NULL AND (thumbnail NOT LIKE 'https://%' OR thumbnail LIKE '% %'))",
+                    "OR url IS NULL OR url NOT LIKE 'https://%' OR url LIKE '% %'",
                 arrayOf(board))
             require(invalid == 0L) { "Invalid beta media rows" }
             // Resolve once without holding the writer lock. A small fraction of
@@ -1244,8 +1241,8 @@ class BoardDatabaseImporter(
                 db.execSQL("DELETE FROM main.climb_beta_links WHERE board_brand=?", arrayOf(board))
                 db.execSQL("""
                     INSERT INTO main.climb_beta_links(
-                        board_brand,climb_uuid,url,provider,media_id,foreign_username,angle,thumbnail,created_at)
-                    SELECT board_brand,LOWER(climb_uuid),url,provider,media_id,foreign_username,angle,thumbnail,created_at
+                        board_brand,climb_uuid,url,provider,media_id,foreign_username,angle,created_at)
+                    SELECT board_brand,LOWER(climb_uuid),url,provider,media_id,foreign_username,angle,created_at
                     FROM resolved_beta_media
                 """.trimIndent())
                 db.setTransactionSuccessful()
@@ -1303,10 +1300,7 @@ class BoardDatabaseImporter(
             db,
             "SELECT COUNT(*) FROM $sourceAlias.$table WHERE TRIM(climb_uuid)='' " +
                 "OR TRIM($urlColumn) NOT LIKE 'https://%' OR TRIM($urlColumn) LIKE '% %' " +
-                (if ("provider" in columns) "OR TRIM(provider)='' " else "") +
-                (if ("thumbnail" in columns) {
-                    "OR (thumbnail IS NOT NULL AND (TRIM(thumbnail) NOT LIKE 'https://%' OR TRIM(thumbnail) LIKE '% %')) "
-                } else ""),
+                (if ("provider" in columns) "OR TRIM(provider)='' " else ""),
         )
         require(invalid == 0L) { "$table contains invalid beta links" }
         val orphaned = queryLong(
@@ -1325,12 +1319,12 @@ class BoardDatabaseImporter(
                 """
                 INSERT OR IGNORE INTO climb_beta_links(
                     board_brand, climb_uuid, url, provider, media_id,
-                    foreign_username, angle, thumbnail, created_at
+                    foreign_username, angle, created_at
                 )
                 SELECT ?, LOWER(TRIM(climb_uuid)), TRIM($urlColumn), $providerExpr,
                        ${text("media_id", text("video_id"))},
                        ${text("foreign_username")}, ${text("angle")},
-                       ${text("thumbnail")}, ${text("created_at")}
+                       ${text("created_at")}
                 FROM $sourceAlias.$table
                 """.trimIndent(),
                 arrayOf(boardBrand),
@@ -1713,9 +1707,9 @@ class BoardDatabaseImporter(
                 // hasLayout like the Kilter path.
                 // The sender's DB also carries gym locations + walls.
                 // Guarded + non-fatal by design (skips when absent/empty).
-                // A peer's directory is not the published one: it replaces
-                // only the families it carries (see importLocations).
-                importLocations(rawDb, keepFamiliesMissingFromSource = true)
+                // A peer's directory is not the published one: it only adds
+                // what this phone lacks (see importLocations).
+                importLocations(rawDb, onlyAddMissing = true)
                 checkNotNull(modernLayoutCount)
             } else {
                 val hasLayout = snapshot != null && snapshot.placementCount > 0
@@ -3167,7 +3161,7 @@ class BoardDatabaseImporter(
             "climb_beta_links",
             setOf(
                 "board_brand", "climb_uuid", "url", "provider", "media_id",
-                "foreign_username", "angle", "thumbnail", "created_at",
+                "foreign_username", "angle", "created_at",
             ),
         )
         requireColumns(
@@ -3209,11 +3203,11 @@ class BoardDatabaseImporter(
             if (has("climb_beta_links")) add(
                 """INSERT OR IGNORE INTO climb_beta_links(
                        board_brand,climb_uuid,url,provider,media_id,
-                       foreign_username,angle,thumbnail,created_at)
+                       foreign_username,angle,created_at)
                    SELECT LOWER(TRIM(b.board_brand)),LOWER(TRIM(b.climb_uuid)),TRIM(b.url),
                           LOWER(TRIM(b.provider)),NULLIF(TRIM(b.media_id),''),
                           NULLIF(TRIM(b.foreign_username),''),b.angle,
-                          NULLIF(TRIM(b.thumbnail),''),NULLIF(TRIM(b.created_at),'')
+                          NULLIF(TRIM(b.created_at),'')
                    FROM src.climb_beta_links b
                    JOIN main.climbs c
                      ON c.uuid=LOWER(TRIM(b.climb_uuid))
@@ -3222,9 +3216,6 @@ class BoardDatabaseImporter(
                      AND TRIM(b.provider)!=''
                      AND LOWER(TRIM(b.url)) LIKE 'https://%'
                      AND TRIM(b.url) NOT LIKE '% %'
-                     AND (b.thumbnail IS NULL OR
-                          (LOWER(TRIM(b.thumbnail)) LIKE 'https://%'
-                           AND TRIM(b.thumbnail) NOT LIKE '% %'))
                      AND (b.angle IS NULL OR b.angle BETWEEN 0 AND 90)
                      ${if (!includeQuantum) "AND LOWER(TRIM(b.board_brand))!='quantum'" else ""}""".trimIndent(),
             )
@@ -3613,14 +3604,15 @@ class BoardDatabaseImporter(
      * and bail without throwing — locations are non-essential and must
      * not break the rest of the sync.
      *
-     * @param keepFamiliesMissingFromSource true for a peer's DB (offline
-     *   share). It is the sender's copy, possibly older or incomplete, never
-     *   the published dataset: its rows replace the receiver's rows of the
-     *   board families it carries, and the gyms of every other family stay. A replace-all here once shrank a receiver's
-     *   directory from 3169 to 1162 gyms, and as the locations chunk still
-     *   counted as current they never came back.
+     * @param onlyAddMissing true for a peer's DB (offline share). It is the
+     *   sender's copy, possibly older or incomplete, never the published
+     *   dataset, and it says nothing about its age: gyms and walls this phone
+     *   has stay as they are, the ones it lacks are added. Replacing them put
+     *   older details over newer ones and once shrank a directory from 3169
+     *   to 1162 gyms, and as the locations chunk still counted as current
+     *   they did not come back before the next published one.
      */
-    private fun importLocations(rawDb: SQLiteDatabase, keepFamiliesMissingFromSource: Boolean = false) {
+    private fun importLocations(rawDb: SQLiteDatabase, onlyAddMissing: Boolean = false) {
         if (!hasTable(rawDb, "kilter_board_location")) {
             Log.w("BoardDatabaseImporter", "locations chunk missing kilter_board_location table — skipping")
             return
@@ -3655,21 +3647,13 @@ class BoardDatabaseImporter(
                 val wellpassExpr = if ("wellpass" in srcLocCols) "wellpass" else "NULL"
                 targetDb.beginTransaction()
                 try {
-                    if (keepFamiliesMissingFromSource) {
-                        // Per family: the source's rows replace this family's rows only.
-                        targetDb.execSQL(
-                            "DELETE FROM kilter_board_location WHERE LOWER(TRIM(board_brand)) IN " +
-                                "(SELECT DISTINCT LOWER(TRIM($brandExpr)) FROM loc_src.kilter_board_location)"
-                        )
-                    } else {
+                    if (!onlyAddMissing) {
                         // Replace-all semantics: cron snapshot is authoritative,
                         // so old rows that fell out of the dataset (delisted gym,
                         // closed location) get removed automatically.
                         targetDb.execSQL("DELETE FROM kilter_board_location")
                     }
-                    // OR REPLACE only for the per-family merge: a gym the source files
-                    // under another family than this phone did takes the source's row.
-                    val insert = if (keepFamiliesMissingFromSource) "INSERT OR REPLACE" else "INSERT"
+                    val insert = if (onlyAddMissing) "INSERT OR IGNORE" else "INSERT"
                     targetDb.execSQL("""
                         $insert INTO kilter_board_location(
                             gym_uuid, name, lat, lng, address, city, country_code,
@@ -3708,9 +3692,9 @@ class BoardDatabaseImporter(
                         val beforeWalls = queryLong(targetDb, "SELECT COUNT(*) FROM kilter_board_wall")
                         targetDb.beginTransaction()
                         try {
-                            targetDb.execSQL("DELETE FROM kilter_board_wall")
+                            if (!onlyAddMissing) targetDb.execSQL("DELETE FROM kilter_board_wall")
                             targetDb.execSQL("""
-                                INSERT INTO kilter_board_wall(
+                                ${if (onlyAddMissing) "INSERT OR IGNORE" else "INSERT"} INTO kilter_board_wall(
                                     wall_uuid, gym_uuid, name, product_name, layout_id,
                                     product_layout_uuid, product_size_id, size_label, is_adjustable,
                                     min_angle, max_angle, angle_increments, fixed_angle,

@@ -7,6 +7,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.bluetooth.le.BluetoothLeScanner
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
@@ -58,7 +59,22 @@ data class NearbyClimb(
     val senderToken: Int? = null,
 )
 
-class NearbyClimbScanner(private val context: Context) {
+/** How much the app wants to know about the phones around it right now. */
+enum class NearbyScanUse {
+    /** On screen, or in a shared session. */
+    FULL,
+    /** Off screen but connected to a board: enough to notice that another phone took it. */
+    LOW,
+    /** Off screen, with nothing that needs it. */
+    OFF,
+}
+
+class NearbyClimbScanner(
+    private val context: Context,
+    private val budget: BleScanBudget = BleScanBudget(),
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob()),
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
 
     companion object {
         private const val TAG = "CruxBLE/Scanner"
@@ -67,6 +83,10 @@ class NearbyClimbScanner(private val context: Context) {
         private const val SESSION_STALE_TIMEOUT_MS = 5_000L  // Bug 3: 5s avoids session flicker
         private const val CLEANUP_INTERVAL_MS = 1_000L
         private const val DEFAULT_RSSI_THRESHOLD = -82  // Bug 6: -82 filters weak signal noise
+        /** A [NearbyScanUse.LOW] scan listens a quarter of the time, so an entry may be missing for longer. */
+        private const val LOW_SCAN_PATIENCE = 4
+        /** What was seen before a pause this long says nothing about now. */
+        private const val PAUSE_KEEPS_MS = 30_000L
     }
 
     private val bluetoothManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
@@ -90,11 +110,20 @@ class NearbyClimbScanner(private val context: Context) {
 
     var rssiThreshold: Int = DEFAULT_RSSI_THRESHOLD
 
-    private val scope = CoroutineScope(SupervisorJob())
     private var cleanupJob: Job? = null
 
     // Track whether scanning was requested so we can auto-restart when BT becomes available
     private var wantScanning = false
+
+    /** Guards [wantScanning] and the four below. */
+    private val scanLock = Any()
+    private var use = NearbyScanUse.FULL
+    /** The scan that runs: its mode, and when it began for [budget]. */
+    private class Running(val mode: Int, val beganAt: Long)
+    private var running: Running? = null
+    /** Waits until Android takes another scan of this app. */
+    private var laterStart: Job? = null
+    private var pausedAt = 0L
 
     // Raw entries keyed by deviceAddress for dedup
     private val rawEntries = mutableMapOf<String, NearbyClimb>()
@@ -114,23 +143,16 @@ class NearbyClimbScanner(private val context: Context) {
             when (state) {
                 BluetoothAdapter.STATE_OFF -> {
                     Log.d(TAG, "Bluetooth turned OFF — marking scan as stopped")
-                    cleanupJob?.cancel()
-                    cleanupJob = null
-                    _isScanning.value = false
-                    synchronized(rawEntries) {
-                        rawEntries.clear()
-                        _nearbyClimbs.value = emptyList()
+                    synchronized(scanLock) {
+                        laterStart?.cancel()
+                        laterStart = null
+                        scanEnded()
                     }
-                    synchronized(rawSessionEntries) {
-                        rawSessionEntries.clear()
-                        _nearbySessions.value = emptyList()
-                    }
+                    clearEntries()
                 }
                 BluetoothAdapter.STATE_ON -> {
-                    if (wantScanning && !_isScanning.value) {
-                        Log.d(TAG, "Bluetooth turned ON — restarting nearby scan")
-                        startScan()
-                    }
+                    Log.d(TAG, "Bluetooth turned ON — restarting nearby scan if one is wanted")
+                    synchronized(scanLock) { reconcile() }
                 }
             }
         }
@@ -173,7 +195,7 @@ class NearbyClimbScanner(private val context: Context) {
                     }
                     val type = if (last) "LastClimb" else "ClimbData"
                     Log.d(TAG, "RECV $type from ${result.device.address} RSSI=$rssi uuid=${uuid.take(8)}... angle=$angle")
-                    val now = System.currentTimeMillis()
+                    val now = clock()
                     val entry = NearbyClimb(
                         climbUuid = uuid,
                         angle = angle,
@@ -204,7 +226,7 @@ class NearbyClimbScanner(private val context: Context) {
                 }
                 is NearbyPayload.BoardConnected -> {
                     Log.d(TAG, "RECV BoardConnected from ${result.device.address} RSSI=$rssi acceptsDisconnect=${payload.acceptsDisconnect}")
-                    val now = System.currentTimeMillis()
+                    val now = clock()
                     val entry = NearbyClimb(
                         climbUuid = "",
                         angle = 0,
@@ -232,7 +254,7 @@ class NearbyClimbScanner(private val context: Context) {
                 }
                 is NearbyPayload.Gone -> {
                     val addr = result.device.address
-                    val now = System.currentTimeMillis()
+                    val now = clock()
                     // Atomic claim: compute returns `now` only for the caller
                     // that wins the race; later callers within GONE_DEDUP_MS
                     // get the existing timestamp back and bail out.
@@ -252,7 +274,7 @@ class NearbyClimbScanner(private val context: Context) {
                     }
                 }
                 is NearbyPayload.SessionAdvertisement -> {
-                    val now = System.currentTimeMillis()
+                    val now = clock()
                     // Check scan response for embedded climb data (company ID 0xFFFE)
                     val climbData = scanRecord.getManufacturerSpecificData(
                         NearbyClimbProtocol.SESSION_CLIMB_COMPANY_ID
@@ -312,15 +334,68 @@ class NearbyClimbScanner(private val context: Context) {
                 else -> "UNKNOWN($errorCode)"
             }
             Log.e(TAG, "Nearby scan failed: $reason (code=$errorCode)")
-            _isScanning.value = false
-            // No retry needed — btStateReceiver will restart when BT comes back on
+            synchronized(scanLock) {
+                // Android may still hold the callback (ALREADY_STARTED): let go of it, or no later start works.
+                endScan()
+                if (errorCode != SCAN_FAILED_FEATURE_UNSUPPORTED) startLater(BleScanBudget.WINDOW_MS)
+            }
         }
     }
 
-    @SuppressLint("MissingPermission")
-    fun startScan(clearExisting: Boolean = true) {
-        Log.d(TAG, "startScan() called, wantScanning=$wantScanning, isScanning=${_isScanning.value}, clearExisting=$clearExisting")
-        wantScanning = true
+    private fun clearEntries() {
+        synchronized(rawEntries) {
+            rawEntries.clear()
+            _nearbyClimbs.value = emptyList()
+        }
+        synchronized(rawSessionEntries) {
+            rawSessionEntries.clear()
+            _nearbySessions.value = emptyList()
+        }
+    }
+
+    /** Nobody listened for a moment: what is known gets the usual time to be heard again. */
+    private fun entriesHeardNow() {
+        val now = clock()
+        synchronized(rawEntries) {
+            rawEntries.replaceAll { _, entry -> if (entry.isLastClimb) entry else entry.copy(lastSeenMs = now) }
+        }
+        synchronized(rawSessionEntries) { rawSessionEntries.replaceAll { _, entry -> entry.copy(lastSeenMs = now) } }
+    }
+
+    private fun staleAfter(ms: Long): Long =
+        if (running?.mode == ScanSettings.SCAN_MODE_BALANCED) ms * LOW_SCAN_PATIENCE else ms
+
+    /**
+     * Follows the app on and off the screen. It pauses and resumes the scan that [startScan] asked for;
+     * it never starts one by itself.
+     */
+    fun setUse(wanted: NearbyScanUse) = synchronized(scanLock) {
+        if (use == wanted) return@synchronized
+        Log.d(TAG, "nearby scan: $use -> $wanted")
+        val now = clock()
+        if (wanted == NearbyScanUse.OFF) pausedAt = now
+        else if (use == NearbyScanUse.OFF && now - pausedAt > PAUSE_KEEPS_MS) clearEntries()
+        use = wanted
+        reconcile()
+    }
+
+    /**
+     * Brings the scan in line with what is wanted, as far as permission, adapter and Android's limit
+     * allow. One start is left to the search for a board, which somebody is waiting for. Under [scanLock].
+     */
+    private fun reconcile() {
+        laterStart?.cancel()
+        laterStart = null
+        val mode = when {
+            !wantScanning || use == NearbyScanUse.OFF -> null
+            use == NearbyScanUse.LOW -> ScanSettings.SCAN_MODE_BALANCED
+            else -> ScanSettings.SCAN_MODE_LOW_LATENCY
+        }
+        if (mode == running?.mode) return
+        if (mode == null) {
+            endScan()
+            return
+        }
         if (!BlePermissionHelper.hasPermissions(context)) {
             Log.w(TAG, "Missing BLE scan permissions, skipping nearby scan")
             return
@@ -329,23 +404,57 @@ class NearbyClimbScanner(private val context: Context) {
             Log.w(TAG, "BLE scanner is null (Bluetooth off?) — btStateReceiver will retry on BT ON")
             return
         }
-        if (_isScanning.value) {
-            Log.d(TAG, "startScan(): already scanning, skipping")
+        // Changing the mode ends the scan that runs, which counts as well.
+        val wait = budget.waitMs(keepFree = if (running == null) 1 else 2)
+        if (wait > 0L) {
+            Log.d(TAG, "Android takes no more scans for now — nearby scan starts in $wait ms")
+            startLater(wait)
             return
         }
+        endScan()
+        beginScan(s, mode)
+    }
 
-        if (clearExisting) {
-            synchronized(rawEntries) {
-                rawEntries.clear()
-                _nearbyClimbs.value = emptyList()
-            }
-            synchronized(rawSessionEntries) {
-                rawSessionEntries.clear()
-                _nearbySessions.value = emptyList()
-            }
+    private fun startLater(ms: Long) {
+        laterStart?.cancel()
+        laterStart = scope.launch {
+            delay(ms)
+            synchronized(scanLock) { if (isActive) reconcile() }
         }
+    }
 
-        val settings = buildScanSettings()
+    /** Stops the scan that runs, if any. Under [scanLock]. */
+    @SuppressLint("MissingPermission")
+    private fun endScan() {
+        if (running == null) return
+        try {
+            scanner?.stopScan(scanCallback)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error stopping nearby scan", e)
+        }
+        scanEnded()
+    }
+
+    private fun scanEnded() {
+        running?.let { budget.end(it.beganAt) }
+        running = null
+        cleanupJob?.cancel()
+        cleanupJob = null
+        _isScanning.value = false
+    }
+
+    /** Asks for the scan. It begins now, or as soon as [setUse], Bluetooth and Android's limit let it. */
+    fun startScan(clearExisting: Boolean = true) = synchronized(scanLock) {
+        Log.d(TAG, "startScan() called, wantScanning=$wantScanning, isScanning=${_isScanning.value}, clearExisting=$clearExisting")
+        wantScanning = true
+        if (clearExisting && running == null && laterStart == null) clearEntries()
+        reconcile()
+    }
+
+    /** Under [scanLock]. */
+    @SuppressLint("MissingPermission")
+    private fun beginScan(s: BluetoothLeScanner, mode: Int) {
+        val settings = buildScanSettings(mode)
         val filters = buildScanFilters()
 
         // Hardware scan filters for CRUX manufacturer data prevent Android from
@@ -355,6 +464,7 @@ class NearbyClimbScanner(private val context: Context) {
         Log.d(TAG, "Starting nearby climb scan (${filters.size} hardware filters)")
         try {
             s.startScan(filters, settings, scanCallback)
+            running = Running(mode, budget.begin())
             _isScanning.value = true
         } catch (e: SecurityException) {
             Log.e(TAG, "Nearby scan SecurityException (missing permission?)", e)
@@ -364,25 +474,26 @@ class NearbyClimbScanner(private val context: Context) {
             return
         }
 
+        entriesHeardNow()
         // Start stale entry cleanup
         cleanupJob?.cancel()
         cleanupJob = scope.launch {
             while (isActive) {
                 delay(CLEANUP_INTERVAL_MS)
                 synchronized(rawEntries) {
-                    val now = System.currentTimeMillis()
+                    val now = clock()
                     val staleCount = rawEntries.count { (_, entry) ->
-                        !entry.isLastClimb && now - entry.lastSeenMs > STALE_TIMEOUT_MS
+                        !entry.isLastClimb && now - entry.lastSeenMs > staleAfter(STALE_TIMEOUT_MS)
                     }
                     if (staleCount > 0) {
-                        Log.d(TAG, "STALE cleanup: $staleCount entries exceeding ${STALE_TIMEOUT_MS}ms")
+                        Log.d(TAG, "STALE cleanup: $staleCount entries exceeding ${staleAfter(STALE_TIMEOUT_MS)}ms")
                         convertOrRemoveStale(now)
                         publishDeduped()
                     }
                 }
                 synchronized(rawSessionEntries) {
-                    val now = System.currentTimeMillis()
-                    val stale = rawSessionEntries.entries.filter { now - it.value.lastSeenMs > SESSION_STALE_TIMEOUT_MS }
+                    val now = clock()
+                    val stale = rawSessionEntries.entries.filter { now - it.value.lastSeenMs > staleAfter(SESSION_STALE_TIMEOUT_MS) }
                     if (stale.isNotEmpty()) {
                         Log.d(TAG, "Removing ${stale.size} stale session(s): " +
                             stale.map { "${it.value.sessionId}@${it.key} (${now - it.value.lastSeenMs}ms old)" })
@@ -393,7 +504,7 @@ class NearbyClimbScanner(private val context: Context) {
                 // Clean up stale GONE dedup entries. Use computeIfPresent
                 // with a null-return-to-remove pattern so each entry's read
                 // and delete are atomic against concurrent callback writes.
-                val now = System.currentTimeMillis()
+                val now = clock()
                 goneProcessedAt.keys.toList().forEach { key ->
                     goneProcessedAt.computeIfPresent(key) { _, v ->
                         if (now - v > GONE_DEDUP_MS) null else v
@@ -403,28 +514,12 @@ class NearbyClimbScanner(private val context: Context) {
         }
     }
 
-    @SuppressLint("MissingPermission")
-    fun stopScan(preserveEntries: Boolean = false) {
+    fun stopScan(preserveEntries: Boolean = false) = synchronized(scanLock) {
         wantScanning = false
-        if (!_isScanning.value) return
-        cleanupJob?.cancel()
-        cleanupJob = null
-        val s = scanner ?: return
-        try {
-            s.stopScan(scanCallback)
-        } catch (e: Exception) {
-            Log.e(TAG, "Error stopping nearby scan", e)
-        }
-        _isScanning.value = false
-        if (!preserveEntries) {
-            synchronized(rawEntries) {
-                rawEntries.clear()
-                _nearbyClimbs.value = emptyList()
-            }
-            synchronized(rawSessionEntries) {
-                rawSessionEntries.clear()
-                _nearbySessions.value = emptyList()
-            }
+        val wasScanning = running != null
+        reconcile()
+        if (wasScanning && !preserveEntries) {
+            clearEntries()
             goneProcessedAt.clear()
         }
     }
@@ -436,9 +531,9 @@ class NearbyClimbScanner(private val context: Context) {
      * so the default setLegacy(true) on the scanner is correct.
      */
     @VisibleForTesting
-    internal fun buildScanSettings(): ScanSettings {
+    internal fun buildScanSettings(mode: Int = ScanSettings.SCAN_MODE_LOW_LATENCY): ScanSettings {
         return ScanSettings.Builder()
-            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+            .setScanMode(mode)
             .build()
     }
 
@@ -489,7 +584,7 @@ class NearbyClimbScanner(private val context: Context) {
         val stale = rawEntries.entries.filter { (addr, entry) ->
             addr != excludeAddress &&
                 !entry.isLastClimb &&
-                now - entry.lastSeenMs > STALE_TIMEOUT_MS
+                now - entry.lastSeenMs > staleAfter(STALE_TIMEOUT_MS)
         }
         // Find stale entries that should become LastClimb (have a climb UUID, not just BoardConnected)
         val toConvert = stale.filter { (_, e) -> e.climbUuid.isNotEmpty() && !e.connectedOnly }

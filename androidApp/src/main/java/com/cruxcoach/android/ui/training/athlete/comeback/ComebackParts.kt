@@ -21,6 +21,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import com.cruxcoach.android.R
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
 import com.cruxcoach.android.ui.training.LabelBesideOrAbove
 import com.cruxcoach.android.ui.training.catalogLanguage
@@ -199,12 +200,11 @@ internal fun SignsAlert(signs: Set<WarningSign>, urgency: Urgency, onChecked: ()
                 TextButton(onClick = onDismiss, modifier = Modifier.testTag("comeback_signs_ok")) { Text(stringResource(R.string.cb_ok)) }
             }
         },
+        // No row of their own: the dialog wraps the buttons one by one, so none breaks at a large font.
         dismissButton = {
-            Row {
-                TextButton(onClick = onChecked, modifier = Modifier.testTag("comeback_signs_checked")) { Text(stringResource(R.string.cb_has_been_checked)) }
-                if (urgency == Urgency.EMERGENCY) {
-                    TextButton(onClick = onContinue, modifier = Modifier.testTag("comeback_signs_continue")) { Text(stringResource(R.string.cb_continue_anyway)) }
-                }
+            TextButton(onClick = onChecked, modifier = Modifier.testTag("comeback_signs_checked")) { Text(stringResource(R.string.cb_has_been_checked)) }
+            if (urgency == Urgency.EMERGENCY) {
+                TextButton(onClick = onContinue, modifier = Modifier.testTag("comeback_signs_continue")) { Text(stringResource(R.string.cb_continue_anyway)) }
             }
         },
     )

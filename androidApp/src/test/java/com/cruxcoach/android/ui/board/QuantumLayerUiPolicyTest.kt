@@ -126,6 +126,9 @@ class QuantumLayerUiPolicyTest {
     }
 
     @Test fun `unknown foreign route fails closed instead of suggesting a layer`() {
+        // Pins the rule of 0.2.6. It is switched off while the colour model is tried out
+        // (BoardLayerConflictPolicy.UNKNOWN_OTHER_ROUTE_BLOCKS); the owner decides which way it goes.
+        org.junit.Assume.assumeTrue(com.cruxcoach.android.ble.BoardLayerConflictPolicy.UNKNOWN_OTHER_ROUTE_BLOCKS)
         val state = BoardLayerState(
             brand = BoardBrand.QUANTUM,
             externalLayers = listOf(foreign(holds = null)),
@@ -471,6 +474,9 @@ class QuantumLayerUiPolicyTest {
     }
 
     @Test fun `send all preflight fails closed for unknown foreign geometry`() {
+        // Pins the rule of 0.2.6. It is switched off while the colour model is tried out
+        // (BoardLayerConflictPolicy.UNKNOWN_OTHER_ROUTE_BLOCKS); the owner decides which way it goes.
+        org.junit.Assume.assumeTrue(com.cruxcoach.android.ble.BoardLayerConflictPolicy.UNKNOWN_OTHER_ROUTE_BLOCKS)
         val state = BoardLayerState(
             brand = BoardBrand.QUANTUM,
             layers = listOf(layer(0)),

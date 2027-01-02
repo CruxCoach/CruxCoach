@@ -70,11 +70,22 @@ class ExerciseBodyAreasTest {
 
     @Test
     fun `canvas points map through the layout of both figures`() {
-        val layout = BodyMapGeometry.layout(420f, 460f, listOf(BodyMapSide.FRONT, BodyMapSide.BACK), focus = null, labels = true)
+        val layout = BodyMapGeometry.layout(420f, 460f, listOf(BodyMapSide.FRONT, BodyMapSide.BACK), focus = null, labelPx = 32f)
         val front = layout.placements[0]
         val back = layout.placements[1]
         assertEquals(BodyArea.QUADS, BodyMapGeometry.hit(layout, front.dx + 42.5f * layout.scale, front.dy + 128f * layout.scale)?.first)
         assertEquals(BodyArea.HAMSTRINGS, BodyMapGeometry.hit(layout, back.dx + 42.3f * layout.scale, back.dy + 130f * layout.scale)?.first)
+    }
+
+    @Test
+    fun `the labels under the figures get the room their font needs`() {
+        // #153: with a fixed strip "Vorne" and "Hinten" ran over the hint below the map at the largest font.
+        for (label in listOf(0f, 40f, 95f)) {
+            val layout = BodyMapGeometry.layout(630f, 690f, listOf(BodyMapSide.FRONT, BodyMapSide.BACK), focus = null, labelPx = label)
+            layout.placements.forEach { p ->
+                assertTrue(p.dy >= -0.01f && p.dy + BodyMapGeometry.FIGURE_H * layout.scale + label <= 690.01f, "$label: ${p.dy}, ${layout.scale}")
+            }
+        }
     }
 
     @Test

@@ -529,7 +529,7 @@ class TodayViewModel @Inject constructor(private val service: AthleteService) : 
             val input = built.input
             lastInput = input
             // The athlete's swaps on the card stay for the day, whatever else changes.
-            val swapped = SessionSuggester.withSwaps(SessionSuggester.suggest(input), swapsToday.toMap(), service.catalog)
+            val swapped = SessionSuggester.withSwaps(SessionSuggester.suggest(input), swapsToday.toMap(), service.catalog, input)
             val suggestion = if (circuitToday) asCircuit(swapped) else swapped
             val plannedName = suggestion.plannedEntry
                 ?.takeIf { !it.startsWith("builtin:") && it != PLAN_BOARD && it != PLAN_REST }

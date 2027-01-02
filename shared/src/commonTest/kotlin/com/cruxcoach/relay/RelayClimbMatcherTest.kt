@@ -1,5 +1,6 @@
 package com.cruxcoach.relay
 
+import com.cruxcoach.domain.board.FramesBinaryCodec
 import com.cruxcoach.domain.relay.RelayClimbMatcher
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -54,6 +55,18 @@ class RelayClimbMatcherTest {
         assertFalse(
             RelayClimbMatcher.holdsMatch(swooped, swoopedPlacements - 1385 + 1386)
         )
+    }
+
+    @Test
+    fun compact_frames_are_found_by_their_byte_length_and_the_hex_of_a_placement() {
+        val compact = FramesBinaryCodec.encode(swooped)
+        val hex = compact.joinToString("") { (it.toInt() and 0xFF).toString(16).uppercase().padStart(2, '0') }
+
+        assertEquals(compact.size, RelayClimbMatcher.compactFrameLength(swoopedPlacements))
+        swoopedPlacements.forEach { placement ->
+            assertTrue(RelayClimbMatcher.compactAnchorPattern(placement).trim('%') in hex, "placement $placement")
+        }
+        assertEquals("%0A00%", RelayClimbMatcher.compactAnchorPattern(10))
     }
 
     @Test

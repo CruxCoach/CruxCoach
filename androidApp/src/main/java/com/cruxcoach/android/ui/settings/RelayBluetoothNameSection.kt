@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -47,6 +46,7 @@ import com.cruxcoach.android.data.BluetoothNameInput
 import com.cruxcoach.android.data.RelayAdapterNameGuard
 import com.cruxcoach.android.data.RelayNameIssue
 import com.cruxcoach.android.data.RelayNameStatus
+import com.cruxcoach.android.ui.common.AlertDialog
 import com.cruxcoach.android.ui.theme.CruxCoachDesign
 import com.cruxcoach.android.ui.theme.WarningYellow
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -298,7 +298,8 @@ private fun openDeviceNameSettings(context: Context) {
     }
 }
 
-private fun openAppDetails(context: Context) {
+/** CruxCoach's page in Android's settings, with its permissions. */
+internal fun openAppDetails(context: Context) {
     runCatching {
         context.startActivity(
             Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)

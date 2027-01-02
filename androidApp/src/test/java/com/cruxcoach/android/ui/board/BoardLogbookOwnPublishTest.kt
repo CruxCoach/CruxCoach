@@ -59,6 +59,9 @@ class BoardLogbookOwnPublishTest {
     private val foreignUuid = "22222222-aaaa-bbbb-cccc-000000000002"
     private val publishedUuid = "33333333-aaaa-bbbb-cccc-000000000003"
 
+    /** Ended before Main goes away ([endViewModels]). */
+    private val built = mutableListOf<androidx.lifecycle.ViewModel>()
+
     @Before
     fun setUp() {
         Dispatchers.setMain(dispatcher)
@@ -92,9 +95,7 @@ class BoardLogbookOwnPublishTest {
 
     @After
     fun tearDown() {
-        // Let IO-tail resumptions land while Main is still installed (see
-        // BoardClimbDetailOwnPublishTest.tearDown for the rationale).
-        Thread.sleep(200)
+        endViewModels(built)
         Dispatchers.resetMain()
     }
 
@@ -142,7 +143,7 @@ class BoardLogbookOwnPublishTest {
         ownClimbPublisher = ownClimbPublisher,
         holdTypeAssets = mockk(relaxed = true),
         context = context,
-    )
+    ).also { built += it }
 
     @Test
     fun editAttempt_updatesBidInsteadOfSend() = runTest {

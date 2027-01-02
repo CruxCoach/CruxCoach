@@ -37,11 +37,36 @@ internal fun resolveSystemLocaleTag(context: android.content.Context): String {
     return if (primaryLang == "de") "de" else "en"
 }
 
+/** The language the app shows: the one chosen in the settings, else the phone's as far as the app speaks it. */
+internal fun appLanguageTag(context: android.content.Context): String {
+    val choice = context.getSharedPreferences(LOCALE_PREFS, android.content.Context.MODE_PRIVATE)
+        .getString(KEY_USER_CHOICE, "system") ?: "system"
+    return if (choice == "system") resolveSystemLocaleTag(context) else choice
+}
+
+/**
+ * [base]'s resources in the language of the app, for texts made without a screen: notifications,
+ * workers, services. Android 9 to 12 know the chosen language on the app's screens only, so these
+ * texts came in the phone's. Null from Android 13 on, where the system applies it to the whole app.
+ */
+internal fun appLanguageResources(
+    base: android.content.Context,
+    sdk: Int = android.os.Build.VERSION.SDK_INT,
+): android.content.res.Resources? {
+    if (sdk >= android.os.Build.VERSION_CODES.TIRAMISU) return null
+    val language = android.content.res.Configuration().apply {
+        fontScale = 0f // Not set: only the language differs from the phone's configuration.
+        setLocale(java.util.Locale.forLanguageTag(appLanguageTag(base)))
+    }
+    return base.createConfigurationContext(language).resources
+}
+
 /**
  * Apply the per-app locale based on user choice.
  * Call from Application.onCreate() and lifecycle onStart() to keep in sync.
  */
 internal fun applyLocaleChoice(context: android.content.Context, choice: String) {
+    (context.applicationContext as? com.cruxcoach.android.CruxCoachApp)?.followAppLanguage()
     val effectiveTag = if (choice == "system") resolveSystemLocaleTag(context) else choice
     // Setting a per-app locale recreates every running activity — on a first
     // launch the one that is just starting, which then did all its startup

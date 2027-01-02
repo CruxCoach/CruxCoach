@@ -51,6 +51,16 @@ class BoardSizeConfirmedLinkTest {
         assertEquals(confirmed, connection.sizeConfirmedOnBoard)
     }
 
+    @Test fun `an accepted layout belongs to this link only`() {
+        connection.noteSetupAccepted(confirmed)
+        assertEquals(confirmed, connection.setupAcceptedForBoard)
+        connection.disconnect()
+        assertNull(connection.setupAcceptedForBoard)
+        connection.noteSetupAccepted(confirmed)
+        state().value = ConnectionState.CONNECTED
+        assertNull(connection.setupAcceptedForBoard)
+    }
+
     @Test fun `disconnecting takes the confirmed size with the link`() {
         connection.noteSizeConfirmed(confirmed)
         connection.disconnect()

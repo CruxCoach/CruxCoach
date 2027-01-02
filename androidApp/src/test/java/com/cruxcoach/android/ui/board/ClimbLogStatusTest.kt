@@ -18,8 +18,19 @@ class ClimbLogStatusTest {
         "sent-elsewhere" to setOf(25, 50),
     )
 
-    private fun status(uuid: String, angles: Map<String, Set<Int>> = sentAngles) =
-        resolveClimbLogStatus(uuid, angle = 40, sentAtAngle = sentAt40, attemptedAtAngle = triedAt40, sentAngles = angles)
+    private val triedAngles = mapOf(
+        "tried-here" to setOf(40, 30),
+        "sent-elsewhere" to setOf(30),
+        "tried-elsewhere" to setOf(30, 40, 55),
+    )
+
+    private fun status(
+        uuid: String,
+        angles: Map<String, Set<Int>> = sentAngles,
+        tried: Map<String, Set<Int>> = triedAngles,
+    ) = resolveClimbLogStatus(
+        uuid, angle = 40, sentAtAngle = sentAt40, attemptedAtAngle = triedAt40, sentAngles = angles, triedAngles = tried,
+    )
 
     // ── Status from the sets and the map ─────────────────────────────
 
@@ -33,6 +44,18 @@ class ClimbLogStatusTest {
 
     @Test fun `a climb sent only at other angles names them`() {
         assertEquals(ClimbLogStatus.SentElsewhere(angles = listOf(25, 50), shown = listOf(25, 50)), status("sent-elsewhere"))
+    }
+
+    @Test fun `a climb tried only at other angles names them, unless one of them was a send`() {
+        assertEquals(ClimbLogStatus.TriedElsewhere(angles = listOf(30, 55), shown = listOf(30, 55)), status("tried-elsewhere"))
+        assertEquals(ClimbLogStatus.SentElsewhere(angles = listOf(25, 50), shown = listOf(25, 50)), status("sent-elsewhere"))
+    }
+
+    @Test fun `tries at other angles follow the same choice of two`() {
+        val result = status("many", tried = mapOf("many" to setOf(20, 35, 50, 45, 70))) as ClimbLogStatus.TriedElsewhere
+        assertEquals(listOf(20, 35, 45, 50, 70), result.angles)
+        assertEquals(listOf(35, 45), result.shown)
+        assertEquals(3, result.more)
     }
 
     @Test fun `nothing logged has no status`() {
@@ -66,7 +89,7 @@ class ClimbLogStatusTest {
     }
 
     @Test fun `aliases of one climb merge into one entry with every angle`() {
-        val merged = sentAnglesByCanonicalClimb(
+        val merged = logAnglesByCanonicalClimb(
             mapOf("legacy-alias" to setOf(25, 30), "canonical" to setOf(30, 45), "other" to setOf(40)),
             canonicalize,
         )
@@ -75,14 +98,23 @@ class ClimbLogStatusTest {
 
     @Test fun `nothing sent merges to nothing without asking the board database`() {
         var asked = 0
-        val merged = sentAnglesByCanonicalClimb(emptyMap()) { asked++; it.toSet() }
+        val merged = logAnglesByCanonicalClimb(emptyMap()) { asked++; it.toSet() }
         assertEquals(emptyMap<String, Set<Int>>(), merged)
         assertEquals(0, asked)
     }
 
+    @Test fun `a logbook without aliases asks the board database once`() {
+        var asked = 0
+        val angles = mapOf("one" to setOf(20, 25, 30), "two" to setOf(35, 40, 45))
+        assertEquals(angles, logAnglesByCanonicalClimb(angles) { asked++; it.toSet() })
+        assertEquals(1, asked)
+    }
+
     @Test fun `a row of the canonical climb sees the angles logged under its alias`() {
-        val merged = sentAnglesByCanonicalClimb(mapOf("legacy-alias" to setOf(25)), canonicalize)
-        val lookup = ClimbLogLookup(angle = 40, sentAtAngle = emptySet(), attemptedAtAngle = emptySet(), sentAngles = merged)
+        val merged = logAnglesByCanonicalClimb(mapOf("legacy-alias" to setOf(25)), canonicalize)
+        val lookup = ClimbLogLookup(
+            angle = 40, sentAtAngle = emptySet(), attemptedAtAngle = emptySet(), sentAngles = merged, triedAngles = emptyMap(),
+        )
         assertEquals(
             ClimbLogStatus.SentElsewhere(angles = listOf(25), shown = listOf(25)),
             lookup.statusOf(TestClimb.stats(uuid = "canonical")),
@@ -95,11 +127,17 @@ class ClimbLogStatusTest {
             sentAtAngle = setOf("moon-sent"),
             attemptedAtAngle = emptySet(),
             sentAngles = mapOf("moon-sent" to setOf(40), "moon-other" to setOf(25)),
+            triedAngles = mapOf("moon-tried" to setOf(25)),
         )
         val sent = TestClimb.stats(uuid = "moon-sent").copy(boardBrand = BoardBrand.MOONBOARD.wireValue)
         val other = TestClimb.stats(uuid = "moon-other").copy(boardBrand = BoardBrand.MOONBOARD.wireValue)
         assertEquals(ClimbLogStatus.Sent, lookup.statusOf(sent))
         assertNull(lookup.statusOf(other))
+        assertNull(lookup.statusOf(other.copy(uuid = "moon-tried")))
+        assertEquals(
+            ClimbLogStatus.TriedElsewhere(angles = listOf(25), shown = listOf(25)),
+            lookup.statusOf(TestClimb.stats(uuid = "moon-tried")),
+        )
     }
 
     @Test fun `the empty lookup shows nothing`() {

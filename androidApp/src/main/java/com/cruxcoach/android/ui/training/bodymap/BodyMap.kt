@@ -139,16 +139,19 @@ internal fun BodyMapCanvas(
     val base = MaterialTheme.colorScheme.surfaceVariant
     val idle = lerp(base, MaterialTheme.colorScheme.onSurfaceVariant, 0.12f)
     val accent = MaterialTheme.colorScheme.primary
-    val outline = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+    // The full outline: at a third of it the figure stood at 2.3:1 against the dark sheet (#153).
+    val outline = MaterialTheme.colorScheme.outline
     val shown = if (side == BodyMapSide.BOTH) listOf(BodyMapSide.FRONT, BodyMapSide.BACK) else listOf(side)
-    val tapModifier = if (onTap == null) Modifier else Modifier.pointerInput(side, focus, highlights, showLabels) {
+    // "Vorne"/"Hinten" get the room they need at the reader's font size; a fixed strip let them run over the hint below.
+    val labelPx = if (showLabels) sideLabels.values.maxOf { measurer.measure(it, labelStyle).size.height } + 2f else 0f
+    val tapModifier = if (onTap == null) Modifier else Modifier.pointerInput(side, focus, highlights, labelPx) {
         detectTapGestures { pos ->
-            val layout = BodyMapGeometry.layout(size.width.toFloat(), size.height.toFloat(), shown, if (focus) highlights else null, showLabels)
+            val layout = BodyMapGeometry.layout(size.width.toFloat(), size.height.toFloat(), shown, if (focus) highlights else null, labelPx)
             BodyMapGeometry.hit(layout, pos.x, pos.y)?.let { (area, tappedSide) -> onTap(area, tappedSide) }
         }
     }
     Canvas(modifier.then(tapModifier)) {
-        val layout = BodyMapGeometry.layout(size.width, size.height, shown, if (focus) highlights else null, showLabels)
+        val layout = BodyMapGeometry.layout(size.width, size.height, shown, if (focus) highlights else null, labelPx)
         layout.placements.forEach { placement ->
             if (showLabels) {
                 val text = measurer.measure(sideLabels.getValue(placement.side), labelStyle)
@@ -313,10 +316,11 @@ internal object BodyMapGeometry {
     fun areasOn(side: BodyMapSide): Set<BodyArea> = figures.getValue(side).regions.map { it.area }.toSet()
 
     /** Where the figures go in a canvas of [width] × [height]; [focus] zooms onto those areas. */
-    /** Room under the figures for the side labels, in figure units. */
-    const val LABEL_H = 16f
-
-    fun layout(width: Float, height: Float, sides: List<BodyMapSide>, focus: Map<BodyArea, Float>?, labels: Boolean = false): MapLayout {
+    fun layout(
+        width: Float, height: Float, sides: List<BodyMapSide>, focus: Map<BodyArea, Float>?,
+        /** Room kept under the figures for their labels, in pixels. */
+        labelPx: Float = 0f,
+    ): MapLayout {
         if (focus != null && sides.size == 1) {
             val box = focusBox(sides.first(), focus)
             val scale = min(width / (box[2] - box[0]), height / (box[3] - box[1]))
@@ -325,10 +329,9 @@ internal object BodyMapGeometry {
             return MapLayout(scale, listOf(Placement(sides.first(), width / 2f - cx * scale, height / 2f - cy * scale, 0f, 0f)))
         }
         val totalW = FIGURE_W * sides.size + GAP * (sides.size - 1)
-        val totalH = FIGURE_H + if (labels) LABEL_H else 0f
-        val scale = min(width / totalW, height / totalH)
+        val scale = min(width / totalW, (height - labelPx).coerceAtLeast(1f) / FIGURE_H)
         val left = (width - totalW * scale) / 2f
-        val top = (height - totalH * scale) / 2f
+        val top = (height - labelPx - FIGURE_H * scale) / 2f
         return MapLayout(scale, sides.mapIndexed { i, s ->
             val ux = i * (FIGURE_W + GAP)
             Placement(s, left + ux * scale, top, ux, 0f)

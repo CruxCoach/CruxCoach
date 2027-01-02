@@ -22,7 +22,7 @@ import kotlinx.coroutines.withContext
  * Lists every CruxCoach community setter known to the local catalog,
  * sorted by climb count desc. Reads `setter_username` straight from the
  * DB — Plan C guarantees that's already the resolved display_name (or
- * `npub:<short>` fallback when no profile exists).
+ * `npub:<16 hex>` when no profile exists; the screen shows the short npub instead).
  */
 data class SettersListState(
     val setters: List<SetterStat> = emptyList(),

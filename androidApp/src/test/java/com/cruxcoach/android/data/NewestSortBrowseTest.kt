@@ -53,7 +53,7 @@ class NewestSortBrowseTest {
         driver = JdbcSqliteDriver("jdbc:sqlite:${dbFile.absolutePath}")
         BoardDatabase.Schema.create(driver)
         db = BoardDatabase(driver, climbsAdapter = Climbs.Adapter(framesAdapter = framesAdapter))
-        repo = BoardRepositoryImpl(db)
+        repo = BoardRepositoryImpl(db, driver)
 
         // Ascent counts deliberately anti-correlate with age (the oldest climb
         // is the most popular) so a regression to the ASCENSIONISTS fallback

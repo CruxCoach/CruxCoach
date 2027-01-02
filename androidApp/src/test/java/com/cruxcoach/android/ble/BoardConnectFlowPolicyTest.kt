@@ -4,8 +4,10 @@ import android.os.Build
 import com.cruxcoach.domain.board.BoardBrand
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 class BoardConnectFlowPolicyTest {
 
@@ -96,5 +98,14 @@ class BoardConnectFlowPolicyTest {
         assertSame(relay, BoardConnectFlowPolicy.automaticTarget(listOf(relay, moon), BoardBrand.KILTER, null))
         assertNull(BoardConnectFlowPolicy.automaticTarget(
             listOf(relay, discovered("SS:SS", relay = true)), BoardBrand.KILTER, null))
+    }
+
+    @Test
+    fun `a tapped board out of range is not replaced by another remembered one`() {
+        assertFalse(BoardConnectFlowPolicy.mayConnectUnasked(pickedOne = true, rememberedBoards = 2))
+        // One remembered board, or no choice made: as before.
+        assertTrue(BoardConnectFlowPolicy.mayConnectUnasked(pickedOne = true, rememberedBoards = 1))
+        assertTrue(BoardConnectFlowPolicy.mayConnectUnasked(pickedOne = false, rememberedBoards = 2))
+        assertTrue(BoardConnectFlowPolicy.mayConnectUnasked(pickedOne = false, rememberedBoards = 0))
     }
 }

@@ -48,7 +48,7 @@ class QuantumRuleFilterParityTest {
         driver = JdbcSqliteDriver("jdbc:sqlite:${dbFile.absolutePath}")
         BoardDatabase.Schema.create(driver)
         db = BoardDatabase(driver, climbsAdapter = Climbs.Adapter(framesAdapter = framesAdapter))
-        repo = BoardRepositoryImpl(db)
+        repo = BoardRepositoryImpl(db, driver)
 
         // present flags: all=31, standard=16, campusing+edge=3,
         // kickplate+matching=12, none=0. Stored hsm is (31 xor present).

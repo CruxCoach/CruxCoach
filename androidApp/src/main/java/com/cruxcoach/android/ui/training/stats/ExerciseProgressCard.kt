@@ -52,7 +52,7 @@ class ExerciseProgressViewModel @Inject constructor(private val service: Athlete
             service.ensureReady()
             val def = service.catalog.fallbackFor(slug)
             val progress = ProgressStats.exerciseProgress(def, service.repo.history(slug, AthleteService.HISTORY_LIMIT),
-                TimeZone.currentSystemDefault(), service.currentBodyweight())
+                TimeZone.currentSystemDefault(), service.currentBodyweight(), service.repo.benchmarks(slug))
             _state.value = CardState(true, def, progress, service.repo.profile())
         }
     }

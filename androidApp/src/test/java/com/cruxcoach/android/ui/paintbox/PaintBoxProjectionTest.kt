@@ -2,7 +2,6 @@ package com.cruxcoach.android.ui.paintbox
 
 import com.cruxcoach.android.R
 import com.cruxcoach.android.ble.*
-import com.cruxcoach.android.data.BoardStateManager
 import com.cruxcoach.android.data.CruxRelayManager
 import com.cruxcoach.android.data.CruxRelayState
 import com.cruxcoach.android.data.SessionQueueManager
@@ -25,10 +24,7 @@ class PaintBoxProjectionTest {
     private val sessions = mockk<SessionQueueManager> { every { state } returns sessionState }
     private val relayState = MutableStateFlow(CruxRelayState())
     private val relay = mockk<CruxRelayManager> { every { state } returns relayState }
-    private val advertiser = mockk<ClimbBleAdvertiser>(relaxed = true)
-    private val savedClimb = MutableStateFlow<BoardStateManager.LastBoardClimb?>(null)
-    private val boardState = mockk<BoardStateManager>(relaxed = true) { every { lastClimb } returns savedClimb }
-    private val projector = PaintProjector(ble, layers, prefs, sessions, relay, advertiser, boardState)
+    private val projector = PaintProjector(ble, layers, prefs, sessions, relay)
 
     init {
         every { layers.state } returns MutableStateFlow(BoardLayerState())
@@ -103,39 +99,6 @@ class PaintBoxProjectionTest {
         assertNull(projector.boardBusy())
         assertTrue(projector.send(doc, mapOf(10 to 3)) { true })
     }
-    @Test fun `a picture on the board takes the replaced climb out of nearby sharing`() = runTest {
-        kilter()
-        var active = true
-        every { advertiser.hasActiveClimb() } answers { active }
-        every { advertiser.clearClimb() } answers { active = false }
-        every { prefs.nearbyClimbSharing } returns flowOf(true)
-        coEvery { boardState.clearLastClimb() } answers { savedClimb.value = null }
-        savedClimb.value = BoardStateManager.LastBoardClimb("kickboard", 40, "12x12 Kickboard Full")
-        val doc = PaintDocument(board = PaintBoard("kilter", 1, 10), colors = mapOf(10 to 224))
-        // Only a picture that went up replaces the climb.
-        coEvery { ble.sendRawLeds(any(), any(), any()) } returns false
-        assertFalse(projector.send(doc, mapOf(10 to 3)) { true })
-        verify(exactly = 0) { advertiser.clearClimb() }
-        coVerify(exactly = 0) { boardState.clearLastClimb() }
-        coEvery { ble.sendRawLeds(any(), any(), any()) } returns true
-        assertTrue(projector.send(doc, mapOf(10 to 3)) { true })
-        // The phones around see a connected board without a climb, and the chip forgets it.
-        verify(exactly = 1) { advertiser.clearClimb() }
-        coVerify(exactly = 1) { boardState.clearLastClimb() }
-        // Live's next frames find nothing left to clear.
-        assertTrue(projector.send(doc.copy(colors = mapOf(10 to 28)), mapOf(10 to 3)) { true })
-        verify(exactly = 1) { advertiser.clearClimb() }
-        coVerify(exactly = 1) { boardState.clearLastClimb() }
-    }
-    @Test fun `with sharing off a replaced climb is dropped without advertising the board`() = runTest {
-        kilter()
-        every { advertiser.hasActiveClimb() } returns true
-        every { prefs.nearbyClimbSharing } returns flowOf(false)
-        val doc = PaintDocument(board = PaintBoard("kilter", 1, 10), colors = mapOf(10 to 224))
-        assertTrue(projector.send(doc, mapOf(10 to 3)) { true })
-        verify(exactly = 1) { advertiser.clearActiveClimb() }
-        verify(exactly = 0) { advertiser.clearClimb() }
-    }
     @Test fun `an API-2 box gets at most one packet of holds`() = runTest {
         kilter(apiLevel = 2)
         val ledMap = (1..128).associateWith { it }
@@ -173,7 +136,7 @@ class PaintBoxProjectionTest {
         coVerify(exactly = 0) { ble.refreshQuantumState() }
         assertTrue(runCatching { projector.send(doc.copy(colors = mapOf(1 to 28)), mapOf(1 to 1)) { true } }.isFailure)
         coVerify(exactly = 0) { ble.removeQuantumLayer(any(), any()) }
-        coVerify(exactly = 0) { ble.sendClimb(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { ble.sendClimb(any(), any(), any(), any(), any(), any(), any(), any(), any(), content = any()) }
     }
     @Test fun `Quantum stops on partial failure and never uses the anonymous identity`() = runTest {
         every { ble.connectedBoardBrand } returns MutableStateFlow(BoardBrand.QUANTUM)
@@ -181,10 +144,10 @@ class PaintBoxProjectionTest {
         every { ble.quantumControllerState } returns MutableStateFlow(QuantumControllerState())
         every { layers.paintIdentity(any()) } answers { "00000000-0000-4000-8000-00000000000${firstArg<Int>() + 1}" }
         coEvery { ble.refreshQuantumState() } returns true
-        coEvery { ble.sendClimb(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns false
+        coEvery { ble.sendClimb(any(), any(), any(), any(), any(), any(), any(), any(), any(), content = any()) } returns false
         val doc = PaintDocument(board = PaintBoard("quantum", 9101, 9201), colors = mapOf(1 to 28, 2 to 31))
         assertFalse(projector.send(doc, mapOf(1 to 1, 2 to 2)) { true })
-        coVerify(exactly = 1) { ble.sendClimb(any(), any(), any(), any(), neq(QuantumBoardPacketEncoder.ZERO_UUID), any(), any(), any(), BoardBrand.QUANTUM) }
+        coVerify(exactly = 1) { ble.sendClimb(any(), any(), any(), any(), neq(QuantumBoardPacketEncoder.ZERO_UUID), any(), any(), any(), BoardBrand.QUANTUM, content = WallContent.OTHER_PICTURE) }
     }
     @Test fun `a session that starts during a Quantum picture stops it before the next layer`() = runTest {
         every { ble.connectedBoardBrand } returns MutableStateFlow(BoardBrand.QUANTUM)
@@ -192,14 +155,14 @@ class PaintBoxProjectionTest {
         every { ble.quantumControllerState } returns MutableStateFlow(QuantumControllerState())
         every { layers.paintIdentity(any()) } answers { "00000000-0000-4000-8000-00000000000${firstArg<Int>() + 1}" }
         coEvery { ble.refreshQuantumState() } returns true
-        coEvery { ble.sendClimb(any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { ble.sendClimb(any(), any(), any(), any(), any(), any(), any(), any(), any(), content = any()) } coAnswers {
             sessionState.value = SessionQueueState(role = SessionRole.HOST)
             true
         }
         val doc = PaintDocument(board = PaintBoard("quantum", 9101, 9201), colors = mapOf(1 to 28, 2 to 31))
         val refused = runCatching { projector.send(doc, mapOf(1 to 1, 2 to 2)) { true } }.exceptionOrNull() as? PaintProjectionException
         assertEquals(R.string.paintbox_session_active, refused?.messageRes)
-        coVerify(exactly = 1) { ble.sendClimb(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { ble.sendClimb(any(), any(), any(), any(), any(), any(), any(), any(), any(), content = any()) }
     }
 
     @Test fun `dimming is only said for the connected board's own pictures`() = runTest {
@@ -216,7 +179,7 @@ class PaintBoxProjectionTest {
 
     @Test fun `a MoonBoard picture over the box's limit is refused, counted after the LED position`() = runTest {
         every { ble.connectedBoardBrand } returns MutableStateFlow(BoardBrand.MOONBOARD)
-        coEvery { ble.sendMoonBoardClimb(any(), any(), any()) } returns true
+        coEvery { ble.sendMoonBoardClimb(any(), any(), any(), content = any()) } returns true
         val ledMode = MutableStateFlow(MoonBoardLedMode.BELOW)
         every { prefs.moonBoardLedMode } returns ledMode
         val variant = MoonBoardVariant.MOONBOARD_2016
@@ -232,13 +195,13 @@ class PaintBoxProjectionTest {
         // A picture that fits with one LED per hold, but not with LEDs above and below.
         val pair = (1..holds.size).first { fits(it, MoonBoardLedMode.BELOW) && !fits(it, MoonBoardLedMode.BOTH) }
         assertNull(refusal(picture(pair)))
-        coVerify(exactly = 1) { ble.sendMoonBoardClimb(any(), any(), MoonBoardLedMode.BELOW) }
+        coVerify(exactly = 1) { ble.sendMoonBoardClimb(any(), any(), MoonBoardLedMode.BELOW, content = WallContent.OTHER_PICTURE) }
         ledMode.value = MoonBoardLedMode.BOTH
         assertEquals(R.string.paintbox_moon_limit_both, refusal(picture(pair)))
         ledMode.value = MoonBoardLedMode.BELOW
         val over = (1..holds.size).first { !fits(it, MoonBoardLedMode.BELOW) }
         assertTrue(over <= MoonBoardFrameEncoder.MAX_FRAME_LEDS + 1)
         assertEquals(R.string.paintbox_moon_limit, refusal(picture(over)))
-        coVerify(exactly = 1) { ble.sendMoonBoardClimb(any(), any(), any()) }
+        coVerify(exactly = 1) { ble.sendMoonBoardClimb(any(), any(), any(), content = any()) }
     }
 }

@@ -1,0 +1,8 @@
+# The Android runtimes Robolectric 4.14.1 loads for the SDK levels the unit tests use (28, 31, 33, 34, 35).
+# "<version> <sha256>" of org.robolectric:android-all-instrumented. ci_fetch_robolectric.sh fetches them;
+# ci_fetch_robolectric_test.py fails when a test uses another SDK level or Robolectric is updated without this list.
+9-robolectric-4913185-2-i7 dbb1c88987b54cef3132695a1b4d2f4851ba06286a6fa7d15772f98fd1f0cdf7
+12-robolectric-7732740-i7 ee2dbe28bfe63ddce34a2d631c6168c131f78a4cb58caeb4d832988e936760cb
+13-robolectric-9030017-i7 1c3fd182c03d47626686ca3b39c4ec5bdb0898b1056f4eb8f96f32c6209a5c04
+14-robolectric-10818077-i7 3fdac2d463f431c6b8d83b9d0ca739e795de75fffedee648c6761bd4bd864701
+15-robolectric-12650502-i7 33c2d7cc4186d4605269d5d411fa1818972c5b30a9f70bfbbd3d430b076af52f
