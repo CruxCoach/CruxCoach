@@ -148,7 +148,7 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
 - Quantum: "Disconnect" turns your lit route off first, so its holds are free for the next climber.
 - The lamp without a board: "Connect" on a climb's page lights the climb as soon as the board is
   connected, on every board.
-- Settings → Community opens the community itself, and so does the hint after a bug report or
+- Settings → Community also opens the community itself, and so does the hint after a bug report or
   feature request. In 0.2.5 both pointed to the browser, to join with the Buzz app. Invite links
   still open in the browser, where joining works too; "Join" in the app needs no link.
 - Settings → Delete local data: "Delete personal logbook data" also forgets the remembered boards of the
@@ -173,7 +173,7 @@ apart by colour. It is also a fix release for 0.2.5 and changes how logs at diff
   two on MoonBoards and older Aurora boxes. A climb alone lights as before; its lamp now turns it off, except
   on boards that take several phones at once, where it sends the climb again as before.
   Tried with a simulated board, not yet on a real wall. Idea and first version by floriprg (#229).
-- The CruxCoach community in the app (Settings → Community), without a second app. After the update,
+- The CruxCoach community in the app (main menu → Community), without a second app. After the update,
   "New in 0.2.6" opens it with one tap. "Join" leads through the community rules and a nickname to
   the rooms. The community gets an account of its own with a separate key, so its members and its
   server do not see your public CruxCoach profile, zaps or shared climbs; using your CruxCoach

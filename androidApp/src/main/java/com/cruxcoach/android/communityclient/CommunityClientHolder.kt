@@ -253,8 +253,8 @@ class CommunityClientHolder @Inject constructor(
     init { scope.followPhoneNetwork(context, running) }
 
     /**
-     * The dot at Settings → Community: a room the user is in has unread messages, and it is not
-     * muted or one of them mentions the user ([hasUnreadForDot]). Opening Settings starts the
+     * The dot at Community in the main menu and in Settings: a room the user is in has unread messages, and it is
+     * not muted or one of them mentions the user ([hasUnreadForDot]). Opening either starts the
      * client only when the community key signs without the user: the own community account, or
      * the CruxCoach identity with its key on this phone, never Amber. It connects then and, as
      * after a visit to the community, stays connected while the app is in the foreground. With
