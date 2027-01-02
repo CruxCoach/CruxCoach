@@ -5,7 +5,7 @@ told apart by colour. It also fixes 0.2.5 and makes logs at different angles cou
 makers' apps count them.
 
 ## Highlights
-- **The community in the app.** Settings → Community: "Join" leads through the rules and a nickname
+- **The community in the app.** Main menu → Community: "Join" leads through the rules and a nickname
   to the rooms, without a second app. Rooms, forums and threads with reactions, mentions and unread
   counts, pictures and files, and direct messages with up to eight others. An `@` suggests who is in
   the room, a tap on a name in a message opens that person, and the number of members lists

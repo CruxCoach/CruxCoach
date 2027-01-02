@@ -209,7 +209,7 @@ See [LEGAL.md](LEGAL.md) for our position on interoperability and data usage.
 ## Community
 
 Talk to the developers and other climbers, test new builds first and help shape what comes next. Since
-0.2.6 the community is in the app: *Settings → Community*. You can also
+0.2.6 the community is in the app: *main menu → Community*. You can also
 [join with Buzz](https://community.cruxcoach.org/join), a separate app for Android, iPhone and desktop.
 The community speaks English.
 

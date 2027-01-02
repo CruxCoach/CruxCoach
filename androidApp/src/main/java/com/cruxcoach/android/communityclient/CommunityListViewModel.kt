@@ -244,7 +244,7 @@ class CommunityListViewModel @Inject constructor(
 private const val REFRESH_TIMEOUT_MS = 30_000L
 
 /**
- * The dot at Settings → Community, for the settings screens that show the row. A phone that never
+ * The dot at Community, for the main menu and the settings screens that show the row. A phone that never
  * joined builds no [CommunityClientHolder], which opens the community key store and reads the app
  * key: the feature's plain preferences say so first ([CommunityPresence]).
  */

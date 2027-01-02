@@ -1,5 +1,12 @@
 package com.cruxcoach.android.ui.navigation
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import com.cruxcoach.android.ui.onboarding.*
 import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.outlined.Info
@@ -642,7 +649,11 @@ fun CruxCoachNavHost(
                     drawerState = drawerState,
                     gesturesEnabled = menuGesturesEnabled(drawerState.isOpen, browserTourStep),
                     drawerContent = {
-                        BrowserMainDrawer(sprayWalls = sprayWallsInMenu) { route ->
+                        // Asked for only while the menu is open, as in Settings: the dot starts the community client.
+                        val menuOpen by remember { derivedStateOf { drawerState.isOpen || drawerState.targetValue == DrawerValue.Open } }
+                        val communityDot = menuOpen && hiltViewModel<com.cruxcoach.android.communityclient.CommunityDotViewModel>()
+                            .dot.collectAsStateWithLifecycle().value
+                        BrowserMainDrawer(sprayWalls = sprayWallsInMenu, communityDot = communityDot) { route ->
                             drawerScope.launch { drawerState.close() }
                             when {
                                 route == Routes.BOARD_BROWSER -> Unit
@@ -1334,12 +1345,13 @@ fun CruxCoachNavHost(
 
 /**
  * [sprayWalls]: whether their entry is there ([SprayWallFeature.inMenu]). [wallGames]: the same for the wall games
- * ([com.cruxcoach.android.ui.board.games.WallGamesFeature]).
+ * ([com.cruxcoach.android.ui.board.games.WallGamesFeature]). [communityDot]: unread messages in the community.
  */
 @Composable
 internal fun BrowserMainDrawer(
     sprayWalls: Boolean = SprayWallFeature.enabled,
     wallGames: Boolean = com.cruxcoach.android.ui.board.games.WallGamesFeature.enabled,
+    communityDot: Boolean = false,
     onSelect: (String) -> Unit,
 ) {
     val (tour, _) = rememberBrowserTour()
@@ -1355,6 +1367,7 @@ internal fun BrowserMainDrawer(
                 // One entry for training and nutrition (owner 2026-10-10): both lead into the same area,
                 // whose tab bar (Today, Training, Nutrition, Progress) organises the rest.
                 Triple(com.cruxcoach.android.ui.training.TrainingRoutes.TODAY, com.cruxcoach.android.R.string.tr_nav_training_nutrition, "menu_today"),
+                Triple(Routes.COMMUNITY, com.cruxcoach.android.R.string.settings_page_community, "menu_community"),
                 Triple(Routes.boardGames(), com.cruxcoach.android.R.string.wall_games_title, "menu_wall_games").takeIf { wallGames },
                 Triple(SprayWallRoutes.LIST, com.cruxcoach.android.R.string.spray_walls_title, "menu_spray_walls").takeIf { sprayWalls },
             ).filterNotNull()
@@ -1365,6 +1378,7 @@ internal fun BrowserMainDrawer(
                             Routes.BOARD_MAP -> Icons.Default.Map
                             com.cruxcoach.android.ui.training.TrainingRoutes.TODAY -> Icons.Default.FitnessCenter
                             Routes.BOARD_BROWSER -> Icons.Default.DeveloperBoard
+                            Routes.COMMUNITY -> Icons.Default.Groups
                             Routes.boardGames() -> Icons.Default.SportsEsports
                             SprayWallRoutes.LIST -> Icons.Default.Wallpaper
                             else -> Icons.Default.FitnessCenter
@@ -1372,7 +1386,17 @@ internal fun BrowserMainDrawer(
                     },
                     label = { Text(stringResource(label)) }, selected = route == Routes.BOARD_BROWSER,
                     // Training and nutrition ship as a beta in 0.2.5 (owner 2026-11-26): the menu says so.
-                    badge = if (route == com.cruxcoach.android.ui.training.TrainingRoutes.TODAY) {
+                    badge = if (route == Routes.COMMUNITY && communityDot) {
+                        {
+                            val unread = stringResource(com.cruxcoach.android.R.string.community_settings_unread)
+                            Box(
+                                Modifier.size(10.dp)
+                                    .background(com.cruxcoach.android.ui.theme.OrangeAccent, androidx.compose.foundation.shape.CircleShape)
+                                    .semantics { contentDescription = unread }
+                                    .testTag("menu_community_dot"),
+                            )
+                        }
+                    } else if (route == com.cruxcoach.android.ui.training.TrainingRoutes.TODAY) {
                         {
                             Surface(
                                 color = com.cruxcoach.android.ui.theme.OrangeAccent.copy(alpha = 0.16f),
