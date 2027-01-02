@@ -5,10 +5,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -28,7 +29,9 @@ class MainMenuCommunityTest {
         val opened = mutableListOf<String>()
         compose.setContent { MaterialTheme { BrowserMainDrawer { opened += it } } }
 
-        compose.onNodeWithTag("menu_community").performClick()
+        // The sheet sits outside the small Robolectric window, so a synthetic touch misses it.
+        compose.onNodeWithTag("menu_community").performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
 
         assertEquals(listOf(Routes.COMMUNITY), opened)
     }
